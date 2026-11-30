@@ -3059,8 +3059,12 @@ def export_summary_bytes(db: Session, user: User, month: str | None = None) -> b
     Columns: S.No | Site code | Total Tables | C1% | C2% | C3% | Overall% | Cycles Complete |
              Cycles Remaining | Dashboard Status
 
-    Row colours: green = all done, white = on track, light pink = behind (1d/3d), red-pink = late (7d).
-    Upcoming cycle cells get a grey fill instead of a percentage.
+    Row colours: green = all done, yellow = on track, light pink = behind (1d/3d),
+    red-pink = late (7d). Upcoming cycle cells get a grey fill instead of a percentage.
+
+    Rows are ordered by that colour -- every green plant, then yellow, then behind, then late --
+    rather than by site code, so the plants needing attention are together at the bottom instead
+    of scattered through an alphabetical list. Within a colour the board's own order is kept.
     Calls neutralise_formulas() before saving.
     """
     import io as _io
@@ -3072,7 +3076,7 @@ def export_summary_bytes(db: Session, user: User, month: str | None = None) -> b
     plants = overview.get("plants", [])
 
     _FILL_GREEN = _PatternFill(fill_type="solid", fgColor="C6EFCE")
-    _FILL_WHITE = _PatternFill(fill_type="solid", fgColor="FFFFFF")
+    _FILL_YELLOW = _PatternFill(fill_type="solid", fgColor="FFEB9C")
     _FILL_PINK  = _PatternFill(fill_type="solid", fgColor="FFCCCC")
     _FILL_RED   = _PatternFill(fill_type="solid", fgColor="FF9999")
     _FILL_GREY  = _PatternFill(fill_type="solid", fgColor="E0E0E0")
@@ -3095,10 +3099,19 @@ def export_summary_bytes(db: Session, user: User, month: str | None = None) -> b
             return _FILL_GREEN
         bucket = row.get("overdue_bucket", "on_track")
         if bucket == "on_track":
-            return _FILL_WHITE
+            return _FILL_YELLOW
         if bucket in ("1d", "3d"):
             return _FILL_PINK
         return _FILL_RED
+
+    def _colour_rank(row: dict) -> int:
+        """Green first, then yellow, then behind, then late -- the order the colours read in."""
+        if row.get("cycles_this_month", 0) >= MONTHLY_CYCLE_TARGET:
+            return 0
+        bucket = row.get("overdue_bucket", "on_track")
+        if bucket == "on_track":
+            return 1
+        return 2 if bucket in ("1d", "3d") else 3
 
     headers = ("S.No", "Site code", "Total Tables", "C1%", "C2%", "C3%",
                "Overall%", "Cycles Complete", "Cycles Remaining", "Dashboard Status")
@@ -3113,6 +3126,9 @@ def export_summary_bytes(db: Session, user: User, month: str | None = None) -> b
         cell.alignment = _Alignment(horizontal="center")
     sheet.freeze_panes = "A2"
     sheet.auto_filter.ref = f"A1:{sheet.cell(1, len(headers)).column_letter}1"
+
+    # Stable, so plants sharing a colour keep the order the board showed them in.
+    plants = sorted(plants, key=_colour_rank)
 
     for sno, row in enumerate(plants, start=1):
         cycle_grades = row.get("cycle_grades", [])

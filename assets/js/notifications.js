@@ -393,12 +393,8 @@
       state.actions = Array.isArray(body.actions) ? body.actions : [];
       badge();
       if (state.open) render();
-      // Kept so the reminder below can show the very same alerts again until they are read.
-      state.lastUnread = body.recent_unread || [];
-      state.lastPersonal = !!body.personal_alerts;
-      startReminder();
       restoreSound();
-      if (document.visibilityState === "visible") announce(state.lastUnread, state.lastPersonal);
+      if (document.visibilityState === "visible") announce(body.recent_unread || [], !!body.personal_alerts);
       return body;
     }).catch(error => {
       state.inflight = null;
@@ -411,29 +407,13 @@
   }
 
   /**
-   * An alert a field engineer missed has to come back. While anything is still unread the bell
-   * rings and the same alerts are shown again every REMINDER_MS; it stops by itself the moment
-   * the unread count reaches zero, so there is no separate "dismiss" to get wrong. It never runs
-   * on a hidden tab, so a phone left in a pocket does not collect a queue of chimes.
+   * One popup per notification, ever. `state.announced` carries the ids already shown -- kept in
+   * sessionStorage so a reload does not replay them -- and an unread item is never announced a
+   * second time just for still being unread. The bell's own count is what keeps an unread item
+   * visible; repeating the popup only trains people to dismiss it without reading.
+   *
+   * Bounded preview in the existing summary, even if the unread count is unchanged.
    */
-  const REMINDER_MS = 300000;
-  let reminderTimer = null;
-  function startReminder() {
-    if (reminderTimer) return;
-    reminderTimer = setInterval(remindUnread, REMINDER_MS);
-  }
-  function remindUnread() {
-    if (!state.unread || document.visibilityState !== "visible") return;
-    const items = state.lastUnread || [];
-    if (!items.length) { ringBell(); return; }
-    // Forgetting them is what lets announce() show them a second time; its own filtering
-    // (priority, personal rows, one popup per critical ticket) is reused exactly as it is.
-    items.forEach(item => state.announced.delete(item.id));
-    rememberAnnounced();
-    announce(items, state.lastPersonal);
-  }
-
-  /** Bounded preview in the existing summary, even if the unread count is unchanged. */
   function announce(items, personal) {
     const fresh = items.filter(item => !state.announced.has(item.id));
     const eligible = fresh.filter(item => personal || item.priority === "high" || item.priority === "critical");
