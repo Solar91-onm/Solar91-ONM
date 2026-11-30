@@ -21,13 +21,13 @@
   .ep-mobile-menu { display: inline-flex; width: auto; min-width: 56px; min-height: 44px; padding: 0 10px; font-weight: 650; }
   .ep-topbar { padding-top: env(safe-area-inset-top); }
   .ep-topbar__inner { padding: 5px 8px; gap: 6px; }
-  .ep-topbar__title { margin: 0; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+  .ep-topbar__title { margin: 0; min-width: 0; font-size: var(--ep-fs-base); overflow-wrap: anywhere; }
   .ep-topbar__meta { min-width: 0; flex-wrap: wrap; gap: 5px; }
   .ep-page { padding: 8px max(8px, env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); }
   .ep-page__inner, .ep-tab-view.is-visible { gap: 10px; }
   .ep-sidebar__scroll { min-height: 0; overflow-y: auto; }
   .ep-sidebar__history-button, .ep-nav-item, .ep-nav-group__toggle, .ep-nav-chevron { min-height: 44px; }
-  .ep-main :is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=file]), select, textarea), .ep-sidebar input:not([type=hidden]) { font-size: 16px; max-width: 100%; }
+  .ep-main :is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=file]), select, textarea), .ep-sidebar input:not([type=hidden]) { font-size: var(--ep-fs-lg); max-width: 100%; }
   .ep-main :is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]), select, textarea) { min-height: 44px; }
   :is(.ep-icon-btn, .ep-issues__button, .ep-pt__add, .ep-pt__edit, .ep-settings__button, .ep-wb__button, .ep-pm__button) { min-height: 44px; }
   .ep-main :is(.ep-pt__toolbar, .ep-ih__toolbar, .ep-issues__filter-row, .ep-issues__hero-actions) { flex-wrap: wrap; min-width: 0; }
@@ -42,13 +42,13 @@
   :is(.ep-table, .ep-pt__table, .ep-pm__table) td { overflow-wrap: anywhere; }
   :is(.ep-pt__scroll, .ep-table-wrap, .ep-pm__table-wrap) button { min-height: 44px; }
   .ep-main img { max-width: 100%; }
-  .ep-issues__table td, .ep-security__table td { font-size: 13px; overflow-wrap: anywhere; }
-  .ep-issues__table td strong, .ep-issues__table td small { font-size: 12px; }
-  .ep-issues__table td::before, .ep-security__table td::before { font-size: 11px; }
+  .ep-issues__table td, .ep-security__table td { font-size: var(--ep-fs-md); overflow-wrap: anywhere; }
+  .ep-issues__table td strong, .ep-issues__table td small { font-size: var(--ep-fs-sm); }
+  .ep-issues__table td::before, .ep-security__table td::before { font-size: var(--ep-fs-xs); }
   .ep-issues__table td > *, .ep-security__table td > * { min-width: 0; max-width: 100%; }
   .ep-issues__table td:last-child .ep-issues__button { min-height: 44px; }
   dialog { max-width: calc(100% - 12px); max-height: calc(100dvh - 12px); }
-  dialog :is(input:not([type=checkbox]):not([type=radio]), select, textarea) { font-size: 16px; min-height: 44px; max-width: 100%; }
+  dialog :is(input:not([type=checkbox]):not([type=radio]), select, textarea) { font-size: var(--ep-fs-lg); min-height: 44px; max-width: 100%; }
   dialog button { min-height: 44px; }
 }
 @media (max-width: 760px) {
@@ -56,7 +56,7 @@
   .ep-issues__metric { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; min-height: 72px; padding: 7px; row-gap: 2px; border-right: 1px solid #e9eeeb; border-bottom: 0; }
   .ep-issues__metric-icon { display: none; }
   .ep-issues__metric strong { grid-column: 1; grid-row: 2; font-size: 22px; line-height: 1.1; }
-  .ep-issues__metric-label, .ep-issues__metric-note { overflow-wrap: anywhere; font-size: 10px; }
+  .ep-issues__metric-label, .ep-issues__metric-note { overflow-wrap: anywhere; font-size: var(--ep-fs-mini); }
   .ep-issues__hero { padding: 12px; gap: 8px; }
   .ep-metric { min-height: 0; padding: 12px; gap: 7px; }
   .ep-ih__kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }

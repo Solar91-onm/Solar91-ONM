@@ -1,0 +1,110 @@
+/* welcome-splash.css — the branded welcome shown when the portal starts.
+   Built from CSS and the existing SVG mark rather than a GIF or video: a few KB, sharp at any
+   density, instant on rural mobile data, and it cannot fail to autoplay in a standalone PWA. */
+
+.s91-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;                 /* above the shell; the portal boots behind it */
+  display: grid;
+  place-items: center;
+  padding: calc(24px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom));
+  background: var(--ep-bg-page, #F2F6F0);
+  opacity: 1;
+  transition: opacity .28s ease;
+}
+.s91-splash.is-leaving { opacity: 0; pointer-events: none; }
+
+.s91-splash__inner {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  text-align: center;
+  max-width: 520px;
+}
+
+/* The mark: fades and scales in, then the brand green sweeps across it. */
+.s91-splash__mark {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 96px;
+  height: 96px;
+  overflow: hidden;
+  border-radius: 20px;
+  animation: s91-splash-mark .7s cubic-bezier(.2, .7, .3, 1) both;
+}
+.s91-splash__mark img { display: block; width: 96px; height: 96px; }
+.s91-splash__media { width: min(70vw, 280px); height: auto; border-radius: 16px; }
+
+.s91-splash__sweep {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 38%,
+    color-mix(in srgb, var(--ep-accent, #009710) 55%, transparent) 50%, transparent 62%);
+  transform: translateX(-120%);
+  animation: s91-splash-sweep 1.1s .45s cubic-bezier(.3, .6, .2, 1) both;
+}
+
+.s91-splash__greeting {
+  margin: 0;
+  color: var(--ep-text-strong, #1d2b22);
+  font-size: var(--ep-fs-2xl);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  animation: s91-splash-rise .5s .55s ease both;
+}
+.s91-splash__plant {
+  margin: 0;
+  color: var(--ep-text-muted, #5b6761);
+  font-size: var(--ep-fs-base);
+  font-weight: 600;
+  animation: s91-splash-rise .5s .78s ease both;
+}
+
+/* The single focusable control, at the 44px minimum. */
+.s91-splash__skip {
+  position: absolute;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  min-width: 88px;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid var(--ep-border-soft, #d7e2da);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ep-text-muted, #5b6761);
+  font-family: inherit;
+  font-size: var(--ep-fs-sm);
+  font-weight: 650;
+  cursor: pointer;
+}
+.s91-splash__skip:hover { background: var(--ep-accent-soft, #eef6f0); }
+
+@keyframes s91-splash-mark {
+  from { opacity: 0; transform: scale(.82); }
+  to   { opacity: 1; transform: scale(1); }
+}
+@keyframes s91-splash-sweep {
+  from { transform: translateX(-120%); }
+  to   { transform: translateX(120%); }
+}
+@keyframes s91-splash-rise {
+  from { opacity: 0; transform: translateY(9px); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* Motion off: the two lines simply stand there. Nothing moves, nothing sweeps, and the overlay
+   still clears itself on the same timer. */
+@media (prefers-reduced-motion: reduce) {
+  .s91-splash,
+  .s91-splash__mark,
+  .s91-splash__sweep,
+  .s91-splash__greeting,
+  .s91-splash__plant {
+    animation: none;
+    transition: none;
+    transform: none;
+  }
+  .s91-splash__sweep { display: none; }
+}

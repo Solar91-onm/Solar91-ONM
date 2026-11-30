@@ -223,13 +223,13 @@
 
 .ep-wash-cycle-card__ring b {
   color: var(--ep-text-strong);
-  font-size: 15px;
+  font-size: var(--ep-fs-base);
   line-height: 1.1;
 }
 
 .ep-wash-cycle-card__ring small {
   color: var(--ep-text-muted);
-  font-size: 9px;
+  font-size: var(--ep-fs-micro);
 }
 
 .ep-wash-cycle-card__details {
@@ -254,7 +254,7 @@
   border-radius: 7px;
   background: #f4f7f5;
   color: var(--ep-text-muted);
-  font-size: 10px;
+  font-size: var(--ep-fs-mini);
   font-weight: 700;
 }
 
@@ -430,7 +430,7 @@
 
 .ep-calendar__wash-reason {
   color: #68420f;
-  font-size: 13px;
+  font-size: var(--ep-fs-md);
   font-weight: 650;
   line-height: 1.45;
   overflow-wrap: anywhere;
@@ -651,7 +651,7 @@
   background: var(--ep-grey-soft);
   color: var(--ep-text);
   font-family: var(--ep-font-sans);
-  font-size: 12px;
+  font-size: var(--ep-fs-sm);
   font-weight: 600;
   line-height: 1.4;
   text-overflow: ellipsis;
@@ -673,7 +673,7 @@
 .ep-calendar__event-title { font-weight: 700; }
 .ep-calendar__event-tables {
   color: inherit;
-  font-size: 11px;
+  font-size: var(--ep-fs-xs);
   font-weight: 600;
 }
 
@@ -761,7 +761,7 @@
 .ep-calendar__more {
   padding-left: 5px;
   color: var(--ep-text-muted);
-  font-size: 11px;
+  font-size: var(--ep-fs-xs);
 }
 
 .ep-calendar__day-empty {
@@ -1340,7 +1340,7 @@
   border-radius: var(--ep-radius-md, 8px);
   background: #f1e7f6;
   color: #55246f;
-  font-size: var(--ep-fs-sm, 13px);
+  font-size: var(--ep-fs-sm);
   font-weight: 600;
   cursor: pointer;
 }
@@ -1364,7 +1364,7 @@
   border-radius: var(--ep-radius-sm, 6px);
   background: #f8f2fb;
   color: #55246f;
-  font-size: var(--ep-fs-sm, 13px);
+  font-size: var(--ep-fs-sm);
   line-height: 1.5;
 }
 
@@ -1380,7 +1380,7 @@
 
 .ep-calendar__extra-form label > span {
   color: var(--ep-text-strong);
-  font-size: var(--ep-fs-sm, 13px);
+  font-size: var(--ep-fs-sm);
   font-weight: 600;
 }
 
@@ -1398,7 +1398,7 @@
 
 .ep-calendar__extra-form small {
   color: var(--ep-text-muted);
-  font-size: var(--ep-fs-xs, 12px);
+  font-size: var(--ep-fs-xs);
 }
 
 .ep-calendar__dialog-head p {
@@ -1839,7 +1839,7 @@
   .ep-calendar__record-mobile-label {
     display: block;
     color: var(--ep-text-muted);
-    font-size: var(--ep-fs-xs, 12px);
+    font-size: var(--ep-fs-xs);
   }
   .ep-calendar__record-range { max-width: 220px; }
   .ep-calendar__record-footer { padding-right: 14px; padding-left: 14px; }
@@ -1871,11 +1871,11 @@
   .ep-calendar__grid--weeks-4 { grid-template-rows: 28px repeat(4, minmax(144px, auto)); }
   .ep-calendar__grid--weeks-5 { grid-template-rows: 28px repeat(5, minmax(144px, auto)); }
   .ep-calendar__grid--weeks-6 { grid-template-rows: 28px repeat(6, minmax(144px, auto)); }
-  .ep-calendar__weekday { padding: 5px 2px; font-size: 9px; text-align: center; }
+  .ep-calendar__weekday { padding: 5px 2px; font-size: var(--ep-fs-micro); text-align: center; }
   .ep-calendar__day { padding: 3px; gap: 2px; }
   .ep-calendar__day-number { width: 20px; height: 20px; font-size: var(--ep-fs-xs); }
-  .ep-calendar__event { padding: 2px 3px; font-size: 9px; line-height: 1.25; }
-  .ep-calendar__event-tables { font-size: 8px; }
+  .ep-calendar__event { padding: 2px 3px; font-size: var(--ep-fs-micro); line-height: 1.25; }
+  .ep-calendar__event-tables { font-size: var(--ep-fs-micro); }
   .ep-calendar__modal { padding: 10px; }
   .ep-calendar__dialog { padding: 14px; }
   .ep-calendar__drawer { padding: 0; border-radius: var(--ep-radius-lg) 0 0 var(--ep-radius-lg); }
@@ -1951,7 +1951,7 @@
   border-radius: 99px;
   background: #6b2f8f;
   color: #ffffff;
-  font-size: 11px;
+  font-size: var(--ep-fs-xs);
   font-weight: 700;
   letter-spacing: .03em;
   text-transform: uppercase;
@@ -1965,7 +1965,7 @@
 
 .ep-calendar__event-card-extra-note {
   color: #55246f;
-  font-size: 11.5px;
+  font-size: var(--ep-fs-xs);
   font-weight: 600;
 }
 
@@ -1979,20 +1979,20 @@
   border-radius: var(--ep-radius-sm, 6px);
   background: #f8f2fb;
   color: #55246f;
-  font-size: var(--ep-fs-sm, 13px);
+  font-size: var(--ep-fs-sm);
   line-height: 1.5;
 }
 
 /* Column captions for the stacked phone layout only; on the grid the column headings say it. */
 .ep-calendar__record-mobile-label { display: none; }
 
-@media (max-width: 720px) {
+@media (max-width: 760px) {
   .ep-calendar__day-row { grid-template-columns: minmax(0, 1fr) auto; }
   .ep-calendar__day-row p { grid-column: 1 / -1; }
 }
 
 /* A month with more entries than one response carries is labelled, never shown as complete. */
-.ep-calendar__truncated { margin: 0 0 10px; padding: 8px 12px; border: 1px solid #f5c26b; border-radius: var(--ep-radius-md, 8px); background: #fff8eb; color: #7a4a00; font-size: var(--ep-fs-sm, 13px); }
+.ep-calendar__truncated { margin: 0 0 10px; padding: 8px 12px; border: 1px solid #f5c26b; border-radius: var(--ep-radius-md, 8px); background: #fff8eb; color: #7a4a00; font-size: var(--ep-fs-sm); }
 
 .ep-calendar__record-photos { grid-column: 1 / -1; margin: 4px 0 8px; padding: 8px 10px; border: 1px solid var(--ep-border-soft); border-radius: var(--ep-radius-sm); }
 .ep-calendar__record-photos summary { cursor: pointer; color: var(--ep-text-muted); font-size: var(--ep-fs-xs); font-weight: 650; }
@@ -2043,7 +2043,7 @@
   border-radius: 99px;
   background: #1366b0;
   color: #ffffff;
-  font-size: 11px;
+  font-size: var(--ep-fs-xs);
   font-weight: 700;
   letter-spacing: .03em;
   text-transform: uppercase;
@@ -2063,7 +2063,7 @@
 
 .ep-calendar__event-card-plan-note {
   color: #493576;
-  font-size: 11.5px;
+  font-size: var(--ep-fs-xs);
   font-weight: 600;
 }
 
@@ -2072,7 +2072,7 @@
   padding: 3px 8px;
   background: #6b55a1;
   color: #ffffff;
-  font-size: 11px;
+  font-size: var(--ep-fs-xs);
   font-weight: 700;
 }
 
@@ -2083,7 +2083,7 @@
 
 .ep-calendar__event-card-after-note {
   color: #0b3d73;
-  font-size: 11.5px;
+  font-size: var(--ep-fs-xs);
   font-weight: 600;
 }
 
@@ -2102,7 +2102,7 @@
   border-radius: 10px;
   background: #eff6fd;
   color: #0b3d73;
-  font-size: 12.5px;
+  font-size: var(--ep-fs-sm);
   line-height: 1.45;
 }
 
@@ -2153,7 +2153,7 @@
 .ep-calendar__day-bar--open > span { background: var(--ep-amber); }
 .ep-calendar__day-bar--overdue > span { background: var(--ep-red); }
 
-@media (max-width: 720px) {
-  .ep-calendar__day-count { padding: 0 4px; font-size: 9px; }
+@media (max-width: 760px) {
+  .ep-calendar__day-count { padding: 0 4px; font-size: var(--ep-fs-micro); }
   .ep-calendar__day-bar { height: 3px; }
 }

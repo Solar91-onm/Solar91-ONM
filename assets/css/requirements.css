@@ -7,7 +7,7 @@
 }
 
 .ep-requirements__hero .ep-issues__eyebrow {
-  font-size: 15px;
+  font-size: var(--ep-fs-base);
   letter-spacing: .1em;
 }
 
@@ -43,7 +43,7 @@
   border-radius: 4px;
   background: transparent;
   color: #647168;
-  font-size: 11px;
+  font-size: var(--ep-fs-xs);
   font-weight: 600;
   cursor: pointer;
 }
@@ -62,7 +62,7 @@
 
 .ep-requirements__count {
   color: #718078;
-  font-size: 10px;
+  font-size: var(--ep-fs-mini);
   font-variant-numeric: tabular-nums;
 }
 
@@ -73,7 +73,7 @@
   border-radius: 5px;
   background: #f0f8f2;
   color: #32744a;
-  font-size: 11px;
+  font-size: var(--ep-fs-xs);
 }
 
 .ep-requirements__table {
@@ -105,7 +105,7 @@
 .ep-requirements__site-code {
   color: #17643f;
   font-family: var(--ep-font-mono);
-  font-size: 11px;
+  font-size: var(--ep-fs-xs);
   font-weight: 700;
 }
 
@@ -120,12 +120,12 @@
 .ep-requirements__description small,
 .ep-requirements__status-meta {
   color: #79867e;
-  font-size: 9px;
+  font-size: var(--ep-fs-micro);
 }
 
 .ep-requirements__description > div {
   color: #24352b;
-  font-size: 11px;
+  font-size: var(--ep-fs-xs);
   white-space: normal;
 }
 
@@ -136,7 +136,7 @@
 
 .ep-requirements__points {
   color: #26372c;
-  font-size: 12px;
+  font-size: var(--ep-fs-sm);
   font-weight: 700;
 }
 
@@ -144,7 +144,7 @@
   display: block;
   margin-top: 2px;
   color: #7d8981;
-  font-size: 9px;
+  font-size: var(--ep-fs-micro);
 }
 
 .ep-requirements__status-control {
@@ -160,7 +160,7 @@
 
 .ep-requirements__status-control > small {
   color: #758279;
-  font-size: 9px;
+  font-size: var(--ep-fs-micro);
 }
 
 .ep-requirements__status-control:hover > small {
@@ -181,7 +181,7 @@
   padding: 4px 8px;
   border: 1px solid transparent;
   border-radius: 4px;
-  font-size: 10px;
+  font-size: var(--ep-fs-mini);
   font-weight: 650;
   white-space: nowrap;
 }
@@ -212,7 +212,7 @@
   border-radius: 4px;
   background: #fff;
   color: #26352c;
-  font-size: 10px;
+  font-size: var(--ep-fs-mini);
   font-weight: 600;
 }
 
@@ -228,7 +228,7 @@
 .ep-requirements__pagination .ep-issues__button {
   min-height: 30px;
   padding: 5px 10px;
-  font-size: 10px;
+  font-size: var(--ep-fs-mini);
 }
 
 .ep-requirements__filter-menu .ep-issues__column-filter-option {
@@ -250,7 +250,7 @@
   display: grid;
   gap: 5px;
   color: #56665c;
-  font-size: 10px;
+  font-size: var(--ep-fs-mini);
   font-weight: 650;
 }
 
@@ -269,7 +269,7 @@
   border-radius: 5px;
   background: #fff;
   color: #26352c;
-  font-size: 12px;
+  font-size: var(--ep-fs-sm);
   font-weight: 400;
 }
 
@@ -303,7 +303,7 @@
   border-radius: 5px;
   background: #f6faf7;
   color: #17643f;
-  font-size: 10px;
+  font-size: var(--ep-fs-mini);
   font-weight: 650;
   cursor: pointer;
 }
@@ -320,7 +320,7 @@
 .ep-requirements__edit-plant span,
 .ep-requirements__edit-controls label {
   color: #647168;
-  font-size: 9px;
+  font-size: var(--ep-fs-micro);
   font-weight: 650;
   text-transform: uppercase;
   letter-spacing: .04em;
@@ -329,7 +329,7 @@
 .ep-requirements__edit-plant strong {
   color: #17643f;
   font-family: var(--ep-font-mono);
-  font-size: 11px;
+  font-size: var(--ep-fs-xs);
 }
 
 .ep-requirements__edit-controls {
@@ -350,7 +350,7 @@
   border-radius: 5px;
   background: #fff;
   color: #26352c;
-  font-size: 11px;
+  font-size: var(--ep-fs-xs);
   text-transform: none;
 }
 
@@ -374,7 +374,7 @@
 
 .ep-requirements__unavailable {
   color: #87938b;
-  font-size: 9px;
+  font-size: var(--ep-fs-micro);
   white-space: nowrap;
 }
 

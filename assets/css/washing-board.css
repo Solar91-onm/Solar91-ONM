@@ -32,7 +32,7 @@
   background: var(--ep-bg);
   color: var(--ep-text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--ep-fs-md);
   text-transform: none;
   letter-spacing: 0;
 }
@@ -50,7 +50,7 @@
   grid-template-columns: 52px minmax(40px, 1fr) 46px;
   align-items: center;
   gap: 8px;
-  font-size: 11px;
+  font-size: var(--ep-fs-xs);
 }
 .ep-wb__cbar-n { color: var(--ep-text-muted); font-weight: 600; white-space: nowrap; }
 .ep-wb__cbar-track { height: 7px; overflow: hidden; border-radius: 999px; background: var(--ep-border-soft); }
@@ -79,12 +79,12 @@
   border-radius: 999px;
   background: var(--ep-bg);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--ep-fs-sm);
   color: var(--ep-text-muted);
   cursor: pointer;
   box-shadow: var(--ep-shadow-sm);
 }
-.ep-wb__tally strong { font-size: 15px; color: var(--ep-text); font-variant-numeric: tabular-nums; }
+.ep-wb__tally strong { font-size: var(--ep-fs-base); color: var(--ep-text); font-variant-numeric: tabular-nums; }
 .ep-wb__tally:hover { border-color: var(--ep-border-strong, #d4d7d4); }
 .ep-wb__tally:focus-visible { outline: 2px solid var(--ep-accent); outline-offset: 1px; }
 .ep-wb__tally--ontrack { background: var(--ep-accent-soft); }
@@ -110,7 +110,7 @@
   align-items: center;
   gap: 6px;
   color: var(--ep-text-faint);
-  font-size: 10px;
+  font-size: var(--ep-fs-mini);
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -124,7 +124,7 @@
   background-color: var(--ep-bg);
   color: var(--ep-text);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--ep-fs-sm);
   font-weight: 500;
   letter-spacing: 0;
   text-transform: none;
@@ -142,7 +142,7 @@
   min-height: 32px;
   padding: 4px 11px;
   border-radius: 8px;
-  font-size: 12px;
+  font-size: var(--ep-fs-sm);
 }
 .ep-wb__view-toggle {
   min-height: 32px;
@@ -152,7 +152,7 @@
   background: var(--ep-bg);
   color: var(--ep-text-muted);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--ep-fs-sm);
   font-weight: 600;
   cursor: pointer;
 }
@@ -183,7 +183,7 @@
 .ep-wb__table { min-width: 760px; }
 .ep-wb__table th,
 .ep-wb__table td { text-align: center; }
-.ep-wb__table th { font-size: 10px; }
+.ep-wb__table th { font-size: var(--ep-fs-mini); }
 .ep-wb__table th:nth-child(1),
 .ep-wb__table td:nth-child(1) { width: 14%; }
 .ep-wb__table th:nth-child(2),
@@ -200,10 +200,10 @@
 .ep-wb__table td {
   padding: 10px 8px;
   color: var(--ep-text-strong);
-  font-size: 12px;
+  font-size: var(--ep-fs-sm);
   font-weight: 550;
 }
-.ep-wb__table td strong { color: var(--ep-text-strong); font-size: 12px; font-weight: 700; }
+.ep-wb__table td strong { color: var(--ep-text-strong); font-size: var(--ep-fs-sm); font-weight: 700; }
 .ep-wb__table td.num { text-align: center; font-variant-numeric: tabular-nums; }
 
 /* ── Plant cards ────────────────────────────────────────────────────── */
@@ -243,7 +243,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--ep-text);
-  font-size: 14px;
+  font-size: var(--ep-fs-base);
   font-weight: 650;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -255,17 +255,17 @@
   border-radius: 999px;
   background: var(--ep-bg);
   font-family: var(--ep-font-mono, "JetBrains Mono", monospace);
-  font-size: 10px;
+  font-size: var(--ep-fs-mini);
   color: var(--ep-text-strong);
   font-weight: 700;
 }
 
-.ep-wb__date { color: var(--ep-text-muted); font-size: 12px; }
+.ep-wb__date { color: var(--ep-text-muted); font-size: var(--ep-fs-sm); }
 .ep-wb__date-label {
   margin-right: 4px;
   color: var(--ep-text-faint);
   font-family: var(--ep-font-mono, "JetBrains Mono", monospace);
-  font-size: 9px;
+  font-size: var(--ep-fs-micro);
   font-weight: 500;
 }
 .ep-wb__body { display: flex; align-items: center; gap: 15px; min-width: 0; }
@@ -289,13 +289,13 @@
   padding: 0 6px;
   line-height: 1.05;
 }
-.ep-wb__ring-text strong { font-size: 14px; color: var(--ep-text); font-variant-numeric: tabular-nums; }
+.ep-wb__ring-text strong { font-size: var(--ep-fs-base); color: var(--ep-text); font-variant-numeric: tabular-nums; }
 
 .ep-wb__facts { display: flex; flex: 1 1 auto; flex-direction: column; gap: 4px; min-width: 0; }
 .ep-wb__table-count {
   overflow: hidden;
   color: var(--ep-text);
-  font-size: 14px;
+  font-size: var(--ep-fs-base);
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
@@ -304,14 +304,14 @@
 .ep-wb__tables {
   overflow: hidden;
   color: var(--ep-text-muted);
-  font-size: 12px;
+  font-size: var(--ep-fs-sm);
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 /* One row per cycle, stacked: C1 / C2 / C3 with each cycle's own score. */
 .ep-wb__pips { display: flex; flex-direction: column; gap: 3px; }
-.ep-wb__pips .ep-wb__cbar { grid-template-columns: 20px minmax(30px, 1fr) 48px; gap: 6px; font-size: 10px; }
+.ep-wb__pips .ep-wb__cbar { grid-template-columns: 20px minmax(30px, 1fr) 48px; gap: 6px; font-size: var(--ep-fs-mini); }
 .ep-wb__pips .ep-wb__cbar-track { height: 6px; }
 .ep-wb__cycle-pip {
   display: inline-flex;
@@ -320,7 +320,7 @@
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  font-size: 12px;
+  font-size: var(--ep-fs-sm);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -339,7 +339,7 @@
 .ep-wb__entry-note {
   flex: 0 0 100%;
   color: var(--ep-amber, #b45309);
-  font-size: 10px;
+  font-size: var(--ep-fs-mini);
   font-weight: 600;
 }
 .ep-wb__foot:has(.ep-wb__entry-note) { flex-wrap: wrap; }
@@ -349,7 +349,7 @@
   flex: 0 0 auto;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: var(--ep-fs-mini);
   font-weight: 700;
   background: var(--ep-bg-muted);
   color: var(--ep-text-muted);
@@ -364,7 +364,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--ep-text-muted);
-  font-size: 10px;
+  font-size: var(--ep-fs-mini);
   text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -416,7 +416,7 @@
   border-radius: 99px;
   background: #fef3c7;
   color: #7c2d12;
-  font-size: 11px;
+  font-size: var(--ep-fs-xs);
   font-weight: 700;
   letter-spacing: .03em;
   text-transform: uppercase;
@@ -431,7 +431,7 @@
 }
 .ep-wb__entry .ep-calendar__extra-review-reason > span {
   color: var(--ep-text-faint);
-  font-size: 10px;
+  font-size: var(--ep-fs-mini);
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -444,7 +444,7 @@
   background: var(--ep-bg);
   color: var(--ep-text);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--ep-fs-sm);
 }
 .ep-wb__entry .ep-calendar__extra-review-reason input:focus-visible {
   outline: 0;
@@ -461,12 +461,12 @@
 }
 .ep-wb__entry-top strong {
   color: var(--ep-text-strong);
-  font-size: 13px;
+  font-size: var(--ep-fs-md);
   font-variant-numeric: tabular-nums;
 }
 .ep-wb__entry-cycle {
   color: var(--ep-text-muted);
-  font-size: 11.5px;
+  font-size: var(--ep-fs-xs);
   font-weight: 600;
 }
 .ep-wb__entry-plant {
@@ -477,7 +477,7 @@
   background: var(--ep-bg);
   color: var(--ep-text);
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--ep-fs-xs);
   font-weight: 600;
   cursor: pointer;
 }
@@ -491,7 +491,7 @@
 }
 .ep-wb__entry-facts dt {
   color: var(--ep-text-faint);
-  font-size: 10px;
+  font-size: var(--ep-fs-mini);
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -499,7 +499,7 @@
 .ep-wb__entry-facts dd {
   margin: 1px 0 0;
   color: var(--ep-text-strong);
-  font-size: 12.5px;
+  font-size: var(--ep-fs-sm);
   overflow-wrap: anywhere;
 }
 /* The three actions are the shared module's markup, so they arrive with calendar.css's classes:
@@ -515,7 +515,7 @@
   border-radius: 10px;
   background: var(--ep-bg-muted);
   color: var(--ep-text-strong);
-  font-size: 12.5px;
+  font-size: var(--ep-fs-sm);
 }
 
 .ep-pt__empty-card {
@@ -527,7 +527,7 @@
   text-align: center;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 760px) {
   .ep-wb__filters label { flex: 1 1 140px; }
   .ep-wb__filters select { flex: 1 1 auto; max-width: none; }
   .ep-wb__grid { grid-template-columns: 1fr; }

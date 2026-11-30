@@ -46,8 +46,37 @@ def test_csv_utf8_and_required_headers(client, db):
 
 
 def test_pm_unit_inventory_is_scoped_for_site_engineer(client, db):
-    login_user(client, db, role="Site Engineer")
-    assert client.get("/api/pm-plan/unit-config").status_code == 403
+    """A Site Engineer reads the saved unit counts for their own plant, and only that plant.
+
+    Their dashboard shows the inverter and string counts for the plant they are assigned to, so
+    the read is open to them; editing stays with the O&M team. The scope is what matters here:
+    the response must never carry another plant's configuration.
+    """
+    from uuid import UUID
+
+    from app.core.models import UserPlantAssignment
+
+    mine = plant(db, code="PM-MINE", name="My Plant")
+    theirs = plant(db, code="PM-THEIRS", name="Someone Else's Plant")
+    db.add(PMUnitConfig(plant_id=mine.id, equipment_type="Inverter", total_units=6, units_per_day=2))
+    db.add(PMUnitConfig(plant_id=theirs.id, equipment_type="Inverter", total_units=9, units_per_day=3))
+    db.commit()
+
+    engineer = login_user(client, db, role="Site Engineer")
+    db.add(UserPlantAssignment(user_id=engineer.id, plant_id=UUID(str(mine.id))))
+    db.commit()
+
+    response = client.get("/api/pm-plan/unit-config")
+    assert response.status_code == 200, response.text
+    plant_ids = {row["plant_id"] for row in response.json()["configs"]}
+    assert plant_ids == {str(mine.id)}, "a Site Engineer must only see their own plant"
+    assert str(theirs.id) not in plant_ids
+
+    # Reading is all they may do: the configuration itself is still the O&M team's.
+    assert client.put("/api/pm-plan/unit-config", json={
+        "plant": "My Plant", "equipment_type": "Inverter",
+        "total_units": 99, "units_per_day": 1,
+    }).status_code == 403
 
 
 def test_pm_inventory_lists_unit_config_without_scheduled_tasks(client, db):

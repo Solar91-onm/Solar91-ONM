@@ -68,6 +68,52 @@
     });
   }
 
+  /**
+   * Name the plant everywhere it answers "which plant am I looking at?".
+   *
+   * The chip stays in the top bar on every page, not just the dashboard, because a site engineer
+   * opening the installed app from their home screen lands wherever they left off. The document
+   * title carries it too: that is what the phone's app switcher shows, so it answers the question
+   * before the page has even painted.
+   */
+  function showPlantIdentity(plant, role) {
+    var chip = document.querySelector("[data-topbar-plant]");
+    if (chip) {
+      if (plant && plant.plant_name) {
+        chip.textContent = plant.plant_name + " · " + (plant.site_code || "");
+        chip.title = chip.textContent;
+        chip.hidden = false;
+      } else if (role === "Site Engineer") {
+        // Scoped to one plant but not assigned one yet: say so rather than showing nothing,
+        // which would look like the plant simply failed to load.
+        chip.textContent = "No plant assigned — ask your O&M Head";
+        chip.title = chip.textContent;
+        chip.hidden = false;
+      } else {
+        chip.hidden = true;        // a portfolio-wide role has no single plant to name
+      }
+    }
+    if (plant && plant.plant_name) {
+      document.title = plant.plant_name + " (" + (plant.site_code || "") + ") — Solar91 O&M";
+    }
+  }
+
+  /**
+   * Open a one-plant user on their own plant instead of the all-plants dashboard.
+   *
+   * Only on a bare launch: an explicit hash is always a deliberate destination (the manifest's
+   * Calendar and PM shortcuts included) and is never overridden. This drives the existing
+   * navigation API rather than adding a router of its own.
+   */
+  function openOwnPlantOnLaunch(plant) {
+    if (!plant || !plant.site_code) return;
+    var hash = String(global.location.hash || "");
+    if (hash && hash !== "#" && hash !== "#/") return;
+    var nav = global.Solar91PortalNav;
+    if (!nav || typeof nav.selectPlant !== "function") return;
+    nav.selectPlant(plant.site_code);
+  }
+
   /** Render the portal for a signed-in user whose role has been granted access. */
   function renderPortal(user) {
     if (booted) return;
@@ -91,9 +137,22 @@
       }).catch(function () { /* the portal works without the bell; nothing else depends on it */ });
     }
 
+    showPlantIdentity(user.plant, user.role);
+
+    // Only here: a valid session whose role has been granted access. It is never reached from
+    // the sign-in screen, the pending-access Viewer card or the error card, and nothing awaits
+    // it -- the portal below carries on loading while it is up.
+    if (global.Solar91WelcomeSplash) {
+      global.Solar91WelcomeSplash.show(
+        { name: user.name, id: AUTH_IDENTITY.userId }, user.plant || null);
+    }
+
     global.Solar91PortalNav.wire();
     global.Solar91PortalNav.applyRoleVisibility(user.role || "Viewer");
-    global.Solar91PortalNav.loadPlants();
+    global.Solar91PortalNav.loadPlants().then(function () {
+      // After the plant list exists, so selectPlant() can find the record it needs.
+      openOwnPlantOnLaunch(user.plant);
+    }).catch(function () { /* the dashboard is a fine place to land if the list failed */ });
     global.Solar91PortalOverview.init();
 
     // "Open →" in the portfolio comparison table jumps to that plant in the sidebar.
@@ -128,6 +187,10 @@
       AUTH_IDENTITY.role = user.role || "Viewer";
       AUTH_IDENTITY.userId = user.id || null;
       AUTH_IDENTITY.email = user.email || null;
+      // The one plant this user is scoped to, or null for a portfolio-wide role. The server
+      // resolves it from the same scope rule every endpoint uses, so it can never name a plant
+      // whose data the API would refuse.
+      AUTH_IDENTITY.plant = session.plant || null;
 
       if (AUTH_IDENTITY.role === "Viewer") {
         authSetupCard(
@@ -141,7 +204,8 @@
 
       // After a sign-in by code the sign-in panel is still on screen: bring the portal shell back first.
       if (typeof global.s91RestoreShell === "function") global.s91RestoreShell();
-      renderPortal({ name: AUTH_IDENTITY.name, email: AUTH_IDENTITY.email, role: AUTH_IDENTITY.role });
+      renderPortal({ name: AUTH_IDENTITY.name, email: AUTH_IDENTITY.email, role: AUTH_IDENTITY.role,
+                     plant: AUTH_IDENTITY.plant });
     } catch (e) {
       var message = String((e && e.message) || e);
       console.error("Solar91 startup", e);

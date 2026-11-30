@@ -12,4 +12,4 @@
 .ep-lia__full { grid-column: 1 / -1; }
 
 /* Phones: too narrow to fit six columns legibly, so the table scrolls there only. */
-@media (max-width: 700px) { .ep-pt__table.ep-lia__table { min-width: 640px; } }
+@media (max-width: 760px) { .ep-pt__table.ep-lia__table { min-width: 640px; } }

@@ -123,7 +123,7 @@
   .ep-pd__modal-body { grid-template-columns: 1fr; }
 }
 /* Movable Assets: part-column header, remove control, status line */
-.ep-ma__plantname { display: block; font-weight: 500; font-size: 11px; opacity: .8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
+.ep-ma__plantname { display: block; font-weight: 500; font-size: var(--ep-fs-xs); opacity: .8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
 .ep-ma__th .ep-pt__edit { margin-top: 4px; }
 .ep-pt__table.ep-ma__table .ep-pt__codecell { position: relative; padding-right: 22px; }
 .ep-pt__table.ep-ma__table .ep-ma__remove { top: 50%; transform: translateY(-50%); }
@@ -133,11 +133,11 @@
 .ep-pt__table.ep-ma__table tfoot td { text-align: center; }
 .ep-pt__table.ep-ma__table tfoot td:last-child { right: 0; z-index: 4; }
 .ep-ma__part { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; overflow-wrap: anywhere; text-align: left; }
-.ep-ma__remove { position: absolute; top: 2px; right: 3px; padding: 0 2px; border: 0; background: var(--ep-bg-muted); color: inherit; opacity: 0; cursor: pointer; font-size: 13px; line-height: 1; }
+.ep-ma__remove { position: absolute; top: 2px; right: 3px; padding: 0 2px; border: 0; background: var(--ep-bg-muted); color: inherit; opacity: 0; cursor: pointer; font-size: var(--ep-fs-md); line-height: 1; }
 .ep-ma__th:hover .ep-ma__remove, .ep-ma__remove:focus-visible { opacity: .75; }
 .ep-ma__remove:hover { opacity: 1; }
 @media (hover: none) { .ep-ma__remove { opacity: .5; } }
-.ep-ma__status { font-size: 12px; opacity: .85; }
+.ep-ma__status { font-size: var(--ep-fs-sm); opacity: .85; }
 .ep-ma__status.is-error { color: #b42318; opacity: 1; }
 
 /* Movable Assets table: fixed layout like Details. Every part column is the same width,
@@ -236,7 +236,7 @@
 .ep-pt__table.ep-bom__table td.ep-bom__section.is-alt { background: color-mix(in srgb, var(--ep-accent, #2f6fed) 9%, transparent); }
 .ep-bom__table tbody tr.ep-bom__block-start > td { border-top: 1px solid var(--ep-border-strong, var(--ep-border)); }
 .ep-pt__table.ep-bom__table td.num.mono { overflow-wrap: normal; word-break: keep-all; }   /* a quantity never breaks mid-number */
-.ep-bom__del { margin-left: 6px; width: 24px; height: 24px; border: 1px solid var(--ep-border-soft, var(--ep-border)); border-radius: 999px; background: var(--ep-bg-muted); color: var(--ep-text-muted); cursor: pointer; font-size: 15px; line-height: 1; }
+.ep-bom__del { margin-left: 6px; width: 24px; height: 24px; border: 1px solid var(--ep-border-soft, var(--ep-border)); border-radius: 999px; background: var(--ep-bg-muted); color: var(--ep-text-muted); cursor: pointer; font-size: var(--ep-fs-base); line-height: 1; }
 .ep-bom__del:hover { color: #b42318; border-color: #b42318; }
 .ep-bom__more { display: flex; justify-content: center; padding: 10px; border-top: 1px solid var(--ep-border-soft, var(--ep-border)); }
 .ep-pt__empty.is-error { color: #b42318; }

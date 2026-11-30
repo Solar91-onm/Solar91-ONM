@@ -114,7 +114,9 @@ def test_site_engineer_cannot_create_problem_based_scheduled_task(client, db):
         "frequency": "Monthly", "plants": ["Executive Plant"],
         "start_date": "2026-10-05",
     }).status_code == 403
-    assert client.get("/api/pm-plan/unit-config").status_code == 403
+    # The saved unit counts are readable by a Site Engineer (their dashboard shows their own
+    # plant's inverter and string counts); creating and configuring PM work is not.
+    assert client.get("/api/pm-plan/unit-config").status_code == 200
     assert client.get("/api/pm-plan/scope").status_code == 403
     assert client.get("/api/pm-plan/alert-preferences").status_code == 403
     assert 'O&M Head' in response.json()['detail']

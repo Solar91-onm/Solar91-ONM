@@ -60,6 +60,7 @@
 <link rel="stylesheet" href="/assets/css/security.css"/>
 <link rel="stylesheet" href="/assets/css/notifications.css"/>
 <link rel="stylesheet" href="/assets/css/mobile-density.css"/>
+<link rel="stylesheet" href="/assets/css/welcome-splash.css"/>
 
 <link rel="manifest" href="/manifest.webmanifest"/>
 <meta name="theme-color" content="#005e09"/>
@@ -234,6 +235,9 @@
             </svg>
           </button>
           <div class="ep-topbar__title" data-topbar-title>Dashboard</div>
+          <!-- Which plant this is. Filled from the session by assets/js/app.js and left empty
+               for a portfolio-wide role, so it occupies no space for an O&M Head. -->
+          <div class="ep-topbar__plant" data-topbar-plant hidden></div>
           <div class="ep-topbar__spacer"></div>
           <!-- Notification centre: unread count, recent notifications and Action Required -->
           <div class="ep-notify" data-notification-centre>
@@ -457,6 +461,7 @@ window.S91_CONFIG = JSON.parse(document.getElementById("s91-config").textContent
 <script defer src="/assets/js/modules.js"></script>
 <script defer src="/assets/js/navigation.js"></script>
 <script defer src="/assets/js/overview.js"></script>
+<script defer src="/assets/js/welcome-splash.js"></script>
 <script defer src="/assets/js/app.js"></script>
 <script defer src="/static/js/pwa.js"></script>
 

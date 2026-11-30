@@ -45,7 +45,7 @@ button { font: inherit; cursor: pointer; }
 }
 .ep-sidebar__brand img { width: 32px; height: 32px; display: block; flex: 0 0 auto; }
 .ep-sidebar__brand span {
-  font-size: 20px;
+  font-size: var(--ep-fs-xl);
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--ep-text-strong);
@@ -254,6 +254,33 @@ button { font: inherit; cursor: pointer; }
   margin-right: var(--ep-s-4);
   letter-spacing: -0.005em;
 }
+/* Which plant this is. Shown on every page for a one-plant role, hidden entirely for a
+   portfolio-wide one. It shrinks and ellipsises before the topbar controls are pushed off a
+   narrow screen: min-width:0 is what lets a flex item shrink below its content width. */
+.ep-topbar__plant {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 42vw;
+  margin-right: var(--ep-s-4);
+  padding: 3px 9px;
+  border: 1px solid var(--ep-border-soft, #e3eae5);
+  border-radius: 999px;
+  background: var(--ep-accent-soft, #eef6f0);
+  color: var(--ep-text-strong, #1d2b22);
+  font-size: var(--ep-fs-xs);
+  font-weight: 650;
+  line-height: 1.6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ep-topbar__plant[hidden] { display: none; }
+
+@media (max-width: 760px) {
+  /* The page title gives way first: the plant is the more useful of the two on a handset. */
+  .ep-topbar__plant { max-width: 56vw; margin-right: var(--ep-s-2, 6px); }
+}
+
 .ep-topbar__spacer { flex: 1; }
 .ep-topbar__meta {
   display: flex;

@@ -1,6 +1,6 @@
 {
   "id": "/",
-  "name": "SOLAR 91 \u2014 O&M Plant Operations",
+  "name": "SOLAR 91 — O&M Plant Operations",
   "short_name": "SOLAR 91 O&M",
   "description": "Solar91 O&M portal: portfolio overview, plant details, site issues, preventive maintenance and module cleaning",
   "start_url": "/",
@@ -37,6 +37,19 @@
       "short_name": "Calendar",
       "description": "Site issues, preventive maintenance and module cleaning by date",
       "url": "/#/calendar",
+      "icons": [
+        {
+          "src": "/static/pwa/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Preventive Maintenance",
+      "short_name": "PM",
+      "description": "This month's preventive maintenance activities and checklists",
+      "url": "/#/pm",
       "icons": [
         {
           "src": "/static/pwa/icon-192.png",

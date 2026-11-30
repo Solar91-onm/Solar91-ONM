@@ -87,7 +87,7 @@
   text-align: center;
   vertical-align: middle !important;
 }
-.ep-security__site-code .ep-pt__code { font-size: 11px; font-weight: 700; }
+.ep-security__site-code .ep-pt__code { font-size: var(--ep-fs-xs); font-weight: 700; }
 .ep-security__site-actions { display: grid; gap: 5px; margin-top: 8px; }
 .ep-security__site-actions button {
   padding: 4px 5px;
@@ -96,7 +96,7 @@
   background: var(--ep-bg);
   color: var(--ep-text-muted);
   font: inherit;
-  font-size: 9px;
+  font-size: var(--ep-fs-micro);
   cursor: pointer;
 }
 .ep-security__site-actions button:hover { border-color: var(--ep-accent); color: var(--ep-accent-strong); }
@@ -120,7 +120,7 @@
   background: var(--ep-bg);
   color: var(--ep-text);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--ep-fs-xs);
 }
 .ep-security__input:focus,
 .ep-security__shift:focus {
@@ -155,7 +155,7 @@
   background: var(--ep-bg);
   color: var(--ep-text);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--ep-fs-xs);
 }
 .ep-security__shift-label {
   display: inline-flex;
@@ -163,7 +163,7 @@
   min-height: 25px;
   padding: 3px 8px;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: var(--ep-fs-mini);
   font-weight: 650;
 }
 .ep-security__shift-label.is-day { background: var(--ep-accent-soft); color: var(--ep-accent-strong); }
@@ -188,7 +188,7 @@
   background: var(--ep-bg-elev);
   color: var(--ep-text-muted);
   font: inherit;
-  font-size: 10px;
+  font-size: var(--ep-fs-mini);
   font-weight: 650;
   cursor: pointer;
 }
@@ -197,7 +197,7 @@
 .ep-security__move-blocked {
   flex: 0 0 auto;
   color: var(--ep-text-muted);
-  font-size: 10px;
+  font-size: var(--ep-fs-mini);
   white-space: nowrap;
 }
 .ep-security__move {
@@ -210,7 +210,7 @@
   background: var(--ep-bg-subtle);
 }
 .ep-security__move label { display: grid; gap: 3px; min-width: 0; }
-.ep-security__move-label { color: var(--ep-text-muted); font-size: 10px; font-weight: 650; }
+.ep-security__move-label { color: var(--ep-text-muted); font-size: var(--ep-fs-mini); font-weight: 650; }
 .ep-security__move select {
   width: 100%;
   min-width: 0;
