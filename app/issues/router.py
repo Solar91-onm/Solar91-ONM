@@ -14,11 +14,11 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.database import get_db, release_connection
 from app.core.models import Issue, IssueHistory, OMTask, Plant, PMUnitConfig, SitePhoto, User, UserPlantAssignment, WashingConfig, WashingTable
-from app.core.security import ensure_plant_scope, has_portfolio_scope, get_current_user, is_head, require_csrf, require_permission, text_is_current_user, user_scoped_plant_ids
+from app.core.security import ROLE_PERMISSIONS, ensure_plant_scope, has_portfolio_scope, get_current_user, is_head, require_csrf, require_permission, text_is_current_user, user_scoped_plant_ids
 from app.issues import importer as issue_importer
 from app.issues.deadlines import deadline_settings, save_deadline_hours
 from app.issues.repository import OPEN_ISSUE_STATUSES, IssueRepository
-from app.issues.schemas import AssignmentRequest, BulkAssignRequest, CloseRequest, StepBackRequest, IssueCommentCreate, IssueCreate, IssueDatesUpdate, IssueDeadlinesUpdate, IssueETCUpdate, IssueOut, IssueStatusRequest, IssueStepCreate, IssueStepUpdate, IssueUpdate, IssueDeleteRequest, IssueRestoreRequest, ProgressRequest, ResolveRequest, ReopenRequest, normalize_issue_severity
+from app.issues.schemas import AssignmentRequest, BulkAssignRequest, CloseRequest, StepBackRequest, IssueCommentCreate, IssueCommentReview, IssueCreate, IssueDatesUpdate, IssueDeadlinesUpdate, IssueETCUpdate, IssueOut, IssueStatusRequest, IssueStepCreate, IssueStepUpdate, IssueUpdate, IssueDeleteRequest, IssueRestoreRequest, ProgressRequest, ResolveRequest, ReopenRequest, normalize_issue_severity
 from app.issues.service import IssueService
 from app.photos.imaging import header_matches
 from app.storage.service import SupabaseStorage
@@ -282,9 +282,14 @@ def create_issue_comment(issue_id:UUID,data:IssueCommentCreate,db:Annotated[Sess
     comment=data.message.strip()
     if not comment and not data.evidence_ids:
         raise HTTPException(422,"Add a message or attach a photo")
+    # An update from someone who cannot work the ticket -- a Site Engineer reporting from site --
+    # is recorded straight away and is never hidden, but is marked Pending so the Assignee and the
+    # O&M Head can see what still needs their acknowledgement. Their own updates need none.
+    needs_review="issues.progress" not in ROLE_PERMISSIONS.get(user.role,set())
     entry=IssueHistory(
         issue_id=row.id,action="issue.message",note=comment or "Shared photo update",
         actor_id=user.id,actor_name=user.display_name,
+        review_state="Pending" if needs_review else None,
         metadata_json={"evidence_ids":data.evidence_ids,"intent":data.intent,"role":user.role},
     )
     db.add(entry)
@@ -306,6 +311,49 @@ def create_issue_comment(issue_id:UUID,data:IssueCommentCreate,db:Annotated[Sess
         "status_from":None,"status_to":None,"metadata":entry.metadata_json,
         "actor":entry.actor_name,"at":entry.created_at.isoformat() if entry.created_at else None,
     }
+
+@router.post("/{issue_id}/comments/{entry_id}/review",dependencies=[Depends(require_csrf)])
+def review_issue_comment(issue_id:UUID,entry_id:UUID,data:IssueCommentReview,db:Annotated[Session,Depends(get_db)],user:Annotated[User,Depends(require_permission("issues.progress"))]):
+    """Acknowledge a reported update, and tell its author what to do next.
+
+    Only the people who may work the ticket can acknowledge, and only within their plant scope.
+    The update itself is not altered: acknowledging is a receipt on the existing history row, so
+    nothing a site engineer recorded can be edited or removed by this.
+    """
+    row=IssueRepository(db).by_id(issue_id)
+    if not row: raise HTTPException(404,"Issue not found")
+    _require_issue_action_scope(db,user,issue_id)
+    entry=db.get(IssueHistory,entry_id)
+    if not entry or entry.issue_id!=row.id or entry.action!="issue.message":
+        raise HTTPException(404,"Update not found")
+    if entry.review_state!="Pending":
+        raise HTTPException(409,"This update has already been acknowledged")
+    entry.review_state="Acknowledged"
+    entry.reviewed_by=user.id
+    entry.reviewed_by_name=user.display_name
+    entry.reviewed_at=datetime.now(timezone.utc)
+    next_step=(data.next_step or "").strip()
+    if next_step: entry.next_step=next_step
+    row.updated_at=datetime.now(timezone.utc)
+    db.flush()
+    # The person who reported it hears back -- that it was seen, and the next step where one was
+    # given. Nobody else is notified: the Assignee and the heads were told when it was posted.
+    if entry.actor_id and entry.actor_id!=user.id:
+        from app.notifications.service import notify_issue_assignee_and_heads
+        notify_issue_assignee_and_heads(
+            db,plant_id=row.plant_id,assigned_to=None,
+            event_type="issue_message",title=f"Update acknowledged — {row.ticket_no}",
+            message=next_step[:240] or f"{user.display_name} acknowledged your update.",
+            target_id=row.ticket_no,include_heads=False,
+            dedupe_key=f"issue-message-review:{entry.id}",
+            additional_user_ids=[entry.actor_id],
+        )
+    db.commit()
+    return {"id":str(entry.id),"review_state":entry.review_state,
+            "reviewed_by_name":entry.reviewed_by_name,
+            "reviewed_at":entry.reviewed_at.isoformat() if entry.reviewed_at else None,
+            "next_step":entry.next_step}
+
 
 @router.post("/{issue_id}/evidence",dependencies=[Depends(require_csrf)])
 def upload_issue_evidence(issue_id:UUID,db:Annotated[Session,Depends(get_db)],user:Annotated[User,Depends(require_permission("issues.create"))],files:list[UploadFile]=File(...)):

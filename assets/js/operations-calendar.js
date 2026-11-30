@@ -3117,6 +3117,19 @@
         state.recordError = "";
         renderView(host, state, context);
       } else if (extras().isAction(action.dataset.calendarAction)) {
+        // "+ Extra cleaning" is offered from inside the record sheet. The two are separate forms,
+        // so the sheet closes as the extra-cleaning form opens; otherwise the sheet stayed on top
+        // and the form could only be reached by closing the sheet by hand first.
+        if (action.dataset.calendarAction === extras().ACTIONS.openForm && state.recordOpen) {
+          if (state.recordSaving || (state.recordEdit && state.recordEdit.saving)) return;
+          clearDraftRecordPhotos(state);
+          state.recordOpen = false;
+          state.recordSameDayDate = "";
+          state.recordSameDayCycle = 0;
+          state.recordEdit = null;
+          state.recordError = "";
+          state.recordNotice = "";
+        }
         // Open / close / save the form, edit, "Count as cleaning (not extra)" and the two-step
         // remove: every one of them is assets/js/extra-cleaning.js's, so this page and the Module
         // Cleaning board perform the identical request, role check and state change.

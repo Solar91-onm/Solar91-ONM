@@ -179,6 +179,12 @@ class IssueDeadlinesUpdate(BaseModel):
 ISSUE_MESSAGE_INTENTS = {"update", "work_done", "question", "blocked", "confirm"}
 
 
+class IssueCommentReview(BaseModel):
+    """An acknowledgement of a reported update, optionally carrying the next step."""
+
+    next_step: str | None = Field(default=None, max_length=2000)
+
+
 class IssueCommentCreate(BaseModel):
     message: str = Field(default="", max_length=4000)
     evidence_ids: list[str] = Field(default_factory=list, max_length=10)

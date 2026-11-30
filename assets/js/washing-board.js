@@ -63,6 +63,14 @@
 
   function monthKey(date) { return date.getFullYear() + "-" + pad2(date.getMonth() + 1); }
 
+  /** Open one plant's Module Cleaning calendar on the month this board is showing. */
+  function openPlantCalendar(siteCode) {
+    if (!siteCode || !global.Solar91PortalNav) return;
+    var month = st.month || st.selectedMonth || "";
+    global.Solar91PortalNav.selectPlantPage(siteCode, "washing", null, null,
+      /^\d{4}-\d{2}$/.test(month) ? { washingMonth: month } : null);
+  }
+
   /** dd-mm-yy, the short form the cards use. */
   function shortDate(iso) {
     var m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -1046,15 +1054,15 @@
     });
     container.querySelectorAll("[data-wb-plant]").forEach(function (card) {
       card.addEventListener("click", function () {
-        // Straight into that plant's own Module Cleaning calendar.
-        global.Solar91PortalNav.selectPlantPage(card.getAttribute("data-wb-plant"), "washing");
+        // Straight into that plant's own Module Cleaning calendar, on the month this board shows.
+        openPlantCalendar(card.getAttribute("data-wb-plant"));
       });
     });
     container.querySelectorAll("tr[data-wb-plant]").forEach(function (row) {
       row.addEventListener("keydown", function (event) {
         if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
-        global.Solar91PortalNav.selectPlantPage(row.getAttribute("data-wb-plant"), "washing");
+        openPlantCalendar(row.getAttribute("data-wb-plant"));
       });
     });
   }

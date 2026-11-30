@@ -174,6 +174,13 @@
     modalId: "",
     modalMode: "",
     editDraft: null,
+    // The ticket conversation: what a Site Engineer reported, and the Assignee's acknowledgement.
+    updates: [],
+    updateMessage: "",
+    updateSaving: false,
+    updateError: "",
+    reviewFor: "",        // the update being acknowledged, while its next-step box is open
+    reviewStep: "",
     wizardStep: 1,
     draft: null,
     requestId: 0,
@@ -698,7 +705,11 @@
           '<td data-label="' + labels[9] + '"><button type="button" class="ep-issues__ticket-link" data-issue-open="' +
             escape(issue.id) + '">' + escape(issue.id) + '</button></td>' +
           '<td data-label="' + labels[10] + '">' + (!canEditIssue(issue)
-            ? '<span aria-label="Manage this saved ticket in Solar91 O&M">Saved</span>'
+            // Not editable by this role, but they can still report on it: the column opens the
+            // ticket on its updates rather than saying "Saved" and offering nothing.
+            ? '<button type="button" class="ep-issues__ticket-link" data-issue-update-open="' +
+              escape(issue.id) + '" title="Report an update on ' + escape(issue.id) +
+              '" aria-label="Report an update on ' + escape(issue.id) + '">Update</button>'
             // A pencil icon rather than an "Edit" button: the column shrinks to the icon's width
             // and gives its space back to the description. The label stays for screen readers.
             : '<button type="button" class="ep-issues__edit-icon" data-issue-edit="' +
@@ -1058,6 +1069,7 @@
       (pendingClosure && state.closeError
         ? '<p class="ep-issues__inline-error" role="alert">' + escape(state.closeError) + '</p>' : "") +
       (closeMode ? renderClosePanel() : actions) +
+      (!closeMode ? renderUpdateThread(issue) : "") +
       (!closeMode && !pendingClosure
         ? '<details class="ep-issues__full-details" data-issue-full-details' +
           (issueDetailsExpanded() ? " open" : "") + '><summary>Edit full details</summary>' +
@@ -1083,6 +1095,145 @@
 
   function field(label, value) {
     return "<div><dt>" + escape(label) + "</dt><dd>" + escape(value || "—") + "</dd></div>";
+  }
+
+  /** Anyone who can open the ticket may report on it, while it is still open. */
+  function canPostUpdate(issue) {
+    return state.liveMode && issue.status !== "Closed";
+  }
+
+  /** Acknowledging is for the people who work the ticket; the server enforces it as well. */
+  function canReviewUpdate() {
+    return state.isHead || state.isAssignee;
+  }
+
+  function updateStamp(value) {
+    if (!value) return "";
+    var when = new Date(value);
+    if (isNaN(when.getTime())) return "";
+    return new Intl.DateTimeFormat("en-IN", {
+      day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata"
+    }).format(when);
+  }
+
+  /**
+   * The ticket conversation: a site engineer says what they saw or did, the Assignee or an O&M
+   * Head acknowledges it and can give the next step. The entry is recorded at once -- "Awaiting
+   * acknowledgement" says who still has to look, never that it was not saved.
+   */
+  function renderUpdateThread(issue) {
+    if (!state.liveMode) return "";
+    var entries = state.updates || [];
+    var list = state.actionsLoading
+      ? '<p class="ep-issues__message" role="status">Loading updates…</p>'
+      : state.actionsError
+      ? '<p class="ep-issues__inline-error" role="alert">' + escape(state.actionsError) + '</p>'
+      : !entries.length
+      ? '<p class="ep-issues__drawer-note">No updates reported yet.</p>'
+      : entries.map(function (entry) {
+          var pending = entry.review_state === "Pending";
+          var acknowledged = entry.review_state === "Acknowledged";
+          return '<li class="ep-issues__update' + (pending ? " is-pending" : "") + '">' +
+            '<p class="ep-issues__update-head"><strong>' + escape(entry.actor || "Someone") + '</strong>' +
+              '<span>' + escape(updateStamp(entry.at)) + '</span>' +
+              (pending ? '<em class="ep-issues__update-flag">Awaiting acknowledgement</em>' : "") +
+              (acknowledged ? '<em class="ep-issues__update-flag is-done">Acknowledged by ' +
+                escape(entry.reviewed_by_name || "the team") + '</em>' : "") +
+            '</p>' +
+            '<p class="ep-issues__update-note">' + escape(entry.note || "") + '</p>' +
+            (entry.next_step
+              ? '<p class="ep-issues__update-step"><strong>Next step:</strong> ' + escape(entry.next_step) + '</p>'
+              : "") +
+            (pending && canReviewUpdate()
+              ? (state.reviewFor === entry.id
+                  ? '<div class="ep-issues__update-review">' +
+                      '<label>Next step for them (optional)' +
+                        '<input type="text" maxlength="2000" data-issue-review-step value="' +
+                          escape(state.reviewStep) + '" placeholder="What should they do next?" /></label>' +
+                      '<button type="button" class="ep-issues__button ep-issues__button--small" ' +
+                        'data-issue-review-confirm="' + escape(entry.id) + '"' +
+                        (state.updateSaving ? " disabled" : "") + '>' +
+                        (state.updateSaving ? "Saving…" : "Confirm") + '</button>' +
+                      '<button type="button" class="ep-issues__button ep-issues__button--small" ' +
+                        'data-issue-review-cancel>Cancel</button>' +
+                    '</div>'
+                  : '<button type="button" class="ep-issues__button ep-issues__button--small" ' +
+                    'data-issue-review-open="' + escape(entry.id) + '">Acknowledge</button>')
+              : "") +
+          '</li>';
+        }).join("");
+
+    return '<section class="ep-issues__updates" data-issue-updates>' +
+      '<h3>Ticket updates</h3>' +
+      (state.updateError
+        ? '<p class="ep-issues__inline-error" role="alert">' + escape(state.updateError) + '</p>' : "") +
+      '<ul class="ep-issues__update-list">' + list + '</ul>' +
+      (canPostUpdate(issue)
+        ? '<div class="ep-issues__update-form">' +
+            '<label><span class="ep-issues__sr-only">Your update</span>' +
+              '<textarea rows="2" maxlength="4000" data-issue-update-message ' +
+                'placeholder="What did you see or do? Add photos below."' +
+                (state.updateSaving ? " disabled" : "") + '>' + escape(state.updateMessage) + '</textarea></label>' +
+            '<button type="button" class="ep-issues__button ep-issues__button--primary" ' +
+              'data-issue-update-send="' + escape(issue.id) + '"' +
+              (state.updateSaving || !state.updateMessage.trim() ? " disabled" : "") + '>' +
+              (state.updateSaving ? "Sending…" : "Send update") + '</button>' +
+            '<p class="ep-issues__drawer-note">The assignee and the O&amp;M Head are told as soon as you send it.</p>' +
+          '</div>'
+        : "") +
+    '</section>';
+  }
+
+  /** Post one update, then re-read the ticket history so the thread shows exactly what was saved. */
+  function sendIssueUpdate(host, ticket) {
+    var issue = state.rows.find(function (row) { return row.id === ticket; });
+    var message = (state.updateMessage || "").trim();
+    if (!issue || !message || state.updateSaving) return;
+    state.updateSaving = true;
+    state.updateError = "";
+    renderDrawerOnly();
+    global.Solar91PortalAPI.request("/api/issues/" + encodeURIComponent(issue.dbId) + "/comments", {
+      method: "POST", body: JSON.stringify({ message: message })
+    }).then(function () {
+      if (!active || active.host !== host) return;
+      state.updateMessage = "";
+      state.actionsFor = "";              // force the thread to re-read, so nothing is assumed saved
+      loadActionsForDrawer(host, issue);
+    }).catch(function (error) {
+      if (!active || active.host !== host) return;
+      state.updateError = (error && error.message) || "The update could not be sent. Try again.";
+    }).then(function () {
+      if (!active || active.host !== host) return;
+      state.updateSaving = false;
+      renderDrawerOnly();
+    });
+  }
+
+  /** Acknowledge one reported update, optionally telling its author what to do next. */
+  function reviewIssueUpdate(host, entryId) {
+    var issue = state.rows.find(function (row) { return row.id === state.modalId; });
+    if (!issue || state.updateSaving) return;
+    state.updateSaving = true;
+    state.updateError = "";
+    renderDrawerOnly();
+    global.Solar91PortalAPI.request(
+      "/api/issues/" + encodeURIComponent(issue.dbId) + "/comments/" +
+      encodeURIComponent(entryId) + "/review",
+      { method: "POST", body: JSON.stringify({ next_step: (state.reviewStep || "").trim() || null }) }
+    ).then(function () {
+      if (!active || active.host !== host) return;
+      state.reviewFor = "";
+      state.reviewStep = "";
+      state.actionsFor = "";
+      loadActionsForDrawer(host, issue);
+    }).catch(function (error) {
+      if (!active || active.host !== host) return;
+      state.updateError = (error && error.message) || "The acknowledgement did not save. Try again.";
+    }).then(function () {
+      if (!active || active.host !== host) return;
+      state.updateSaving = false;
+      renderDrawerOnly();
+    });
   }
 
   function createDraft(context) {
@@ -1471,7 +1622,17 @@
     var scrollTop = content ? content.scrollTop : 0;
     var markup = renderDrawer(active.context);
     if (oldOverlay) {
-      oldOverlay.outerHTML = markup;
+      // Swap only what is INSIDE the drawer. Replacing the whole overlay destroyed and rebuilt
+      // the <aside class="ep-issues__drawer">, whose "animation: ep-issue-slide-in .2s" then
+      // replayed on every field change -- the flash seen for each entry in the wizard. Keeping
+      // that element alive (and the backdrop with it) leaves the animation finished and the
+      // drawer still, while the contents update exactly as before.
+      var parsed = document.createElement("div");
+      parsed.innerHTML = markup;
+      var nextDrawer = parsed.querySelector(".ep-issues__drawer");
+      var liveDrawer = oldOverlay.querySelector(".ep-issues__drawer");
+      if (nextDrawer && liveDrawer) liveDrawer.innerHTML = nextDrawer.innerHTML;
+      else oldOverlay.outerHTML = markup;
     } else {
       var root = host.querySelector(".ep-issues");
       if (!root) return renderView();
@@ -1651,7 +1812,10 @@
     renderDrawerOnly();
     global.Solar91PortalAPI.request("/api/issues/" + encodeURIComponent(issue.dbId) + "/activity").then(function (rows) {
       if (!active || active.host !== host || state.actionsFor !== issue.dbId) return;
-      state.actions = (Array.isArray(rows) ? rows : []).filter(function (row) { return row.action === "issue.progress"; }).reverse();
+      var history = Array.isArray(rows) ? rows : (rows && rows.activity) || [];
+      state.actions = history.filter(function (row) { return row.action === "issue.progress"; }).reverse();
+      // The same read serves the conversation, so opening a ticket still costs one request.
+      state.updates = history.filter(function (row) { return row.action === "issue.message"; }).reverse();
     }).catch(function (error) {
       if (!active || active.host !== host || state.actionsFor !== issue.dbId) return;
       state.actionsFor = "";  // a failed read must not look like "no actions yet"
@@ -1792,6 +1956,18 @@
       // (The unit-config Retry used to be handled here, in the *input* handler, where `action`
       // does not exist: every keystroke in the register threw, so the search box and the custom
       // date range below never ran. It is a button, so it now lives in the click handler.)
+      if (event.target.matches("[data-issue-update-message]")) {
+        state.updateMessage = event.target.value;
+        // The Send button is enabled in place. Re-rendering the drawer on every keystroke is
+        // what used to make this screen flash, and it would take the caret with it.
+        var sendButton = host.querySelector("[data-issue-update-send]");
+        if (sendButton) sendButton.disabled = !state.updateMessage.trim() || state.updateSaving;
+        return;
+      }
+      if (event.target.matches("[data-issue-review-step]")) {
+        state.reviewStep = event.target.value;
+        return;
+      }
       if (event.target.matches("[data-issue-date-start]")) {
         state.issueDateDraftStart = event.target.value;
         state.issueDateError = "";
@@ -2165,17 +2341,50 @@
         }
         return;
       }
-      var open = event.target.closest("[data-issue-open]");
+      var open = event.target.closest("[data-issue-open], [data-issue-update-open]");
       if (open) {
         state.submitNotice = "";
         state.closeError = "";
         state.closeDraft = null;
         state.closureRejectRemark = "";
-        state.modalId = open.dataset.issueOpen;
+        state.modalId = open.dataset.issueOpen || open.dataset.issueUpdateOpen;
         state.modalMode = "details";
         state.editDraft = null;
         state.photoError = "";
+        // A fresh conversation box per ticket: nothing typed about one ticket may follow another.
+        state.updateMessage = "";
+        state.updateError = "";
+        state.reviewFor = "";
+        state.reviewStep = "";
         renderView();
+        var openedIssue = state.rows.find(function (row) { return row.id === state.modalId; });
+        if (openedIssue) loadActionsForDrawer(host, openedIssue);
+        return;
+      }
+
+      // ── The ticket conversation ──────────────────────────────────────────
+      var sendUpdate = event.target.closest("[data-issue-update-send]");
+      if (sendUpdate) {
+        sendIssueUpdate(host, sendUpdate.dataset.issueUpdateSend);
+        return;
+      }
+      var reviewOpen = event.target.closest("[data-issue-review-open]");
+      if (reviewOpen) {
+        state.reviewFor = reviewOpen.dataset.issueReviewOpen;
+        state.reviewStep = "";
+        state.updateError = "";
+        renderDrawerOnly();
+        return;
+      }
+      if (event.target.closest("[data-issue-review-cancel]")) {
+        state.reviewFor = "";
+        state.reviewStep = "";
+        renderDrawerOnly();
+        return;
+      }
+      var reviewConfirm = event.target.closest("[data-issue-review-confirm]");
+      if (reviewConfirm) {
+        reviewIssueUpdate(host, reviewConfirm.dataset.issueReviewConfirm);
         return;
       }
       var photoOpen = event.target.closest("[data-issue-photo-open]");

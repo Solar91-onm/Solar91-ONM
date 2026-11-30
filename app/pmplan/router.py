@@ -43,6 +43,12 @@ router = APIRouter(prefix="/api/pm-plan", tags=["Preventive Maintenance plan"])
 SAFETY_OPTIONS = ["—", "PTW required", "LOTO required", "PTW + LOTO required"]
 PLANNER_ROLES = {"O&M Head"}          # templates, apply, Excel import
 CREATOR_ROLES = {"O&M Head", "Assignee"}  # quick add (Assignee: own plants only)
+# Reading the saved unit counts is deliberately wider than editing them: a Site Engineer's
+# dashboard shows the inverter and string counts for their own plant, which otherwise read
+# "Unit counts are not available to your role". The read below is already narrowed by
+# user_scoped_plant_ids(), which limits a Site Engineer to exactly their assigned plant, so it
+# exposes no other plant. Every write endpoint keeps the narrower CREATOR_ROLES.
+UNIT_CONFIG_READ_ROLES = CREATOR_ROLES | {"Site Engineer"}
 TEMPLATE_WRITERS = {"O&M Head"}
 MAX_TASKS_PER_CALL = 2000
 _ASSET_BY_LOWER = {a.casefold(): a for a in ALLOWED_ASSETS}
@@ -841,7 +847,7 @@ def _config_out(c: PMUnitConfig, plant: Plant | None) -> dict[str, Any]:
 
 @router.get("/unit-config")
 def list_unit_config(db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(get_current_user)]):
-    _require(user, CREATOR_ROLES, "Unit configuration is available to the O&M team")
+    _require(user, UNIT_CONFIG_READ_ROLES, "Unit configuration is available to the O&M team")
     plants = {p.id: p for p in db.scalars(select(Plant))}
     allowed = user_scoped_plant_ids(db, user)
     def visible(pid: Any) -> bool:

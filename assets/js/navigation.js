@@ -99,6 +99,10 @@
     // Which page a plant's PM calendar was opened from: "plant" (its own PM tracker) or
     // "overview" (straight from the all-plants dashboard, which is where Back returns to).
     pmCalendarParent: "plant",
+    // The month a plant's Module Cleaning calendar should open on, carried from the board's month
+    // filter so a plant opened from October's board opens October, not the current month. The first
+    // calendar render consumes it and clears it, so the calendar owns its own month after that.
+    washingMonth: null,
     expandedGroups: {},          // { plants: true/false, views: true/false }
     expandedPlants: {},          // { siteCode: true } plants whose sub-menu is open (user's choice)
     detailsOpen: { plant: {}, view: false }   // Details sub-sections dropdown: per plant ({siteCode: true}) and for Views; closed until the user opens it
@@ -126,7 +130,8 @@
       pmCalendarOpen: navState.pmCalendarOpen,
       pmCalendarMonth: navState.pmCalendarMonth,
       pmCalendarEventId: navState.pmCalendarEventId,
-      pmCalendarParent: navState.pmCalendarParent
+      pmCalendarParent: navState.pmCalendarParent,
+      washingMonth: navState.washingMonth
     };
   }
 
@@ -165,7 +170,8 @@
         pmCalendarOpen: false,
         pmCalendarMonth: null,
         pmCalendarEventId: null,
-        pmCalendarParent: "plant"
+        pmCalendarParent: "plant",
+        washingMonth: null
       };
     }
     var viewPage = snapshot.selectedViewPage === "health" ? "details" : snapshot.selectedViewPage;
@@ -225,7 +231,10 @@
         pmCalendarEventId: plantSubPage === "pm" && typeof snapshot.pmCalendarEventId === "string"
           ? snapshot.pmCalendarEventId : null,
         pmCalendarParent: plantSubPage === "pm" && snapshot.pmCalendarParent === "overview"
-          ? "overview" : "plant"
+          ? "overview" : "plant",
+        washingMonth: plantSubPage === "washing" &&
+          typeof snapshot.washingMonth === "string" &&
+          /^\d{4}-\d{2}$/.test(snapshot.washingMonth) ? snapshot.washingMonth : null
       };
     }
     return null;
@@ -244,6 +253,7 @@
     navState.pmCalendarMonth = snapshot.pmCalendarMonth || null;
     navState.pmCalendarEventId = snapshot.pmCalendarEventId || null;
     navState.pmCalendarParent = snapshot.pmCalendarParent === "overview" ? "overview" : "plant";
+    navState.washingMonth = snapshot.washingMonth || null;
     // This state came from the browser's history, not from an entry this session pushed.
     pmCalendarPushed = false;
     if (snapshot.activeView === "plant-sub") {
@@ -269,6 +279,7 @@
     navState.pmCalendarMonth = null;
     navState.pmCalendarEventId = null;
     navState.pmCalendarParent = "plant";
+    navState.washingMonth = null;
     pmCalendarPushed = false;
   }
 
@@ -495,6 +506,7 @@
     navState.pmCalendarMonth = null;
     navState.pmCalendarEventId = null;
     navState.pmCalendarParent = "plant";
+    navState.washingMonth = null;
     pmCalendarPushed = false;
 
     writeNavigationHistory(false);
@@ -563,6 +575,11 @@
     navState.pmCalendarEventId = openCalendar && options && typeof options.pmCalendarEventId === "string"
       ? options.pmCalendarEventId : null;
     navState.pmCalendarParent = openCalendar && navState.pmParent === "overview" ? "overview" : "plant";
+    // Opening a plant from the Module Cleaning board carries that board's month, so the plant's
+    // calendar opens on the month the user was looking at rather than the current one.
+    navState.washingMonth = navState.selectedSubPage === "washing" && options &&
+      typeof options.washingMonth === "string" && /^\d{4}-\d{2}$/.test(options.washingMonth)
+      ? options.washingMonth : null;
     pmCalendarPushed = openCalendar;
     setGroupExpanded("plants", true);
     writeNavigationHistory(false);
@@ -939,6 +956,11 @@
       }
     } else if (calendarType && global.Solar91PortalCalendar) {
       showOnly(calendarEl);
+      // A month carried in from the Module Cleaning board applies to this first render only. It is
+      // cleared here so a later refresh (recording cleaning, a live update) cannot pull the user
+      // back to the board's month after they have paged to a different one.
+      var washingInitialMonth = calendarType === "washing" ? navState.washingMonth : null;
+      navState.washingMonth = null;
       global.Solar91PortalCalendar.render(
         document.querySelector("[data-calendar-host]"),
         {
@@ -948,7 +970,7 @@
           endDate: navState.selectedRange && navState.selectedRange.endDate,
           fromPmOverview: calendarType === "pm" && navState.pmCalendarOpen,
           initialMonth: calendarType === "pm" && navState.pmCalendarOpen
-            ? navState.pmCalendarMonth : null,
+            ? navState.pmCalendarMonth : washingInitialMonth,
           eventId: calendarType === "pm" && navState.pmCalendarOpen
             ? navState.pmCalendarEventId : null
         }

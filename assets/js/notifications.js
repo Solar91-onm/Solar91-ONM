@@ -175,13 +175,49 @@
   let audio = null;
   let soundEnabled = false;
   let ringTimer = null;
+
+  /** The chime is a per-user choice, remembered like the issue-details preference. */
+  function soundKey() {
+    const api = global.Solar91PortalAPI;
+    const user = api && api.currentUser ? api.currentUser() : null;
+    return "solar91NotificationSound:" + String((user && (user.id || user.email)) || "anonymous");
+  }
+  function soundWanted() {
+    try { return localStorage.getItem(soundKey()) === "true"; } catch (_) { return false; }
+  }
+  function rememberSound(on) {
+    try { localStorage.setItem(soundKey(), on ? "true" : "false"); } catch (_) { /* preference only */ }
+  }
+
+  /**
+   * A browser only lets an AudioContext start from a real user gesture, so a remembered choice
+   * cannot simply be restored on load. Arm it instead: the first tap or key anywhere in the
+   * portal turns the chime back on, with no prompt and nothing for the user to find again.
+   */
+  function restoreSound() {
+    if (soundEnabled || !soundWanted()) return;
+    const arm = function () {
+      document.removeEventListener("pointerdown", arm, true);
+      document.removeEventListener("keydown", arm, true);
+      if (soundEnabled || !soundWanted()) return;
+      try {
+        const Audio = global.AudioContext || global.webkitAudioContext;
+        if (!Audio) return;
+        audio = audio || new Audio();
+        audio.resume().then(() => { soundEnabled = true; render(); }).catch(() => {});
+      } catch (_) { /* visual alerts are independent of audio */ }
+    };
+    document.addEventListener("pointerdown", arm, true);
+    document.addEventListener("keydown", arm, true);
+  }
+
   function toggleSound() {
-    if (soundEnabled) { soundEnabled = false; render(); return; }
+    if (soundEnabled) { soundEnabled = false; rememberSound(false); render(); return; }
     try {
       const Audio = global.AudioContext || global.webkitAudioContext;
       if (!Audio) throw new Error("Sound unavailable");
       audio = audio || new Audio();
-      audio.resume().then(() => { soundEnabled = true; render(); chime(); }).catch(() => {});
+      audio.resume().then(() => { soundEnabled = true; rememberSound(true); render(); chime(); }).catch(() => {});
     } catch (_) { global.Solar91PortalToast.info("Sound unavailable", "Visual alerts will still appear."); }
   }
   function chime() {
@@ -357,7 +393,12 @@
       state.actions = Array.isArray(body.actions) ? body.actions : [];
       badge();
       if (state.open) render();
-      if (document.visibilityState === "visible") announce(body.recent_unread || [], !!body.personal_alerts);
+      // Kept so the reminder below can show the very same alerts again until they are read.
+      state.lastUnread = body.recent_unread || [];
+      state.lastPersonal = !!body.personal_alerts;
+      startReminder();
+      restoreSound();
+      if (document.visibilityState === "visible") announce(state.lastUnread, state.lastPersonal);
       return body;
     }).catch(error => {
       state.inflight = null;
@@ -367,6 +408,29 @@
       throw error;
     });
     return state.inflight;
+  }
+
+  /**
+   * An alert a field engineer missed has to come back. While anything is still unread the bell
+   * rings and the same alerts are shown again every REMINDER_MS; it stops by itself the moment
+   * the unread count reaches zero, so there is no separate "dismiss" to get wrong. It never runs
+   * on a hidden tab, so a phone left in a pocket does not collect a queue of chimes.
+   */
+  const REMINDER_MS = 300000;
+  let reminderTimer = null;
+  function startReminder() {
+    if (reminderTimer) return;
+    reminderTimer = setInterval(remindUnread, REMINDER_MS);
+  }
+  function remindUnread() {
+    if (!state.unread || document.visibilityState !== "visible") return;
+    const items = state.lastUnread || [];
+    if (!items.length) { ringBell(); return; }
+    // Forgetting them is what lets announce() show them a second time; its own filtering
+    // (priority, personal rows, one popup per critical ticket) is reused exactly as it is.
+    items.forEach(item => state.announced.delete(item.id));
+    rememberAnnounced();
+    announce(items, state.lastPersonal);
   }
 
   /** Bounded preview in the existing summary, even if the unread count is unchanged. */

@@ -1025,8 +1025,10 @@ def test_module_cleaning_board_shows_every_plant_and_opens_one_plants_calendar()
     assert "border-top: 3px solid var(--wb-tone);" in styles
     assert ".ep-wb__cycle-pip--done" in styles
 
-    # A card opens that plant's Module Cleaning page.
-    assert 'Solar91PortalNav.selectPlantPage(card.getAttribute("data-wb-plant"), "washing")' in board
+    # A card opens that plant's Module Cleaning page, on the month the board is showing
+    # (tests/test_washing_board_month_handoff.py covers the hand-off itself).
+    assert 'openPlantCalendar(card.getAttribute("data-wb-plant"))' in board
+    assert 'selectPlantPage(siteCode, "washing", null, null,' in board
 
     # Portfolio-wide Module Cleaning is the board; one plant is still the calendar.
     assert 'if (calendarType === "washing" && !plantCode && global.Solar91PortalWashingBoard)' in nav
@@ -1084,7 +1086,7 @@ def test_module_cleaning_table_reuses_board_rows_and_compliance():
     assert 'data-label="Compliance (%)"' in board
     assert "Solar91PortalColumnFilter.headerHTML" in board
     assert "global.Solar91PortalSort.apply(filtered, ui.tableSort, TABLE_COLUMNS)" in board
-    assert 'Solar91PortalNav.selectPlantPage(row.getAttribute("data-wb-plant"), "washing")' in board
+    assert 'openPlantCalendar(row.getAttribute("data-wb-plant"))' in board
     assert ".ep-wb__table th,\n.ep-wb__table td { text-align: center; }" in board_styles
     assert ".ep-wb__table td {\n  padding: 10px 8px;\n  color: var(--ep-text-strong);" in board_styles
     toggle = board[board.index('viewToggle.addEventListener("click"'):]
