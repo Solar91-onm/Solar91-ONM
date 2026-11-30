@@ -40,6 +40,9 @@ LAZY_MODULES = ["table-sort", "table-column-filter", "register-io", "plant-detai
                 # is fetched with whichever of the two is opened first.
                 "extra-cleaning",
                 "inverter-health", "pm-overview", "pm-cycle-plans", "pm-tracking",
+                # The launch welcome: shown once a session exists, so it is never part of the
+                # shell a signed-out visitor downloads.
+                "welcome-splash",
                 # The notification centre: one bell and one shared poller for the whole portal,
                 # fetched once when the portal boots rather than shipped in the shell.
                 "notifications"]

@@ -344,7 +344,7 @@ def test_the_register_keeps_the_filters_and_the_portals_own_design():
     units = tracking[tracking.index("function unitRows("):tracking.index("/**\n   * Monthly activity register")]
     assert "s91pm-scroll" not in units, "the expanded units must not add a second scrolling box"
     # Phones and tablets: the register's own narrow rules, and the shared breakpoints.
-    assert "@media(max-width:600px){.s91pm-reg th:first-child" in css
+    assert "@media(max-width:760px){.s91pm-reg th:first-child" in css
 
 
 def test_the_calendar_stays_in_frame_while_a_long_checklist_is_read():

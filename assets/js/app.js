@@ -140,11 +140,17 @@
     showPlantIdentity(user.plant, user.role);
 
     // Only here: a valid session whose role has been granted access. It is never reached from
-    // the sign-in screen, the pending-access Viewer card or the error card, and nothing awaits
-    // it -- the portal below carries on loading while it is up.
-    if (global.Solar91WelcomeSplash) {
-      global.Solar91WelcomeSplash.show(
-        { name: user.name, id: AUTH_IDENTITY.userId }, user.plant || null);
+    // the sign-in screen, the pending-access Viewer card or the error card. It is fetched as a
+    // module rather than shipped in the shell -- the shell has a hard byte budget and the
+    // welcome is not needed until a session exists -- and nothing awaits it, so the portal below
+    // carries on loading either way.
+    if (global.Solar91Modules) {
+      global.Solar91Modules.load(["welcome-splash"]).then(function () {
+        if (global.Solar91WelcomeSplash) {
+          global.Solar91WelcomeSplash.show(
+            { name: user.name, id: AUTH_IDENTITY.userId }, user.plant || null);
+        }
+      }).catch(function () { /* the portal works perfectly well without a welcome */ });
     }
 
     global.Solar91PortalNav.wire();

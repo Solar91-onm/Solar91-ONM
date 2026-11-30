@@ -4,18 +4,8 @@ const OFFLINE = '<!doctype html><meta name="viewport" content="width=device-widt
   '<body style="font-family:system-ui;display:grid;place-items:center;min-height:100vh;margin:0;background:#009710;color:#fff;text-align:center">' +
   '<div><h2>No internet connection</h2><p>Solar91 needs the internet to show live plant data.<br>Please reconnect and try again.</p>' +
   '<button onclick="location.reload()" style="padding:10px 22px;border:0;border-radius:8px;font-size:16px">Try again</button></div>';
-// Bump on a release that must not be served from anything an older worker left behind.
-// This worker stores nothing itself (see the fetch handler below: it only supplies an offline
-// page for navigations), and the server already sends '/' as no-store and content-hashes every
-// /assets and /static URL, so CSS and JS cannot go stale on their own. The sweep below exists
-// for phones that have had the app installed across earlier versions of this file.
-const CACHE = 's91-v2';
 self.addEventListener('install', () => self.skipWaiting());
-self.addEventListener('activate', e => e.waitUntil((async () => {
-  const names = await caches.keys();
-  await Promise.all(names.filter(name => name !== CACHE).map(name => caches.delete(name)));
-  await self.clients.claim();
-})()));
+self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 // Tapping a Solar91 notification brings the open portal to the front, or opens it.
 self.addEventListener('notificationclick', e => {
   e.notification.close();

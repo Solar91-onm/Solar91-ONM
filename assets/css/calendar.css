@@ -2157,3 +2157,23 @@
   .ep-calendar__day-count { padding: 0 4px; font-size: var(--ep-fs-micro); }
   .ep-calendar__day-bar { height: 3px; }
 }
+
+/* A photo chosen for a cleaning day, before it is uploaded.
+   It used to show only the file name, which cannot tell a site engineer whether they
+   photographed the right table. The picture itself answers that. */
+.ep-calendar__photo-chosen { display: inline-flex; align-items: center; }
+.ep-calendar__photo-thumb {
+  width: 54px;
+  height: 54px;
+  border: 1px solid var(--ep-border-soft, #d7e2da);
+  border-radius: 7px;
+  object-fit: cover;
+  background: var(--ep-bg-page, #f2f6f0);
+}
+
+@media (max-width: 760px) {
+  /* Big enough to actually check on a handset, and a 44px minimum on the control beside it. */
+  .ep-calendar__photo-thumb { width: 68px; height: 68px; }
+  .ep-calendar__photo-add,
+  .ep-calendar__photo-remove { min-height: 44px; display: inline-flex; align-items: center; }
+}

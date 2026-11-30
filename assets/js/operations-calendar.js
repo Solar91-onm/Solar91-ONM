@@ -1794,9 +1794,37 @@
     return reportId + "|" + phase + "|" + slot;
   }
 
+  /**
+   * A viewable URL for a photo that has been chosen but not yet uploaded.
+   *
+   * Created once per file and cached, because object URLs are a real allocation: minting one on
+   * every re-render of the sheet would leak a copy of the picture each time. Released by
+   * releaseDraftPhotoPreview() when the photo is removed or the sheet is closed.
+   */
+  function draftPhotoPreview(state, key, file) {
+    state.recordDraftPhotoUrls = state.recordDraftPhotoUrls || {};
+    var held = state.recordDraftPhotoUrls[key];
+    if (held && held.file === file) return held.url;
+    if (held) global.URL.revokeObjectURL(held.url);
+    if (!file || !global.URL || typeof global.URL.createObjectURL !== "function") return "";
+    var url = global.URL.createObjectURL(file);
+    state.recordDraftPhotoUrls[key] = { file: file, url: url };
+    return url;
+  }
+
+  function releaseDraftPhotoPreview(state, key) {
+    var held = state.recordDraftPhotoUrls && state.recordDraftPhotoUrls[key];
+    if (!held) return;
+    global.URL.revokeObjectURL(held.url);
+    delete state.recordDraftPhotoUrls[key];
+  }
+
   function clearDraftRecordPhotos(state) {
     Object.keys(state.recordPendingPhotos).forEach(function (key) {
       if (key.indexOf("draft:") === 0) delete state.recordPendingPhotos[key];
+    });
+    Object.keys(state.recordDraftPhotoUrls || {}).forEach(function (key) {
+      if (key.indexOf("draft:") === 0) releaseDraftPhotoPreview(state, key);
     });
     if (state.recordPhotoOpenId.indexOf("draft:") === 0) state.recordPhotoOpenId = "";
   }
@@ -1852,7 +1880,7 @@
   }
 
   function cameraInput(reportId, phase, slot) {
-    return '<label class="ep-calendar__photo-add ep-field-camera">Take photo<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" aria-label="Take ' + phase + ' photo" data-washing-photo-file data-report-id="' + escape(reportId) + '" data-phase="' + phase + '" data-slot="' + slot + '" /></label>';
+    return '<label class="ep-calendar__photo-add ep-field-camera">Add photo<input type="file" accept="image/jpeg,image/png,image/webp" aria-label="Add ' + phase + ' photo: take one or choose a file" data-washing-photo-file data-report-id="' + escape(reportId) + '" data-phase="' + phase + '" data-slot="' + slot + '" /></label>';
   }
 
   function renderDraftRecordPhotos(state, row) {
@@ -1869,14 +1897,22 @@
               var file = state.recordPendingPhotos[key];
               return '<div class="ep-calendar__photo-slot">' +
                 (file
-                  ? '<span class="ep-calendar__photo-file" title="' + escape(file.name) + '">' +
-                    escape(file.name) + '</span><button type="button" class="ep-calendar__photo-remove" data-record-draft-photo-remove="' +
+                  ? '<span class="ep-calendar__photo-chosen" title="' + escape(file.name) + '">' +
+                    (/^image\//.test(file.type || "")
+                      ? '<img class="ep-calendar__photo-thumb" src="' +
+                        escape(draftPhotoPreview(state, key, file)) + '" alt="Selected ' + phase +
+                        ' photo" />'
+                      : '<span class="ep-calendar__photo-file">' + escape(file.name) + '</span>') +
+                    '</span><button type="button" class="ep-calendar__photo-remove" data-record-draft-photo-remove="' +
                     escape(row.date) + '" data-phase="' + phase + '" data-slot="' + slot + '">Remove</button>'
-                  : '<label class="ep-calendar__photo-add">+ Add ' + (phase === "before" ? "before" : "after") +
-                    ' file<input type="file" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf" ' +
+                  // One control, both routes: no `capture`, so the phone offers Camera, Photo
+                  // Library and Files, and a laptop gets its ordinary file picker.
+                  : '<label class="ep-calendar__photo-add ep-field-camera">+ Add ' +
+                    (phase === "before" ? "before" : "after") +
+                    ' photo<input type="file" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf" ' +
+                    'aria-label="Add ' + phase + ' photo: take one or choose a file" ' +
                     'data-record-draft-photo data-date="' + escape(row.date) + '" data-phase="' + phase +
-                     '" data-slot="' + slot + '" /></label>' +
-                    '<label class="ep-calendar__photo-add ep-field-camera">Take photo<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" aria-label="Take ' + phase + ' photo" data-record-draft-photo data-date="' + escape(row.date) + '" data-phase="' + phase + '" data-slot="' + slot + '" /></label>') +
+                     '" data-slot="' + slot + '" /></label>') +
               '</div>';
             }).join("") +
           '</div></div>';
@@ -2837,9 +2873,11 @@
       var removeDraftPhoto = event.target.closest("[data-record-draft-photo-remove]");
       if (removeDraftPhoto) {
         var removeDate = removeDraftPhoto.dataset.recordDraftPhotoRemove;
-        delete active.state.recordPendingPhotos[recordPhotoKey(
+        var removeKey = recordPhotoKey(
           "draft:" + removeDate, removeDraftPhoto.dataset.phase, Number(removeDraftPhoto.dataset.slot)
-        )];
+        );
+        delete active.state.recordPendingPhotos[removeKey];
+        releaseDraftPhotoPreview(active.state, removeKey);   // the preview holds the picture in memory
         renderView(host, active.state, active.context);
         return;
       }

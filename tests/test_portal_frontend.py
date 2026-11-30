@@ -51,7 +51,7 @@ def test_sidebar_order_and_overview_metric_grid(client):
     # narrow screen, three to a row on a wide one so the 4th/5th tiles are not stranded alone.
     assert "  grid-template-columns: repeat(2, minmax(0, 1fr));\n  gap: var(--ep-s-4);" in styles
     assert "@media (min-width: 900px) {\n  .ep-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }\n}" in styles
-    assert "@media (max-width: 759px) { .ep-metrics { grid-template-columns: 1fr; } }" in styles
+    assert "@media (max-width: 760px) { .ep-metrics { grid-template-columns: 1fr; } }" in styles
 
 
 def test_security_register_supports_multiple_contacts_and_edit_overlay():
@@ -255,7 +255,7 @@ def test_requirements_register_uses_portal_navigation_and_shared_table_controls(
     assert 'class="ep-issues__table ep-requirements__table"' in requirements
     assert ".ep-requirements__table th:nth-child(2)" in styles
     assert ".ep-requirements__hero .ep-issues__eyebrow" in styles
-    assert "font-size: 15px" in styles
+    assert "font-size: var(--ep-fs-base)" in styles
 
 
 def test_inverter_issue_description_and_refresh_are_wired():
@@ -995,7 +995,7 @@ def test_module_cleaning_board_shows_every_plant_and_opens_one_plants_calendar()
     assert 'data-tab-view="washing-board"' in page and "data-washing-board-host" in page
 
     code_style = styles[styles.index(".ep-wb__code {"):styles.index("\n}", styles.index(".ep-wb__code {"))]
-    assert "font-size: 10px;" in code_style
+    assert "font-size: var(--ep-fs-mini);" in code_style
     assert "color: var(--ep-text-strong);" in code_style
     assert "font-weight: 700;" in code_style
 
@@ -1713,7 +1713,7 @@ def test_plant_table_uses_balanced_shared_columns_and_numeric_spv_label():
     # A phone is too narrow to fit 14 columns legibly, so the scroll fallback lives in that media query only.
     assert "width: 100%; min-width: 0; table-layout: fixed" in styles
     assert "min-width: 1200px" not in styles
-    assert "@media (max-width: 700px) {\n  .ep-pt__table { min-width: 1080px; }" in styles
+    assert "@media (max-width: 760px) {\n  .ep-pt__table { min-width: 1080px; }" in styles
     assert "overflow-x: auto" in styles
     table = (PORTAL_ASSETS / "js" / "plants-table.js").read_text(encoding="utf-8")
     assert "function spvNumber(plant)" in table

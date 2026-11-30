@@ -44,19 +44,6 @@
           "type": "image/png"
         }
       ]
-    },
-    {
-      "name": "Preventive Maintenance",
-      "short_name": "PM",
-      "description": "This month's preventive maintenance activities and checklists",
-      "url": "/#/pm",
-      "icons": [
-        {
-          "src": "/static/pwa/icon-192.png",
-          "sizes": "192x192",
-          "type": "image/png"
-        }
-      ]
     }
   ]
 }
