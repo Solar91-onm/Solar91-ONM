@@ -49,7 +49,16 @@
 
     if (typeof global.createImageBitmap === "function") {
       return global.createImageBitmap(file).then(function (image) {
-        return encode(image, function () { image.close(); });
+        try {
+          return encode(image, function () { image.close(); });
+        } catch (error) {
+          // encode() releases the bitmap on every path it returns from, but not if it throws --
+          // drawImage does, on a canvas the device will not allocate. A decoded phone photo is
+          // tens of megabytes, so holding one until GC is exactly where a low-memory Android
+          // webview gets killed, which looks to the engineer like the app closing itself.
+          try { image.close(); } catch (closeError) { /* already gone */ }
+          return { blob: file, name: file.name };
+        }
       }).catch(function () {
         return { blob: file, name: file.name };
       });
@@ -204,11 +213,101 @@
     }, Promise.resolve([]));
   }
 
+  /* ── Choosing where a photo comes from ────────────────────────────────────
+     An engineer attaching evidence wants one of two things, and the portal used to guess
+     differently in each place: module cleaning opened the gallery (so a photo just taken had
+     to be hunted for), while Raise Issue opened the camera (so an existing file could not be
+     picked at all). `capture="environment"` is the whole difference.
+
+     One visible button now offers both. They have to stay two separate inputs: `capture` on an
+     input that also accepts PDFs makes the PDF unselectable on some Android builds, so the
+     camera option is images-only and the file option carries the full accept list. */
+
+  var SOURCE_IMAGE_TYPES = "image/jpeg,image/png,image/webp";
+
+  /**
+   * Markup for a two-source photo control.
+   *
+   * `attrs` is the data-* string the calling module's existing change handler already listens
+   * for, so both inputs flow into the upload path that module already has -- downscale,
+   * idempotent submission id and pending-retry included.
+   */
+  function sourceControl(options) {
+    var o = options || {};
+    var attrs = o.attrs || "";
+    var label = o.label || "Add photo";
+    var many = o.multiple ? " multiple" : "";
+    var fileTypes = o.accept || SOURCE_IMAGE_TYPES;
+    var describe = o.describe || label;
+    // Before/after evidence is camera-only on purpose: the record is a claim that someone stood
+    // at the array and photographed it, which choosing an existing file does not support. One
+    // button straight to the camera, with no menu to step through.
+    if (o.cameraOnly) {
+      return '<label class="ep-photo-source__item ep-photo-source__item--solo">' + label +
+        '<input type="file" accept="' + SOURCE_IMAGE_TYPES + '" capture="environment"' + many +
+        ' aria-label="Take ' + describe + ' with the camera" ' + attrs + ' /></label>';
+    }
+    return '<span class="ep-photo-source" data-photo-source>' +
+      '<button type="button" class="ep-photo-source__toggle" data-photo-source-toggle ' +
+        'aria-haspopup="true" aria-expanded="false">' + label + '</button>' +
+      '<span class="ep-photo-source__menu" data-photo-source-menu hidden>' +
+        '<label class="ep-photo-source__item">Take photo' +
+          '<input type="file" accept="' + SOURCE_IMAGE_TYPES + '" capture="environment"' + many +
+          ' aria-label="Take ' + describe + ' with the camera" ' + attrs + ' /></label>' +
+        '<label class="ep-photo-source__item">Choose file' +
+          '<input type="file" accept="' + fileTypes + '"' + many +
+          ' aria-label="Choose ' + describe + ' from this device" ' + attrs + ' /></label>' +
+      '</span></span>';
+  }
+
+  /** Open or close one control, keeping aria-expanded honest. */
+  function setSourceOpen(root, open) {
+    var toggle = root.querySelector("[data-photo-source-toggle]");
+    var menu = root.querySelector("[data-photo-source-menu]");
+    if (!toggle || !menu) return;
+    menu.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+  }
+
+  function closeAllSources(except) {
+    Array.prototype.forEach.call(document.querySelectorAll("[data-photo-source]"), function (root) {
+      if (root !== except) setSourceOpen(root, false);
+    });
+  }
+
+  /* One delegated set of listeners for every control on the page, wired once. Each module
+     re-renders its own markup freely; nothing has to be re-wired after a render. */
+  if (!global.__s91PhotoSourceWired) {
+    global.__s91PhotoSourceWired = true;
+    document.addEventListener("click", function (event) {
+      var toggle = event.target.closest && event.target.closest("[data-photo-source-toggle]");
+      if (toggle) {
+        var root = toggle.closest("[data-photo-source]");
+        var menu = root && root.querySelector("[data-photo-source-menu]");
+        if (!menu) return;
+        event.preventDefault();
+        var opening = menu.hidden;
+        closeAllSources(root);
+        setSourceOpen(root, opening);
+        return;
+      }
+      // A click anywhere else closes any open menu, including the one just used to pick a file.
+      closeAllSources(event.target.closest && event.target.closest("[data-photo-source]"));
+    });
+    document.addEventListener("change", function (event) {
+      if (event.target && event.target.type === "file") closeAllSources(null);
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape") closeAllSources(null);
+    });
+  }
+
   global.Solar91PhotoEvidence = {
     submissionId: submissionId,
     prepare: prepare,
     upload: upload,
     watch: watch,
-    open: open
+    open: open,
+    sourceControl: sourceControl
   };
 }(window));

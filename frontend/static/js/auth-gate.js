@@ -320,13 +320,65 @@ async function clerkToken(fresh){
   }
   return null;
 }
+/* Signing out must leave no unsaved text behind on a shared phone, whether or not drafts.js
+   was ever fetched -- it ships with the three pages that own a long form, so a user who never
+   opened one does not have it loaded. The sweep is the same prefix the module writes under. */
+function s91ClearDrafts(){
+  try{
+    const store=window.sessionStorage;
+    Object.keys(store).filter(key=>key.indexOf("solar91.draft.")===0).forEach(key=>store.removeItem(key));
+  }catch(e){ /* storage blocked or unavailable: nothing was stored either */ }
+}
+
 async function clerkSignOut(){
   try {
     if (typeof s91ClearInflight === "function") s91ClearInflight();
+    s91ClearDrafts();
     if (window.Clerk && typeof window.Clerk.signOut === "function") await window.Clerk.signOut();
   } finally {
     window.location.assign("/");
   }
+}
+
+/* ── Coming back from the background ────────────────────────────────────────
+   A phone that goes in a pocket has its webview frozen by the OS, and Clerk's own refresh
+   timers stop with it. The token is then stale the moment the engineer taps Save, and the
+   recovery used to happen inside the failing request — at the worst possible time, while
+   Clerk's client was itself still re-establishing.
+
+   Refreshing on resume instead moves that work to a point where nothing is at stake. By the
+   time anything is saved the token is already current, so the common case never reaches the
+   401 path at all. */
+
+/** Resolve once Clerk has a live session again, or false if it has not within `ms`. */
+function s91ClerkReady(ms){
+  const deadline=Date.now()+(ms||4000);
+  return new Promise(resolve=>{
+    (function poll(){
+      if(window.Clerk&&window.Clerk.loaded&&window.Clerk.session)return resolve(true);
+      if(Date.now()>=deadline)return resolve(false);
+      setTimeout(poll,120);
+    }());
+  });
+}
+
+/** One refresh at a time; requests started meanwhile await the same promise. */
+let s91SessionRefresh=null;
+function s91RefreshSession(){
+  if(AUTH_PROVIDER!=="clerk")return Promise.resolve();
+  if(s91SessionRefresh)return s91SessionRefresh;
+  s91SessionRefresh=(async()=>{
+    try{ if(await s91ClerkReady(4000)) await clerkToken(true); }
+    catch(e){ /* the request path still has its own retry */ }
+  })().finally(()=>{s91SessionRefresh=null;});
+  return s91SessionRefresh;
+}
+if(typeof document!=='undefined'&&typeof document.addEventListener==='function'){
+  document.addEventListener('visibilitychange',()=>{
+    if(document.visibilityState==='visible')s91RefreshSession();
+  });
+  window.addEventListener('pageshow',event=>{ if(event&&event.persisted)s91RefreshSession(); });
+  window.addEventListener('focus',()=>s91RefreshSession());
 }
 async function authenticatedFetch(url, options){
   const request=options||{};
@@ -438,6 +490,9 @@ async function apiFetch(url,opts,latency){
   }
   const inflight=method==="GET"&&!externalSignal&&!latency&&typeof S91_INFLIGHT!=="undefined"?S91_INFLIGHT:null;
   async function transport(){
+    // A resume refresh started by visibilitychange may still be running: use its token, not the
+    // stale one it is replacing. This is what keeps the first save after unlock off the 401 path.
+    if(s91SessionRefresh){try{await s91SessionRefresh;}catch(e){}}
     const token=await clerkToken();
     if(token)opts.headers["Authorization"]="Bearer "+token;
     const isForm=(typeof FormData!=="undefined"&&opts.body instanceof FormData);
@@ -489,8 +544,12 @@ async function apiFetch(url,opts,latency){
         try{res=await attempt();}catch(error){if(externalSignal&&externalSignal.aborted)throw error;if(managed)s91Connection('slow');throw new Error('The server did not respond. Please retry.');}
       }
     }
-    // Expired-on-arrival token: retry once with a fresh one before signing out (401 happens before any write runs).
+    // Expired-on-arrival token: retry with a fresh one before signing out (401 happens before any
+    // write runs). Straight after a resume Clerk's client may itself still be re-establishing, so
+    // an immediate getToken() returns null or the same stale token and the retry is wasted. Wait
+    // for it to report ready first -- bounded, so a genuinely signed-out user is not left hanging.
     if(res.status===401){
+      await s91ClerkReady(4000);
       const fresh=await clerkToken(true);
       if(fresh){
         opts.headers["Authorization"]="Bearer "+fresh;
@@ -498,10 +557,15 @@ async function apiFetch(url,opts,latency){
       }
     }
     if(res.status===401){
+      // Genuinely expired. Keep whatever the engineer had typed before the shell is replaced by
+      // the sign-in panel, otherwise a day record filled in at a plant is simply gone.
+      try{window.Solar91Drafts?.captureAll();}catch(e){}
       if(typeof s91ClearInflight==='function')s91ClearInflight();
       try{await window.Clerk?.signOut();}catch(e){}
-      showClerkSignIn();
-      throw new Error("Authentication required");
+      showClerkSignIn("Your session expired while the app was in the background. Sign in again — anything you had typed is still here.");
+      throw new Error(isRead
+        ?"Authentication required"
+        :"Your session expired, so this was not saved. Sign in again and your entry will still be here.");
     }
     return {status:res.status,ok:res.ok,text:res.body,serverTiming:res.headers.get("Server-Timing")||"",
             transferBytes:Number(res.headers.get("Content-Length"))||null};

@@ -525,8 +525,8 @@ def test_register_import_export_is_offered_beside_raise_issue_and_set_up_pm():
     assert '"register-io": "/assets/js/register-io.js"' in page
     assert '<script defer src="/assets/js/register-io.js"' not in page
     modules = (PORTAL_ASSETS / "js" / "modules.js").read_text(encoding="utf-8")
-    assert '"site-issues": ["table-sort", "table-column-filter", "register-io", "photo-evidence"]' in modules
-    assert '"operations-calendar": ["register-io", "photo-evidence", "extra-cleaning"]' in modules
+    assert '"site-issues": ["table-sort", "table-column-filter", "register-io", "photo-evidence", "drafts"]' in modules
+    assert '"operations-calendar": ["register-io", "photo-evidence", "extra-cleaning", "drafts"]' in modules
 
     # It points at the importers that already existed, plus the new downloads.
     for url in ("/api/issues/import", "/api/issues/import/template", "/api/issues/export",
@@ -2118,8 +2118,11 @@ def test_plant_washing_range_sheet_and_health_issue_wizard_are_wired():
     assert "ep-calendar__record-modal" in calendar_styles
     assert "function renderDraftRecordPhotos(state, row)" in calendar
     assert 'data-record-draft-photo data-date="' in calendar
-    assert 'summary>Evidence · images or PDFs up to 10 MB upload when this entry is saved' in calendar
-    assert 'accept="image/jpeg,image/png,image/webp,application/pdf,.pdf"' in calendar
+    assert 'summary>Evidence · before and after photos, taken here, upload when this entry is saved' in calendar
+    # Before/after evidence is a live photo: one button straight to the camera, rendered by the
+    # shared control in photo-evidence.js, so no accept list or capture attribute is written here.
+    assert "Solar91PhotoEvidence.sourceControl({" in calendar
+    assert calendar.count("cameraOnly: true") == 2
     assert 'photo.contentType === "application/pdf"' in (PORTAL_ASSETS / "js" / "photo-evidence.js").read_text(encoding="utf-8")
     assert "recordPendingPhotos[draftKey]" in calendar
     assert "Array.isArray(result.reports)" in calendar

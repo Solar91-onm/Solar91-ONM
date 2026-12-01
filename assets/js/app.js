@@ -34,6 +34,7 @@
     if (!toggle || !menu) return;
     var note = menu.querySelector("[data-user-menu-note]");
 
+
     function setOpen(open) {
       menu.hidden = !open;
       toggle.setAttribute("aria-expanded", String(open));
@@ -114,6 +115,19 @@
     nav.selectPlant(plant.site_code);
   }
 
+  // The hashes the manifest's shortcuts use. Until now the hash was read only to decide whether
+  // to override a one-plant launch, so Calendar opened the dashboard like any other launch.
+  var LAUNCH_ROUTES = { "#/calendar": "pm", "#/pm": "pm" };
+
+  /** Open the page a shortcut asked for. True when it handled the launch. */
+  function openLaunchRoute() {
+    var page = LAUNCH_ROUTES[String(global.location.hash || "")];
+    var nav = global.Solar91PortalNav;
+    if (!page || !nav || typeof nav.selectView !== "function") return false;
+    nav.selectView(page);
+    return true;
+  }
+
   /** Render the portal for a signed-in user whose role has been granted access. */
   function renderPortal(user) {
     if (booted) return;
@@ -157,7 +171,7 @@
     global.Solar91PortalNav.applyRoleVisibility(user.role || "Viewer");
     global.Solar91PortalNav.loadPlants().then(function () {
       // After the plant list exists, so selectPlant() can find the record it needs.
-      openOwnPlantOnLaunch(user.plant);
+      if (!openLaunchRoute()) openOwnPlantOnLaunch(user.plant);
     }).catch(function () { /* the dashboard is a fine place to land if the list failed */ });
     global.Solar91PortalOverview.init();
 

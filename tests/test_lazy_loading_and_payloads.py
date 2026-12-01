@@ -36,6 +36,9 @@ SHELL_SCRIPTS = ["format.js", "portal-api.js", "data-adapter.js", "modules.js",
 LAZY_MODULES = ["table-sort", "table-column-filter", "register-io", "plant-details", "plants-table", "site-issues",
                 "movable-assets", "bom", "design", "liasoning", "operations-calendar",
                 "washing-board", "categories", "security", "requirements", "settings", "photo-evidence",
+                # Unsaved-entry rescue, fetched with the three pages that own a long form.
+                # Nothing else can have a draft to lose, so the shell does not carry it.
+                "drafts",
                 # Extra cleaning: shared by the plant calendar and the Module Cleaning board, so it
                 # is fetched with whichever of the two is opened first.
                 "extra-cleaning",
@@ -77,10 +80,12 @@ def test_the_page_loads_the_shell_and_names_the_rest_as_modules():
     shell_bytes = sum((PORTAL_ASSETS / "js" / name).stat().st_size for name in SHELL_SCRIPTS)
     lazy_bytes = sum((ROOT / url.lstrip("/").split("?")[0]).stat().st_size for url in modules.values())
     assert shell_bytes < lazy_bytes, (shell_bytes, lazy_bytes)
-    # 180 KB leaves a tight ceiling after the Inverter Health drill-down gained breakdown-only
-    # counts, issue descriptions, CSV export and immediate refresh behavior. The longer-term fix
-    # is to lazy-load that ~40 KB drill-down from overview.js when its tile is opened.
-    assert shell_bytes < 180_000, shell_bytes
+    # A tight ceiling after the Inverter Health drill-down gained breakdown-only counts, issue
+    # descriptions, CSV export and immediate refresh behavior. Raised from 180 KB by ~0.5 KB for
+    # app.js's LAUNCH_ROUTES, without which the manifest's shortcuts open the dashboard instead of
+    # the page they name. The longer-term fix is unchanged and still the real one: lazy-load that
+    # ~40 KB drill-down from overview.js when its tile is opened.
+    assert shell_bytes < 181_000, shell_bytes
 
 
 def test_module_urls_are_content_hashed_when_the_page_is_served(client):
@@ -100,7 +105,8 @@ def test_a_module_is_fetched_once_with_whatever_it_needs():
       global.document = {
         getElementById: () => ({ textContent: JSON.stringify({
           'table-sort': '/t.js', 'table-column-filter': '/cf.js', 'plant-details': '/pd.js', 'plants-table': '/pt.js',
-          'register-io': '/rio.js', 'photo-evidence': '/pe.js', 'site-issues': '/si.js' }) }),
+          'register-io': '/rio.js', 'photo-evidence': '/pe.js', 'drafts': '/dr.js',
+          'site-issues': '/si.js' }) }),
         createElement: () => ({ set src(value) { loaded.push(value); this._src = value;
           setTimeout(() => (value === '/si.js' && loaded.filter(u => u === '/si.js').length === 1
             ? this.onerror() : this.onload()), 0); } }),
@@ -123,8 +129,8 @@ def test_a_module_is_fetched_once_with_whatever_it_needs():
         });
       }).then(() => {
         if (!M.isLoaded('site-issues')) fail('the retry should load it');
-        if (!M.isLoaded('register-io') || !M.isLoaded('photo-evidence')) fail('site-issues deps should load alongside it');
-        if (M.known().length !== 7) fail('known: ' + M.known());
+        if (!M.isLoaded('register-io') || !M.isLoaded('photo-evidence') || !M.isLoaded('drafts')) fail('site-issues deps should load alongside it');
+        if (M.known().length !== 8) fail('known: ' + M.known());
       }).catch((error) => { console.error(error.message); process.exit(1); });
     """
     run = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True, timeout=30)

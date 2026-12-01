@@ -881,8 +881,11 @@
           '<label class="ep-issues__wizard-field">Closing remark' +
             '<input name="resolutionRemark" value="' + escape(value("resolutionRemark", "")) + '" maxlength="4000" /></label>' +
         '</div>' +
-        '<label class="ep-issues__wizard-field">Fix photos (optional, up to 10)' +
-          '<input name="resolutionEvidence" type="file" accept="image/jpeg,image/png,image/webp" multiple /></label>' +
+        '<div class="ep-issues__wizard-field"><span>Fix photos (optional, up to 10)</span>' +
+          global.Solar91PhotoEvidence.sourceControl({
+            label: "Add photos", describe: "resolution photos", multiple: true,
+            attrs: 'name="resolutionEvidence"'
+          }) + '</div>' +
       '</fieldset>' +
       '<p class="ep-issues__wizard-error" data-issue-edit-error' +
         (state.submitError ? '' : ' hidden') + '>' + escape(state.submitError) + '</p>' +
@@ -1451,7 +1454,10 @@
       '</label>' +
       '<div class="ep-issues__wizard-fields ep-issues__wizard-fields--evidence">' +
         '<div class="ep-issues__wizard-field">Evidence photos (up to ' + MAX_ISSUE_PHOTOS + ')' +
-          '<span class="ep-field-camera-actions"><label class="ep-field-camera">Take photo<input name="evidence" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" aria-label="Take issue photo" /></label><label class="ep-field-camera">Choose photos<input name="evidence" type="file" accept="image/jpeg,image/png,image/webp" multiple aria-label="Choose issue photos" /></label></span>' +
+          '<span class="ep-field-camera-actions">' + global.Solar91PhotoEvidence.sourceControl({
+            label: "Add photos", describe: "issue photos", multiple: true,
+            attrs: 'name="evidence"'
+          }) + '</span>' +
           '<small>' + (draft.evidenceFiles.length
             ? draft.evidenceFiles.length + " photo" + (draft.evidenceFiles.length === 1 ? "" : "s") + " selected"
             : "No photos selected") + '</small><button type="button" class="ep-issues__button" data-issue-clear-draft-photos>Clear selected photos</button></div>' +
@@ -1472,7 +1478,15 @@
         '<button type="button" class="ep-issues__button" data-issue-action="retry-categories">Try again</button>' +
         "</div>";
     }
-    if (!state.draft) state.draft = createDraft(context);
+    if (!state.draft) {
+      state.draft = createDraft(context);
+      // Survives a session that expired mid-entry. Only fields the wizard already knows are
+      // taken, so a stale draft from an older build cannot introduce unexpected keys.
+      var kept = global.Solar91Drafts && global.Solar91Drafts.get("issue-raise");
+      if (kept) Object.keys(state.draft).forEach(function (name) {
+        if (Object.prototype.hasOwnProperty.call(kept, name)) state.draft[name] = kept[name];
+      });
+    }
     var stepContent = state.wizardStep === 1
       ? renderWizardStepOne(context, state.draft)
       : state.wizardStep === 2
@@ -2508,6 +2522,8 @@
       } else if (action === "close") {
         if (state.submitting) return;
         var wasCreating = state.modalMode === "create";
+        // Closing the wizard is a deliberate abandon, unlike a session expiring under it.
+        if (wasCreating) dropWizardDraft();
         state.modalId = "";
         state.modalMode = "";
         state.submitNotice = "";
@@ -2635,6 +2651,22 @@
     });
   }
 
+  /** Mirror the wizard into the draft store so an expired session cannot swallow the entry. */
+  function keepWizardDraft() {
+    if (!global.Solar91Drafts || !state.draft) return;
+    var text = {};
+    Object.keys(state.draft).forEach(function (name) {
+      // Text only: File objects do not survive JSON (they return as {}), and a photo has no
+      // business being written to session storage. Pending photos keep their own retry.
+      if (name !== "evidenceFiles") text[name] = state.draft[name];
+    });
+    global.Solar91Drafts.put("issue-raise", text);
+  }
+
+  function dropWizardDraft() {
+    if (global.Solar91Drafts) global.Solar91Drafts.clear("issue-raise");
+  }
+
   function syncWizardDraft(form) {
     if (!state.draft || !form) return;
     var values = new FormData(form);
@@ -2651,6 +2683,7 @@
     if (form.elements.breakdownUnits) {
       state.draft.selectedUnits = values.getAll("breakdownUnits").map(Number).filter(Boolean);
     }
+    keepWizardDraft();
   }
 
   function applyCloseWorkflowResult(updated, successMessage) {
@@ -2924,9 +2957,10 @@
     return '<section class="ep-issues__photos"><h4>Evidence photos</h4>' + body +
       (state.photoError ? '<p class="ep-issues__photo-error" role="alert">' + escape(state.photoError) + '</p>' : "") +
       (canChange && room > 0
-        ? '<label class="ep-issues__photo-add">+ Add photo' +
-          '<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" multiple' +
-          ' data-issue-photo-file="' + escape(issue.id) + '" /></label>'
+        ? global.Solar91PhotoEvidence.sourceControl({
+            label: "+ Add photo", describe: "evidence photos", multiple: true,
+            attrs: 'data-issue-photo-file="' + escape(issue.id) + '"'
+          })
         : "") +
       (state.pendingPhotos && state.pendingPhotos.ticket === issue.id
         ? '<button type="button" class="ep-issues__button" data-issue-action="retry-photos">Retry photo upload</button>'
@@ -3012,8 +3046,11 @@
       steps.push(function () { return api.request(base, { method: "PATCH", body: payload }); });
     }
     if (nextStatus === "Resolved" && issue.status !== "Resolved") {
-      var photoInput = form.elements.resolutionEvidence;
-      var photos = photoInput && photoInput.files ? Array.prototype.slice.call(photoInput.files) : [];
+      // Camera and file are separate inputs sharing one name, so collect from both.
+      var photos = Array.prototype.reduce.call(
+        form.querySelectorAll('input[name="resolutionEvidence"]'),
+        function (picked, input) { return picked.concat(Array.prototype.slice.call(input.files || [])); },
+        []);
 
       // Walk the stages in between first, so the transition the API expects is legal.
       (STEPS_BEFORE_RESOLVE[issue.status] || []).forEach(function (stage) {
@@ -3219,6 +3256,7 @@
       var saved = state.rows[0];
       state.modalMode = "details";
       state.modalId = saved.id;
+      dropWizardDraft();   // the ticket exists; there is nothing left to protect
       state.draft = null;
       state.wizardStep = 1;
       state.statusFilter = "Active";

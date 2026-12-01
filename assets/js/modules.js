@@ -8,18 +8,18 @@
     security: [],
     liasoning: ["table-sort"],
     bom: ["table-sort"],
-    "site-issues": ["table-sort", "table-column-filter", "register-io", "photo-evidence"],
+    "site-issues": ["table-sort", "table-column-filter", "register-io", "photo-evidence", "drafts"],
     requirements: ["table-sort", "table-column-filter"],
     "inverter-health": ["table-sort", "table-column-filter"],
     // Both Module Cleaning screens drive extra cleaning through the one shared module, so the
     // wording, the two-step delete confirm and the role gate cannot drift apart.
-    "operations-calendar": ["register-io", "photo-evidence", "extra-cleaning"],
+    "operations-calendar": ["register-io", "photo-evidence", "extra-cleaning", "drafts"],
     "washing-board": ["table-sort", "table-column-filter", "extra-cleaning"],
     // A plant's PM page renders its cycle plan as a section of itself, so pm-overview consumes
     // pm-cycle-plans as a component (mountTracker) rather than as a second panel on the page.
     // The portfolio's registers use the SHARED click-to-sort headings and searchable column
     // filters, not copies of them.
-    "pm-tracking": ["photo-evidence"],
+    "pm-tracking": ["photo-evidence", "drafts"],
     "pm-overview": ["pm-cycle-plans", "table-sort", "table-column-filter"],
     settings: ["categories"]
   };

@@ -1,11 +1,35 @@
-// Solar91 service worker. It only shows a friendly page when the internet is down.
-// It never stores app data or login details, so nobody can see old or someone else's data.
+// Solar91 service worker.
+//
+// It caches the static app shell -- the CSS, JS and icons under /assets/ and /static/pwa/ --
+// so the portal paints at a plant with a weak signal instead of waiting on the network for
+// every file. It stores NOTHING ELSE: no API response, no page carrying plant or user data,
+// no photo, nothing bearing a token. Those are all same-origin too, so the rule here is a
+// path allow-list rather than a block-list -- anything not explicitly listed goes to the
+// network untouched and is never written to a cache. A shared phone therefore still cannot
+// reveal one engineer's data to the next.
+const CACHE = 's91-shell-v1';
 const OFFLINE = '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline</title>' +
   '<body style="font-family:system-ui;display:grid;place-items:center;min-height:100vh;margin:0;background:#009710;color:#fff;text-align:center">' +
   '<div><h2>No internet connection</h2><p>Solar91 needs the internet to show live plant data.<br>Please reconnect and try again.</p>' +
   '<button onclick="location.reload()" style="padding:10px 22px;border:0;border-radius:8px;font-size:16px">Try again</button></div>';
+
+// The only things that may ever be stored. Both are public static files: no request to them
+// carries an Authorization header, and no response from them is specific to a signed-in user.
+function isShellAsset(url) {
+  return url.origin === self.location.origin &&
+    (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/static/pwa/'));
+}
+
 self.addEventListener('install', () => self.skipWaiting());
-self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
+
+self.addEventListener('activate', e => e.waitUntil((async () => {
+  // Drop every cache this version does not own, so a deploy can never strand an engineer on
+  // the previous build's assets.
+  const names = await caches.keys();
+  await Promise.all(names.filter(name => name !== CACHE).map(name => caches.delete(name)));
+  await self.clients.claim();
+})()));
+
 // Tapping a Solar91 notification brings the open portal to the front, or opens it.
 self.addEventListener('notificationclick', e => {
   e.notification.close();
@@ -14,8 +38,31 @@ self.addEventListener('notificationclick', e => {
     return open ? open.focus() : self.clients.openWindow('/');
   }));
 });
+
 self.addEventListener('fetch', e => {
-  if (e.request.mode === 'navigate') {
-    e.respondWith(fetch(e.request).catch(() => new Response(OFFLINE, {headers: {'Content-Type': 'text/html; charset=utf-8'}})));
+  const request = e.request;
+  if (request.mode === 'navigate') {
+    // Network-first: a page carries live plant data, so a stale copy must never be shown.
+    e.respondWith(fetch(request).catch(() => new Response(OFFLINE, {headers: {'Content-Type': 'text/html; charset=utf-8'}})));
+    return;
   }
+  if (request.method !== 'GET') return;
+  let url;
+  try { url = new URL(request.url); } catch (err) { return; }
+  if (!isShellAsset(url)) return;
+  // Cache-first with a background refresh. app/core/assets.py already appends a content hash
+  // as ?v=<hash>, so a changed file arrives as a different cache key and the stored copy of
+  // the old one simply stops being asked for.
+  e.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    const hit = await cache.match(request);
+    const fresh = fetch(request).then(response => {
+      if (response && response.ok && response.type === 'basic') cache.put(request, response.clone());
+      return response;
+    }).catch(() => hit);
+    // Served from cache: keep the worker alive until the refresh has actually been written,
+    // otherwise the browser may terminate it mid-put and the entry never updates.
+    if (hit) { e.waitUntil(fresh); return hit; }
+    return fresh;
+  })());
 });

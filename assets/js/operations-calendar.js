@@ -1860,8 +1860,7 @@
         '</button>' +
         (isPdf ? '<small class="ep-calendar__photo-file">PDF · ' + escape(photo.fileName || "evidence.pdf") + '</small>' : "") +
         (report.can_add_evidence
-            ? '<div class="ep-calendar__photo-actions"><label class="ep-calendar__photo-replace">Replace<input type="file" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf" data-washing-photo-file data-report-id="' +
-              escape(report.id) + '" data-phase="' + phase + '" data-slot="' + slot + '" /></label>' + cameraInput(report.id, phase, slot) +
+            ? '<div class="ep-calendar__photo-actions">' + photoSource(report.id, phase, slot, "Replace") +
               '<button type="button" class="ep-calendar__photo-remove" data-washing-photo-remove="' +
             escape(photo.id) + '" data-washing-report="' + escape(report.id) + '" aria-label="Remove ' +
               escape(phase) + ' photo slot ' + slot + '">Remove</button>' + retryAction + '</div>'
@@ -1871,23 +1870,29 @@
     }
     return '<div class="ep-calendar__photo-slot">' +
       (report.can_add_evidence
-        ? '<label class="ep-calendar__photo-add">+ Add file<input type="file" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf" data-washing-photo-file data-report-id="' +
-          escape(report.id) + '" data-phase="' + phase + '" data-slot="' + slot + '" /></label>' + cameraInput(report.id, phase, slot)
+        ? photoSource(report.id, phase, slot, "+ Add " + phase)
         : '<span class="ep-calendar__photo-empty">Not added</span>') +
       retryAction +
       (error ? '<small class="ep-calendar__photo-error" role="alert">' + escape(error) + '</small>' : "") +
     '</div>';
   }
 
-  function cameraInput(reportId, phase, slot) {
-    return '<label class="ep-calendar__photo-add ep-field-camera">Add photo<input type="file" accept="image/jpeg,image/png,image/webp" aria-label="Add ' + phase + ' photo: take one or choose a file" data-washing-photo-file data-report-id="' + escape(reportId) + '" data-phase="' + phase + '" data-slot="' + slot + '" /></label>';
+  /** Live-photo control for a saved report's slot. It feeds the existing upload handler. */
+  function photoSource(reportId, phase, slot, label) {
+    return global.Solar91PhotoEvidence.sourceControl({
+      label: label,
+      describe: phase + " photo",
+      cameraOnly: true,
+      attrs: 'data-washing-photo-file data-report-id="' + escape(reportId) +
+        '" data-phase="' + phase + '" data-slot="' + slot + '"'
+    });
   }
 
   function renderDraftRecordPhotos(state, row) {
     var draftId = "draft:" + row.date;
     var opened = state.recordPhotoOpenId === draftId;
     return '<details class="ep-calendar__record-photos" data-record-draft-photos="' + escape(row.date) + '"' +
-      (opened ? " open" : "") + '><summary>Evidence · images or PDFs up to 10 MB upload when this entry is saved</summary>' +
+      (opened ? " open" : "") + '><summary>Evidence · before and after photos, taken here, upload when this entry is saved</summary>' +
       '<div class="ep-calendar__photo-rows">' +
         ["before", "after"].map(function (phase) {
           return '<div class="ep-calendar__photo-row"><strong>' +
@@ -1905,14 +1910,13 @@
                       : '<span class="ep-calendar__photo-file">' + escape(file.name) + '</span>') +
                     '</span><button type="button" class="ep-calendar__photo-remove" data-record-draft-photo-remove="' +
                     escape(row.date) + '" data-phase="' + phase + '" data-slot="' + slot + '">Remove</button>'
-                  // One control, both routes: no `capture`, so the phone offers Camera, Photo
-                  // Library and Files, and a laptop gets its ordinary file picker.
-                  : '<label class="ep-calendar__photo-add ep-field-camera">+ Add ' +
-                    (phase === "before" ? "before" : "after") +
-                    ' photo<input type="file" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf" ' +
-                    'aria-label="Add ' + phase + ' photo: take one or choose a file" ' +
-                    'data-record-draft-photo data-date="' + escape(row.date) + '" data-phase="' + phase +
-                     '" data-slot="' + slot + '" /></label>') +
+                  : global.Solar91PhotoEvidence.sourceControl({
+                      label: "Take " + phase + " photo",
+                      describe: phase + " photo",
+                      cameraOnly: true,
+                      attrs: 'data-record-draft-photo data-date="' + escape(row.date) +
+                        '" data-phase="' + phase + '" data-slot="' + slot + '"'
+                    })) +
               '</div>';
             }).join("") +
           '</div></div>';
@@ -2745,6 +2749,7 @@
     var count = value("[data-record-edit-count]"); if (count !== null) edit.count = count;
     var reason = value("[data-record-edit-reason]"); if (reason !== null) edit.reason = reason;
     var remarks = value("[data-record-edit-remarks]"); if (remarks !== null) edit.remarks = remarks;
+    if (edit.id) global.Solar91Drafts?.put("washing-record:" + edit.id, edit);
   }
 
   function recordEditBody(state) {
@@ -2943,6 +2948,10 @@
           saving: false,
           error: ""
         };
+        var keptRecord = global.Solar91Drafts && global.Solar91Drafts.get("washing-record:" + saved.id);
+        if (keptRecord) ["status", "list", "count", "reason", "remarks"].forEach(function (name) {
+          if (Object.prototype.hasOwnProperty.call(keptRecord, name)) editState.recordEdit[name] = keptRecord[name];
+        });
         editState.recordError = "";
         editState.recordNotice = "";
         renderView(host, editState, active.context);
@@ -2950,6 +2959,7 @@
       }
       if (event.target.closest("[data-record-edit-cancel]") && active.state.recordEdit &&
           !active.state.recordEdit.saving) {
+        global.Solar91Drafts?.clear("washing-record:" + active.state.recordEdit.id);
         active.state.recordEdit = null;
         renderView(host, active.state, active.context);
         return;
@@ -2974,6 +2984,7 @@
         }).then(function () {
           if (!active || active.host !== host || active.state !== saveState) return;
           if (data && data.invalidate) data.invalidate(true);
+          global.Solar91Drafts?.clear("washing-record:" + pending.id);
           saveState.recordEdit = null;
           saveState.recordNotice = "Day updated.";
           loadEvents(host, saveState, active.context, true);

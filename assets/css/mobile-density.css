@@ -86,3 +86,48 @@
 .ep-settings__retention-scope label { display: grid; gap: 3px; flex: 1 1 160px; min-width: 0; }
 .ep-settings__retention-scope select { width: 100%; min-height: 38px; padding: 6px; border: 1px solid var(--ep-border-soft, #d3dad5); border-radius: 6px; background: white; }
 @media (max-width: 820px) { .ep-settings__retention-scope select { min-height: 44px; } }
+
+/* Two-source photo control: one button, a camera option and a file option.
+   The inputs fill their label so the whole 44px row is the tap target, and sit at opacity 0
+   rather than display:none, which keeps them focusable and operable from the keyboard. */
+.ep-photo-source { position: relative; display: inline-block; }
+.ep-photo-source__toggle {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 44px; padding: 8px 12px; border: 1px solid #a9c9b0; border-radius: 6px;
+  color: #145b30; background: #f3faf4; font: inherit; font-weight: 650; cursor: pointer;
+}
+.ep-photo-source__toggle:focus-visible { outline: 2px solid #168548; outline-offset: 2px; }
+.ep-photo-source__menu {
+  position: absolute; z-index: 40; left: 0; top: calc(100% + 4px); min-width: 168px;
+  display: flex; flex-direction: column; padding: 4px; border-radius: 8px;
+  border: 1px solid #d4d7d4; background: #fff; box-shadow: 0 8px 24px #10181426;
+}
+.ep-photo-source__menu[hidden] { display: none; }
+.ep-photo-source__item {
+  position: relative; display: flex; align-items: center; min-height: 44px;
+  padding: 8px 12px; border-radius: 6px; color: #145b30; cursor: pointer; overflow: hidden;
+}
+.ep-photo-source__item:hover { background: #f3faf4; }
+.ep-photo-source__item:focus-within { outline: 2px solid #168548; outline-offset: -2px; }
+.ep-photo-source__item input {
+  position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer;
+}
+/* A menu near the right edge of a phone would otherwise be clipped by the scroll container. */
+@media (max-width: 760px) {
+  .ep-photo-source__menu { left: auto; right: 0; }
+}
+
+/* "Close portal" belongs in a browser tab only. window.close() is a no-op on a page the user
+   navigated to themselves -- which is what the item's note explains -- but in an installed app
+   it genuinely quits the portal, and it sits one row above "Log out". On a phone that is one
+   mis-tap away from losing a half-filled record, and it reads as the app crashing.
+   display:none also takes it out of the tab order, so it cannot be reached by keyboard either. */
+@media all and (display-mode: standalone) {
+  .ep-user-menu__item[data-user-action="close"] { display: none; }
+}
+
+/* Camera-only evidence: one button straight to the camera, no menu to step through. */
+.ep-photo-source__item--solo {
+  display: inline-flex; justify-content: center; min-height: 44px; padding: 8px 12px;
+  border: 1px solid #a9c9b0; border-radius: 6px; background: #f3faf4; font-weight: 650;
+}
