@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from calendar import monthrange
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 
-from app.core.models import Plant, WashingConfig, WashingDailyReport
-from app.core.timeutil import business_today
+from app.core.models import Issue, Plant, WashingConfig, WashingDailyReport
+from app.core.timeutil import BUSINESS_TZ, business_today
 from tests.conftest import login_user
 
 
@@ -42,3 +42,65 @@ def test_overview_range_includes_confirmed_washing_cycles_in_selected_month(clie
     row = next(item for item in body["rows"] if item["plant"]["site_code"] == plant.site_code)
     assert row["profile"]["washing"]["completed"] == 1
     assert body["totals"]["washingCompleted"] >= 1
+
+
+def test_overview_range_keeps_current_open_issues_independent_of_selected_month(client, db):
+    login_user(client, db)
+    current_month = business_today().replace(day=1)
+    previous_month = current_month - timedelta(days=1)
+    plant = Plant(site_code="ISSUE-RANGE", plant_name="Issue range test plant")
+    db.add(plant)
+    db.flush()
+    old_date = datetime.combine(previous_month, time(10), tzinfo=BUSINESS_TZ)
+    db.add_all([
+        Issue(
+            ticket_no="ISSUE-RANGE-OPEN",
+            plant_id=plant.id,
+            description="Older unresolved issue",
+            severity="Critical",
+            status="Open",
+            occurred_at=old_date,
+        ),
+        Issue(
+            ticket_no="ISSUE-RANGE-PROGRESS",
+            plant_id=plant.id,
+            description="Older issue in progress",
+            severity="Medium",
+            status="In Progress",
+            occurred_at=old_date,
+        ),
+        Issue(
+            ticket_no="ISSUE-RANGE-DELETED",
+            plant_id=plant.id,
+            description="Deleted issue",
+            severity="Critical",
+            status="Open",
+            occurred_at=old_date,
+            deleted_at=old_date,
+        ),
+        Issue(
+            ticket_no="ISSUE-RANGE-CLOSED",
+            plant_id=plant.id,
+            description="Issue closed in selected month",
+            severity="Medium",
+            status="Resolved",
+            occurred_at=datetime.combine(current_month, time(10), tzinfo=BUSINESS_TZ),
+        ),
+    ])
+    db.commit()
+
+    response = client.get(
+        "/api/portal/overview/range",
+        params={
+            "start_date": current_month.isoformat(),
+            "end_date": business_today().isoformat(),
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    row = next(item for item in response.json()["rows"] if item["plant"]["site_code"] == plant.site_code)
+    assert row["profile"]["openIssues"] == 2
+    assert row["profile"]["unsolvedIssues"] == 1
+    assert row["profile"]["inProgressIssues"] == 1
+    assert row["profile"]["criticalIssues"] == 1
+    assert row["profile"]["closedIssues"] == 1

@@ -677,7 +677,7 @@
         // Nothing scheduled is not 0% — a bare dash there reads as a broken tile.
         empty: pmEmpty ? "No activities this month" : "",
         figure: pmEmpty ? null : { value: String(pmPct), unit: "%", caption: checklistPM ? "of assigned checklists approved" : "of legacy work orders completed" },
-        subline: checklistPM ? ("Checklist month " + checklistPM.month + " · " + checklistPM.approved + "/" + checklistPM.scheduled + " approved · Overdue may include awaiting review · Legacy work orders (separate): " + totals.pmCompleted + "/" + legacyPmScheduled) : "",
+        subline: "",
         meter: pmEmpty ? [] : [
           { width: clamp(pmPct), tone: "accent" },
           { width: 100 - clamp(pmPct), tone: "short" }

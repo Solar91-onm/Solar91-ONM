@@ -47,11 +47,67 @@ def test_sidebar_order_and_overview_metric_grid(client):
     assert '<span class="ep-nav-item__label">Dashboard</span>' in page
     assert page.index('data-nav-group="plants"') < page.index('data-nav="security"')
     assert '<span class="ep-nav-item__label">Overview</span>' in page
-    # Five tiles (PM, Module Cleaning, Inverters, Strings, Open Site Issues): two to a row on a
-    # narrow screen, three to a row on a wide one so the 4th/5th tiles are not stranded alone.
+    # Five tiles: one column on phones, two in zoomed/tablet layouts, and three only when the
+    # content area is wide enough.
     assert "  grid-template-columns: repeat(2, minmax(0, 1fr));\n  gap: var(--ep-s-4);" in styles
-    assert "@media (min-width: 900px) {\n  .ep-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }\n}" in styles
+    assert "@media (min-width: 1200px) {\n  .ep-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }\n}" in styles
+    assert "@media (min-width: 760px) and (max-width: 1199px)" in styles
     assert "@media (max-width: 760px) { .ep-metrics { grid-template-columns: 1fr; } }" in styles
+
+
+def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        executable = Path(playwright.chromium.executable_path)
+        if not executable.is_file():
+            pytest.skip("Chromium unavailable: run python -m playwright install chromium")
+        browser = playwright.chromium.launch(executable_path=str(executable), args=["--no-sandbox"])
+        try:
+            page = browser.new_page(viewport={"width": 320, "height": 800})
+            page.set_content("""
+              <div class="ep-shell">
+                <aside class="ep-sidebar"></aside>
+                <main class="ep-main">
+                  <header class="ep-topbar"><div class="ep-topbar__inner">
+                    <span class="ep-topbar__title">Dashboard</span>
+                    <span class="ep-topbar__meta">Connected · Updated just now</span>
+                  </div></header>
+                  <div class="ep-page"><div class="ep-page__inner">
+                    <section class="ep-tab-view is-visible">
+                      <div class="ep-metrics">
+                        <button class="ep-metric">
+                          <span class="ep-metric__head"><span class="ep-metric__title">Preventive Maintenance</span></span>
+                          <span class="ep-metric__subline">Checklist month 2026-12 · 0/727 approved · Overdue may include awaiting review · Legacy work orders (separate): 0/0</span>
+                          <span class="ep-metric__figure"><span class="ep-metric__value">8,666/8,666</span></span>
+                          <span class="ep-metric__legend"><span class="ep-metric__stat"><span class="ep-metric__stat-label">Awaiting review</span><strong>727</strong></span></span>
+                        </button>
+                      </div>
+                      <section class="ep-panel">
+                        <div class="ep-panel__head"><span class="ep-panel__title">A very long operational panel title for narrow screens</span><div class="ep-panel__tools"><button>Apply filter</button></div></div>
+                        <div class="ep-panel__body">UnbrokenOperationalIdentifierThatMustWrapWithoutEscapingItsPanel</div>
+                      </section>
+                    </section>
+                  </div></div>
+                </main>
+              </div>
+            """)
+            for name in ("tokens.css", "layout.css", "components.css", "mobile-density.css"):
+                page.add_style_tag(path=str(PORTAL_ASSETS / "css" / name))
+
+            for width in (320, 390, 760, 820, 821, 900, 1024, 1199, 1200, 1280, 1440, 1767):
+                page.set_viewport_size({"width": width, "height": 800})
+                assert page.evaluate(
+                    "document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"
+                ), f"document overflows at {width}px"
+                assert page.locator(".ep-metric").evaluate(
+                    "(el) => el.scrollWidth <= el.clientWidth + 1"
+                ), f"dashboard card overflows at {width}px"
+                assert page.locator(".ep-panel").evaluate(
+                    "(el) => el.scrollWidth <= el.clientWidth + 1"
+                ), f"panel overflows at {width}px"
+        finally:
+            browser.close()
 
 
 def test_security_register_supports_multiple_contacts_and_edit_overlay():
@@ -1712,7 +1768,7 @@ def test_plant_table_uses_balanced_shared_columns_and_numeric_spv_label():
     # Every column shares the frame on a desktop: no table minimum width, so nothing scrolls sideways.
     # A phone is too narrow to fit 14 columns legibly, so the scroll fallback lives in that media query only.
     assert "width: 100%; min-width: 0; table-layout: fixed" in styles
-    assert "min-width: 1200px" not in styles
+    assert re.search(r"\.ep-pt__table\s*\{\s*min-width:\s*1200px", styles) is None
     assert "@media (max-width: 760px) {\n  .ep-pt__table { min-width: 1080px; }" in styles
     assert "overflow-x: auto" in styles
     table = (PORTAL_ASSETS / "js" / "plants-table.js").read_text(encoding="utf-8")

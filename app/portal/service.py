@@ -752,12 +752,17 @@ def portfolio_for_range(db: Session, user: User, start: date, end: date,
     start_at = datetime.combine(start, time.min, tzinfo=BUSINESS_TZ)
     end_at = datetime.combine(end + timedelta(days=1), time.min, tzinfo=BUSINESS_TZ)
     is_open_issue = Issue.status.in_(ISSUE_OPEN_STATES)
+    is_closed_in_range = (
+        Issue.status.in_(ISSUE_CLOSED_STATES)
+        & (Issue.occurred_at >= start_at)
+        & (Issue.occurred_at < end_at)
+    )
     issue_rows = db.execute(
         select(
             Issue.plant_id,
             func.count().label("total"),
             func.sum(case((is_open_issue, 1), else_=0)).label("open"),
-            func.sum(case((Issue.status.in_(ISSUE_CLOSED_STATES), 1), else_=0)).label("closed"),
+            func.sum(case((is_closed_in_range, 1), else_=0)).label("closed"),
             func.sum(case((is_open_issue & Issue.severity.in_(SEVERITY_CRITICAL), 1), else_=0)).label("critical"),
             func.sum(case((is_open_issue & Issue.severity.in_(SEVERITY_MEDIUM), 1), else_=0)).label("medium"),
             func.sum(case((Issue.status.in_(ISSUE_UNSOLVED_STATES), 1), else_=0)).label("unsolved"),
@@ -766,8 +771,6 @@ def portfolio_for_range(db: Session, user: User, start: date, end: date,
         .where(
             Issue.plant_id.in_(plant_ids),
             Issue.deleted_at.is_(None),
-            Issue.occurred_at >= start_at,
-            Issue.occurred_at < end_at,
         )
         .group_by(Issue.plant_id)
     ).all()
