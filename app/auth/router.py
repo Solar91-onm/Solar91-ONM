@@ -38,17 +38,12 @@ def auth_config():
 
 
 def _scoped_plant(db: Session, user: User) -> dict[str, str] | None:
-    """The one plant this user is tied to, or None when they see the whole portfolio.
+    """The one assigned plant, or None when there is no unique assigned plant.
 
-    A Site Engineer is scoped to exactly one plant, and the portal needs to say which one -- on
-    the topbar, in the document title and when deciding where to open on launch. O&M Head,
-    Assignee and Administration see every plant, so there is no single plant to name and this
-    returns None. A Site Engineer whose assignment has not been made yet also returns None; that
-    is the pending-access state, not an error.
+    Site Engineers have one plant, and Supervisors may have several. The portal only needs to name
+    a plant when the scope contains exactly one. Portfolio roles and unassigned users return None.
 
-    `user_scoped_plant_ids` is the one authority for this. It raises 403 for a Site Engineer
-    wrongly assigned more than one plant, and that is deliberately left to propagate rather than
-    being softened into a null here.
+    `user_scoped_plant_ids` is the authority for this scope.
     """
     scoped = user_scoped_plant_ids(db, user)
     if scoped is None or len(scoped) != 1:
@@ -72,9 +67,9 @@ def session_info(user: Annotated[User, Depends(get_current_user)],
             "email": user.email,
             "role": user.role,
         },
-        # The single plant a Site Engineer is scoped to, or null for a portfolio-wide role.
+        # A unique assigned plant, or null for multi-plant, portfolio, and unassigned scopes.
         "plant": _scoped_plant(db, user),
-        "role_model": ["O&M Head", "Assignee", "Administration", "Site Engineer"],
+        "role_model": ["O&M Head", "Assignee", "Administration", "Supervisor", "Site Engineer"],
         # What the portal may offer this user; the API still enforces every permission itself.
         "permissions": sorted(ROLE_PERMISSIONS.get(user.role, set())),
     }

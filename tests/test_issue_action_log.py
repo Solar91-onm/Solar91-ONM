@@ -17,16 +17,25 @@ SETUP = """(opts) => {
   const ticket={id:'i1',ticket_no:'ISS-0001',plant_id:'p',vertical:'Other',subcategory:'Other',
     description:'Laptop charger not working',assigned_to:'a',assignee_text:'Owner A',
     status:opts.status,created_at:day,occurred_at:day};
+  const second={...ticket,id:'i2',ticket_no:'ISS-0002',description:'Second issue description',status:'In Progress'};
+  window.tickets=opts.multiple?[ticket,second]:[ticket];
   window.calls=[];window.activity=opts.activity||[];
+  window.Solar91PhotoEvidence={sourceControl:()=>'<input type="file" name="resolutionEvidence">',
+    restorePending:()=>{},watch:()=>{},setPending:()=>{},clearPending:()=>{}};
+  window.activity2=[{id:'h-other',action:'issue.progress',note:'Second issue action',
+    actor:'Owner A',at:'2026-11-28T09:02:00+00:00',work_date:'2026-11-28',
+    day_status:'Worked',metadata:{hours:1}}];
   window.Solar91PortalAPI={currentUser:()=>user,session:()=>Promise.resolve({user}),
     plants:()=>Promise.resolve([{dbId:'p',siteCode:'COR01',plantName:'Plant'}]),isPortalRoute:()=>true,
     request:(url,opts2)=>{
       calls.push([url,opts2||null]);
       if(url==='/api/categories')return Promise.resolve({categories:[{name:'Other',sub_problems:['Other']}]});
       if(url==='/api/issues/assignees')return Promise.resolve([{id:'a',name:'Owner A'}]);
-      if(url.startsWith('/api/issues?'))return Promise.resolve([ticket]);
+      if(url.startsWith('/api/issues?'))return Promise.resolve(window.tickets);
       if(url==='/api/issues/i1/activity')return Promise.resolve(window.activity);
+      if(url==='/api/issues/i2/activity')return Promise.resolve(window.activity2);
       if(url==='/api/issues/i1/status'){ticket.status=opts2.body.status;return Promise.resolve(ticket);}
+      if(url==='/api/issues/i2/status'){second.status=opts2.body.status;return Promise.resolve(second);}
       if(url==='/api/issues/i1/progress'){
         window.activity=window.activity.concat([{id:'h'+window.activity.length,action:'issue.progress',
           note:opts2.body.note,actor:'Owner A',at:'2026-11-28T09:02:00+00:00',
@@ -34,19 +43,26 @@ SETUP = """(opts) => {
           metadata:{hours:opts2.body.hours},next_step:null}]);
         return Promise.resolve(ticket);
       }
+      if(url==='/api/issues/i2/progress'){
+        window.activity2=window.activity2.concat([{id:'h-other-new',action:'issue.progress',
+          note:opts2.body.note,actor:'Owner A',at:'2026-11-28T09:02:00+00:00',
+          work_date:opts2.body.work_date,day_status:opts2.body.day_status,
+          metadata:{hours:opts2.body.hours},next_step:null}]);
+        return Promise.resolve(second);
+      }
       if(url.startsWith('/api/photos'))return Promise.resolve([]);
       return Promise.reject(new Error(url));
     }};
 }"""
 
 
-def open_editor(browser, role="Assignee", status="Assigned", activity=None, width=1280):
+def open_editor(browser, role="Assignee", status="Assigned", activity=None, width=1280, multiple=False):
     page = browser.new_page(viewport={"width": width, "height": 900})
     page.set_default_timeout(5000)
     page.set_content('<main id="host"></main>')
     for css in ("tokens.css", "site-issues.css"):
         page.add_style_tag(path=str(ROOT / "assets/css" / css))
-    page.evaluate(SETUP, {"role": role, "status": status, "activity": activity or []})
+    page.evaluate(SETUP, {"role": role, "status": status, "activity": activity or [], "multiple": multiple})
     for js in ("table-sort.js", "table-column-filter.js", "site-issues.js"):
         page.add_script_tag(path=str(ROOT / "assets/js" / js))
     page.evaluate("Solar91PortalIssues.render(document.getElementById('host'), {})")
@@ -166,5 +182,50 @@ def test_a_failed_log_read_offers_a_retry_and_never_reads_as_empty(chromium):
         log = page.locator(".ep-issues__action-log")
         assert "No action recorded yet." not in log.inner_text()
         assert page.locator('[data-issue-action="retry-actions"]').count() == 1
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+def test_current_column_opens_reusable_action_log_overlay_for_the_selected_issue(chromium, width):
+    page = open_editor(chromium, status="In Progress", width=width, multiple=True)
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    try:
+        page.keyboard.press("Escape")
+        page.locator('[data-issue-actions="ISS-0002"]').click()
+        overlay = page.locator(".ep-issues__action-overlay")
+        overlay.wait_for()
+        assert page.locator("#issue-drawer-title").inner_text() == "Action Log"
+        assert "ISS-0002" in overlay.inner_text()
+        assert "Second issue description" in overlay.inner_text()
+        assert "Second issue action" in overlay.inner_text()
+        assert page.locator('[name=problem]').count() == 0
+        assert page.evaluate("calls.filter(c=>c[0]==='/api/issues/i2/activity').length") == 1
+        assert page.evaluate("calls.filter(c=>c[0]==='/api/issues/i1/activity').length") == 1
+        alignment = page.evaluate("getComputedStyle(document.querySelector('.ep-issues__action-overlay')).alignItems")
+        assert alignment == ("center" if width > 760 else "flex-end")
+
+        page.locator('[name=actionNote]').fill("Checked the second ticket.")
+        page.locator('[name=actionDate]').fill("2026-11-27")
+        page.locator('[name=actionStatus]').select_option("Waiting for parts")
+        page.locator('[name=actionHours]').fill("1.5")
+        button = page.locator('[data-issue-action="add-action"]')
+        button.evaluate("(button) => { button.dispatchEvent(new MouseEvent('click', {bubbles:true})); button.dispatchEvent(new MouseEvent('click', {bubbles:true})); }")
+        page.get_by_text("Checked the second ticket.").wait_for()
+
+        posted = page.evaluate("calls.filter(c=>c[0]==='/api/issues/i2/progress')")
+        assert len(posted) == 1
+        assert posted[0][1]["body"] == {
+            "note": "Checked the second ticket.", "work_date": "2026-11-27",
+            "day_status": "Waiting for parts", "hours": 1.5,
+        }
+        assert "for 27-11-26" in page.locator(".ep-issues__action-entry").first.inner_text()
+
+        page.keyboard.press("Escape")
+        page.locator('[data-issue-edit="ISS-0002"]').click()
+        page.locator("[data-issue-edit-form]").wait_for()
+        assert page.locator(".ep-issues__action-log").count() == 1
+        assert not errors, errors
     finally:
         page.close()

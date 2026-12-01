@@ -47,6 +47,8 @@ Invitation sending uses shared PostgreSQL-backed hourly quotas and a resend cool
 
 Before deploying the invitation limiter, review and manually apply the additive `database/migrations/050_invite_rate_limits.sql` through the controlled migration process above. Application startup does not create these tables. A duplicate upload that is still marked `processing` returns HTTP 409; do not retry that file until its original request has finished or an operator has investigated the incomplete receipt.
 
+Before enabling Supervisor assignments, review and manually apply the additive `database/migrations/058_supervisor_user_assignment.sql` through the same controlled process. It adds an account reference to `plants`; it does not backfill the legacy free-text Supervisor names, which must be matched to accounts by an authorized manager.
+
 ## Clerk setup
 
 1. Add the deployed HTTPS origin and any active custom domain to Clerk's allowed origins.

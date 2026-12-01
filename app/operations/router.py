@@ -46,7 +46,7 @@ def bootstrap(
     result["scope"] = scope
     result["permissions"] = sorted(ROLE_PERMISSIONS.get(user.role, set()))
     result["modules"] = ROLE_MODULES.get(user.role, [])
-    result["pending_access"] = user.role == "Site Engineer" and len(scope["plant_ids"]) == 0
+    result["pending_access"] = user.role in {"Site Engineer", "Supervisor"} and len(scope["plant_ids"]) == 0
     return json_response(result)
 
 

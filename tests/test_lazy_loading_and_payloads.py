@@ -361,16 +361,21 @@ def test_equipment_summary_filters_by_string_vertical(db, client):
     plants = {row["site_code"]: row for row in body["plants"]}
     assert "STR01" in plants
     row = plants["STR01"]
-    # Only the ticket with equipment_running=False counts as a unit down.
-    assert row["units"] == 2
+    # A string carrying an open ticket is a string that is not working, whether or not the
+    # ticket was recorded as a breakdown: 2 units + 1 unit.
+    assert row["units"] == 3
     # Both open String tickets count as open.
     assert row["open"] == 2
-    # The Inverter ticket must NOT appear in the String summary.
-    assert row["units"] != 3
+    # The Inverter ticket must NOT be counted in the String summary (it would make 4).
+    assert row["units"] != 4
 
 
-def test_string_units_down_rule_matches_equipment_running_false_only(db, client):
-    """equipment_running IS NULL and IS TRUE must not count as units down for strings."""
+def test_every_open_string_ticket_counts_its_units_as_not_working(db, client):
+    """A string with an open fault is not producing, so Running and unanswered count too.
+
+    This is deliberately wider than the Inverter rule below it: an inverter can keep running
+    with a reported fault, a string cannot.
+    """
     login_user(client, db, role="O&M Head")
     plant = Plant(site_code="STR02", plant_name="String Plant 2")
     db.add(plant)
@@ -390,8 +395,32 @@ def test_string_units_down_rule_matches_equipment_running_false_only(db, client)
     assert response.status_code == 200
     row = {r["site_code"]: r for r in response.json()["plants"]}.get("STR02")
     assert row is not None
-    assert row["units"] == 3   # only the equipment_running=False ticket
+    assert row["units"] == 12  # 3 breakdown + 5 running + 4 unanswered: all are failed strings
     assert row["open"] == 3    # all three tickets are open
+
+
+def test_inverters_still_count_only_breakdown_units_as_not_running(db, client):
+    """The wider String rule must not leak into Inverters, which do run with open faults."""
+    login_user(client, db, role="O&M Head")
+    plant = Plant(site_code="STR03", plant_name="Inverter Rule Plant")
+    db.add(plant)
+    db.flush()
+    db.add(Issue(ticket_no="INV-A", plant_id=plant.id, vertical="Inverter",
+                 description="x", severity="Medium", status="Open",
+                 equipment_running=False, unit_count=2))
+    db.add(Issue(ticket_no="INV-B", plant_id=plant.id, vertical="Inverter",
+                 description="x", severity="Medium", status="Open",
+                 equipment_running=True, unit_count=7))
+    db.add(Issue(ticket_no="INV-C", plant_id=plant.id, vertical="Inverter",
+                 description="x", severity="Medium", status="Open",
+                 equipment_running=None, unit_count=9))
+    db.commit()
+
+    row = {r["site_code"]: r for r in
+           client.get("/api/issues/equipment-summary?vertical=Inverter").json()["plants"]}.get("STR03")
+    assert row is not None
+    assert row["units"] == 2   # only the recorded breakdown
+    assert row["open"] == 3
 
 
 def test_string_tile_reads_counts_in_overview_js():

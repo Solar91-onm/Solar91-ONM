@@ -105,6 +105,9 @@
 .ep-settings__role-chip--engineer,
 .ep-settings__role-select--engineer { color: #167F78; background: #E6F6F3; }
 .ep-settings__role-chip--engineer i { background: #178E83; }
+.ep-settings__role-chip--supervisor,
+.ep-settings__role-select--supervisor { color: #825728; background: #F7F0E7; }
+.ep-settings__role-chip--supervisor i { background: #9C6B34; }
 .ep-settings__role-chip--viewer,
 .ep-settings__role-select--viewer { color: #9B680D; background: #FFF4E2; }
 .ep-settings__role-chip--viewer i { background: #B57A12; }
@@ -859,4 +862,33 @@
 @media (max-width: 480px) {
   .ep-settings__routing-launch { margin-inline-start: 0; width: 100%; }
   .ep-settings__routing-dialog .ep-issue-routing__fields { grid-template-columns: 1fr; }
+}
+
+.ep-settings__plant-team-list { padding: 0 16px 16px; }
+.ep-settings__plant-team { border-top: 1px solid var(--ep-border); }
+.ep-settings__plant-team:first-child { border-top: 0; }
+.ep-settings__plant-team summary {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  min-height: 48px; cursor: pointer; color: var(--ep-text-strong);
+}
+.ep-settings__plant-team summary span { color: var(--ep-text-muted); font-size: var(--ep-fs-sm); }
+.ep-settings__plant-team form {
+  display: grid; grid-template-columns: minmax(180px, 1fr) minmax(240px, 1.5fr) auto;
+  align-items: end; gap: 12px; padding: 0 0 14px;
+}
+.ep-settings__plant-team label { display: grid; gap: 5px; color: var(--ep-text-muted); font-size: var(--ep-fs-sm); }
+.ep-settings__plant-team select {
+  box-sizing: border-box; width: 100%; min-width: 0; min-height: 40px;
+  border: 1px solid var(--ep-border); border-radius: var(--ep-radius-sm);
+  background: var(--ep-bg); color: var(--ep-text); font: inherit;
+}
+.ep-settings__plant-team select[multiple] { min-height: 120px; padding: 5px; }
+.ep-settings__plant-team p {
+  grid-column: 1 / -1; margin: 0; color: var(--ep-text-muted);
+  font-size: var(--ep-fs-xs); line-height: var(--ep-lh);
+}
+@media (max-width: 760px) {
+  .ep-settings__plant-team-list { padding-inline: 12px; }
+  .ep-settings__plant-team form { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .ep-settings__plant-team form > button { min-height: 44px; }
 }

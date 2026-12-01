@@ -4,11 +4,12 @@
 (function (global) {
   "use strict";
 
-  var ROLES = ["O&M Head", "Assignee", "Administration", "Site Engineer", "Viewer"];
+  var ROLES = ["O&M Head", "Assignee", "Administration", "Supervisor", "Site Engineer", "Viewer"];
   var roleClasses = {
     "O&M Head": "om",
     Assignee: "assignee",
     Administration: "admin",
+    Supervisor: "supervisor",
     "Site Engineer": "engineer",
     Viewer: "viewer"
   };
@@ -33,6 +34,10 @@
     categories: [], holders: [], byUser: {}, search: "", saving: "",
     history: [], historyOpen: false, historyLoading: false,
     routing: {}, plants: [], routeOpen: false, routeLoading: false, routeLoaded: false, routeSaving: false, routeError: "", routeMessage: "", routeDraft: {plants: [], keys: ["*"], primary: "", backup: "", ownersTouched: false, applyExisting: true}, routeSearch: {plant: "", key: ""}, routeMissing: "", routeLoadedAt: 0, routePromise: null
+  };
+  var plantTeams = {
+    loaded: false, loading: false, saving: "", error: "", message: "",
+    plants: [], supervisors: [], siteEngineers: [], openPlantId: ""
   };
 
   function escape(value) {
@@ -60,6 +65,72 @@
         return '<span class="ep-settings__role-chip ep-settings__role-chip--' +
           roleClass(role) + '"><i></i>' + escape(role) + "</span>";
       }).join("") + "</div>";
+  }
+
+  function renderPlantTeamRow(plant) {
+    var selectedEngineers = (plant.site_engineers || []).map(function (person) {
+      return String(person.id);
+    });
+    var engineerOptionsList = plantTeams.siteEngineers.slice();
+    (plant.site_engineers || []).forEach(function (person) {
+      if (!person.active && !engineerOptionsList.some(function (candidate) {
+        return candidate.id === person.id;
+      })) {
+        engineerOptionsList.push({
+          id: person.id, name: person.name, plant_code: plant.site_code, active: false
+        });
+      }
+    });
+    var supervisorOptions = '<option value="">No Supervisor assigned</option>' +
+      plantTeams.supervisors.map(function (person) {
+        return '<option value="' + escape(person.id) + '"' +
+          (plant.supervisor_user_id === person.id ? " selected" : "") + ">" +
+          escape(person.name || "Unnamed") + "</option>";
+      }).join("");
+    var engineerOptions = engineerOptionsList.map(function (person) {
+      var assignedElsewhere = person.plant_code && person.plant_code !== plant.site_code;
+      var suffix = assignedElsewhere ? " (currently " + person.plant_code + ")" : "";
+      if (person.active === false) suffix += " (disabled)";
+      return '<option value="' + escape(person.id) + '" data-plant-code="' +
+        escape(person.plant_code || "") + '"' +
+        (selectedEngineers.indexOf(person.id) !== -1 ? " selected" : "") + ">" +
+        escape((person.name || "Unnamed") + suffix) + "</option>";
+    }).join("");
+    var saving = plantTeams.saving === plant.id;
+    return '<details class="ep-settings__plant-team"' +
+      (plantTeams.openPlantId === plant.id ? " open" : "") + ' data-plant-team="' +
+      escape(plant.id) + '">' +
+      "<summary><strong>" + escape(plant.site_code) + " · " + escape(plant.plant_name) +
+      "</strong><span>" + selectedEngineers.length + " Site Engineer" +
+      (selectedEngineers.length === 1 ? "" : "s") + "</span></summary>" +
+      '<form data-plant-team-form data-plant-id="' + escape(plant.id) +
+      '" data-site-code="' + escape(plant.site_code) + '" data-previous-supervisor="' +
+      escape(plant.supervisor_user_id || "") + '">' +
+      '<label>Supervisor<select name="supervisor_user_id">' + supervisorOptions + "</select></label>" +
+      '<label>Site Engineers<select name="site_engineer_ids" multiple size="6">' +
+      engineerOptions + "</select></label>" +
+      '<p>One Supervisor can cover multiple plants. Multiple Site Engineers can share this plant; each Site Engineer remains assigned to one plant.</p>' +
+      '<button type="submit" class="ep-settings__button ep-settings__button--primary"' +
+      (saving ? " disabled" : "") + ">" + (saving ? "Saving…" : "Save plant team") + "</button>" +
+      "</form></details>";
+  }
+
+  function renderPlantTeams(canAssign) {
+    if (!canAssign) return "";
+    var content = !plantTeams.loaded && plantTeams.loading
+      ? '<p class="ep-settings__empty" role="status">Loading plant assignments…</p>'
+      : plantTeams.plants.length
+        ? plantTeams.plants.map(renderPlantTeamRow).join("")
+        : '<p class="ep-settings__empty">No plants are available to assign.</p>';
+    return '<section class="ep-settings__panel ep-settings__plant-teams" aria-labelledby="settings-plant-teams-title">' +
+      '<div class="ep-settings__panel-intro"><div class="ep-settings__team-title"><div class="ep-settings__team-copy">' +
+      '<h2 id="settings-plant-teams-title">Plant team assignments</h2>' +
+      '<p>Assign one active Supervisor and multiple Site Engineers to each plant. Supervisor access is read-only and limited to assigned plants.</p>' +
+      "</div><button type=\"button\" class=\"ep-settings__button\" data-settings-action=\"refresh-plant-teams\"" +
+      (plantTeams.loading ? " disabled" : "") + ">Refresh</button></div></div>" +
+      (plantTeams.message ? '<p class="ep-settings__message" role="status">' + escape(plantTeams.message) + "</p>" : "") +
+      (plantTeams.error ? '<p class="ep-settings__form-error" role="alert">' + escape(plantTeams.error) + "</p>" : "") +
+      '<div class="ep-settings__plant-team-list">' + content + "</div></section>";
   }
 
   function plantScope(person) {
@@ -253,19 +324,16 @@
   function render() {
     if (!activeHost) return;
     var canManage = api().can("users.manage");
+    var canAssign = api().can("plants.assign");
     var existingModal = activeHost.querySelector("[data-settings-modal]");
     var list = filteredUsers();
-    var pageHTML = '<div class="ep-settings">' +
-      '<header class="ep-settings__page-head"><div><h1>Login access</h1>' +
-        '<p>Manage Clerk sign-in invitations, account status, roles, and equipment responsibility.</p></div>' +
-        '<span class="ep-settings__access-badge"><i></i>Clerk sign-in</span></header>' +
-      '<section class="ep-settings__panel ep-settings__team" aria-labelledby="settings-team-title">' +
+    var teamAccess = canManage
+      ? '<section class="ep-settings__panel ep-settings__team" aria-labelledby="settings-team-title">' +
         '<div class="ep-settings__panel-intro ep-settings__team-intro"><div class="ep-settings__team-title"><div class="ep-settings__team-copy"><h2 id="settings-team-title">Team &amp; access</h2>' +
           '<p>Assignees and O&amp;M Heads can work across all plants and equipment. Equipment responsibility routes site issues; PM responsibility is assigned plant-wise. Site Engineers remain assigned to one plant.</p></div>' +
-          (canManage ? '<button type="button" class="ep-settings__button ep-settings__button--primary ep-settings__routing-launch" data-settings-action="open-issue-routing" aria-haspopup="dialog">Site Issue Responsibility</button>' : '') + '</div></div>' +
-        (canManage ? renderRoleChips() :
-          '<p class="ep-settings__message" role="status">Your account does not have permission to manage login access.</p>') +
-        (canManage ? '<div class="ep-settings__toolbar">' +
+          '<button type="button" class="ep-settings__button ep-settings__button--primary ep-settings__routing-launch" data-settings-action="open-issue-routing" aria-haspopup="dialog">Site Issue Responsibility</button></div></div>' +
+        renderRoleChips() +
+        '<div class="ep-settings__toolbar">' +
           '<label class="ep-settings__sr-only" for="settings-search">Search name, email or plant</label>' +
           '<input id="settings-search" type="search" placeholder="Search name, email or plant" value="' + escape(filters.search) + '" data-settings-filter="search" />' +
           '<label class="ep-settings__sr-only" for="settings-role-filter">Filter by role</label>' +
@@ -273,9 +341,9 @@
             renderRoleOptions(filters.role === "all" ? "" : filters.role) + '</select>' +
           '<button type="button" class="ep-settings__button" data-settings-action="refresh">Refresh</button>' +
           '<button type="button" class="ep-settings__button ep-settings__button--primary" data-settings-action="invite">+ Invite person</button>' +
-        '</div>' : "") +
+        '</div>' +
         (statusMessage ? '<p class="ep-settings__message" role="status">' + escape(statusMessage) + '</p>' : "") +
-        (canManage ? (loading
+        (loading
           ? '<p class="ep-settings__empty" role="status">Loading real user accounts…</p>'
           : '<div class="ep-settings__table" role="table" aria-label="Login access accounts">' +
             '<div class="ep-settings__table-head" role="row">' +
@@ -285,9 +353,18 @@
             (list.length
               ? list.map(renderRow).join("")
               : '<p class="ep-settings__empty">' + (users.length ? "No accounts match this search." : "No user accounts were found.") + '</p>') +
-          '</div>') : "") +
+          '</div>') +
         '<p class="ep-settings__footnote">Sign-in is provided by Clerk. This page manages Solar91 invitations and database-backed access; it does not display or expose Clerk credentials.</p>' +
-      '</section>' +
+      '</section>'
+      : "";
+    var pageHTML = '<div class="ep-settings">' +
+      '<header class="ep-settings__page-head"><div><h1>' + (canManage ? "Login access" : "Plant team assignments") + '</h1>' +
+        '<p>' + (canManage
+          ? "Manage Clerk sign-in invitations, account status, roles, and plant access."
+          : "Manage Supervisor and Site Engineer assignments without access to invitations or general role changes.") +
+        '</p></div>' + (canManage ? '<span class="ep-settings__access-badge"><i></i>Clerk sign-in</span>' : "") + '</header>' +
+      teamAccess +
+      renderPlantTeams(canAssign) +
       renderEquipmentPanel(canManage) +
       renderStorageCard(canManage) +
     "</div>";
@@ -301,6 +378,72 @@
     }
     if (canManage && equipment.routeOpen) renderRoutingDialog();
     else if (routingDialog) routingDialog.remove();
+  }
+
+  function loadPlantTeams(force) {
+    if (!api().can("plants.assign") || plantTeams.loading) return Promise.resolve();
+    if (plantTeams.loaded && !force) return Promise.resolve();
+    plantTeams.loading = true;
+    plantTeams.error = "";
+    render();
+    return api().request("/api/users/plant-teams").then(function (body) {
+      plantTeams.plants = Array.isArray(body.plants) ? body.plants : [];
+      plantTeams.supervisors = Array.isArray(body.supervisors) ? body.supervisors : [];
+      plantTeams.siteEngineers = Array.isArray(body.site_engineers) ? body.site_engineers : [];
+      plantTeams.loaded = true;
+      plantTeams.error = "";
+    }).catch(function (error) {
+      plantTeams.error = error.message || "Plant assignments could not be loaded.";
+    }).finally(function () {
+      plantTeams.loading = false;
+      render();
+    });
+  }
+
+  function savePlantTeam(form) {
+    if (plantTeams.saving) return Promise.resolve();
+    var plantId = form.dataset.plantId;
+    var siteCode = form.dataset.siteCode;
+    var supervisorSelect = form.querySelector('[name="supervisor_user_id"]');
+    var engineerSelect = form.querySelector('[name="site_engineer_ids"]');
+    var supervisorId = supervisorSelect.value || null;
+    var engineerIds = Array.from(engineerSelect.selectedOptions).map(function (option) {
+      return option.value;
+    });
+    var moved = Array.from(engineerSelect.selectedOptions).filter(function (option) {
+      var source = option.getAttribute("data-plant-code");
+      return source && source !== siteCode;
+    });
+    if (moved.length && !global.confirm(
+      "Move " + moved.map(function (option) { return option.textContent.replace(/\s+\(currently .*$/, ""); }).join(", ") +
+      " from " + moved.map(function (option) { return option.getAttribute("data-plant-code"); }).join(", ") +
+      " to " + siteCode + "? Each Site Engineer can be assigned to only one plant."
+    )) return Promise.resolve();
+    if (form.dataset.previousSupervisor !== (supervisorId || "") &&
+        form.dataset.previousSupervisor && !global.confirm("Replace or remove the current Supervisor for " + siteCode + "?")) {
+      return Promise.resolve();
+    }
+
+    plantTeams.openPlantId = plantId;
+    plantTeams.saving = plantId;
+    plantTeams.error = "";
+    plantTeams.message = "";
+    render();
+    return api().request("/api/users/plant-teams/" + encodeURIComponent(plantId), {
+      method: "PUT",
+      body: { supervisor_user_id: supervisorId, site_engineer_ids: engineerIds }
+    }).then(function (result) {
+      plantTeams.saving = "";
+      plantTeams.message = "Plant team saved for " + siteCode + "." +
+        (result.moved_engineers && result.moved_engineers.length
+          ? " " + result.moved_engineers.length + " Site Engineer assignment(s) moved." : "");
+      if (global.Solar91PortalToast) global.Solar91PortalToast.success("Plant team saved");
+      return loadPlantTeams(true);
+    }).catch(function (error) {
+      plantTeams.saving = "";
+      plantTeams.error = error.message || "Plant assignments could not be saved.";
+      render();
+    });
   }
 
   // Declared here, not inside loadUsers: renderPage and the toolbar's own buttons call it.
@@ -1070,8 +1213,10 @@
   function modalHTML(mode, person, plantList) {
     var isProfile = mode === "profile";
     var role = person ? person.role : "Viewer";
-    var selectedIds = person ? (person.plants || []).map(function (plant) { return String(plant.plant_id); }) : [];
-    var selectedCodes = person ? (person.plants || []).map(function (plant) { return String(plant.site_code); }) : [];
+    var selectedIds = person && person.role === "Site Engineer"
+      ? (person.plants || []).map(function (plant) { return String(plant.plant_id); }) : [];
+    var selectedCodes = person && person.role === "Site Engineer"
+      ? (person.plants || []).map(function (plant) { return String(plant.site_code); }) : [];
     var title = mode === "invite" ? "Invite a person"
       : mode === "equipment" ? "Equipment responsibility"
       : mode === "pm-responsibility" ? "PM plant responsibility"
@@ -1112,8 +1257,9 @@
           '>' + selectedPlantOptions(plantList, mode === "invite" ? selectedCodes : selectedIds, mode === "invite") +
           '</select></label>' +
         '<p data-plant-help>' + (role === "Site Engineer" ? "Select exactly one plant." :
-          role === "Assignee" ? "All plants and equipment are available. Equipment responsibility is used for automatic assignment." :
-          "Portfolio roles have access to all plants.") + '</p>';
+        role === "Supervisor" ? "Supervisor access is read-only. Assign plants in Plant team assignments." :
+        role === "Assignee" ? "All plants and equipment are available. Equipment responsibility is used for automatic assignment." :
+        "Portfolio roles have access to all plants.") + '</p>';
     }
     return '<div class="ep-settings__modal" data-settings-modal>' +
       '<button class="ep-settings__backdrop" type="button" data-settings-action="close" aria-label="Close dialog"></button>' +
@@ -1167,6 +1313,7 @@
     plantSelect.required = needsPlants;
     if (help) {
       help.textContent = role === "Site Engineer" ? "Select exactly one plant." :
+        role === "Supervisor" ? "Supervisor access is read-only. Assign plants in Plant team assignments." :
         role === "Assignee" ? "All plants and equipment are available. Equipment responsibility is used for automatic assignment." :
         "Portfolio roles have access to all plants.";
     }
@@ -1323,6 +1470,9 @@
         equipment.message = "";
         loadEquipment(true);
         if (equipment.routeOpen) loadIssueRouting(true);
+      } else if (action === "refresh-plant-teams") {
+        plantTeams.message = "";
+        loadPlantTeams(true);
       } else if (action === "toggle-issue-routing" || action === "open-issue-routing") {
         openIssueRouting();
       } else if (action === "close-issue-routing") {
@@ -1414,6 +1564,11 @@
     });
     host.addEventListener("submit", function (event) {
       var form = event.target;
+      if (form.matches("[data-plant-team-form]")) {
+        event.preventDefault();
+        savePlantTeam(form);
+        return;
+      }
       if (!form.matches("[data-settings-form]")) return;
       event.preventDefault();
       var submit = form.querySelector('[type="submit"]');
@@ -1538,6 +1693,7 @@
     loadStorageUsage(false);
     loadRetention();
     loadEquipment(true);
+    loadPlantTeams(false);
   }
 
   global.Solar91PortalSettings = { render: renderPage };

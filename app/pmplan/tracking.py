@@ -69,7 +69,7 @@ from app.pmplan.checklist_templates import CHECKLISTS, TEMPLATE_VERSION, guidanc
 from app.pmplan.issue_bridge import create_corrective_issues, findings, raised_tickets
 CATEGORIES =["Inverter", "ACCB", "IDT Transformer", "VCB", "4 Pole + ACDB + Aux. TX",
               "Transmission line", "GSS visit", "Earth pit", "Miscellaneous"]
-ROLES = {"Site Engineer", "Assignee", "O&M Head"}
+ROLES = {"Site Engineer", "Assignee", "O&M Head", "Supervisor"}
 
 
 class PMTrackingActivity(Base, TimestampMixin):
@@ -136,7 +136,7 @@ def _bounds(month: str) -> tuple[date, date]:
 
 def _role_scope(db: Session, user: User):
     if user.role not in ROLES:
-        raise HTTPException(403, "PM tracking is available to Site Engineers, Assignees and O&M Heads")
+        raise HTTPException(403, "PM tracking is not available to your role")
     return user_scoped_plant_ids(db, user)
 
 
@@ -547,6 +547,8 @@ def checklist_guidance(equipment: str, user: Annotated[User, Depends(get_current
 @router.post("/{activity_id}/action", dependencies=[Depends(require_csrf)])
 def tracking_action(activity_id: uuid.UUID, payload: TrackingAction,
                     db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(get_current_user)]):
+    if user.role == "Supervisor":
+        raise HTTPException(403, "Supervisor access is read-only")
     scope = _role_scope(db, user)
     # Serialize all actions for a plant in PostgreSQL, not only actions on the same row.
     # A simultaneous approval and submission must see a consistent sequence.

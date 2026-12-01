@@ -686,6 +686,8 @@ def test_register_import_export_is_offered_beside_raise_issue_and_set_up_pm():
     for url in ("/api/issues/import", "/api/issues/import/template", "/api/issues/export",
                 "/api/pm-plan/import", "/api/pm-plan/import/template", "/api/pm-plan/export"):
         assert url in register, url
+    assert 'url = register.exportUrl + "/selected"' in register
+    assert '@router.post("/export/selected"' in (ROOT / "app" / "issues" / "router.py").read_text(encoding="utf-8")
 
     # Import is two steps: the file is validated with dry_run before anything is written. Both
     # steps go through uploadParams, so a register's own upload options (the PM cycle start) are
@@ -696,6 +698,11 @@ def test_register_import_export_is_offered_beside_raise_issue_and_set_up_pm():
 
     # Mounted beside each primary action, not replacing it.
     assert 'Solar91RegisterIO.controls("issues"' in issues
+    assert 'exportIds: function ()' in issues
+    assert 'rowsFor(active.context).map(function (issue) { return issue.dbId; })' in issues
+    assert 'downloadOptions = { method: "POST", body: { issue_ids: options.exportIds() || [] } };' in register
+    assert 'function downloadFile(url, fallbackName, options)' in (PORTAL_ASSETS / "js" / "portal-api.js").read_text(encoding="utf-8")
+    assert "currently loaded issues matching the active filters" in register
     assert 'data-issue-action="raise"' in issues
     assert 'Solar91RegisterIO.controls("pm"' in calendar
     assert 'data-calendar-action="open-pm-setup"' in calendar
@@ -1469,7 +1476,7 @@ def test_site_issue_register_places_id_before_action_and_labels_description():
     order = re.findall(r'\{ key: "([a-zA-Z]+)"', columns)
     assert order == [
         "plant", "equipment", "subpart", "problem", "maker", "occurred",
-        "etc", "assignee", "status", "id", "action"
+        "etc", "assignee", "status", "current", "id", "action"
     ], order
     assert '{ key: "problem", label: "Issue Description"' in columns
     assert '{ key: "occurred", label: "Occurred on"' in columns

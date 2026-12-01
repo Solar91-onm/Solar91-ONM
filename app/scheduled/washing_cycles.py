@@ -515,6 +515,8 @@ def _can_review_washing(user: User, config: WashingConfig | None) -> bool:
 def _can_add_washing_evidence(user: User, report: WashingDailyReport, config: WashingConfig | None) -> bool:
     """Before/after photos may be added while a report is Pending by its submitter (Site Engineer) or by the
     O&M Head / this plant's configured washing Assignee, who also confirm the report."""
+    if user.role == "Supervisor":
+        return False
     if report.review_status == "Confirmed":
         # An O&M entry is confirmed the moment it is saved (no second review), so its author may still attach
         # the before/after photos for it. Reports confirmed by someone else stay frozen as reviewed.
@@ -527,7 +529,7 @@ def _can_add_washing_evidence(user: User, report: WashingDailyReport, config: Wa
 def _can_access_plant(db: Session, user: User, plant_id: UUID, config: WashingConfig | None) -> bool:
     if _is_washing_manager(db, user):
         return True
-    if user.role == "Site Engineer":
+    if user.role in {"Site Engineer", "Supervisor"}:
         return plant_id in (user_scoped_plant_ids(db, user) or set())
     return False
 
@@ -842,7 +844,8 @@ def _build_overview(db: Session, user: User, include_tables: bool = False, repor
     """Washing overview as of today, or as of `as_of` (the last day of an earlier month chosen on the page): reports
     after that day are left out, so cycles, compliance, deadlines and the day-by-day status read as they stood then."""
     manager = _is_washing_manager(db, user)
-    allowed_plant_ids = user_scoped_plant_ids(db, user) or set() if user.role == "Site Engineer" else set()
+    scoped_role = user.role in {"Site Engineer", "Supervisor"}
+    allowed_plant_ids = user_scoped_plant_ids(db, user) or set() if scoped_role else set()
 
     configured_plants = select(WashingConfig.plant_id)
     table_count_columns = [
@@ -867,7 +870,7 @@ def _build_overview(db: Session, user: User, include_tables: bool = False, repor
     )
     if as_of is not None:
         latest_reports_query = latest_reports_query.where(WashingDailyReport.report_date <= as_of)
-    if user.role == "Site Engineer":
+    if scoped_role:
         table_counts_query = table_counts_query.where(WashingTable.plant_id.in_(allowed_plant_ids))
         latest_reports_query = latest_reports_query.where(WashingDailyReport.plant_id.in_(allowed_plant_ids))
     if plant_ids is not None:
@@ -891,11 +894,11 @@ def _build_overview(db: Session, user: User, include_tables: bool = False, repor
         .outerjoin(table_counts_subquery, table_counts_subquery.c.plant_id == Plant.id)
         .outerjoin(latest_reports_subquery, latest_reports_subquery.c.plant_id == Plant.id)
     )
-    if user.role == "Site Engineer":
+    if scoped_role:
         plant_stmt = plant_stmt.where(Plant.id.in_(allowed_plant_ids)).order_by(Plant.plant_name)
     elif manager:
         plant_stmt = plant_stmt.order_by(Plant.plant_name)
-    plant_config_rows = db.execute(plant_stmt).all() if manager or user.role == "Site Engineer" else []
+    plant_config_rows = db.execute(plant_stmt).all() if manager or scoped_role else []
 
     visible_configs = []
     table_counts: dict[UUID, int] = {}
@@ -906,7 +909,7 @@ def _build_overview(db: Session, user: User, include_tables: bool = False, repor
     for row in plant_config_rows:
         plant, config, assignee_name, table_count, last_report = row[:5]
         pool.append(plant)
-        if config is None or not (manager or (user.role == "Site Engineer" and plant.id in allowed_plant_ids)):
+        if config is None or not (manager or (scoped_role and plant.id in allowed_plant_ids)):
             continue
         if plant_ids is not None and plant.id not in plant_ids:
             continue
@@ -2199,6 +2202,8 @@ def create_sheet_reports(db: Session, user: User, payload: WashingSheetRequest) 
 
 
 def _load_report_for_change(db: Session, user: User, report_id: UUID):
+    if user.role == "Supervisor":
+        raise HTTPException(403, "Supervisor access is read-only")
     report = db.scalar(select(WashingDailyReport).where(WashingDailyReport.id == report_id).with_for_update())
     if not report:
         raise HTTPException(404, "Daily washing report not found")

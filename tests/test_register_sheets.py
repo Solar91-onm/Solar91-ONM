@@ -75,6 +75,45 @@ def test_issue_register_can_be_narrowed_to_one_plant(client, db):
     assert {row[1] for row in rows[1:]} == {"RG01"}
 
 
+def test_issue_export_can_include_only_selected_loaded_rows_in_requested_order(client, db):
+    _seed(client, db)
+    issues = client.get("/api/issues?limit=200").json()
+    descriptions = {
+        issue["description"]: issue["id"]
+        for issue in issues
+    }
+    ids = [descriptions["Register issue 1"], descriptions["Register issue 0"]]
+    response = client.post("/api/issues/export/selected", json={"issue_ids": ids})
+    rows = _rows(_sheet(response))
+    description_at = rows[0].index("Description")
+    assert [row[description_at] for row in rows[1:]] == ["Register issue 1", "Register issue 0"]
+
+    empty = _rows(_sheet(client.post("/api/issues/export/selected", json={"issue_ids": []})))
+    assert len(empty) == 1, "an empty filtered table must not fall back to the full register"
+
+
+def test_issue_export_rejects_stale_or_out_of_scope_selected_ids(client, db):
+    plants = _seed(client, db)
+    issues = client.get("/api/issues?limit=200").json()
+    other_plant_issue = next(issue for issue in issues if issue["plant_id"] == plants[1]["id"])
+    engineer = User(auth_provider="test", external_subject="register-selected-engineer",
+                    email="register-selected-engineer@example.com", display_name="Selected Engineer",
+                    role="Site Engineer", is_active=True)
+    db.add(engineer)
+    db.commit()
+    db.refresh(engineer)
+    db.add(UserPlantAssignment(user_id=engineer.id, plant_id=UUID(plants[0]["id"]),
+                               assignment_role="Site Engineer"))
+    db.commit()
+    from tests import conftest
+    conftest._CURRENT_USER = db.get(User, engineer.id)
+
+    denied = client.post("/api/issues/export/selected", json={
+        "issue_ids": [other_plant_issue["id"]],
+    })
+    assert denied.status_code == 409
+
+
 def test_issue_register_download_is_limited_to_the_callers_plants(client, db):
     plants = _seed(client, db)
     engineer = User(auth_provider="test", external_subject="register-engineer",

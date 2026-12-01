@@ -99,7 +99,7 @@ def visible_plants(db: Session, user: User) -> list[Plant]:
 
 
 def overview_plants(db: Session, user: User) -> list[Plant]:
-    """Overview is portfolio-wide except for Site Engineers, who remain plant-scoped."""
+    """Overview is portfolio-wide for portfolio roles and scoped for assigned-plant roles."""
     if user.role not in {"O&M Head", "Assignee", "Administration"}:
         return visible_plants(db, user)
     return list(db.scalars(select(Plant).order_by(Plant.plant_name)))
@@ -305,7 +305,7 @@ def _last_activity(db: Session, plant_ids: list[UUID]) -> dict[UUID, datetime]:
 
 
 def _checklist_scope(db: Session, user: User, plant_ids: list[UUID]) -> list[UUID]:
-    if user.role not in {"O&M Head", "Assignee", "Site Engineer"}:
+    if user.role not in {"O&M Head", "Assignee", "Site Engineer", "Supervisor"}:
         return []
     if user.role == "Assignee":
         assigned = set(db.scalars(
@@ -316,7 +316,7 @@ def _checklist_scope(db: Session, user: User, plant_ids: list[UUID]) -> list[UUI
             )
         ))
         return [plant_id for plant_id in plant_ids if plant_id in assigned]
-    # O&M Head has portfolio scope, and every caller already scopes Site Engineers.
+    # O&M Head has portfolio scope, and callers already scope Site Engineers and Supervisors.
     return plant_ids
 
 
@@ -708,7 +708,7 @@ def portfolio(db: Session, user: User) -> dict[str, Any]:
         "asOf": datetime.now(timezone.utc).isoformat(),
         "dataVersion": overview_version(db, user, ids),
         "businessDate": today.isoformat(),
-        "scope": "assigned" if user.role == "Site Engineer" else "portfolio",
+        "scope": "assigned" if user.role in {"Site Engineer", "Supervisor"} else "portfolio",
         # A section that could not be read is named here; its figures are absent (shown as "Not available").
         "warnings": ["washing_unavailable"] if washing_rows is None else [],
     }
@@ -750,7 +750,7 @@ def portfolio_for_range(db: Session, user: User, start: date, end: date,
         return {"rows": [], "totals": aggregate([]), "startDate": start.isoformat(), "endDate": end.isoformat(),
                 "businessDate": business_today().isoformat(),
                 "dataVersion": overview_version(db, user, plant_ids),
-                "scope": "assigned" if user.role == "Site Engineer" else "portfolio"}
+                "scope": "assigned" if user.role in {"Site Engineer", "Supervisor"} else "portfolio"}
 
     start_at = datetime.combine(start, time.min, tzinfo=BUSINESS_TZ)
     end_at = datetime.combine(end + timedelta(days=1), time.min, tzinfo=BUSINESS_TZ)
@@ -815,7 +815,7 @@ def portfolio_for_range(db: Session, user: User, start: date, end: date,
     }
 
     washing_counts: dict[UUID, dict[str, int]] = {}
-    if user.role in {"O&M Head", "Assignee", "Site Engineer"}:
+    if user.role in {"O&M Head", "Assignee", "Site Engineer", "Supervisor"}:
         from app.scheduled.washing_cycles import _cycle_due_dates, _cycle_start_dates
 
         config_rows = db.execute(
@@ -932,7 +932,7 @@ def portfolio_for_range(db: Session, user: User, start: date, end: date,
         # learn today's date.
         "businessDate": business_today().isoformat(),
         "dataVersion": overview_version(db, user, plant_ids),
-        "scope": "assigned" if user.role == "Site Engineer" else "portfolio",
+        "scope": "assigned" if user.role in {"Site Engineer", "Supervisor"} else "portfolio",
         "warnings": ["washing_unavailable"] if washing_monthly is None else [],
     }
 
@@ -1451,7 +1451,7 @@ def _cycle_plan_calendar(
     limit: int,
 ) -> list[dict[str, Any]]:
     """Calendar markers for authorized plans, including nominal and chained work days."""
-    if user.role not in {"O&M Head", "Assignee", "Site Engineer"} or not plant_ids or limit <= 0:
+    if user.role not in {"O&M Head", "Assignee", "Site Engineer", "Supervisor"} or not plant_ids or limit <= 0:
         return []
 
     derived: dict[UUID, dict[str, int]] = {}

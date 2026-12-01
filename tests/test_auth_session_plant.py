@@ -1,4 +1,4 @@
-"""`/api/auth/session` names the one plant a Site Engineer is scoped to.
+"""`/api/auth/session` names a unique assigned plant when one exists.
 
 The PWA is installed on a phone and opened from the home screen, so the first thing on screen is
 the dashboard with no indication of which plant it belongs to. The manifest cannot answer that --
@@ -6,7 +6,7 @@ it is one static file served to everyone -- so the session does.
 
 The plant comes from `user_scoped_plant_ids`, the same authority every endpoint uses, so the
 topbar can never show a plant the server would not also serve data for. `plants.assigned_engineer`
-is free text and is deliberately not consulted.
+and the legacy supervisor display name are free text and are deliberately not consulted.
 """
 from __future__ import annotations
 
@@ -86,5 +86,5 @@ def test_the_rest_of_the_session_payload_is_unchanged(client, db):
     assert body["authenticated"] is True
     assert body["provider"] == "clerk"
     assert set(body["user"]) == {"id", "external_id", "name", "email", "role"}
-    assert body["role_model"] == ["O&M Head", "Assignee", "Administration", "Site Engineer"]
+    assert body["role_model"] == ["O&M Head", "Assignee", "Administration", "Supervisor", "Site Engineer"]
     assert "plants.view" in body["permissions"]

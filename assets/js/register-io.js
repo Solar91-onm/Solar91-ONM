@@ -174,9 +174,12 @@
   function controls(registerKey, options) {
     var opts = options || {};
     var cls = opts.buttonClass || "ep-sheet-io__button";
+    var exportTitle = registerKey === "issues"
+      ? "Download currently loaded issues matching the active filters"
+      : "Download the current register as an Excel file";
     return '<span class="ep-sheet-io" data-sheet-io="' + escape(registerKey) + '">' +
       '<button type="button" class="' + escape(cls) + '" data-sheet-action="export" ' +
-        'title="Download the current register as an Excel file">Export</button>' +
+        'title="' + escape(exportTitle) + '">Export</button>' +
       (opts.canImport === false ? "" :
         '<button type="button" class="' + escape(cls) + '" data-sheet-action="import" ' +
           'title="Upload an Excel or CSV file">Import</button>') +
@@ -386,9 +389,16 @@
     var action = button.getAttribute("data-sheet-action");
     var options = context || {};
     if (action === "export") {
-      var url = register.exportUrl + (options.siteCode ? "?site_code=" + encodeURIComponent(options.siteCode) : "");
+      var params = [];
+      if (options.siteCode) params.push("site_code=" + encodeURIComponent(options.siteCode));
+      var url = register.exportUrl + (params.length ? "?" + params.join("&") : "");
+      var downloadOptions;
+      if (registerKey === "issues" && typeof options.exportIds === "function") {
+        url = register.exportUrl + "/selected";
+        downloadOptions = { method: "POST", body: { issue_ids: options.exportIds() || [] } };
+      }
       button.disabled = true;
-      api().downloadFile(url, register.exportName).catch(function (error) {
+      api().downloadFile(url, register.exportName, downloadOptions).catch(function (error) {
         global.alert(error.message || "The register could not be downloaded.");
       }).then(function () { button.disabled = false; });
       return true;

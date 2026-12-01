@@ -215,13 +215,13 @@ def load_state(db:Session,user:User,include_washing:bool=True,only:set[str]|None
 
     washing=[]
     # The full bootstrap is consumed across legacy views, dashboards, reports, and exports; only lite refreshes skip washing.
-    # Roles that never receive washing (Viewer etc.) skip the query; Site Engineers / Assignees only read their own plants.
+    # Roles that never receive washing (Viewer etc.) skip the query; scoped roles only read their assigned plants.
     # Plain column rows, not ORM entities: building ~40,000 entities cost more than the whole rest of the bootstrap.
     wash_stmt=select(WashingTable.id,WashingTable.legacy_id,WashingTable.plant_id,WashingTable.inverter_no,WashingTable.secondary_inverter_no,WashingTable.table_code,WashingTable.next_due_on,WashingTable.rescheduled_to,WashingTable.legacy_payload).order_by(WashingTable.table_code)
     wash_ids=select(WashingTable.id)
     include_washing=include_washing and want("washing")
     if include_washing and not is_head(user):
-        if user.role not in {"Assignee","Site Engineer"}: include_washing=False
+        if user.role not in {"Assignee","Site Engineer","Supervisor"}: include_washing=False
         else:
             wash_scope=user_scoped_plant_ids(db,user)
             if wash_scope is not None:
@@ -265,7 +265,7 @@ def load_state(db:Session,user:User,include_washing:bool=True,only:set[str]|None
         state["_sePlant"]=state["plants"][0].get("name")
         state["dashPlant"]=state["_sePlant"]; state["schedScope"]=state["_sePlant"]; state["washPlant"]=state["_sePlant"]
         state.setdefault("issF",{}); state["issF"]["plant"]=state["_sePlant"]
-    state["_readOnly"]=user.role in {"Administration","Viewer"}
+    state["_readOnly"]=user.role in {"Administration","Supervisor","Viewer"}
     rev=db.get(StateRevision,1)
     collection_revisions={row.collection:row.revision for row in db.scalars(select(StateCollectionRevision)).all()}
     return {"state":state,"revision":rev.revision if rev else 0,"collection_revisions":collection_revisions}
@@ -297,16 +297,16 @@ def _scope_state(db:Session,user:User,state:dict[str,Any],issue_rows:list[Issue]
     for r in state.get("issues",[]):
         row=issue_by_ticket.get(str(r.get("id") or ""))
         if not row: continue
-        # Every scoped role (Assignee, Site Engineer, Viewer) is limited to its assigned plants.
+        # Every scoped role (Assignee, Site Engineer, Supervisor, Viewer) is plant-limited.
         if row.plant_id in allowed_ids: filtered.append(r)
     state["issues"]=filtered
 
-    if user.role in {"Assignee","Site Engineer"}:
+    if user.role in {"Assignee","Site Engineer","Supervisor"}:
         state["tasks"]=[t for t in state.get("tasks",[]) if t.get("plant") in allowed_names or t.get("plant") in allowed_codes]
     else:
         state["tasks"]=[]
 
-    if user.role in {"Assignee","Site Engineer"}:
+    if user.role in {"Assignee","Site Engineer","Supervisor"}:
         state["washing"]=[w for w in state.get("washing",[]) if w.get("plant") in allowed_names or w.get("plant") in allowed_codes]
         state["washMeta"]={k:v for k,v in (state.get("washMeta") or {}).items() if k in allowed_names or k in allowed_codes}
     else:

@@ -51,6 +51,11 @@ def _logo_b64() -> str | None:
         return None
 
 ROLE_POINTS = {
+    "Supervisor": [
+        "View operational records for plants assigned to you",
+        "Review issue, maintenance and plant performance information",
+        "Access is read-only; plant assignments are managed by the O&M Head or Administration",
+    ],
     "Assignee": [
         "See and act on every issue at the plants you are assigned to",
         "Run scheduled maintenance and panel-washing tasks",

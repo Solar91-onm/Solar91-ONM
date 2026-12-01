@@ -25,12 +25,13 @@
   ];
 
   // "*" = every page. A list = only those plant pages, and no portfolio-wide Overview
-  // or Login access. Data scope (one plant for a Site Engineer) is enforced by the server.
+  // or Login access. Data scope for plant-scoped roles is enforced by the server.
   var ROLE_TAB_VISIBILITY = {
     "O&M Head":        "*",
     "Assignee":        "*",
     "Administration":  "*",
     "Site Engineer":   ["health", "pm", "washing", "movable-assets"],
+    "Supervisor":      ["details", "health", "pm", "washing", "movable-assets"],
     "Viewer":          "*"
   };
 
@@ -41,7 +42,7 @@
   // (Assignee was shown the button but bounced back to the Dashboard by the guard).
   // The server enforces the same roles (SECURITY_CONTACT_ROLES / SECURITY_MOVE_ROLES).
   var SECURITY_PAGE_ROLES = ["O&M Head", "Assignee", "Administration"];
-  var REQUIREMENTS_PAGE_ROLES = ["O&M Head", "Assignee", "Administration", "Site Engineer"];
+  var REQUIREMENTS_PAGE_ROLES = ["O&M Head", "Assignee", "Administration", "Site Engineer", "Supervisor"];
 
   function canOpenSecurity(role) {
     return SECURITY_PAGE_ROLES.indexOf(role) !== -1;

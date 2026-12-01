@@ -163,6 +163,7 @@
     actionsFor: "",
     actions: [],
     actionsLoading: false,
+    actionsRequestId: 0,
     actionsError: "",
     actionSaving: false,
     actionError: "",
@@ -566,6 +567,7 @@
     { key: "assignee", label: "Assigned to", sort: function (i) { return i.assignee; } },
     { key: "status", label: "Status",
       sort: function (i) { return ["Unhealthy", "In Progress", "Solved"].indexOf(statusGroup(i.status)); } },
+    { key: "current", label: "Current" },
     { key: "id", label: "Issue ID", sort: function (i) { return i.id; } },
     { key: "action", label: "Action" }
   ];
@@ -765,9 +767,11 @@
             : '<span class="ep-issues__unassigned">Unassigned</span>') + '</td>' +
           '<td data-label="' + labels[8] + '"><span class="ep-issues__status ep-issues__status--' +
             statusTone(issue.status) + '"><i></i>' + escape(issue.status) + '</span></td>' +
-          '<td data-label="' + labels[9] + '"><button type="button" class="ep-issues__ticket-link" data-issue-open="' +
+          '<td data-label="' + labels[9] + '"><button type="button" class="ep-issues__button ep-issues__button--small ep-issues__current-action" data-issue-actions="' +
+            escape(issue.id) + '" aria-label="View actions for ' + escape(issue.id) + '">View actions</button></td>' +
+          '<td data-label="' + labels[10] + '"><button type="button" class="ep-issues__ticket-link" data-issue-open="' +
             escape(issue.id) + '">' + escape(issue.id) + '</button></td>' +
-          '<td data-label="' + labels[10] + '">' + (!canEditIssue(issue)
+          '<td data-label="' + labels[11] + '">' + (!canEditIssue(issue)
             // Not editable by this role, but they can still report on it: the column opens the
             // ticket on its updates rather than saying "Saved" and offering nothing.
             ? '<button type="button" class="ep-issues__ticket-link" data-issue-update-open="' +
@@ -1577,23 +1581,44 @@
     var issue = state.rows.find(function (row) { return row.id === state.modalId; }) || null;
     var isForm = state.modalMode === "create" || state.modalMode === "edit";
     var isWizard = state.modalMode === "create";
+    var isActionLog = state.modalMode === "action-log";
     var title = isWizard ? "Raise issue ticket" :
       state.modalMode === "edit" ? "Edit " + ((issue && issue.id) || "issue") :
+        isActionLog ? "Action Log" :
         state.modalMode === "close" ? "Close issue" : (issue && issue.id) || "Issue details";
     var ticketSubtitle = issue
-      ? escape(issue.plantCode + (issue.plantName ? " · " + issue.plantName : ""))
+      ? escape((isActionLog ? issue.id + " · " : "") +
+          issue.plantCode + (issue.plantName ? " · " + issue.plantName : ""))
       : "Saved Solar91 O&M ticket";
-    return '<div class="ep-issues__overlay" data-issue-overlay>' +
-      '<button type="button" class="ep-issues__backdrop" data-issue-action="close" aria-label="Close issue details"></button>' +
-      '<aside class="ep-issues__drawer" role="dialog" aria-modal="true" aria-labelledby="issue-drawer-title">' +
+    return '<div class="ep-issues__overlay' + (isActionLog ? ' ep-issues__action-overlay' : '') +
+      '" data-issue-overlay>' +
+      '<button type="button" class="ep-issues__backdrop" data-issue-action="close" aria-label="' +
+        (isActionLog ? "Close Action Log" : "Close issue details") + '"></button>' +
+      '<aside class="ep-issues__drawer' + (isActionLog ? ' ep-issues__action-drawer' : '') +
+        '" role="dialog" aria-modal="true" aria-labelledby="issue-drawer-title">' +
         '<header class="ep-issues__drawer-head"><div>' +
           (isWizard ? "" : '<p>' + ticketSubtitle + '</p>') +
           '<h2 id="issue-drawer-title">' + escape(title) + '</h2></div>' +
-          '<button type="button" class="ep-issues__drawer-x" data-issue-action="close" aria-label="Close">×</button></header>' +
+          '<button type="button" class="ep-issues__drawer-x" data-issue-action="close" aria-label="' +
+            (isActionLog ? "Close Action Log" : "Close") + '">×</button></header>' +
         (isWizard
           ? '<div class="ep-issues__drawer-content">' + renderRaiseWizard(context) + '</div>'
           : isForm
           ? '<div class="ep-issues__drawer-content">' + renderEditForm(issue) + '</div>'
+          : isActionLog
+          ? '<div class="ep-issues__drawer-content">' +
+            '<div class="ep-issues__drawer-summary">' +
+              '<div class="ep-issues__drawer-equipment">' + escape(issue ? issue.equipment : "Issue unavailable") + '</div>' +
+              (issue ? '<span class="ep-issues__status ep-issues__status--' + statusTone(issue.status) +
+                '"><i></i>' + escape(issue.status) + '</span>' : '') +
+              '<p><strong>' + escape(issue ? issue.id : "Issue unavailable") + '</strong>' +
+                (issue ? ' · ' + escape(issue.plantCode + (issue.plantName ? " · " + issue.plantName : "")) : '') +
+                '</p>' +
+              '<p class="ep-issues__drawer-description">' + escape(issue && issue.problem || "No description recorded.") + '</p>' +
+            '</div>' + renderActionLog(issue || {
+              id: "Issue unavailable", dbId: "", status: "Closed", assignee: "",
+              equipment: "", plantCode: "", plantName: "", problem: ""
+            }) + '</div>'
           : renderDetails(issue || {
           id: "Issue unavailable", plantCode: "", plantName: "", equipment: "", status: "Unhealthy",
           problem: "", reportedAt: "", reportedBy: "", assignee: "", notes: ""
@@ -1937,24 +1962,25 @@
 
   /** This ticket's recorded actions, newest first. One fetch per ticket per drawer opening. */
   function loadActionsForDrawer(host, issue) {
-    if (state.actionsFor === issue.dbId || state.actionsLoading) return;
+    if (state.actionsFor === issue.dbId && !state.actionsError) return;
+    var requestId = ++state.actionsRequestId;
     state.actionsFor = issue.dbId;
     state.actions = [];
     state.actionsLoading = true;
     state.actionsError = "";
     renderDrawerOnly();
     global.Solar91PortalAPI.request("/api/issues/" + encodeURIComponent(issue.dbId) + "/activity").then(function (rows) {
-      if (!active || active.host !== host || state.actionsFor !== issue.dbId) return;
+      if (!active || active.host !== host || state.actionsRequestId !== requestId) return;
       var history = Array.isArray(rows) ? rows : (rows && rows.activity) || [];
       state.actions = history.filter(function (row) { return row.action === "issue.progress"; }).reverse();
       // The same read serves the conversation, so opening a ticket still costs one request.
       state.updates = history.filter(function (row) { return row.action === "issue.message"; }).reverse();
     }).catch(function (error) {
-      if (!active || active.host !== host || state.actionsFor !== issue.dbId) return;
+      if (!active || active.host !== host || state.actionsRequestId !== requestId) return;
       state.actionsFor = "";  // a failed read must not look like "no actions yet"
       state.actionsError = (error && error.message) || "The action log could not be loaded.";
     }).then(function () {
-      if (!active || active.host !== host) return;
+      if (!active || active.host !== host || state.actionsRequestId !== requestId) return;
       state.actionsLoading = false;
       if (state.modalMode) renderDrawerOnly();
     });
@@ -2568,12 +2594,29 @@
       // The shared Import / Export control handles its own clicks.
       if (global.Solar91RegisterIO && global.Solar91RegisterIO.handleClick(event, {
         siteCode: (active.context && active.context.plantCode) || "",
+        exportIds: function () {
+          return active && active.host === host
+            ? rowsFor(active.context).map(function (issue) { return issue.dbId; })
+            : [];
+        },
         onImported: function () { state.loaded = false; renderView(); }
       })) return;
       var sortButton = event.target.closest("[data-issue-sort]");
       if (sortButton) {
         global.Solar91PortalSort.next(state.columnSort, sortButton.getAttribute("data-issue-sort"));
         renderView();
+        return;
+      }
+      var actionsLink = event.target.closest("[data-issue-actions]");
+      if (actionsLink) {
+        var actionsIssue = state.rows.find(function (row) { return row.id === actionsLink.dataset.issueActions; });
+        if (!actionsIssue) return;
+        state.modalId = actionsIssue.id;
+        state.modalMode = "action-log";
+        state.actionError = "";
+        state.actionsError = "";
+        renderDrawerOnly();
+        loadActionsForDrawer(host, actionsIssue);
         return;
       }
       var actionButton = event.target.closest("[data-issue-action]");
@@ -2687,6 +2730,8 @@
         state.categoryError = "";
         // The log is re-read next time: someone else may have recorded an action meanwhile.
         state.actionsFor = "";
+        state.actionsRequestId += 1;
+        state.actionsLoading = false;
         state.actions = [];
         state.actionError = "";
         state.actionsError = "";
@@ -2795,23 +2840,6 @@
       // Nothing else writes locally: tickets are created through submitLiveIssue
       // above, edited through saveIssueEdit, and the rest of the workflow
       // (progress, resolution, closing) stays in the main O&M app.
-    });
-    host.addEventListener("keydown", function (event) {
-      if (event.key === "Escape" && active && active.host === host && state.modalMode) {
-        if (state.submitting || state.actionSaving) return;
-        if (state.modalMode === "create") clearDraftPhotoPending(state.draft);
-        state.modalMode = "";
-        state.modalId = "";
-        state.draft = null;
-        state.editDraft = null;
-        state.wizardStep = 1;
-        state.actionsFor = "";
-        state.actions = [];
-        state.actionError = "";
-        state.actionsError = "";
-        state.actionDraft = null;
-        renderDrawerOnly();
-      }
     });
   }
 
@@ -3515,8 +3543,29 @@
     state.requestId += 1;
   }
 
+  function closeDrawerOnEscape(event) {
+    if (event.key !== "Escape" || !active || !state.modalMode) return;
+    if (state.submitting || state.actionSaving) return;
+    event.preventDefault();
+    if (state.modalMode === "create") clearDraftPhotoPending(state.draft);
+    state.modalMode = "";
+    state.modalId = "";
+    state.draft = null;
+    state.editDraft = null;
+    state.wizardStep = 1;
+    state.actionsFor = "";
+    state.actionsRequestId += 1;
+    state.actionsLoading = false;
+    state.actions = [];
+    state.actionError = "";
+    state.actionsError = "";
+    state.actionDraft = null;
+    renderDrawerOnly();
+  }
+
   // A committed catalogue edit invalidates the register once, not on every navigation.
   document.addEventListener("portal:plants-changed", invalidate);
+  document.addEventListener("keydown", closeDrawerOnEscape);
 
   global.Solar91PortalIssues = {
     render: render,

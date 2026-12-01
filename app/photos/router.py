@@ -44,7 +44,10 @@ PHOTO_STORAGE_FULL = "Photo storage is full — contact an administrator."
 
 
 def _role(user: User, write=False):
-    allowed = {"O&M Head", "Assignee", "Site Engineer"} if write else {"O&M Head", "Assignee", "Site Engineer", "Administration"}
+    allowed = (
+        {"O&M Head", "Assignee", "Site Engineer"}
+        if write else {"O&M Head", "Assignee", "Site Engineer", "Administration", "Supervisor"}
+    )
     if not user.is_active or user.role not in allowed:
         raise HTTPException(403, "Photo Intelligence is not available for this account")
 

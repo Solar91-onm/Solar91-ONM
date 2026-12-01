@@ -18,7 +18,7 @@ from app.core.security import ROLE_PERMISSIONS, ensure_plant_scope, has_portfoli
 from app.issues import importer as issue_importer
 from app.issues.deadlines import deadline_settings, save_deadline_hours
 from app.issues.repository import OPEN_ISSUE_STATUSES, IssueRepository
-from app.issues.schemas import AssignmentRequest, BulkAssignRequest, CloseRequest, StepBackRequest, IssueCommentCreate, IssueCommentReview, IssueCreate, IssueDatesUpdate, IssueDeadlinesUpdate, IssueETCUpdate, IssueOut, IssueStatusRequest, IssueStepCreate, IssueStepUpdate, IssueUpdate, IssueDeleteRequest, IssueRestoreRequest, ProgressRequest, ResolveRequest, ReopenRequest, normalize_issue_severity
+from app.issues.schemas import AssignmentRequest, BulkAssignRequest, CloseRequest, StepBackRequest, IssueCommentCreate, IssueCommentReview, IssueCreate, IssueDatesUpdate, IssueDeadlinesUpdate, IssueETCUpdate, IssueExportSelection, IssueOut, IssueStatusRequest, IssueStepCreate, IssueStepUpdate, IssueUpdate, IssueDeleteRequest, IssueRestoreRequest, ProgressRequest, ResolveRequest, ReopenRequest, normalize_issue_severity
 from app.issues.service import IssueService
 from app.photos.imaging import header_matches
 from app.storage.service import SupabaseStorage
@@ -58,8 +58,23 @@ def issue_upload_template(db:Annotated[Session,Depends(get_db)],user:Annotated[U
 
 @router.get("/export")
 def export_issues(db:Annotated[Session,Depends(get_db)],user:Annotated[User,Depends(get_current_user)],site_code:str|None=None):
-    """Download the current Site Issues register for the caller's scope as a workbook."""
-    return Response(content=issue_importer.export_bytes(db,user,site_code=site_code),
+    """Download the full permitted Site Issues register."""
+    return Response(content=issue_importer.export_bytes(
+                        db, user, site_code=site_code),
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition":'attachment; filename="Site_Issues_Register.xlsx"',
+                             "Cache-Control":"private, no-store"})
+
+@router.post("/export/selected", dependencies=[Depends(require_csrf)])
+def export_selected_issues(
+    data: IssueExportSelection,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+):
+    """Download exactly the loaded issue rows selected by the register's active filters."""
+    if len(data.issue_ids) != len(set(data.issue_ids)):
+        raise HTTPException(422, "Duplicate issue IDs are not allowed")
+    return Response(content=issue_importer.export_bytes(db, user, issue_ids=data.issue_ids),
                     media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition":'attachment; filename="Site_Issues_Register.xlsx"',
                              "Cache-Control":"private, no-store"})
@@ -117,15 +132,22 @@ def equipment_summary(db:Annotated[Session,Depends(get_db)],user:Annotated[User,
     The Overview's equipment tiles need per-plant counts, not the tickets themselves; reading the ticket
     list for that was ~126 KB on every sign-in.
 
-    ``open`` counts EVERY open ticket in the category. ``units`` counts only the units of tickets whose equipment is
-    recorded as NOT running (``equipment_running IS FALSE``). A Running or unanswered issue remains an open ticket,
-    but does not reduce running/working units for either Inverters or Strings.
+    ``open`` counts EVERY open ticket in the category. What ``units`` counts depends on the equipment, because the
+    two behave differently in the field:
+
+    * **Strings** — a string either produces or it does not; there is no "running with a fault" state for one, so a
+      string carrying an open ticket is a string that is not working. Every open String ticket's units count.
+    * **Everything else (Inverters)** — an inverter can keep running with a reported fault, so only a ticket recorded
+      as a breakdown (``equipment_running IS FALSE``) lowers the running count. A Running or unanswered inverter
+      ticket stays open without reducing running units.
 
     Scope is the caller's: a role without portfolio scope sees only its assigned plants, and a plant with no open
     ticket in this category is simply absent.
     """
+    unit_total=func.coalesce(Issue.unit_count,1)
     # CASE, not a WHERE: the open count must still include tickets whose equipment is running.
-    units=func.sum(case((Issue.equipment_running.is_(False),func.coalesce(Issue.unit_count,1)),else_=0))
+    units=(func.sum(unit_total) if (vertical or "").casefold()=="string"
+           else func.sum(case((Issue.equipment_running.is_(False),unit_total),else_=0)))
     stmt=(select(Plant.site_code,func.count(Issue.id),units)
           .join(Plant,Plant.id==Issue.plant_id)
           .where(Issue.deleted_at.is_(None),Issue.status.in_(OPEN_ISSUE_STATUSES))

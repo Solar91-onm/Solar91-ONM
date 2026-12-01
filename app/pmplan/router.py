@@ -43,12 +43,11 @@ router = APIRouter(prefix="/api/pm-plan", tags=["Preventive Maintenance plan"])
 SAFETY_OPTIONS = ["—", "PTW required", "LOTO required", "PTW + LOTO required"]
 PLANNER_ROLES = {"O&M Head"}          # templates, apply, Excel import
 CREATOR_ROLES = {"O&M Head", "Assignee"}  # quick add (Assignee: own plants only)
-# Reading the saved unit counts is deliberately wider than editing them: a Site Engineer's
-# dashboard shows the inverter and string counts for their own plant, which otherwise read
-# "Unit counts are not available to your role". The read below is already narrowed by
-# user_scoped_plant_ids(), which limits a Site Engineer to exactly their assigned plant, so it
-# exposes no other plant. Every write endpoint keeps the narrower CREATOR_ROLES.
-UNIT_CONFIG_READ_ROLES = CREATOR_ROLES | {"Site Engineer"}
+# Reading saved unit counts is deliberately wider than editing them: assigned-plant roles need
+# these for read-only dashboards. The read is narrowed by user_scoped_plant_ids(); every write
+# endpoint keeps the narrower CREATOR_ROLES.
+UNIT_CONFIG_READ_ROLES = CREATOR_ROLES | {"Site Engineer", "Supervisor"}
+CYCLE_PLAN_READ_ROLES = CREATOR_ROLES | {"Supervisor"}
 TEMPLATE_WRITERS = {"O&M Head"}
 MAX_TASKS_PER_CALL = 2000
 _ASSET_BY_LOWER = {a.casefold(): a for a in ALLOWED_ASSETS}
@@ -983,6 +982,9 @@ def _cycle_plan_scope(db: Session, user: User, plant: Plant) -> None:
         responsibility = db.get(PlantResponsibility, {"plant_id": plant.id, "area": "pm"})
         if responsibility is None or responsibility.assigned_user_id != user.id:
             raise HTTPException(403, f"{plant.plant_name} is outside your assigned PM plants")
+    elif user.role == "Supervisor":
+        if plant.id not in (user_scoped_plant_ids(db, user) or set()):
+            raise HTTPException(403, f"{plant.plant_name} is outside your assigned plants")
     elif user.role != "O&M Head":
         raise HTTPException(403, f"{plant.plant_name} is outside your assigned plants")
 
@@ -1014,7 +1016,7 @@ def list_cycle_plans(db: Annotated[Session, Depends(get_db)], user: Annotated[Us
 
     A paused plant is listed, not hidden: the O&M Head needs to see how much of the portfolio has
     no tracker yet. Paused plants are NOT counted as zero-compliance anywhere."""
-    _require(user, CREATOR_ROLES, "Cycle plans are available to the O&M Head and Assignees")
+    _require(user, CYCLE_PLAN_READ_ROLES, "Cycle plans are not available to your role")
     allowed = user_scoped_plant_ids(db, user)
     plants = [p for p in db.scalars(select(Plant).order_by(Plant.site_code))
               if (allowed is None or p.id in allowed) and (p.status or "").casefold() != "inactive"]
@@ -1043,7 +1045,7 @@ def list_cycle_plans(db: Annotated[Session, Depends(get_db)], user: Annotated[Us
 def get_cycle_plan(plant_key: str, db: Annotated[Session, Depends(get_db)],
                    user: Annotated[User, Depends(get_current_user)], cycle_start: date | None = None):
     """One plant's stored plan, how it resolves, and the calendar chaining will produce for its month."""
-    _require(user, CREATOR_ROLES, "Cycle plans are available to the O&M Head and Assignees")
+    _require(user, CYCLE_PLAN_READ_ROLES, "Cycle plans are not available to your role")
     plant = _resolve_plants(db, [plant_key])[0]
     _cycle_plan_scope(db, user, plant)
     editable = _can_edit_cycle_plan(db, user, plant)

@@ -14,6 +14,7 @@ import io
 import logging
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
+from uuid import UUID
 
 from fastapi import HTTPException
 from openpyxl import Workbook
@@ -149,16 +150,34 @@ def template_bytes(db: Session, user: User) -> bytes:
 
 EXPORT_HEADERS = ("Ticket", "Site code", "Plant name", "Issue category", "Problem", "Serial number",
                   "Supplier / Maker", "Units", "Description", "Severity", "Status", "Occurred on",
-                  "Target date", "Assignee", "Impact", "Fixed on", "Closed on", "Photos")
+                  "Target date", "Assignee", "Impact", "Fixed / Closed On", "Photos")
 MAX_EXPORT_ROWS = 20000
 
 
-def export_bytes(db: Session, user: User, *, site_code: str | None = None) -> bytes:
-    """The current Site Issues register as a workbook, in the caller's plant scope.
+def _resolution_export_date(issue: Issue) -> date | None:
+    """Prefer the date matching the final status; never show resolution dates on open tickets."""
+    status = (issue.status or "").strip().casefold()
+    if status == "closed":
+        return issue.closed_on or issue.fixed_on
+    if status in {"resolved", "solved"}:
+        return issue.fixed_on or issue.closed_on
+    return None
 
-    Read-only: the same rows the portal already shows this user, in the column order of the upload
-    template so an exported register can be corrected and uploaded back. Deleted tickets stay out.
+
+def export_bytes(
+    db: Session,
+    user: User,
+    *,
+    site_code: str | None = None,
+    issue_ids: list[UUID] | None = None,
+) -> bytes:
+    """The Site Issues register as a workbook, in the caller's plant scope.
+
+    When ``issue_ids`` is provided, export only that selected loaded page. Deleted or out-of-scope
+    IDs are rejected as stale instead of being silently omitted. Otherwise export the full register.
     """
+    if issue_ids is not None and len(issue_ids) > MAX_EXPORT_ROWS:
+        raise HTTPException(422, "A selected-issues export can contain at most 20,000 rows")
     allowed = _scoped_plants(db, user)
     plants = {plant.id: plant for plant in db.scalars(select(Plant))}
     statement = select(Issue).where(Issue.deleted_at.is_(None))
@@ -175,8 +194,18 @@ def export_bytes(db: Session, user: User, *, site_code: str | None = None) -> by
         if allowed is not None and match.id not in allowed:
             raise HTTPException(403, "That plant is outside your scope")
         statement = statement.where(Issue.plant_id == match.id)
+    if issue_ids is not None:
+        if issue_ids:
+            statement = statement.where(Issue.id.in_(issue_ids))
+        else:
+            statement = statement.where(False)
     # Newest first, and bounded: a register download must not become an unbounded table read.
     rows = list(db.scalars(statement.order_by(Issue.created_at.desc()).limit(MAX_EXPORT_ROWS)))
+    if issue_ids is not None and len(rows) != len(issue_ids):
+        raise HTTPException(409, "Some selected issues are no longer available. Refresh the register and try again.")
+    if issue_ids is not None:
+        rows_by_id = {issue.id: issue for issue in rows}
+        rows = [rows_by_id[issue_id] for issue_id in issue_ids]
 
     workbook = Workbook()
     sheet = workbook.active
@@ -204,14 +233,13 @@ def export_bytes(db: Session, user: User, *, site_code: str | None = None) -> by
             issue.etc_at.astimezone(PLANT_TIMEZONE).date() if issue.etc_at else None,
             issue.assignee_text,
             issue.impact,
-            issue.fixed_on,
-            issue.closed_on,
+            _resolution_export_date(issue),
             issue.photo_count or 0,
         ])
-    for index, width in enumerate((16, 14, 30, 22, 24, 18, 22, 8, 50, 12, 16, 14, 14, 24, 30, 14, 14, 10), start=1):
+    for index, width in enumerate((16, 14, 30, 22, 24, 18, 22, 8, 50, 12, 16, 14, 14, 24, 30, 14, 10), start=1):
         sheet.column_dimensions[sheet.cell(1, index).column_letter].width = width
-    # Occurred on, Target date, Fixed on and Closed on.
-    for column in ("L", "M", "P", "Q"):
+    # Occurred on, Target date, and the consolidated resolution date.
+    for column in ("L", "M", "P"):
         for row in range(2, len(rows) + 2):
             sheet[f"{column}{row}"].number_format = "DD-MM-YYYY"
     # A cell beginning = + - @ is otherwise executed as a formula when the file is opened.

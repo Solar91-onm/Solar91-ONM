@@ -14,7 +14,7 @@ from app.core.config import get_settings
 from app.core.traffic import TokenBuckets
 
 _user_buckets = TokenBuckets()
-from app.core.models import User, UserPlantAssignment
+from app.core.models import Plant, User, UserPlantAssignment
 
 
 def _session_token(request: Request) -> str | None:
@@ -60,7 +60,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "plants.view", "plants.manage", "issues.view", "issues.create", "issues.progress", "issues.resolve",
         "issues.manage", "issues.close", "handover.manage", "tasks.view", "tasks.create", "tasks.execute",
         "tasks.manage", "washing.manage", "services.manage", "documents.view", "users.manage", "audit.view",
-        "reports.view", "performance.view", "services.view", "requirements.view", "requirements.create",
+        "plants.assign", "reports.view", "performance.view", "services.view", "requirements.view", "requirements.create",
         "requirements.manage",
     },
     # Assignees have portfolio-wide plant access; equipment responsibility routes work, not visibility.
@@ -72,7 +72,12 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
     # Administration is a read-only Command Center and Reports role.
     "Administration": {
         "plants.view", "issues.view", "tasks.view", "reports.view",
-        "requirements.view", "requirements.manage",
+        "plants.assign", "requirements.view", "requirements.manage",
+    },
+    # Supervisors can read operational data for plants assigned to them, but have no write permissions.
+    "Supervisor": {
+        "plants.view", "issues.view", "tasks.view", "reports.view", "performance.view",
+        "requirements.view",
     },
     # Exactly one assigned plant; no fleet-wide modules.
     "Site Engineer": {
@@ -188,14 +193,20 @@ def user_scoped_plant_ids(db: Session, user: User) -> set[UUID] | None:
     """Plants visible to a role. ``None`` means the whole portfolio.
 
     Assignees and O&M Heads see the whole portfolio. Site Engineers are limited
-    to their explicit plant assignment; a plant's free-text ``assigned_engineer``
-    field is never treated as an authorization boundary.
+    to their explicit plant assignment; Supervisors are limited to plants whose
+    authoritative supervisor user reference matches their account. Free-text
+    plant contact fields are never treated as authorization boundaries.
 
     * **Site Engineer** — deliberately strict: exactly one plant. Zero is a
       pending-access state and more than one is a configuration error.
+    * **Supervisor** — zero or more plants, assigned through ``supervisor_user_id``.
     """
     if user.role in {"O&M Head", "Administration", "Assignee"}:
         return None
+    if user.role == "Supervisor":
+        return set(db.scalars(
+            select(Plant.id).where(Plant.supervisor_user_id == user.id)
+        ))
     explicit = set(
         db.scalars(
             select(UserPlantAssignment.plant_id).where(
@@ -226,7 +237,9 @@ ROLE_MODULES: dict[str, list[str]] = {
     "Assignee": ["Command Center", "Plants", "Site Issues", "Preventive Maintenance", "Work / Assignments",
                  "Project Handover", "Extra Services", "Notifications", "Operations Calendar", "Requirements",
                  "My Profile"],
-    "Administration": ["Command Center", "Operations Calendar", "Requirements"],
+    "Administration": ["Command Center", "Operations Calendar", "Requirements", "Settings"],
+    "Supervisor": ["Command Center", "Plants", "Site Issues", "Preventive Maintenance",
+                   "Operations Calendar", "Requirements", "My Profile"],
     "Site Engineer": ["Command Center", "My Plant", "Site Issues", "Preventive Maintenance", "Notifications",
                       "Operations Calendar", "Requirements", "My Profile"],
     "Viewer": ["Notifications", "My Profile"],

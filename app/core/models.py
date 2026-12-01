@@ -53,10 +53,20 @@ class Plant(Base, TimestampMixin):
     status: Mapped[str] = mapped_column(String(60), default="active")
     assigned_engineer: Mapped[str | None] = mapped_column(String(255))
     supervisor: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    supervisor_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
     source: Mapped[str] = mapped_column(String(60), default="database")
     custom_fields: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     legacy_payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    __table_args__ = (
+        Index(
+            "ix_plants_supervisor_user_id",
+            "supervisor_user_id",
+            postgresql_where=text("supervisor_user_id IS NOT NULL"),
+        ),
+    )
 
     @validates("site_code")
     def _canonicalize_site_code(self, _key: str, value: str) -> str:

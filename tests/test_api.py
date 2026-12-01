@@ -556,11 +556,19 @@ def test_bootstrap_contains_authenticated_scope_permissions_and_identity(client,
     assert 'Settings' not in body['modules']
 
 
-def test_administration_bootstrap_exposes_only_command_centre_and_calendar(client, db):
+def test_administration_bootstrap_exposes_its_read_only_modules_and_plant_assignment(client, db):
+    """Administration reads the Command Centre and now also opens Settings.
+
+    Settings is there for one reason: Plant team assignments (``plants.assign``). The role
+    stays read-only everywhere else and must never pick up ``users.manage``, which is what
+    carries invitations, account status and general role changes.
+    """
     login_user(client, db, role='Administration', name='Executive', email='exec-modules@example.com')
     body = client.get('/api/bootstrap').json()
-    assert body['modules'] == ['Command Center', 'Operations Calendar', 'Requirements']
-    assert 'tasks.create' not in body['permissions']
+    assert body['modules'] == ['Command Center', 'Operations Calendar', 'Requirements', 'Settings']
+    assert 'plants.assign' in body['permissions']
+    for forbidden in ('tasks.create', 'users.manage', 'plants.manage', 'issues.create'):
+        assert forbidden not in body['permissions'], forbidden
 
 
 def test_issue_domain_mutations_create_user_notifications_and_server_ticket(client, db):

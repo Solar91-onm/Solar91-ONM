@@ -159,14 +159,20 @@
    * same bearer token, honours the filename the server sets in Content-Disposition, and surfaces a
    * failed download as a readable error instead of saving an HTML or JSON error page as a .xlsx.
    */
-  function downloadFile(url, fallbackName) {
+  function downloadFile(url, fallbackName, options) {
     if (typeof global.clerkToken !== "function") {
       return Promise.reject(new Error("Solar91 sign-in is not ready. Reload the page."));
     }
+    var requestOptions = options || {};
     return global.clerkToken().then(function (token) {
       var headers = {};
       if (token) headers.Authorization = "Bearer " + token;
-      return fetch(url, { headers: headers });
+      if (requestOptions.body !== undefined) headers["Content-Type"] = "application/json";
+      return fetch(url, {
+        method: requestOptions.method || "GET",
+        headers: headers,
+        body: requestOptions.body === undefined ? undefined : JSON.stringify(requestOptions.body)
+      });
     }).then(function (response) {
       if (!response.ok) {
         return response.json().catch(function () { return {}; }).then(function (body) {

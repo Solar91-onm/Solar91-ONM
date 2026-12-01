@@ -93,6 +93,10 @@ class IssueRestoreRequest(BaseModel):
     reason: str = Field(min_length=8, max_length=500)
 
 
+class IssueExportSelection(BaseModel):
+    issue_ids: list[UUID] = Field(max_length=20_000)
+
+
 class AssignmentRequest(BaseModel):
     assignee_text: str | None = None          # display name; used only when assigned_to is not sent
     assigned_to: UUID | None = None           # the Assignee's user id (preferred)

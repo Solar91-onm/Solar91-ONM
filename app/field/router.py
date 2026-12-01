@@ -25,7 +25,7 @@ from app.core.security import (
 )
 
 router = APIRouter(prefix="/api/field", tags=["Field Desk"])
-LIVE_ROLES = {"O&M Head", "Assignee", "Site Engineer", "Administration"}
+LIVE_ROLES = {"O&M Head", "Assignee", "Site Engineer", "Administration", "Supervisor"}
 # Ask Solar91 (the chatbot: /ask and its /search refinements) is for the O&M Head, Assignees and Administration only.
 ASSISTANT_ROLES = {"O&M Head", "Assignee", "Administration"}
 ACTIVE_ISSUE_STATUSES = {"Open", "Assigned", "Acknowledged", "In Progress", "Pending Vendor", "Pending Parts/Vendor", "Pending Closure"}
@@ -122,7 +122,7 @@ def field_overview(
                 "due": due.isoformat() if due else None, "overdue_days": max(0, (today - due).days) if due else 0,
                 "assignee": t.assignee_text or "", "safety": (t.safety or "")[:600]}
     return {
-        "role": user.role, "scope": "one-plant" if user.role == "Site Engineer" else "assigned-types" if user.role == "Assignee" else "portfolio",
+        "role": user.role, "scope": "one-plant" if user.role == "Site Engineer" else "assigned-plants" if user.role == "Supervisor" else "assigned-types" if user.role == "Assignee" else "portfolio",
         "plants": [{"id": str(p.id), "name": p.plant_name, "code": p.site_code} for p in plants],
         "issues": [issue_out(t) for t in issues[:limit]],
         "tasks": [task_out(t) for t in tasks[:limit]],

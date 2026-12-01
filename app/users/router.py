@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -13,7 +13,7 @@ from app.core.models import AuditLog, Plant, PlantResponsibility, User, UserPlan
 from app.core.security import require_csrf, require_permission
 
 router = APIRouter(prefix="/api/users", tags=["Users"])
-ALLOWED_ROLES = {"O&M Head", "Assignee", "Administration", "Site Engineer", "Viewer"}
+ALLOWED_ROLES = {"O&M Head", "Assignee", "Administration", "Supervisor", "Site Engineer", "Viewer"}
 
 
 class RoleUpdate(BaseModel):
@@ -37,6 +37,11 @@ class ActiveUpdate(BaseModel):
 class PlantAssignmentsUpdate(BaseModel):
     plant_ids: list[UUID] = Field(default_factory=list, max_length=500)
     assignment_role: str | None = None
+
+
+class PlantTeamUpdate(BaseModel):
+    supervisor_user_id: UUID | None = None
+    site_engineer_ids: list[UUID] = Field(default_factory=list, max_length=100)
 
 
 def out(u: User):
@@ -94,6 +99,24 @@ def _validate_access(role: str, plant_ids: list[UUID]) -> None:
         raise HTTPException(422, "Unsupported role")
     if role == "Site Engineer" and len(plant_ids) != 1:
         raise HTTPException(422, "A Site Engineer must be assigned to exactly one plant")
+    if role == "Supervisor" and plant_ids:
+        raise HTTPException(422, "Assign Supervisor plants through Plant team assignments")
+
+
+def _supervisor_plant_ids(db: Session, user_id: UUID) -> list[UUID]:
+    return list(db.scalars(
+        select(Plant.id).where(Plant.supervisor_user_id == user_id).order_by(Plant.site_code)
+    ))
+
+
+def _clear_supervisor_assignments(db: Session, user_id: UUID) -> list[UUID]:
+    rows = list(db.scalars(
+        select(Plant).where(Plant.supervisor_user_id == user_id)
+        .order_by(Plant.id).with_for_update()
+    ))
+    for plant in rows:
+        plant.supervisor_user_id = None
+    return [plant.id for plant in rows]
 
 
 @router.get("")
@@ -110,6 +133,17 @@ def list_users(
     by_user: dict[UUID, list[dict]] = {}
     for uid, pid, code, name in rows:
         by_user.setdefault(uid, []).append({"plant_id": str(pid), "site_code": code, "plant_name": name})
+    supervisor_rows = db.execute(
+        select(Plant.supervisor_user_id, Plant.id, Plant.site_code, Plant.plant_name)
+        .where(Plant.supervisor_user_id.is_not(None))
+        .order_by(Plant.site_code)
+    ).all()
+    supervisor_plants: dict[UUID, list[dict]] = {}
+    for uid, pid, code, name in supervisor_rows:
+        if uid is not None:
+            supervisor_plants.setdefault(uid, []).append(
+                {"plant_id": str(pid), "site_code": code, "plant_name": name}
+            )
     washing_rows = db.execute(
         select(WashingConfig.assigned_user_id, WashingConfig.plant_id)
         .join(Plant, Plant.id == WashingConfig.plant_id)
@@ -133,7 +167,10 @@ def list_users(
         item = out(u)
         # Assignees have portfolio-wide visibility, so they keep no per-plant access rows. But
         # Washing/PM/Health responsibility is an Assignee-only assignment, so it is reported as held.
-        item["plants"] = [] if u.role == "Assignee" else by_user.get(u.id, [])
+        item["plants"] = (
+            supervisor_plants.get(u.id, []) if u.role == "Supervisor"
+            else [] if u.role == "Assignee" else by_user.get(u.id, [])
+        )
         item["washing_plant_ids"] = washing_by_user.get(u.id, [])
         item["pm_plant_ids"] = responsibility_by_user.get(u.id, {}).get("pm", [])
         item["health_plant_ids"] = responsibility_by_user.get(u.id, {}).get("health", [])
@@ -141,6 +178,211 @@ def list_users(
         item["is_self"] = u.id == user.id
         result.append(item)
     return result
+
+
+@router.get("/plant-teams")
+def list_plant_teams(
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_permission("plants.assign"))],
+):
+    plants = list(db.scalars(select(Plant).order_by(Plant.site_code)))
+    supervisors = list(db.execute(
+        select(User.id, User.display_name)
+        .where(User.role == "Supervisor", User.is_active.is_(True))
+        .order_by(User.display_name)
+    ))
+    engineers = list(db.execute(
+        select(User.id, User.display_name)
+        .where(User.role == "Site Engineer", User.is_active.is_(True))
+        .order_by(User.display_name)
+    ))
+    engineer_assignments = list(db.execute(
+        select(UserPlantAssignment.plant_id, User.id, User.display_name, Plant.site_code, User.is_active)
+        .join(User, User.id == UserPlantAssignment.user_id)
+        .join(Plant, Plant.id == UserPlantAssignment.plant_id)
+        .where(User.role == "Site Engineer")
+        .order_by(User.display_name)
+    ))
+    engineers_by_plant: dict[UUID, list[dict[str, str]]] = {}
+    engineer_plant_by_user: dict[UUID, str] = {}
+    for plant_id, user_id, name, site_code, is_active in engineer_assignments:
+        engineers_by_plant.setdefault(plant_id, []).append(
+            {"id": str(user_id), "name": name, "active": is_active}
+        )
+        engineer_plant_by_user[user_id] = site_code
+    active_supervisor_ids = {str(user_id) for user_id, _ in supervisors}
+    return {
+        "plants": [
+            {
+                "id": str(plant.id),
+                "site_code": plant.site_code,
+                "plant_name": plant.plant_name,
+                "status": plant.status,
+                "supervisor_user_id": (
+                    str(plant.supervisor_user_id)
+                    if plant.supervisor_user_id and str(plant.supervisor_user_id) in active_supervisor_ids
+                    else None
+                ),
+                "site_engineers": engineers_by_plant.get(plant.id, []),
+            }
+            for plant in plants
+        ],
+        "supervisors": [{"id": str(user_id), "name": name} for user_id, name in supervisors],
+        "site_engineers": [
+            {
+                "id": str(user_id),
+                "name": name,
+                "plant_code": engineer_plant_by_user.get(user_id),
+            }
+            for user_id, name in engineers
+        ],
+    }
+
+
+@router.put("/plant-teams/{plant_id}", dependencies=[Depends(require_csrf)])
+def update_plant_team(
+    plant_id: UUID,
+    data: PlantTeamUpdate,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_permission("plants.assign"))],
+):
+    wanted_engineers = list(dict.fromkeys(data.site_engineer_ids))
+    if len(wanted_engineers) != len(data.site_engineer_ids):
+        raise HTTPException(422, "A Site Engineer may only be selected once")
+
+    locked_user_ids = set(wanted_engineers)
+    if data.supervisor_user_id is not None:
+        locked_user_ids.add(data.supervisor_user_id)
+    people = list(db.scalars(
+        select(User).where(User.id.in_(locked_user_ids))
+        .order_by(User.id).with_for_update()
+    )) if locked_user_ids else []
+    people_by_id = {person.id: person for person in people}
+    if data.supervisor_user_id is not None:
+        supervisor = people_by_id.get(data.supervisor_user_id)
+        if supervisor is None or not supervisor.is_active or supervisor.role != "Supervisor":
+            raise HTTPException(422, "Choose an active Supervisor account")
+    existing_here = set(db.scalars(
+        select(UserPlantAssignment.user_id).where(
+            UserPlantAssignment.plant_id == plant_id,
+            UserPlantAssignment.user_id.in_(wanted_engineers),
+        )
+    )) if wanted_engineers else set()
+    invalid_engineers = [
+        str(engineer_id) for engineer_id in wanted_engineers
+        if engineer_id not in people_by_id
+        or people_by_id[engineer_id].role != "Site Engineer"
+        or (not people_by_id[engineer_id].is_active and engineer_id not in existing_here)
+    ]
+    if invalid_engineers:
+        raise HTTPException(
+            422,
+            detail={"message": "Choose active Site Engineer accounts", "user_ids": invalid_engineers},
+        )
+
+    assignments = list(db.scalars(
+        select(UserPlantAssignment)
+        .where(UserPlantAssignment.user_id.in_(wanted_engineers))
+        .order_by(UserPlantAssignment.user_id, UserPlantAssignment.plant_id)
+        .with_for_update()
+    )) if wanted_engineers else []
+    assignments_by_engineer: dict[UUID, list[UserPlantAssignment]] = {}
+    for assignment in assignments:
+        assignments_by_engineer.setdefault(assignment.user_id, []).append(assignment)
+    duplicate_scope = [
+        str(engineer_id) for engineer_id, rows in assignments_by_engineer.items()
+        if len(rows) > 1
+    ]
+    if duplicate_scope:
+        raise HTTPException(
+            409,
+            detail={
+                "message": "A Site Engineer has more than one plant assignment; correct the existing assignment first.",
+                "user_ids": duplicate_scope,
+            },
+        )
+
+    affected_plant_ids = {plant_id}
+    affected_plant_ids.update(
+        assignment.plant_id
+        for rows in assignments_by_engineer.values()
+        for assignment in rows
+    )
+    locked_plants = list(db.scalars(
+        select(Plant).where(Plant.id.in_(affected_plant_ids))
+        .order_by(Plant.id).with_for_update()
+    ))
+    plants_by_id = {plant.id: plant for plant in locked_plants}
+    plant = plants_by_id.get(plant_id)
+    if plant is None:
+        raise HTTPException(404, "Plant not found")
+
+    current_rows = list(db.scalars(
+        select(UserPlantAssignment)
+        .join(User, User.id == UserPlantAssignment.user_id)
+        .where(UserPlantAssignment.plant_id == plant_id, User.role == "Site Engineer")
+        .order_by(UserPlantAssignment.user_id)
+        .with_for_update()
+    ))
+    before_engineer_ids = [row.user_id for row in current_rows]
+    before_supervisor_id = plant.supervisor_user_id
+    moved_engineers = []
+
+    for row in current_rows:
+        if row.user_id not in wanted_engineers:
+            db.delete(row)
+
+    for engineer_id in wanted_engineers:
+        old_rows = assignments_by_engineer.get(engineer_id, [])
+        if old_rows and old_rows[0].plant_id != plant_id:
+            source = plants_by_id.get(old_rows[0].plant_id)
+            moved_engineers.append({
+                "user_id": str(engineer_id),
+                "from_plant_id": str(old_rows[0].plant_id),
+                "from_site_code": source.site_code if source else None,
+            })
+            db.delete(old_rows[0])
+            db.add(UserPlantAssignment(
+                user_id=engineer_id, plant_id=plant_id, assignment_role="Site Engineer"
+            ))
+        elif old_rows:
+            old_rows[0].assignment_role = "Site Engineer"
+        else:
+            db.add(UserPlantAssignment(
+                user_id=engineer_id, plant_id=plant_id, assignment_role="Site Engineer"
+            ))
+
+    plant.supervisor_user_id = data.supervisor_user_id
+    after_engineer_ids = set(wanted_engineers)
+    if (
+        before_supervisor_id != data.supervisor_user_id
+        or set(before_engineer_ids) != after_engineer_ids
+        or moved_engineers
+    ):
+        db.add(AuditLog(
+            user_id=user.id,
+            actor_name=user.display_name,
+            action="Changed plant team assignments",
+            module="Users",
+            entity_type="plant",
+            entity_id=str(plant.id),
+            before_state={
+                "supervisor_user_id": str(before_supervisor_id) if before_supervisor_id else None,
+                "site_engineer_ids": [str(engineer_id) for engineer_id in before_engineer_ids],
+            },
+            after_state={
+                "supervisor_user_id": str(data.supervisor_user_id) if data.supervisor_user_id else None,
+                "site_engineer_ids": [str(engineer_id) for engineer_id in wanted_engineers],
+            },
+            metadata_json={"moved_engineers": moved_engineers},
+        ))
+    db.commit()
+    return {
+        "plant_id": str(plant.id),
+        "supervisor_user_id": str(plant.supervisor_user_id) if plant.supervisor_user_id else None,
+        "site_engineer_ids": [str(engineer_id) for engineer_id in wanted_engineers],
+        "moved_engineers": moved_engineers,
+    }
 
 
 @router.put("/{user_id}/access", dependencies=[Depends(require_csrf)])
@@ -192,6 +434,7 @@ def update_access(
 
     before_ids = [str(x) for x in db.scalars(
         select(UserPlantAssignment.plant_id).where(UserPlantAssignment.user_id == user_id))]
+    before_supervisor_ids = [str(x) for x in _supervisor_plant_ids(db, target.id)]
     washing_configs = list(db.scalars(
         select(WashingConfig)
         .where(
@@ -224,12 +467,15 @@ def update_access(
         "role": target.role,
         "active": target.is_active,
         "plant_ids": before_ids,
+        "supervisor_plant_ids": before_supervisor_ids,
         "washing_plant_ids": before_washing_ids,
         "pm_plant_ids": before_responsibilities["pm"],
         "health_plant_ids": before_responsibilities["health"],
     }
     target.role = data.role
     target.is_active = new_active
+    if data.role != "Supervisor" or not new_active:
+        _clear_supervisor_assignments(db, target.id)
     db.execute(delete(UserPlantAssignment).where(UserPlantAssignment.user_id == user_id))
     for pid in unique_ids:
         db.add(UserPlantAssignment(user_id=user_id, plant_id=pid, assignment_role=data.role))
@@ -248,6 +494,11 @@ def update_access(
         "role": target.role,
         "active": target.is_active,
         "plant_ids": [str(x) for x in unique_ids],
+        "supervisor_plant_ids": (
+            before_supervisor_ids
+            if target.role == "Supervisor" and target.is_active
+            else []
+        ),
         "washing_plant_ids": [str(x) for x in washing_ids] if washing_ids is not None else before_washing_ids,
         "pm_plant_ids": [str(x) for x in pm_ids] if pm_ids is not None else before_responsibilities["pm"],
         "health_plant_ids": [str(x) for x in health_ids] if health_ids is not None else before_responsibilities["health"],
@@ -329,11 +580,17 @@ def set_active(
             raise HTTPException(409, "At least one active O&M Head is required")
     before = target.is_active
     target.is_active = data.is_active
+    cleared_supervisor_plants = (
+        _clear_supervisor_assignments(db, target.id)
+        if target.role == "Supervisor" and not data.is_active
+        else []
+    )
     db.add(AuditLog(
         user_id=user.id, actor_name=user.display_name,
         action="Activated user" if data.is_active else "Deactivated user",
         module="Users", entity_type="user", entity_id=str(target.id),
-        before_state={"active": before}, after_state={"active": data.is_active},
+        before_state={"active": before, "supervisor_plant_ids": [str(pid) for pid in _supervisor_plant_ids(db, target.id)] + [str(pid) for pid in cleared_supervisor_plants]},
+        after_state={"active": data.is_active, "supervisor_plant_ids": [str(pid) for pid in _supervisor_plant_ids(db, target.id)]},
         metadata_json={"target_email": target.email},
     ))
     db.commit()
@@ -363,7 +620,12 @@ def update_role(
     if row.id == user.id and data.role != "O&M Head":
         raise HTTPException(409, "You cannot remove your own O&M Head access")
     before = row.role
+    before_supervisor_ids = [str(pid) for pid in _supervisor_plant_ids(db, row.id)]
     row.role = data.role
+    if before == "Supervisor" and data.role != "Supervisor":
+        _clear_supervisor_assignments(db, row.id)
+    if data.role == "Supervisor":
+        db.execute(delete(UserPlantAssignment).where(UserPlantAssignment.user_id == row.id))
     if data.role != "Assignee":
         # Only an Assignee can hold Preventive Maintenance or Health responsibility for a plant.
         db.execute(delete(PlantResponsibility).where(PlantResponsibility.assigned_user_id == row.id))
@@ -373,7 +635,13 @@ def update_role(
     db.add(AuditLog(
         user_id=user.id, actor_name=user.display_name, action="Changed user role",
         module="Users", entity_type="user", entity_id=str(row.id),
-        before_state={"role": before}, after_state={"role": row.role},
+        before_state={"role": before, "supervisor_plant_ids": before_supervisor_ids},
+        after_state={
+            "role": row.role,
+            "supervisor_plant_ids": (
+                before_supervisor_ids if row.role == "Supervisor" else []
+            ),
+        },
         metadata_json={"target_email": row.email},
     ))
     db.commit()
@@ -390,6 +658,19 @@ def get_plant_assignments(
     target = db.get(User, user_id)
     if not target:
         raise HTTPException(404, "User not found")
+    if target.role == "Supervisor":
+        rows = db.execute(
+            select(Plant).where(Plant.supervisor_user_id == user_id).order_by(Plant.site_code)
+        ).scalars()
+        return [
+            {
+                "plant_id": str(plant.id),
+                "site_code": plant.site_code,
+                "plant_name": plant.plant_name,
+                "assignment_role": "Supervisor",
+            }
+            for plant in rows
+        ]
     if target.role != "Site Engineer":
         return []
     rows = db.execute(

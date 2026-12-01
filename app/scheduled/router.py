@@ -69,7 +69,7 @@ def _ensure_washing_scope(db: Session, user: User, table: WashingTable) -> None:
 def _can_view_task(db: Session, user: User, task: OMTask) -> bool:
     if user.role in {"O&M Head", "Administration"}:
         return True
-    if user.role in {"Site Engineer", "Assignee"}:
+    if user.role in {"Site Engineer", "Assignee", "Supervisor"}:
         return plant_scope_matches(db, user, task.plant_id)
     return False
 
@@ -161,7 +161,7 @@ def list_tasks(db: Annotated[Session, Depends(get_db)], user: Annotated[User, De
     list_lookups = None
     if user.role in {"O&M Head", "Administration", "Assignee"}:
         visible = rows
-    elif user.role == "Site Engineer":
+    elif user.role in {"Site Engineer", "Supervisor"}:
         allowed_plants = user_scoped_plant_ids(db, user) or set()
         visible = [task for task in rows if task.plant_id in allowed_plants]
     else:

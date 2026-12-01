@@ -43,6 +43,7 @@ ROLE_ALIASES = {
     "assignee": "Assignee", "o&m team": "Assignee", "om team": "Assignee", "team": "Assignee",
     "Administration": "Administration", "ceo": "Administration", "cto": "Administration", "ceo cto": "Administration", "ceo / cto": "Administration",
     "site engineer": "Site Engineer", "engineer": "Site Engineer", "se": "Site Engineer",
+    "supervisor": "Supervisor",
     "viewer": "Viewer",
 }
 HEADER_ALIASES = {
@@ -128,8 +129,10 @@ def _validate_person(
     email = (email or "").strip()
     if not EMAIL_RE.match(email) or len(email) > 240:
         raise ValueError("Invalid email address")
-    if role not in {"O&M Head", "Assignee", "Administration", "Site Engineer", "Viewer"}:
+    if role not in {"O&M Head", "Assignee", "Administration", "Supervisor", "Site Engineer", "Viewer"}:
         raise ValueError("Unknown role")
+    if role == "Supervisor" and plant_tokens:
+        raise ValueError("Assign Supervisor plants through Plant team assignments")
     plants = _resolve_plants(plant_tokens, index) if role == "Site Engineer" else []
     if role in PORTFOLIO_ROLES or role == "Viewer":
         _resolve_plants(plant_tokens, index)
@@ -160,10 +163,23 @@ def _upsert_person(
             raise ValueError("You cannot change your own O&M Head access")
         if existing.role == "O&M Head" and role != "O&M Head" and _active_head_count(db, exclude_id=existing.id) == 0:
             raise ValueError("At least one active O&M Head is required")
-        before = {"role": existing.role,
-                  "plant_ids": [str(x) for x in db.scalars(select(UserPlantAssignment.plant_id).where(UserPlantAssignment.user_id == existing.id))]}
+        before = {
+            "role": existing.role,
+            "plant_ids": [str(x) for x in db.scalars(
+                select(UserPlantAssignment.plant_id).where(UserPlantAssignment.user_id == existing.id)
+            )],
+            "supervisor_plant_ids": [str(x) for x in db.scalars(
+                select(Plant.id).where(Plant.supervisor_user_id == existing.id)
+            )],
+        }
         user = existing
         user.role = role
+        if before["role"] == "Supervisor" and role != "Supervisor":
+            db.execute(
+                update(Plant)
+                .where(Plant.supervisor_user_id == existing.id)
+                .values(supervisor_user_id=None)
+            )
         if (user.external_subject or "").startswith(INVITE_PREFIX) and name:
             user.display_name = name.strip()
         status = "updated"
@@ -184,7 +200,14 @@ def _upsert_person(
         user_id=actor.id, actor_name=actor.display_name,
         action="Pre-registered user" if status == "created" else "Changed user access",
         module="Users", entity_type="user", entity_id=str(user.id),
-        before_state=before, after_state={"role": role, "plant_ids": [str(p.id) for p in plants]},
+        before_state=before,
+        after_state={
+            "role": role,
+            "plant_ids": [str(p.id) for p in plants],
+            "supervisor_plant_ids": (
+                before.get("supervisor_plant_ids", []) if before and role == "Supervisor" else []
+            ),
+        },
         metadata_json={"target_email": email, "via": "invite/import"},
     ))
     return status, user
@@ -196,6 +219,11 @@ def _scope_text(db: Session, user: User) -> str:
     if user.role == "Site Engineer":
         names = list(db.scalars(select(Plant.plant_name).join(UserPlantAssignment, UserPlantAssignment.plant_id == Plant.id).where(UserPlantAssignment.user_id == user.id)))
         return names[0] if names else "Your plant"
+    if user.role == "Supervisor":
+        names = list(db.scalars(
+            select(Plant.plant_name).where(Plant.supervisor_user_id == user.id).order_by(Plant.plant_name)
+        ))
+        return ", ".join(names) if names else "No plants assigned yet"
     if user.role in {"O&M Head", "Administration"}:
         return "All plants"
     return "Access will be set by your O&M Head"

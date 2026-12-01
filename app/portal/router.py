@@ -1,7 +1,7 @@
 """Read-only portal endpoints that back the redesigned frontend.
 
 The server enforces each route's role and plant scope. Overview is portfolio-wide
-for permitted roles except Site Engineers, who remain plant-scoped.
+for portfolio roles; Site Engineers and Supervisors remain limited to assigned plants.
 Writes stay on the existing module APIs (issues, scheduled, washing).
 """
 from __future__ import annotations
@@ -48,7 +48,7 @@ def list_plants(db: DB, user: CurrentUser):
 
 @router.get("/overview")
 def overview(db: DB, user: OverviewUser, version_only: bool = Query(default=False)):
-    """Portfolio rows, except Site Engineers receive only their assigned plant."""
+    """Portfolio rows, except plant-scoped roles receive only their assigned plants."""
     if version_only:
         return {"dataVersion": service.overview_version(db, user)}
     return service.portfolio(db, user)
