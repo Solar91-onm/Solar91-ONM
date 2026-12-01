@@ -1490,22 +1490,29 @@
   gap: var(--ep-s-2);
 }
 
-.ep-calendar__mobile-agenda { display: none; }
-.ep-calendar__agenda-day { display: grid; gap: 8px; }
-.ep-calendar__agenda-day h2 {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  margin: 0;
-  color: var(--ep-text-strong);
-  font-size: var(--ep-fs-base);
-}
-.ep-calendar__agenda-day h2 span {
-  flex: 0 0 auto;
-  color: var(--ep-text-muted);
+.ep-calendar__not-recorded {
+  display: block;
+  max-width: 100%;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: #f1e7f6;
+  color: #6b2f8f;
   font-size: var(--ep-fs-xs);
-  font-weight: 600;
+  font-weight: 700;
+  line-height: 1.25;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ep-calendar__not-recorded-message {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid #dfc7ec;
+  border-radius: var(--ep-radius-md);
+  background: #f7f0fa;
+  color: #54276d;
+  font-size: var(--ep-fs-sm);
+  font-weight: 650;
 }
 
 .ep-calendar__event-card {
@@ -1540,8 +1547,7 @@
 .ep-calendar__event-card-open { color: var(--ep-accent-strong); font-size: var(--ep-fs-xs); font-weight: 700; }
 
 @media (max-width: 760px) {
-  .ep-calendar__grid { display: none; }
-  .ep-calendar__mobile-agenda { display: grid; gap: 16px; }
+  .ep-calendar__not-recorded { font-size: max(9px, var(--ep-fs-micro)); }
 }
 
 .ep-calendar__event-detail-modal { z-index: 70; }

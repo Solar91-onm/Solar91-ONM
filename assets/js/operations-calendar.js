@@ -240,6 +240,12 @@
       : "Table numbers not recorded";
   }
 
+  function hasWashingReport(events) {
+    return events.some(function (event) {
+      return event.kind === "report";
+    });
+  }
+
   function eventCellDescription(event, context) {
     if (event.source === "cycle_plan") {
       return [
@@ -781,8 +787,9 @@
           ? dayEvents.map(function (event) { return eventCellDescription(event, context); }).join("; ")
           : "No module cleaning report or cycle deadline recorded for this date."))
         : "";
-              var plainDay = !!(state.liveWashing && state.washingPlant);   // Module Cleaning plant calendar
-      
+      var plainDay = !!(state.liveWashing && state.washingPlant);
+      var showNotRecorded = plainDay && !hasWashingReport(dayEvents);
+
       var classes = "ep-calendar__day";
       if (!inMonth) classes += " ep-calendar__day--outside";
       if (isToday) classes += " ep-calendar__day--today";
@@ -800,17 +807,21 @@
               ? ". " + dayProgress.done + " of " + dayProgress.total + " done" +
                 (dayProgress.overdue ? ", " + dayProgress.overdue + " overdue" : "")
               : "") +
+            (showNotRecorded ? ". No Module Cleaning report recorded" : "") +
             (tooltip ? ". " + tooltip : "")) + '"'
         : ' aria-hidden="true"') +
         '><span class="ep-calendar__day-top">' + renderPMDayCount(dayProgress) +
         '<span class="ep-calendar__day-number">' + (inMonth ? dayNumber : "") + "</span></span>" +
         renderPMDayBar(dayProgress) +
-        (dayEvents.length
+        (dayEvents.length || showNotRecorded
           ? '<span class="ep-calendar__day-events">' + (plainDay ? dayEvents : dayEvents.slice(0, 2)).map(function (event) {
               return renderCalendarEventChip(event, context);
             }).join("") +
             (!plainDay && dayEvents.length > 2
               ? '<span class="ep-calendar__more">+' + (dayEvents.length - 2) + " more</span>"
+              : "") +
+            (showNotRecorded
+              ? '<span class="ep-calendar__not-recorded">Not recorded</span>'
               : "") +
             "</span>"
           : '<span class="ep-calendar__day-empty"></span>') +
@@ -870,39 +881,6 @@
         '<span class="ep-calendar__event-card-open">View details →</span>' +
       '</button>';
     }).join("") + "</div>";
-  }
-
-  function renderMobileAgenda(events, context, state) {
-    var weekEnd = "";
-    if (state.span === "week") {
-      var endDate = dateFromKey(state.weekStart);
-      endDate.setDate(endDate.getDate() + 6);
-      weekEnd = endDate.getFullYear() + "-" + pad2(endDate.getMonth() + 1) +
-        "-" + pad2(endDate.getDate());
-    }
-    var byDate = {};
-    events.forEach(function (event) {
-      if (!event.date || (state.span === "week"
-        ? event.date < state.weekStart || event.date > weekEnd
-        : event.date.slice(0, 7) !== state.month)) return;
-      if (!byDate[event.date]) byDate[event.date] = [];
-      byDate[event.date].push(event);
-    });
-    var dates = Object.keys(byDate).sort();
-    if (!dates.length) {
-      return '<div class="ep-calendar__mobile-agenda"><p class="ep-calendar__empty">' +
-        "No calendar items match this period and filter." + '</p></div>';
-    }
-    return '<div class="ep-calendar__mobile-agenda">' + dates.map(function (date) {
-      var dateLabel = new Intl.DateTimeFormat("en-IN", {
-        weekday: "long", day: "numeric", month: "long", year: "numeric"
-      }).format(new Date(date + "T12:00:00"));
-      return '<section class="ep-calendar__agenda-day">' +
-        '<h2>' + escape(dateLabel) + '<span>' + byDate[date].length +
-          (byDate[date].length === 1 ? ' record' : ' records') + '</span></h2>' +
-        renderEventCards(byDate[date], context, state) +
-      '</section>';
-    }).join("") + '</div>';
   }
 
   function renderPlantPMSummaryEvents(events, state) {
@@ -1198,6 +1176,14 @@
               state.modalStatus) +
           '</select></label></div>'
       : '<p class="ep-calendar__modal-scope">Showing this plant only.</p>';
+    var dayHasWashingReport = hasWashingReport(state.events.filter(function (event) {
+      return event.date === state.modalDate;
+    }));
+    var eventCards = renderEventCards(events, context, state);
+    if (context.type === "washing" && state.liveWashing && !dayHasWashingReport) {
+      eventCards = '<p class="ep-calendar__not-recorded-message">No Module Cleaning report recorded for this date.</p>' +
+        (events.length ? eventCards : "");
+    }
     return '<div class="ep-calendar__modal ep-calendar__modal--drawer" data-calendar-modal>' +
       '<button class="ep-calendar__backdrop" type="button" data-calendar-action="close-modal" aria-label="Close date details"></button>' +
       '<section class="ep-calendar__dialog ep-calendar__drawer" role="dialog" aria-modal="true" aria-labelledby="calendar-dialog-title">' +
@@ -1211,7 +1197,7 @@
           }) || {}).displayName || context.plantCode) : " · Portfolio") +
         '</p>' +
         filters +
-        renderEventCards(events, context, state) +
+        eventCards +
         '</div><footer class="ep-calendar__drawer-footer"><span>' +
           (context.type === "pm" ? "Saved work orders and plan markers · Read only" : "Saved records · Read only") + '</span>' +
           '<button type="button" class="ep-calendar__close-button" data-calendar-action="close-modal">Close</button></footer>' +
@@ -2416,8 +2402,7 @@
         '<p>Calendar could not be loaded: ' + escape(state.error) + '</p>' +
         '<button type="button" data-calendar-action="retry">Try again</button></div>';
     } else {
-      content = renderCalendarGrid(state, events, hoverEnabled, hoverId, context) +
-        renderMobileAgenda(events, context, state);
+      content = renderCalendarGrid(state, events, hoverEnabled, hoverId, context);
     }
     var showSetupButton = state.liveWashing && state.washingSetup &&
       context.plantCode && canManageWashing();
@@ -2484,7 +2469,7 @@
         : '') +
       '<p class="ep-calendar__disclaimer">' +
         (state.liveWashing
-          ? "Entries are live and role-scoped. Record daily table ranges from the plant calendar."
+          ? "Entries are live and role-scoped. Tap a date to review saved records or see if a Module Cleaning report is missing. Record daily table ranges from the plant calendar."
           : "Entries are live, role-scoped, read-only records. Scheduling and reporting happen in their own workflows.") +
       '</p>' +
       renderModal(state, context) +
@@ -3031,12 +3016,8 @@
         return;
       }
       var eventCard = event.target.closest("[data-calendar-event-index]");
-      if (eventCard) {
-        var eventIndex = Number(eventCard.dataset.calendarEventIndex);
-        var selectedEvent = active.state.events[eventIndex];
-        if (!selectedEvent) return;
-        active.state.modalDate = selectedEvent.date;
-        active.state.detailEventIndex = eventIndex;
+      if (eventCard && active.state.modalDate) {
+        active.state.detailEventIndex = Number(eventCard.dataset.calendarEventIndex);
         renderView(host, active.state, active.context);
         var detailClose = host.querySelector('[data-calendar-event-detail] .ep-calendar__close');
         if (detailClose) detailClose.focus();

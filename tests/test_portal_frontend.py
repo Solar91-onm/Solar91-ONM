@@ -2447,45 +2447,35 @@ def test_calendar_day_cells_show_saved_washing_table_numbers():
     assert run.returncode == 0, run.stderr or run.stdout
 
 
-def test_mobile_calendar_shows_readable_date_grouped_records():
+def test_mobile_module_cleaning_keeps_calendar_and_marks_missing_reports():
     calendar = (PORTAL_ASSETS / "js" / "operations-calendar.js").read_text(encoding="utf-8")
     styles = (PORTAL_ASSETS / "css" / "calendar.css").read_text(encoding="utf-8")
-    assert "renderMobileAgenda(events, context, state)" in calendar
-    assert 'active.state.modalDate = selectedEvent.date;' in calendar
-    assert "@media (max-width: 760px)" in styles
-    assert ".ep-calendar__grid { display: none; }" in styles
-    assert ".ep-calendar__mobile-agenda { display: grid; gap: 16px; }" in styles
+    assert "renderCalendarGrid(state, events, hoverEnabled, hoverId, context)" in calendar
+    assert "renderMobileAgenda" not in calendar
+    assert "var showNotRecorded = plainDay && !hasWashingReport(dayEvents);" in calendar
+    assert '<span class="ep-calendar__not-recorded">Not recorded</span>' in calendar
+    assert "No Module Cleaning report recorded for this date." in calendar
+    assert ".ep-calendar__grid { display: none; }" not in styles
+    assert ".ep-calendar__not-recorded {" in styles
+    assert ".ep-calendar__not-recorded-message {" in styles
 
     script = r"""
       const fs=require('fs'),vm=require('vm'),assert=require('assert');
       const source=fs.readFileSync('assets/js/operations-calendar.js','utf8');
-      const start=source.indexOf('function renderMobileAgenda(');
-      assert(start>=0,'renderMobileAgenda missing');
+      const start=source.indexOf('function hasWashingReport(');
+      assert(start>=0,'hasWashingReport missing');
       const open=source.indexOf('{',start);let depth=0,end=-1;
       for(let i=open;i<source.length;i++){
         if(source[i]==='{')depth++;
         else if(source[i]==='}'&&--depth===0){end=i+1;break}
       }
-      const box={
-        escape:value=>String(value),
-        dateFromKey:key=>new Date(key+'T12:00:00'),
-        pad2:value=>String(value).padStart(2,'0'),
-        renderEventCards:events=>events.map(event=>'<article>'+event.title+'</article>').join('')
-      };
+      const box={};
       vm.createContext(box);
-      vm.runInContext(source.slice(start,end)+';this.render=renderMobileAgenda',box);
-      const events=[
-        {date:'2026-10-12',title:'Inverter PM activity'},
-        {date:'2026-10-12',title:'String inspection'},
-        {date:'2026-10-14',title:'Cleaning report'},
-        {date:'2026-10-19',title:'Outside selected week'}
-      ];
-      const month=box.render(events,{}, {span:'month',month:'2026-10'});
-      assert(month.includes('Inverter PM activity')&&month.includes('String inspection'));
-      assert(month.includes('2 records'),'same-day activities are grouped with a count');
-      const week=box.render(events,{}, {span:'week',weekStart:'2026-10-11'});
-      assert(week.includes('Cleaning report'));
-      assert(!week.includes('Outside selected week'),'week view stays within its selected dates');
+      vm.runInContext(source.slice(start,end)+';this.hasReport=hasWashingReport',box);
+      assert.strictEqual(box.hasReport([{kind:'deadline'}]),false,
+        'a cycle deadline must not count as a written daily report');
+      assert.strictEqual(box.hasReport([{kind:'report',status:'Pending'}]),true,
+        'a pending saved report is still recorded');
     """
     run = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True, timeout=20)
     assert run.returncode == 0, run.stderr or run.stdout
