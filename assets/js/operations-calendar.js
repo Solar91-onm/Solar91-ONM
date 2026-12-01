@@ -872,6 +872,39 @@
     }).join("") + "</div>";
   }
 
+  function renderMobileAgenda(events, context, state) {
+    var weekEnd = "";
+    if (state.span === "week") {
+      var endDate = dateFromKey(state.weekStart);
+      endDate.setDate(endDate.getDate() + 6);
+      weekEnd = endDate.getFullYear() + "-" + pad2(endDate.getMonth() + 1) +
+        "-" + pad2(endDate.getDate());
+    }
+    var byDate = {};
+    events.forEach(function (event) {
+      if (!event.date || (state.span === "week"
+        ? event.date < state.weekStart || event.date > weekEnd
+        : event.date.slice(0, 7) !== state.month)) return;
+      if (!byDate[event.date]) byDate[event.date] = [];
+      byDate[event.date].push(event);
+    });
+    var dates = Object.keys(byDate).sort();
+    if (!dates.length) {
+      return '<div class="ep-calendar__mobile-agenda"><p class="ep-calendar__empty">' +
+        "No calendar items match this period and filter." + '</p></div>';
+    }
+    return '<div class="ep-calendar__mobile-agenda">' + dates.map(function (date) {
+      var dateLabel = new Intl.DateTimeFormat("en-IN", {
+        weekday: "long", day: "numeric", month: "long", year: "numeric"
+      }).format(new Date(date + "T12:00:00"));
+      return '<section class="ep-calendar__agenda-day">' +
+        '<h2>' + escape(dateLabel) + '<span>' + byDate[date].length +
+          (byDate[date].length === 1 ? ' record' : ' records') + '</span></h2>' +
+        renderEventCards(byDate[date], context, state) +
+      '</section>';
+    }).join("") + '</div>';
+  }
+
   function renderPlantPMSummaryEvents(events, state) {
     if (!events.length) {
       return '<p class="ep-calendar__empty">No Preventive Maintenance items match this search.</p>';
@@ -2383,7 +2416,8 @@
         '<p>Calendar could not be loaded: ' + escape(state.error) + '</p>' +
         '<button type="button" data-calendar-action="retry">Try again</button></div>';
     } else {
-      content = renderCalendarGrid(state, events, hoverEnabled, hoverId, context);
+      content = renderCalendarGrid(state, events, hoverEnabled, hoverId, context) +
+        renderMobileAgenda(events, context, state);
     }
     var showSetupButton = state.liveWashing && state.washingSetup &&
       context.plantCode && canManageWashing();
@@ -2997,8 +3031,12 @@
         return;
       }
       var eventCard = event.target.closest("[data-calendar-event-index]");
-      if (eventCard && active.state.modalDate) {
-        active.state.detailEventIndex = Number(eventCard.dataset.calendarEventIndex);
+      if (eventCard) {
+        var eventIndex = Number(eventCard.dataset.calendarEventIndex);
+        var selectedEvent = active.state.events[eventIndex];
+        if (!selectedEvent) return;
+        active.state.modalDate = selectedEvent.date;
+        active.state.detailEventIndex = eventIndex;
         renderView(host, active.state, active.context);
         var detailClose = host.querySelector('[data-calendar-event-detail] .ep-calendar__close');
         if (detailClose) detailClose.focus();

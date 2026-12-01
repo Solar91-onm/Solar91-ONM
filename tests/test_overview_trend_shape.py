@@ -126,14 +126,26 @@ def test_a_resolved_issue_drops_out_of_active_on_the_day_it_was_fixed(client, db
 
 
 def test_open_issue_counts_split_into_unsolved_and_in_progress(client, db):
+    from datetime import datetime, timezone
     from app.core.models import Issue
     login_user(client, db, role="O&M Head", name="Trend Head 6", email="trend-head6@example.com")
     plant = _plant(client, "TR06")
     for status in ("Open", "Assigned", "In Progress", "Pending Vendor", "Resolved"):
         _raise_issue(client, db, plant, occurred_days_ago=1, status=status, note="Trend issue " + status)
+    _raise_issue(client, db, plant, occurred_days_ago=1, status="Open", note="Archived issue")
+    archived_issue = db.query(Issue).filter(Issue.description == "Archived issue").one()
+    archived_issue.deleted_at = datetime.now(timezone.utc)
+    db.commit()
+
     counts = service._issue_counts(db, [UUID(plant["id"])])[UUID(plant["id"])]
     assert counts["unsolvedIssues"] == 2 and counts["inProgressIssues"] == 2, counts
     assert counts["openIssues"] == 4 and counts["closedIssues"] == 1, counts
+    assert counts["total"] == 5, counts
+    overview = client.get("/api/portal/overview")
+    assert overview.status_code == 200, overview.text
+    assert overview.json()["totals"]["openIssues"] == 4
+    assert overview.json()["totals"]["unsolvedIssues"] == 2
+    assert overview.json()["totals"]["inProgressIssues"] == 2
 
 
 def test_solved_line_adds_up_the_issues_fixed_so_far_and_mirrors_the_active_drop(client, db):

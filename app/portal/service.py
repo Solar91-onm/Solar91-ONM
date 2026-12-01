@@ -198,7 +198,7 @@ def _issue_counts(db: Session, plant_ids: list[UUID]) -> dict[UUID, dict[str, in
             func.sum(case((Issue.status.in_(ISSUE_UNSOLVED_STATES), 1), else_=0)).label("unsolved"),
             func.sum(case((Issue.status.in_(ISSUE_IN_PROGRESS_STATES), 1), else_=0)).label("in_progress"),
         )
-        .where(Issue.plant_id.in_(plant_ids))
+        .where(Issue.plant_id.in_(plant_ids), Issue.deleted_at.is_(None))
         .group_by(Issue.plant_id)
     ).all()
     return {
