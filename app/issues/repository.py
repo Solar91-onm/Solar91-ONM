@@ -63,6 +63,41 @@ class IssueRepository:
         # id breaks ties so offset paging ("Load more") never repeats or skips issues created in the same instant.
         return list(self.db.scalars(stmt.order_by(Issue.created_at.desc(), Issue.id.desc()).offset(offset).limit(limit)))
 
+    def status_counts(
+        self, *, plant_id=None, site_code=None, occurred_from=None, occurred_to=None,
+        allowed_plant_ids=None, owner_id=None,
+    ) -> dict[str, int]:
+        """Live tickets per status for one scope, as a single grouped query.
+
+        ``list`` is paged, so counting the rows a browser happens to hold under-reports every
+        total once a scope has more issues than one page. The register's status chips read
+        these counts instead, which is what makes them agree with the Dashboard's
+        "Open Site Issues" tile — both count rows in the database, not rows on screen.
+
+        Only the filters the register sends to the server are honoured here. Search, equipment
+        and column filters are applied in the browser and are deliberately not counted.
+        """
+        stmt = select(Issue.status, func.count()).where(Issue.deleted_at.is_(None))
+        if allowed_plant_ids is not None:
+            if not allowed_plant_ids:
+                return {}
+            stmt = stmt.where(Issue.plant_id.in_(allowed_plant_ids))
+        if site_code:
+            stmt = stmt.join(Plant, Plant.id == Issue.plant_id, isouter=True)
+            stmt = stmt.where(Plant.site_code == normalize_site_code(site_code))
+        if owner_id is not None:
+            stmt = stmt.where(Issue.assigned_to == owner_id)
+        if plant_id:
+            stmt = stmt.where(Issue.plant_id == plant_id)
+        if occurred_from:
+            stmt = stmt.where(Issue.occurred_at >= occurred_from)
+        if occurred_to:
+            stmt = stmt.where(Issue.occurred_at <= occurred_to)
+        return {
+            str(status): int(count or 0)
+            for status, count in self.db.execute(stmt.group_by(Issue.status)).all()
+        }
+
     def by_id(self, issue_id, *, include_deleted=False, for_update=False):
         if for_update:
             # Flush authorization-side changes in this request before refreshing the locked row.

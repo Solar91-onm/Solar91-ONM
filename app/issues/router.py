@@ -180,6 +180,21 @@ def list_issues(db:Annotated[Session,Depends(get_db)],user:Annotated[User,Depend
     severity = normalize_issue_severity(severity)
     return IssueRepository(db).list(plant_id=plant_id,status=status,severity=severity,assignee=assignee,vertical=vertical,site_code=site_code,project_number=project_number,occurred_from=occurred_from,occurred_to=occurred_to,q=q,allowed_plant_ids=plant_scope,owner_id=user.id if mine else None,offset=offset,limit=limit)
 
+@router.get("/status-counts")
+def issue_status_counts(db:Annotated[Session,Depends(get_db)],user:Annotated[User,Depends(get_current_user)],plant_id:UUID|None=None,site_code:str|None=None,occurred_from:datetime|None=None,occurred_to:datetime|None=None,mine:bool=False):
+    """Live ticket counts per status for the register's scope (one grouped query, no row data).
+
+    The register's status chips used to count the rows the browser had loaded, which is one
+    200-row page at most, so a portfolio holding more issues than that showed a smaller
+    "Open + in progress" than the Dashboard's "Open Site Issues" tile. Both now count the
+    same rows in the database. Scope is the caller's, exactly as for ``GET /api/issues``.
+    """
+    plant_scope=user_scoped_plant_ids(db,user)
+    by_status=IssueRepository(db).status_counts(plant_id=plant_id,site_code=site_code,occurred_from=occurred_from,occurred_to=occurred_to,allowed_plant_ids=plant_scope,owner_id=user.id if mine else None)
+    return {"total":sum(by_status.values()),
+            "open":sum(count for status,count in by_status.items() if status in OPEN_ISSUE_STATUSES),
+            "byStatus":by_status}
+
 @router.get("/by-ticket/{ticket_no}", response_model=IssueOut)
 def issue_by_ticket(ticket_no: str, db: Annotated[Session, Depends(get_db)],
                     user: Annotated[User, Depends(get_current_user)]):

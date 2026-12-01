@@ -189,6 +189,12 @@
     scope: null,
     pageSize: 200,
     nextOffset: 0,
+    // The scope + date range the loaded rows were read for, so a return to the register with a
+    // different range refetches instead of filtering a page that was never read for it.
+    loadedRange: null,
+    // Per-status totals from the server for that same scope and range (null = not available;
+    // the chips then fall back to counting the rows on screen).
+    statusCounts: null,
     hasMore: false,
     loadingMore: false,
     moreError: "",
@@ -239,6 +245,24 @@
 
   function invalidateOverviewData() {
     if (data && typeof data.invalidate === "function") data.invalidate(true);
+    refreshStatusCounts();
+  }
+
+  /**
+   * A write lands on one row in place; the register does not refetch its rows for that. The
+   * status chips count the database, so they would sit on the pre-write totals until the next
+   * full load. This re-reads the counts alone (no row data) and leaves the rows untouched.
+   * While a drawer is open the new totals are stored and shown when it closes, so the re-read
+   * never rebuilds a drawer the user is working in.
+   */
+  function refreshStatusCounts() {
+    if (!state.liveMode || !state.loaded || !global.Solar91PortalAPI) return;
+    var requestId = state.requestId;
+    global.Solar91PortalAPI.request(countsUrl()).then(function (body) {
+      if (requestId !== state.requestId || !body || !body.byStatus) return;
+      state.statusCounts = body.byStatus;
+      if (!state.modalMode) renderView();
+    }).catch(function () { /* the chips keep the totals they already have */ });
   }
 
   function localDate(date) {
@@ -374,6 +398,36 @@
       : rows;
   }
 
+  /**
+   * Per-status totals from the server for the register's current scope, or null when they
+   * cannot speak for what is on screen. Search, plant, equipment and column filters are
+   * applied in the browser only, so the server's totals would overstate a narrowed view;
+   * the caller then counts the loaded rows as before.
+   */
+  function serverTotals(context) {
+    if (!state.statusCounts || !state.liveMode) return null;
+    if (state.search.trim() || state.plantFilter || state.equipmentFilter) return null;
+    var narrowedByColumn = Object.keys(state.columnFilters).some(function (key) {
+      return String(state.columnFilters[key] || "").trim();
+    });
+    if (narrowedByColumn) return null;
+    // The counts were read for `state.scope`; a plant page rendered before its reload is not it.
+    if ((context.plantCode || "") !== (state.scope || "")) return null;
+    return state.statusCounts;
+  }
+
+  function totalForStatus(totals, status) {
+    var sum = 0;
+    Object.keys(totals).forEach(function (key) {
+      var matches = status === "All" ? true
+        : status === "Active" ? statusGroup(key) !== "Solved"
+        : status === "Pending Closure" ? key === "Pending Closure"
+        : statusGroup(key) === status;
+      if (matches) sum += totals[key];
+    });
+    return sum;
+  }
+
   function countByStatus(rows, status) {
     return rows.filter(function (issue) {
       return status === "Pending Closure"
@@ -463,6 +517,17 @@
 
   function renderFilters(context, unfilteredRows) {
     var isPlant = !!context.plantCode;
+    var totals = serverTotals(context);
+    function chipCount(status) {
+      if (totals) return totalForStatus(totals, status);
+      if (status === "All") return unfilteredRows.length;
+      if (status === "Active") {
+        return unfilteredRows.filter(function (issue) {
+          return statusGroup(issue.status) !== "Solved";
+        }).length;
+      }
+      return countByStatus(unfilteredRows, status);
+    }
     return '<section class="ep-issues__filters" aria-label="Issue filters">' +
       '<div class="ep-issues__filter-row">' +
         '<label class="ep-issues__search"><span class="ep-issues__sr-only">Search issues</span>' +
@@ -476,16 +541,14 @@
           '<option value="recent">Recently reported</option><option value="oldest">Oldest first</option></select></label>' +
       '</div><div class="ep-issues__status-filters" aria-label="Filter by issue status">' +
         '<button type="button" data-issue-status="Active" class="' + (state.statusFilter === "Active" ? "is-active" : "") + '">' +
-          'Open + in progress <b>' + unfilteredRows.filter(function (issue) {
-            return statusGroup(issue.status) !== "Solved";
-          }).length + '</b></button>' +
+          'Open + in progress <b>' + chipCount("Active") + '</b></button>' +
         '<button type="button" data-issue-status="All" class="' + (state.statusFilter === "All" ? "is-active" : "") + '">All <b>' +
-          unfilteredRows.length + '</b></button>' +
+          chipCount("All") + '</b></button>' +
         STATUSES.map(function (status) {
           return '<button type="button" data-issue-status="' + escape(status) + '"' +
             (state.statusFilter === status ? ' class="is-active"' : "") + ">" +
             '<i class="ep-issues__dot ep-issues__dot--' + statusTone(status) + '"></i>' +
-            escape(statusLabel(status)) + ' <b>' + countByStatus(unfilteredRows, status) + '</b></button>';
+            escape(statusLabel(status)) + ' <b>' + chipCount(status) + '</b></button>';
         }).join("") +
       '</div></section>';
   }
@@ -1551,14 +1614,39 @@
       state.editDraft = null;
       state.columnFilters = {};
     }
+    // Opened from the Dashboard's "Open Site Issues" tile. That figure is the whole open
+    // backlog and is deliberately not date-filtered -- a ticket raised before the Dashboard's
+    // range is still open today -- so the register has to open on every date. Carrying the
+    // Dashboard's range here instead showed only the tickets that OCCURRED in it, which is a
+    // smaller number than the one just clicked. Read as a global, like the washing board's
+    // prefill, because this module may not be loaded yet when the tile is clicked.
+    var prefill = global.Solar91IssuesPrefill;
+    var allDates = !!(prefill && prefill.allDates);
+    if (prefill) {
+      global.Solar91IssuesPrefill = null;
+      if (allDates) {
+        var widened = {};
+        Object.keys(context).forEach(function (key) { widened[key] = context[key]; });
+        widened.startDate = "";
+        widened.endDate = "";
+        context = widened;
+        state.statusFilter = "Active";
+      }
+    }
     var previousScope = active ? active.context.plantCode || "" : null;
     var nextScope = context.plantCode || "";
     var previousRange = active
       ? (active.context.startDate || "") + ":" + (active.context.endDate || "")
       : null;
     var nextRange = (context.startDate || "") + ":" + (context.endDate || "");
-    if (!active || previousScope !== nextScope || previousRange !== nextRange) {
-      if (context.startDate || context.endDate) {
+    if (allDates || !active || previousScope !== nextScope || previousRange !== nextRange) {
+      if (allDates) {
+        state.issueMonth = "";
+        state.issueDatePeriod = "all";
+        state.issueDateStart = "";
+        state.issueDateEnd = "";
+        state.issueDateRangeMode = false;
+      } else if (context.startDate || context.endDate) {
         state.issueMonth = context.startDate ? context.startDate.slice(0, 7) : "";
         state.issueDateStart = context.startDate || "";
         state.issueDateEnd = context.endDate || "";
@@ -1608,7 +1696,12 @@
     // Other portfolio roles also need to see newly added plants on later visits.
     var refreshCatalogue = state.loaded && !state.loading && !state.submitting &&
       !state.modalMode && Date.now() - state.loadedAt > 60000;
-    if (resetOwnerView || refreshPersonal || refreshCatalogue || ((state.loaded || state.loading) && state.scope !== nextScope)) {
+    // A changed range is a different set of rows on the server, not a narrower view of the
+    // ones already held: the register asks the API for `occurred_from`/`occurred_to`, so
+    // widening the range has to refetch or the count stays stuck at the narrower read.
+    var wantedRange = state.issueDateStart + ":" + state.issueDateEnd;
+    if (resetOwnerView || refreshPersonal || refreshCatalogue ||
+        ((state.loaded || state.loading) && (state.scope !== nextScope || state.loadedRange !== wantedRange))) {
       load();
     } else if (state.loaded) {
       renderView();
@@ -1714,12 +1807,13 @@
     if (!active) return;
     var host = active.host;
     var context = active.context;
-    var openCount = state.rows.filter(function (issue) {
+    var rows = rowsFor(context);
+    var unfilteredRows = rowsFor(context, true);
+    var headingTotals = serverTotals(context);
+    var openCount = headingTotals ? totalForStatus(headingTotals, "Active") : state.rows.filter(function (issue) {
       return matchesOwnerView(issue) && (!context.plantCode || issue.plantCode === context.plantCode) &&
         statusGroup(issue.status) !== "Solved";
     }).length;
-    var rows = rowsFor(context);
-    var unfilteredRows = rowsFor(context, true);
     var issueHeading = state.statusFilter === "Active" ? "Open Issues:"
       : state.statusFilter === "All" ? "Issues:" : escape(state.statusFilter) + " Issues:";
     var content = "";
@@ -1734,7 +1828,9 @@
           '<button type="button" data-issue-action="retry">Try again</button></div>';
     } else {
       content = '<section class="ep-issues__results"><div class="ep-issues__section-head">' +
-            '<h2>' + issueHeading + ' <span>' + rows.length + '</span></h2>' +
+            '<h2>' + issueHeading + ' <span>' +
+              (headingTotals ? totalForStatus(headingTotals, state.statusFilter) : rows.length) +
+            '</span></h2>' +
             '<span>' + (state.statusFilter === "All" ? "All statuses"
               : state.statusFilter === "Active" ? "Open + in progress"
               : escape(state.statusFilter)) +
@@ -1794,6 +1890,8 @@
     state.loading = true;
     state.error = "";
     state.scope = active ? (active.context.plantCode || "") : "";
+    state.loadedRange = state.issueDateStart + ":" + state.issueDateEnd;
+    state.statusCounts = null;
     state.hasMore = false;
     state.nextOffset = 0;
     state.loadingMore = false;
@@ -1892,6 +1990,22 @@
     return url;
   }
 
+  // Per-status totals for exactly the scope `issuesUrl` reads, counted in the database. The
+  // register shows one 200-row page at a time, so the chips cannot be counted from the rows
+  // on screen without under-reporting a portfolio that holds more issues than that.
+  function countsUrl() {
+    var params = [];
+    if (state.scope) params.push("site_code=" + encodeURIComponent(state.scope));
+    if (state.isAssignee && state.issueOwnerView === "mine") params.push("mine=true");
+    if (state.issueDateStart) {
+      params.push("occurred_from=" + encodeURIComponent(state.issueDateStart + "T00:00:00Z"));
+    }
+    if (state.issueDateEnd) {
+      params.push("occurred_to=" + encodeURIComponent(state.issueDateEnd + "T23:59:59.999999Z"));
+    }
+    return "/api/issues/status-counts" + (params.length ? "?" + params.join("&") : "");
+  }
+
   // Next page of the same scope. Rows already shown are kept; an issue that moved between pages (a new one was raised
   // meanwhile) is not shown twice.
   function loadMoreIssues() {
@@ -1933,10 +2047,13 @@
       state.isAssignee = role === "Assignee";
       var requests = [
         api.plants(),
-        api.request(issuesUrl(0))
+        api.request(issuesUrl(0)),
+        // Totals are a nicety on top of the rows: a failure here leaves the chips counting
+        // what is on screen, it must not fail the register.
+        api.request(countsUrl()).catch(function () { return null; })
       ];
       return Promise.all(requests).then(function (result) {
-        return { role: role, plants: result[0], issues: result[1] };
+        return { role: role, plants: result[0], issues: result[1], counts: result[2] };
       });
     }).then(function (result) {
       if (!result || requestId !== state.requestId) return;
@@ -1946,6 +2063,7 @@
       var linked = state.modalMode && state.rows.find(function (row) { return row.id === state.modalId; });
       state.rows = result.issues.map(function (issue) { return mapApiIssue(issue, plantsById); });
       if (linked && !state.rows.some(function (row) { return row.dbId === linked.dbId; })) state.rows.unshift(linked);
+      state.statusCounts = result.counts && result.counts.byStatus ? result.counts.byStatus : null;
       state.nextOffset = result.issues.length;
       state.hasMore = result.issues.length >= state.pageSize;
       state.canRaise = ["O&M Head", "Assignee", "Site Engineer"].indexOf(result.role) !== -1 &&

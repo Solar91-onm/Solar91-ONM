@@ -1482,7 +1482,11 @@ def test_site_issue_register_places_id_before_action_and_labels_description():
     # A ticket with no ETC says so rather than showing an empty cell.
     assert 'if (!value) return \'<span class="ep-issues__unassigned">Not set</span>\';' in issues
     assert 'state.statusFilter === "Active" ? "Open Issues:"' in issues
-    assert "'<h2>' + issueHeading + ' <span>' + rows.length + '</span></h2>'" in issues
+    # The count beside the heading is the database's total for the chosen status when the
+    # server counted this exact scope, so it cannot disagree with the status chips or with
+    # the Dashboard's "Open Site Issues" tile; the loaded rows are the fallback.
+    assert "'<h2>' + issueHeading + ' <span>' +" in issues
+    assert "(headingTotals ? totalForStatus(headingTotals, state.statusFilter) : rows.length)" in issues
 
 
 def test_portal_scripts_do_not_reference_removed_endpoints():
