@@ -7,6 +7,11 @@
 .ep-issues__snapshot, .ep-issues__triage, .ep-issues__results { padding: 12px; }
 .ep-metric { min-height: 176px; padding: 14px 16px; gap: 9px; }
 .ep-metric__figure { min-height: 42px; }
+/* Reserve consistent title and figure slots so wrapping cannot shift a row's meters. */
+@media (min-width: 761px) {
+  .ep-metric__head { min-height: 43px; }
+  .ep-metric__figure { min-height: 55px; }
+}
 .ep-metric-wrap--washing .ep-metric { padding-top: 54px; }
 .ep-ih__plant-table th, .ep-ih__plant-table td { padding-top: 8px; padding-bottom: 8px; }
 .ep-pm__table th, .ep-pm__table td { padding: 7px 10px; }

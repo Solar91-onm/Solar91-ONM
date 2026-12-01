@@ -820,8 +820,8 @@
             `${c.figure.unit ? `<span class="ep-metric__unit">${fmt.escape(c.figure.unit)}</span>` : ""}` +
             `<span class="ep-metric__caption">${fmt.escape(c.figure.caption)}</span></span>`
           : `<span class="ep-metric__figure"><span class="ep-metric__empty">${fmt.escape(c.empty)}</span></span>`}
-        ${c.subline ? `<span class="ep-metric__subline">${fmt.escape(c.subline)}</span>` : ""}
         ${meterHTML(c.meter)}
+        ${c.subline ? `<span class="ep-metric__subline">${fmt.escape(c.subline)}</span>` : ""}
         <span class="ep-metric__legend">
           ${c.legend.map((item) => `<span class="ep-metric__stat">
             <span class="ep-hint-light${item.dot ? " ep-hint-light--" + item.dot : ""}"></span>

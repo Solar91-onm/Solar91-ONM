@@ -77,10 +77,23 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                     <section class="ep-tab-view is-visible">
                       <div class="ep-metrics">
                         <button class="ep-metric">
-                          <span class="ep-metric__head"><span class="ep-metric__title">Preventive Maintenance</span></span>
-                          <span class="ep-metric__subline">Checklist month 2026-12 · 0/727 approved · Overdue may include awaiting review · Legacy work orders (separate): 0/0</span>
-                          <span class="ep-metric__figure"><span class="ep-metric__value">8,666/8,666</span></span>
+                          <span class="ep-metric__head"><span class="ep-metric__chip"></span><span class="ep-metric__title">Preventive Maintenance</span><span class="ep-metric__chevron"></span></span>
+                          <span class="ep-metric__figure"><span class="ep-metric__value">0</span><span class="ep-metric__unit">%</span><span class="ep-metric__caption">of assigned checklists approved</span></span>
+                          <span class="ep-meter"><span class="ep-meter__seg ep-meter__seg--accent" style="width:0%"></span></span>
                           <span class="ep-metric__legend"><span class="ep-metric__stat"><span class="ep-metric__stat-label">Awaiting review</span><strong>727</strong></span></span>
+                        </button>
+                        <button class="ep-metric">
+                          <span class="ep-metric__head"><span class="ep-metric__chip"></span><span class="ep-metric__title">Module Cleaning Compliance</span><span class="ep-metric__chevron"></span></span>
+                          <span class="ep-metric__figure"><span class="ep-metric__value">0.0</span><span class="ep-metric__unit">%</span><span class="ep-metric__caption">of planned cleaning activities</span></span>
+                          <span class="ep-meter"><span class="ep-meter__seg ep-meter__seg--accent" style="width:0%"></span></span>
+                          <span class="ep-metric__subline">Completed — Cycle 1: 0 · Cycle 2: 0 · Cycle 3: 0 of 43 plants</span>
+                          <span class="ep-metric__legend"><span class="ep-metric__stat"><span class="ep-metric__stat-label">Pending</span><strong>129</strong></span></span>
+                        </button>
+                        <button class="ep-metric">
+                          <span class="ep-metric__head"><span class="ep-metric__chip"></span><span class="ep-metric__title">Inverters</span><span class="ep-metric__chevron"></span></span>
+                          <span class="ep-metric__figure"><span class="ep-metric__value">383/383</span></span>
+                          <span class="ep-meter"><span class="ep-meter__seg ep-meter__seg--accent" style="width:100%"></span></span>
+                          <span class="ep-metric__legend"><span class="ep-metric__stat"><span class="ep-metric__stat-label">Total inverters</span><strong>383</strong></span></span>
                         </button>
                       </div>
                       <section class="ep-panel">
@@ -95,17 +108,29 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
             for name in ("tokens.css", "layout.css", "components.css", "mobile-density.css"):
                 page.add_style_tag(path=str(PORTAL_ASSETS / "css" / name))
 
-            for width in (320, 390, 760, 820, 821, 900, 1024, 1199, 1200, 1280, 1440, 1767):
+            for width in (320, 390, 760, 820, 821, 900, 1024, 1199, 1200, 1280, 1440, 1600, 1767):
                 page.set_viewport_size({"width": width, "height": 800})
                 assert page.evaluate(
                     "document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"
                 ), f"document overflows at {width}px"
-                assert page.locator(".ep-metric").evaluate(
-                    "(el) => el.scrollWidth <= el.clientWidth + 1"
+                assert page.locator(".ep-metric").evaluate_all(
+                    "(els) => els.every((el) => el.scrollWidth <= el.clientWidth + 1)"
                 ), f"dashboard card overflows at {width}px"
                 assert page.locator(".ep-panel").evaluate(
                     "(el) => el.scrollWidth <= el.clientWidth + 1"
                 ), f"panel overflows at {width}px"
+                if width > 760:
+                    first_row_count = 3 if width >= 1200 else 2
+                    card_geometry = page.locator(".ep-metric").evaluate_all(
+                        "(els) => els.slice(0, " + str(first_row_count) +
+                        ").map((el) => ({head: el.querySelector('.ep-metric__head').getBoundingClientRect().height, "
+                        + "figure: el.querySelector('.ep-metric__figure').getBoundingClientRect().height, "
+                        + "meterTop: el.querySelector('.ep-meter').getBoundingClientRect().top}))"
+                    )
+                    bar_tops = [item["meterTop"] for item in card_geometry]
+                    assert max(bar_tops) - min(bar_tops) <= 1, (
+                        f"dashboard progress bars are misaligned at {width}px: {card_geometry}"
+                    )
         finally:
             browser.close()
 
@@ -3304,6 +3329,7 @@ def test_dashboard_tiles_are_buttons_with_state_coloured_figures_and_meters():
     # keydown handler must then stand aside, or the destination opens twice.
     assert '<button type="button" class="ep-metric ep-metric--${c.tone}"' in overview
     assert 'if (!card || card.tagName === "BUTTON") return;' in overview
+    assert overview.index("${meterHTML(c.meter)}") < overview.index('${c.subline ?')
     assert ".ep-metric:focus-visible {\n  outline: 2px solid var(--ep-accent);" in styles
 
     # The headline figure is coloured by the tile's state, from the tokens.
