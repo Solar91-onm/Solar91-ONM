@@ -112,16 +112,27 @@
       return;
     }
     let startDate = today;
+    let endDate = today;
     if (period === "yesterday") {
       startDate = shiftDate(today, -1);
+      endDate = startDate;
     } else if (period === "week") {
       startDate = shiftDate(today, -((todayDate.getDay() + 6) % 7));
     } else if (period === "month") {
       startDate = today.slice(0, 8) + "01";
+    } else if (period === "last-month") {
+      endDate = shiftDate(today.slice(0, 8) + "01", -1);
+      startDate = endDate.slice(0, 8) + "01";
     } else if (period === "all") {
       startDate = shiftDate(today, -3650);
     }
-    applyRange(startDate, period === "yesterday" ? shiftDate(today, -1) : today);
+    const fromDate = document.querySelector("[data-date-from]");
+    const toDate = document.querySelector("[data-date-to]");
+    if (fromDate && toDate) {
+      fromDate.value = startDate;
+      toDate.value = endDate;
+    }
+    applyRange(startDate, endDate);
   }
 
   function recomputeAndRender() {

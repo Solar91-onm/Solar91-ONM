@@ -210,6 +210,12 @@
           <svg class="ep-user-toggle__chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"></path></svg>
         </button>
         <div class="ep-user-menu" id="ep-user-menu" role="menu" data-user-menu-list hidden>
+          <button class="ep-user-menu__item" type="button" role="menuitem" data-pwa-install>
+            Install Solar91
+          </button>
+          <button class="ep-user-menu__item" type="button" role="menuitem" data-pwa-update hidden>
+            Update Solar91
+          </button>
           <button class="ep-user-menu__item" type="button" role="menuitem" data-user-action="close">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
             Close portal
@@ -318,6 +324,7 @@
                     <option value="yesterday">Yesterday</option>
                     <option value="week">This week</option>
                     <option value="month" selected>This month</option>
+                    <option value="last-month">Last month</option>
                   </select>
                 </div>
                 <div data-date-range-view style="display:none;">
@@ -439,6 +446,25 @@
        authoritative for the real application in frontend/ + app/. -->
 </div>
 
+<dialog class="ep-pwa-dialog" data-pwa-dialog aria-labelledby="pwa-dialog-title" aria-describedby="pwa-dialog-message">
+  <header class="ep-pwa-dialog__head">
+    <h2 id="pwa-dialog-title">Solar91 O&amp;M Portal</h2>
+    <button type="button" class="ep-pwa-dialog__close" data-pwa-close aria-label="Close">×</button>
+  </header>
+  <p id="pwa-dialog-message" data-pwa-message></p>
+  <ol data-pwa-ios-help hidden>
+    <li>Open this portal in Safari.</li>
+    <li>Tap the Share button.</li>
+    <li>Select <strong>Add to Home Screen</strong>, then confirm.</li>
+  </ol>
+  <p class="ep-pwa-dialog__note" data-pwa-update-note hidden>Save or submit any open work before updating. Solar91 will reload when you confirm.</p>
+  <footer class="ep-pwa-dialog__actions">
+    <button type="button" class="ep-pwa-dialog__button" data-pwa-dismiss>Close</button>
+    <button type="button" class="ep-pwa-dialog__button ep-pwa-dialog__button--primary" data-pwa-confirm hidden>Install Solar91</button>
+    <button type="button" class="ep-pwa-dialog__button ep-pwa-dialog__button--primary" data-pwa-update-confirm hidden>Update Solar91</button>
+  </footer>
+</dialog>
+
 <!-- ───────────────────────── Sign-in (unchanged) ───────────────────────── -->
 <script id="s91-config" type="application/json">{{ {"authProvider": "clerk", "clerkPublishableKey": clerk_publishable_key} | tojson }}</script>
 {% if clerk_frontend_api %}
@@ -460,6 +486,7 @@ window.S91_CONFIG = JSON.parse(document.getElementById("s91-config").textContent
 <script defer src="/assets/js/data-adapter.js"></script>
 <script defer src="/assets/js/modules.js"></script>
 <script defer src="/assets/js/navigation.js"></script>
+<script defer src="/assets/js/responsive-tables.js"></script>
 <script defer src="/assets/js/overview.js"></script>
 <script defer src="/assets/js/app.js"></script>
 <script defer src="/static/js/pwa.js"></script>

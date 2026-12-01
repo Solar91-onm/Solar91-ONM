@@ -151,7 +151,7 @@
 
   /**
    * The portfolio for one of the Range selector's named periods (today / yesterday / week /
-   * month / all), resolved against the business date by the server.
+   * month / last month / all), resolved against the business date by the server.
    *
    * The Overview used to read the whole portfolio first, purely to learn today's business date,
    * and then read it again for the chosen period — two responses of the same size on every

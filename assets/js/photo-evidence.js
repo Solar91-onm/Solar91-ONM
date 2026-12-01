@@ -213,93 +213,476 @@
     }, Promise.resolve([]));
   }
 
-  /* ── Choosing where a photo comes from ────────────────────────────────────
-     An engineer attaching evidence wants one of two things, and the portal used to guess
-     differently in each place: module cleaning opened the gallery (so a photo just taken had
-     to be hunted for), while Raise Issue opened the camera (so an existing file could not be
-     picked at all). `capture="environment"` is the whole difference.
-
-     One visible button now offers both. They have to stay two separate inputs: `capture` on an
-     input that also accepts PDFs makes the PDF unselectable on some Android builds, so the
-     camera option is images-only and the file option carries the full accept list. */
-
   var SOURCE_IMAGE_TYPES = "image/jpeg,image/png,image/webp";
+  var sourceInputId = 0;
+  var cameraState = null;
+  var cameraDialog = null;
+  var pendingFilesByKey = new Map();
 
-  /**
-   * Markup for a two-source photo control.
-   *
-   * `attrs` is the data-* string the calling module's existing change handler already listens
-   * for, so both inputs flow into the upload path that module already has -- downscale,
-   * idempotent submission id and pending-retry included.
-   */
-  function sourceControl(options) {
-    var o = options || {};
-    var attrs = o.attrs || "";
-    var label = o.label || "Add photo";
-    var many = o.multiple ? " multiple" : "";
-    var fileTypes = o.accept || SOURCE_IMAGE_TYPES;
-    var describe = o.describe || label;
-    // Before/after evidence is camera-only on purpose: the record is a claim that someone stood
-    // at the array and photographed it, which choosing an existing file does not support. One
-    // button straight to the camera, with no menu to step through.
-    if (o.cameraOnly) {
-      return '<label class="ep-photo-source__item ep-photo-source__item--solo">' + label +
-        '<input type="file" accept="' + SOURCE_IMAGE_TYPES + '" capture="environment"' + many +
-        ' aria-label="Take ' + describe + ' with the camera" ' + attrs + ' /></label>';
+  function stopCamera() {
+    if (!cameraState || !cameraState.stream) return;
+    cameraState.stream.getTracks().forEach(function (track) { track.stop(); });
+    cameraState.stream = null;
+    if (cameraState.video) cameraState.video.srcObject = null;
+  }
+
+  function releaseCameraState(confirmed) {
+    if (!cameraState) return;
+    var state = cameraState;
+    revokeCameraPreviews();
+    stopCamera();
+    cameraState = null;
+    if (cameraDialog.open) cameraDialog.close();
+    state.resolve({ confirmed: !!confirmed, files: state.files.slice() });
+  }
+
+  function renderPendingControl(input) {
+    if (!input) return;
+    var pending = input.__s91PendingFiles ||
+      pendingFilesByKey.get(input.dataset.photoKey) || [];
+    input.__s91PendingFiles = pending.slice();
+    var root = input.closest(".ep-photo-source");
+    var list = root && root.querySelector("[data-photo-pending]");
+    if (!list) return;
+    (input.__s91PreviewUrls || []).forEach(function (url) { global.URL.revokeObjectURL(url); });
+    input.__s91PreviewUrls = [];
+    list.innerHTML = pending.map(function (file, index) {
+      var url = global.URL.createObjectURL(file);
+      input.__s91PreviewUrls.push(url);
+      return '<figure class="ep-photo-source__pending-photo"><img src="' + url +
+        '" alt="Pending evidence photo ' + (index + 1) + '" /><div><button type="button" data-pending-retake="' +
+        index + '" aria-label="Retake pending photo ' + (index + 1) + '">Retake</button><button type="button" data-pending-remove="' +
+        index + '" aria-label="Remove pending photo ' + (index + 1) + '">Remove</button></div></figure>';
+    }).join("");
+    list.hidden = pending.length === 0;
+  }
+
+  function syncPendingFiles(state) {
+    if (!state.input) return;
+    state.input.__s91PendingFiles = state.files.slice();
+    if (state.pendingKey) pendingFilesByKey.set(state.pendingKey, state.files.slice());
+    renderPendingControl(state.input);
+  }
+
+  function restorePending(root) {
+    if (!root || !root.querySelectorAll) return;
+    root.querySelectorAll(".ep-photo-source__input[data-photo-key]").forEach(renderPendingControl);
+  }
+
+  function setPending(input, files) {
+    if (!input) return;
+    input.__s91PendingFiles = Array.prototype.slice.call(files || []);
+    if (input.dataset.photoKey) pendingFilesByKey.set(input.dataset.photoKey, input.__s91PendingFiles.slice());
+    renderPendingControl(input);
+  }
+
+  function clearPending(input) {
+    if (typeof input === "string") {
+      pendingFilesByKey.delete(input);
+      return;
     }
-    return '<span class="ep-photo-source" data-photo-source>' +
-      '<button type="button" class="ep-photo-source__toggle" data-photo-source-toggle ' +
-        'aria-haspopup="true" aria-expanded="false">' + label + '</button>' +
-      '<span class="ep-photo-source__menu" data-photo-source-menu hidden>' +
-        '<label class="ep-photo-source__item">Take photo' +
-          '<input type="file" accept="' + SOURCE_IMAGE_TYPES + '" capture="environment"' + many +
-          ' aria-label="Take ' + describe + ' with the camera" ' + attrs + ' /></label>' +
-        '<label class="ep-photo-source__item">Choose file' +
-          '<input type="file" accept="' + fileTypes + '"' + many +
-          ' aria-label="Choose ' + describe + ' from this device" ' + attrs + ' /></label>' +
-      '</span></span>';
+    if (!input) return;
+    input.__s91PendingFiles = [];
+    if (input.dataset.photoKey) pendingFilesByKey.delete(input.dataset.photoKey);
+    renderPendingControl(input);
   }
 
-  /** Open or close one control, keeping aria-expanded honest. */
-  function setSourceOpen(root, open) {
-    var toggle = root.querySelector("[data-photo-source-toggle]");
-    var menu = root.querySelector("[data-photo-source-menu]");
-    if (!toggle || !menu) return;
-    menu.hidden = !open;
-    toggle.setAttribute("aria-expanded", String(open));
+  function drawCameraPhotos() {
+    revokeCameraPreviews();
+    var list = cameraDialog.querySelector("[data-camera-photos]");
+    list.innerHTML = cameraState.files.map(function (file, index) {
+      var url = global.URL.createObjectURL(file);
+      cameraState.urls.push(url);
+      return '<figure class="ep-camera-capture__photo"><img src="' + url +
+        '" alt="Accepted evidence photo ' + (index + 1) + '" /><div>' +
+        '<button type="button" data-camera-retake-index="' + index +
+        '" aria-label="Retake photo ' + (index + 1) + '">Retake</button>' +
+        '<button type="button" data-camera-remove-index="' + index +
+        '" aria-label="Remove photo ' + (index + 1) + '">Remove</button></div></figure>';
+    }).join("");
+    cameraDialog.querySelector("[data-camera-count]").textContent =
+      cameraState.files.length + (cameraState.files.length === 1 ? " accepted photo" : " accepted photos") +
+      (cameraState.minFiles > 1 ? " · minimum " + cameraState.minFiles : "");
+    var preview = cameraDialog.querySelector("[data-camera-current]");
+    if (cameraState.currentFile) {
+      var previewUrl = global.URL.createObjectURL(cameraState.currentFile);
+      cameraState.urls.push(previewUrl);
+      preview.src = previewUrl;
+    } else {
+      preview.removeAttribute("src");
+    }
+    updateCameraView();
   }
 
-  function closeAllSources(except) {
-    Array.prototype.forEach.call(document.querySelectorAll("[data-photo-source]"), function (root) {
-      if (root !== except) setSourceOpen(root, false);
-    });
+  function revokeCameraPreviews() {
+    if (!cameraState) return;
+    cameraState.urls.forEach(function (url) { global.URL.revokeObjectURL(url); });
+    cameraState.urls = [];
   }
 
-  /* One delegated set of listeners for every control on the page, wired once. Each module
-     re-renders its own markup freely; nothing has to be re-wired after a render. */
-  if (!global.__s91PhotoSourceWired) {
-    global.__s91PhotoSourceWired = true;
-    document.addEventListener("click", function (event) {
-      var toggle = event.target.closest && event.target.closest("[data-photo-source-toggle]");
-      if (toggle) {
-        var root = toggle.closest("[data-photo-source]");
-        var menu = root && root.querySelector("[data-photo-source-menu]");
-        if (!menu) return;
-        event.preventDefault();
-        var opening = menu.hidden;
-        closeAllSources(root);
-        setSourceOpen(root, opening);
+  function updateCameraView() {
+    if (!cameraState) return;
+    var hasCurrent = !!cameraState.currentFile;
+    var atLimit = cameraState.files.length >= cameraState.maxFiles &&
+      cameraState.retakeIndex === null;
+    var video = cameraDialog.querySelector("[data-camera-video]");
+    var capture = cameraDialog.querySelector("[data-camera-capture]");
+    var confirm = cameraDialog.querySelector("[data-camera-confirm]");
+    video.hidden = hasCurrent || !cameraState.stream;
+    cameraDialog.querySelector("[data-camera-current]").hidden = !hasCurrent;
+    cameraDialog.querySelector("[data-camera-retake-current]").hidden = !hasCurrent;
+    cameraDialog.querySelector("[data-camera-use]").hidden = !hasCurrent;
+    capture.hidden = hasCurrent || atLimit;
+    capture.disabled = !cameraState.stream || cameraState.starting || atLimit;
+    confirm.hidden = hasCurrent || cameraState.files.length === 0;
+    confirm.disabled = hasCurrent || cameraState.confirming ||
+      cameraState.files.length < cameraState.minFiles;
+  }
+
+  function startLiveCamera() {
+    if (!cameraState) return;
+    stopCamera();
+    cameraState.starting = true;
+    cameraDialog.querySelector("[data-camera-current]").hidden = true;
+    cameraDialog.querySelector("[data-camera-video]").hidden = false;
+    cameraDialog.querySelector("[data-camera-status]").textContent = "Opening the rear camera…";
+    updateCameraView();
+    if (!global.isSecureContext || !global.navigator.mediaDevices ||
+        typeof global.navigator.mediaDevices.getUserMedia !== "function") {
+      cameraState.starting = false;
+      cameraError({ name: "NotSupportedError" });
+      updateCameraView();
+      return;
+    }
+    global.navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1600 }, height: { ideal: 1200 } }
+    }).then(function (stream) {
+      if (!cameraState) {
+        stream.getTracks().forEach(function (track) { track.stop(); });
         return;
       }
-      // A click anywhere else closes any open menu, including the one just used to pick a file.
-      closeAllSources(event.target.closest && event.target.closest("[data-photo-source]"));
+      cameraState.starting = false;
+      cameraState.stream = stream;
+      cameraState.video.srcObject = stream;
+      cameraDialog.querySelector("[data-camera-status]").textContent = "";
+      updateCameraView();
+      return cameraState.video.play();
+    }).catch(function (error) {
+      if (!cameraState) return;
+      cameraState.starting = false;
+      cameraError(error);
+      updateCameraView();
     });
-    document.addEventListener("change", function (event) {
-      if (event.target && event.target.type === "file") closeAllSources(null);
+  }
+
+  function useCurrentPhoto() {
+    if (!cameraState || !cameraState.currentFile) return;
+    if (cameraState.retakeIndex === null) {
+      cameraState.files.push(cameraState.currentFile);
+    } else {
+      cameraState.files[cameraState.retakeIndex] = cameraState.currentFile;
+    }
+    cameraState.currentFile = null;
+    cameraState.retakeIndex = null;
+    syncPendingFiles(cameraState);
+    drawCameraPhotos();
+    if (cameraState.files.length >= cameraState.maxFiles) {
+      stopCamera();
+      cameraDialog.querySelector("[data-camera-video]").hidden = true;
+      cameraDialog.querySelector("[data-camera-status]").textContent =
+        "Photo limit reached. Confirm and upload, or cancel to keep these photos pending.";
+      updateCameraView();
+      return;
+    }
+    startLiveCamera();
+  }
+
+  function ensureCameraDialog() {
+    if (cameraDialog && cameraDialog.isConnected) return cameraDialog;
+    cameraDialog = global.document.createElement("dialog");
+    cameraDialog.className = "ep-camera-capture";
+    cameraDialog.setAttribute("aria-labelledby", "ep-camera-capture-title");
+    cameraDialog.innerHTML =
+      '<header class="ep-camera-capture__head"><div><h2 id="ep-camera-capture-title">Capture evidence</h2>' +
+      '<p data-camera-description></p></div><button type="button" data-camera-close aria-label="Close camera">×</button></header>' +
+      '<p class="ep-camera-capture__status" data-camera-status role="status" aria-live="polite"></p>' +
+      '<video class="ep-camera-capture__video" data-camera-video autoplay playsinline muted></video>' +
+      '<img class="ep-camera-capture__current" data-camera-current alt="Captured photo preview" hidden />' +
+      '<div class="ep-camera-capture__photos" data-camera-photos></div>' +
+      '<p class="ep-camera-capture__count" data-camera-count>0 accepted photos</p>' +
+      '<footer class="ep-camera-capture__actions">' +
+      '<button type="button" data-camera-capture>Capture Photo</button>' +
+      '<button type="button" data-camera-retake-current hidden>RETAKE PHOTO</button>' +
+      '<button type="button" data-camera-use hidden>USE PHOTO</button>' +
+      '<button type="button" data-camera-cancel>CANCEL</button>' +
+      '<button type="button" data-camera-confirm hidden disabled>Confirm and Upload</button></footer>';
+    global.document.body.appendChild(cameraDialog);
+    cameraDialog.addEventListener("click", function (event) {
+      var button = event.target.closest("button");
+      if (!button || !cameraState) return;
+      if (button.matches("[data-camera-close], [data-camera-cancel]")) {
+        releaseCameraState(false);
+      } else if (button.matches("[data-camera-capture]")) {
+        captureCameraPhoto();
+      } else if (button.matches("[data-camera-retake-current]")) {
+        cameraState.currentFile = null;
+        revokeCameraPreviews();
+        drawCameraPhotos();
+        startLiveCamera();
+      } else if (button.matches("[data-camera-use]")) {
+        useCurrentPhoto();
+      } else if (button.matches("[data-camera-retake-index]")) {
+        cameraState.retakeIndex = Number(button.dataset.cameraRetakeIndex);
+        cameraState.currentFile = null;
+        revokeCameraPreviews();
+        drawCameraPhotos();
+        cameraDialog.querySelector("[data-camera-status]").textContent =
+          "Capture a replacement. The accepted photo stays unless you use the replacement.";
+        startLiveCamera();
+      } else if (button.matches("[data-camera-remove-index]")) {
+        var removedIndex = Number(button.dataset.cameraRemoveIndex);
+        cameraState.files.splice(removedIndex, 1);
+        if (cameraState.retakeIndex === removedIndex) cameraState.retakeIndex = null;
+        else if (cameraState.retakeIndex !== null && cameraState.retakeIndex > removedIndex) {
+          cameraState.retakeIndex -= 1;
+        }
+        syncPendingFiles(cameraState);
+        drawCameraPhotos();
+        if (cameraState.files.length < cameraState.maxFiles && !cameraState.stream) startLiveCamera();
+      } else if (button.matches("[data-camera-confirm]") && cameraState.files.length &&
+          !cameraState.currentFile && !cameraState.confirming) {
+        cameraState.confirming = true;
+        button.disabled = true;
+        releaseCameraState(true);
+      }
     });
-    document.addEventListener("keydown", function (event) {
-      if (event.key === "Escape") closeAllSources(null);
+    cameraDialog.addEventListener("cancel", function (event) {
+      event.preventDefault();
+      releaseCameraState(false);
     });
+    cameraDialog.addEventListener("close", function () {
+      if (cameraState) releaseCameraState(false);
+    });
+    return cameraDialog;
+  }
+
+  function cameraError(error) {
+    if (!cameraState) return;
+    var status = cameraDialog.querySelector("[data-camera-status]");
+    var detail = error && error.name === "NotAllowedError"
+      ? "Allow camera access in your browser or device settings, then try again."
+      : error && error.name === "NotFoundError"
+        ? "No camera was found on this device."
+        : "Camera access requires a supported browser and a secure HTTPS connection (localhost is also supported).";
+    status.textContent = "Camera unavailable. " + detail + " Photo gallery selection is not offered.";
+  }
+
+  function captureCameraPhoto() {
+    if (!cameraState || !cameraState.stream || cameraState.currentFile) return;
+    if (cameraState.files.length >= cameraState.maxFiles && cameraState.retakeIndex === null) {
+      cameraDialog.querySelector("[data-camera-status]").textContent =
+        "You have reached the limit of " + cameraState.maxFiles + " photos.";
+      return;
+    }
+    var video = cameraState.video;
+    if (!video.videoWidth || !video.videoHeight) {
+      cameraDialog.querySelector("[data-camera-status]").textContent = "Wait for the camera preview, then capture.";
+      return;
+    }
+    var scale = Math.min(1, 2048 / Math.max(video.videoWidth, video.videoHeight));
+    var canvas = global.document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+    var context = canvas.getContext("2d");
+    if (!context) {
+      cameraDialog.querySelector("[data-camera-status]").textContent = "This device could not prepare the photo. Close the camera and try again.";
+      return;
+    }
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob(function (blob) {
+      if (!cameraState) return;
+      if (!blob) {
+        cameraDialog.querySelector("[data-camera-status]").textContent = "The camera did not produce a photo. Please try again.";
+        return;
+      }
+      var fileName = "solar91-evidence-" + Date.now() + ".jpg";
+      cameraState.currentFile = new File([blob], fileName, { type: "image/jpeg", lastModified: Date.now() });
+      stopCamera();
+      cameraDialog.querySelector("[data-camera-status]").textContent = "";
+      drawCameraPhotos();
+    }, "image/jpeg", 0.88);
+  }
+
+  function openCamera(options) {
+    if (cameraState) return Promise.reject(new Error("The camera is already open."));
+    var config = options || {};
+    var dialog = ensureCameraDialog();
+    var video = dialog.querySelector("[data-camera-video]");
+    var pendingKey = config.pendingKey || (config.input && config.input.dataset.photoKey);
+    dialog.querySelector("[data-camera-description]").textContent =
+      "Capture a new photograph, review it, then use or discard it before uploading.";
+    dialog.querySelector("[data-camera-photos]").innerHTML = "";
+    cameraState = {
+      input: config.input || null,
+      pendingKey: pendingKey || "",
+      video: video,
+      files: config.input && config.input.__s91PendingFiles
+        ? config.input.__s91PendingFiles.slice()
+        : pendingKey && pendingFilesByKey.has(pendingKey)
+          ? pendingFilesByKey.get(pendingKey).slice()
+        : Array.isArray(config.pendingFiles) ? config.pendingFiles.slice() : [],
+      urls: [],
+      maxFiles: Math.max(1, Number(config.maxFiles) || (config.multiple ? 10 : 1)),
+      minFiles: Math.max(1, Number(config.minFiles) || 1),
+      currentFile: null,
+      retakeIndex: Number.isInteger(config.retakeIndex) && config.retakeIndex >= 0 &&
+        config.retakeIndex < (config.input && config.input.__s91PendingFiles
+          ? config.input.__s91PendingFiles.length
+          : pendingKey && pendingFilesByKey.has(pendingKey) ? pendingFilesByKey.get(pendingKey).length
+          : Array.isArray(config.pendingFiles) ? config.pendingFiles.length : 0)
+        ? config.retakeIndex : null,
+      starting: false,
+      confirming: false,
+      resolve: function () {}
+    };
+    if (cameraState.input) {
+      cameraState.input.__s91PendingFiles = cameraState.files.slice();
+      renderPendingControl(cameraState.input);
+    }
+    var promise = new Promise(function (resolve) { cameraState.resolve = resolve; });
+    dialog.showModal();
+    drawCameraPhotos();
+    if (cameraState.files.length >= cameraState.maxFiles && cameraState.retakeIndex === null) {
+      dialog.querySelector("[data-camera-video]").hidden = true;
+      dialog.querySelector("[data-camera-status]").textContent =
+        "Photo limit reached. Confirm and upload, or remove a photo to capture another.";
+      updateCameraView();
+    } else {
+      startLiveCamera();
+    }
+    return promise;
+  }
+
+  function setInputFiles(input, files) {
+    if (!files.length) return;
+    try {
+      var transfer = new DataTransfer();
+      files.forEach(function (file) { transfer.items.add(file); });
+      input.files = transfer.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      input.__s91PendingFiles = [];
+      if (input.dataset.photoKey) pendingFilesByKey.delete(input.dataset.photoKey);
+      renderPendingControl(input);
+    } catch (error) {
+      global.console.error("Solar91 could not pass captured photos to the existing upload workflow.", error);
+      global.Solar91PortalToast && global.Solar91PortalToast.error(
+        "Photo not saved", "This browser cannot pass the captured photo to the upload form. Update the browser and retry."
+      );
+    }
+  }
+
+  function sourceControl(options) {
+    var config = options || {};
+    var attrs = config.attrs || "";
+    var label = config.label || "Add photo";
+    var describe = config.describe || label;
+    var id = "s91-photo-input-" + (++sourceInputId);
+    var pendingKey = config.pendingKey
+      ? String(config.pendingKey).replace(/[^a-z0-9_-]/gi, "_") : id;
+    var many = config.multiple ? " multiple" : "";
+    var fileTypes = config.accept || SOURCE_IMAGE_TYPES;
+    var documentOnly = /application\/pdf|\.pdf/i.test(fileTypes);
+    return '<span class="ep-photo-source">' +
+      '<button type="button" class="ep-photo-source__toggle ep-photo-source__item--solo" data-photo-capture ' +
+      'data-photo-input="' + id + '" data-photo-max="' +
+      Math.max(1, Number(config.maxFiles) || (config.multiple ? 10 : 1)) +
+      '" data-photo-min="' + Math.max(1, Number(config.minFiles) || 1) +
+      '" data-photo-key="' + pendingKey +
+      '" aria-label="Take ' + describe + ' with the camera">' + label + '</button>' +
+      '<input class="ep-photo-source__input" hidden type="file" accept="' + SOURCE_IMAGE_TYPES + '"' + many +
+      ' data-photo-key="' + pendingKey + '"' +
+      ' id="' + id + '" ' + attrs + ' />' +
+      '<span class="ep-photo-source__pending" data-photo-pending hidden></span>' +
+      (documentOnly
+        ? '<label class="ep-photo-source__item ep-photo-source__document">Choose document' +
+          '<input type="file" accept="application/pdf,.pdf"' + many + ' aria-label="Choose a PDF document" ' +
+          attrs + ' /></label>'
+        : "") +
+      '</span>';
+  }
+
+  function capture(options) {
+    return openCamera(options);
+  }
+
+  if (!global.__s91PhotoSourceWired) {
+    global.__s91PhotoSourceWired = true;
+    global.document.addEventListener("click", function (event) {
+      var button = event.target.closest && event.target.closest("[data-photo-capture]");
+      if (button) {
+        var input = global.document.getElementById(button.dataset.photoInput);
+        var retakeIndex = button.dataset.photoRetakeIndex;
+        delete button.dataset.photoRetakeIndex;
+        openCamera({ input: input, multiple: input && input.multiple,
+          maxFiles: Number(button.dataset.photoMax) || 1,
+          minFiles: Number(button.dataset.photoMin) || 1,
+          retakeIndex: retakeIndex === undefined ? null : Number(retakeIndex),
+          pendingKey: button.dataset.photoKey })
+          .then(function (result) {
+            if (input && result.confirmed) setInputFiles(input, result.files);
+          }).catch(function (error) {
+            if (global.Solar91PortalToast) {
+              global.Solar91PortalToast.error("Camera unavailable", error.message || "Close the active camera before opening another.");
+            } else {
+              global.console.error("Solar91 could not open another camera session.", error);
+            }
+          });
+        return;
+      }
+      var retakePending = event.target.closest && event.target.closest("[data-pending-retake]");
+      if (retakePending) {
+        var pendingRoot = retakePending.closest(".ep-photo-source");
+        var captureButton = pendingRoot && pendingRoot.querySelector("[data-photo-capture]");
+        if (captureButton) {
+          captureButton.dataset.photoRetakeIndex = retakePending.dataset.pendingRetake;
+          captureButton.click();
+        }
+        return;
+      }
+      var removePending = event.target.closest && event.target.closest("[data-pending-remove]");
+      if (removePending) {
+        var root = removePending.closest(".ep-photo-source");
+        var pendingInput = root && root.querySelector(".ep-photo-source__input");
+        if (pendingInput) {
+          pendingInput.__s91PendingFiles = pendingInput.__s91PendingFiles || [];
+          pendingInput.__s91PendingFiles.splice(Number(removePending.dataset.pendingRemove), 1);
+          if (pendingInput.dataset.photoKey) {
+            pendingFilesByKey.set(pendingInput.dataset.photoKey, pendingInput.__s91PendingFiles.slice());
+          }
+          renderPendingControl(pendingInput);
+          pendingInput.dispatchEvent(new global.CustomEvent("photo-pending-change", {
+            bubbles: true, detail: { files: pendingInput.__s91PendingFiles.slice() }
+          }));
+        }
+        return;
+      }
+      if (cameraState && event.target.closest &&
+          event.target.closest("[data-nav], [data-navigation-history], [data-mobile-nav-toggle]")) {
+        releaseCameraState(false);
+      }
+    });
+    global.document.addEventListener("visibilitychange", function () {
+      if (global.document.hidden && cameraState) releaseCameraState(false);
+    });
+    if (typeof global.addEventListener === "function") {
+      global.addEventListener("pagehide", function () {
+        if (cameraState) releaseCameraState(false);
+      });
+      global.addEventListener("hashchange", function () {
+        if (cameraState) releaseCameraState(false);
+      });
+    }
   }
 
   global.Solar91PhotoEvidence = {
@@ -308,6 +691,10 @@
     upload: upload,
     watch: watch,
     open: open,
-    sourceControl: sourceControl
+    sourceControl: sourceControl,
+    capture: capture,
+    restorePending: restorePending,
+    setPending: setPending,
+    clearPending: clearPending
   };
 }(window));

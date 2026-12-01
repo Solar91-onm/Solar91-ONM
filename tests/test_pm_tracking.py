@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 from sqlalchemy import select
 
-from app.core.models import AuditLog, Plant, PMCyclePlan, UserPlantAssignment
+from app.core.models import AuditLog, Plant, PMCyclePlan, SitePhoto, UserPlantAssignment
 from app.pmplan.tracking import CHECKLISTS, PMTrackingActivity
 from tests.conftest import login_user
 
@@ -28,6 +28,16 @@ def submit(client, row, checks=None):
         "checks":checks if checks is not None else [{"result":"OK"} for _ in CHECKLISTS[row.equipment]]})
 
 
+def seed_pm_photos(db, row, count=3):
+    db.add_all([
+        SitePhoto(plant_id=row.plant_id, uploader_name="Test Engineer", category="pm",
+                  link_type="pm", link_id=str(row.id), storage_path=f"pm/{row.id}/{index}.webp",
+                  file_name=f"{index}.webp", content_type="image/webp", size_bytes=100)
+        for index in range(count)
+    ])
+    db.commit()
+
+
 def act(client,row,action,reason=""):
     return client.post(f"{BASE}/{row.id}/action",json={"action":action,"reason":reason})
 
@@ -46,6 +56,8 @@ def engineer(client,db,plant,email="se@example.com"):
 def test_approval_sequence_override_and_scopes(client,db,monkeypatch):
     plant, other, rows=setup_rows(db,monkeypatch)
     engineer(client,db,plant)
+    seed_pm_photos(db, rows[0])
+    seed_pm_photos(db, rows[1])
     s=state(client); assert s['INV-01']['can_submit']; assert s['INV-02']['label']=='Locked'
     assert client.get(BASE,params={'month':MONTH,'site_code':'ALN01'}).status_code==404
     assert submit(client,rows[4]).status_code==404
@@ -83,6 +95,7 @@ def test_approval_sequence_override_and_scopes(client,db,monkeypatch):
 def test_assignee_and_head_submissions_are_auto_approved_and_unlock_next_activity(client,db,monkeypatch,role):
     _, _, rows=setup_rows(db,monkeypatch)
     actor=login_user(client,db,role=role,email=f"{role.replace('&','and').replace(' ','-').lower()}@example.com")
+    seed_pm_photos(db, rows[0])
 
     before=state(client)
     assert before['INV-01']['can_submit']
@@ -118,6 +131,7 @@ def test_unassigned_marker_and_future_activity(client,db,monkeypatch):
 def test_portfolio_summary_omits_details_without_changing_status(client,db,monkeypatch):
     plant, _, rows = setup_rows(db,monkeypatch)
     engineer(client,db,plant)
+    seed_pm_photos(db, rows[0])
     assert submit(client,rows[0]).status_code==200
     full=client.get(BASE,params={'month':MONTH}).json()
     lite=client.get(BASE,params={'month':MONTH,'summary':True}).json()
@@ -216,6 +230,7 @@ def test_new_equipment_and_large_combined_checklist(client, db, monkeypatch):
     plant=Plant(site_code='ABH01',plant_name='ABHANERI',status='active'); db.add(plant); db.flush()
     row=PMTrackingActivity(plant_id=plant.id,equipment='4 Pole + ACDB + Aux. TX',equipment_id='4 Pole — structure inspection',scheduled_on=date(2026,11,1))
     db.add(row); db.commit(); engineer(client,db,plant)
+    seed_pm_photos(db, row, 4)
     assert len(state(client)[row.equipment_id]['checks'])==54
     data=[{'result':'OK'} for _ in combined]; data[-1]={'result':'N/A'}
     assert submit(client,row,data).status_code==422
@@ -232,9 +247,32 @@ def test_returned_legacy_checklist_keeps_original_task_version(client,db,monkeyp
     plant,_,rows=setup_rows(db,monkeypatch)
     row=rows[0]; row.status='Returned'; row.checklist=[{'task':'Original monthly task','result':'Not OK','note':'Review requested'}]; db.commit()
     engineer(client,db,plant)
+    seed_pm_photos(db, row)
     assert state(client)[row.equipment_id]['checks']==['Original monthly task']
     assert submit(client,row,[{'result':'OK'}]).status_code==200
     assert state(client)[row.equipment_id]['checklist'][0]['task']=='Original monthly task'
+
+
+@pytest.mark.parametrize("photo_count", [0, 1, 2, 3, 4])
+def test_pm_submission_requires_three_persisted_photos(client, db, monkeypatch, photo_count):
+    monkeypatch.setattr("app.pmplan.tracking.business_today", lambda: date(2026, 11, 25))
+    plant = Plant(site_code="PHOTO01", plant_name="PM Photo Plant", status="active")
+    db.add(plant); db.flush()
+    row = PMTrackingActivity(plant_id=plant.id, equipment="Inverter",
+                             equipment_id="INV-01", scheduled_on=date(2026, 11, 1))
+    db.add(row); db.commit()
+    engineer(client, db, plant, f"pm-photo-{photo_count}@example.com")
+    if photo_count:
+        seed_pm_photos(db, row, photo_count)
+
+    response = submit(client, row)
+    if photo_count < 3:
+        assert response.status_code == 422
+        assert "कम से कम 3 फोटो" in response.json()["detail"]
+        db.refresh(row)
+        assert row.status == "Scheduled"
+    else:
+        assert response.status_code == 200, response.text
 
 
 def test_daily_filter_keeps_legacy_only_work_and_cycle_markers(client, db, monkeypatch):

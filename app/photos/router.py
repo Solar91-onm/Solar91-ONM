@@ -481,13 +481,20 @@ def _upload_size(file: UploadFile) -> int:
     return size
 
 
-def _existing_submission(db: Session, user: User, submission: uuid.UUID, plant: Plant) -> list[dict] | None:
+def _existing_submission(db: Session, user: User, submission: uuid.UUID, plant: Plant,
+                         kind: str | None, ref: str | None, category: str,
+                         phase: str | None, slot: int | None,
+                         checklist_item_id: str | None, file_count: int) -> list[dict] | None:
     rows = list(db.scalars(select(SitePhoto).where(SitePhoto.uploaded_by == user.id, SitePhoto.submission_id == submission)
                            .order_by(SitePhoto.submission_index)))
     if not rows:
         return None
-    if any(r.plant_id != plant.id for r in rows):
-        raise HTTPException(409, "This upload was already saved for a different plant")
+    if len(rows) != file_count or any(
+        r.plant_id != plant.id or r.link_type != kind or r.link_id != ref or r.category != category
+        or r.phase != phase or r.slot != slot or r.checklist_item_id != checklist_item_id
+        for r in rows
+    ):
+        raise HTTPException(409, "This upload ID was already used for a different photo submission")
     return [_row(r, plant) for r in rows]
 
 
@@ -511,11 +518,26 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
     except (ValueError, TypeError): raise HTTPException(422, "Invalid tags") from None
     if not isinstance(parsed_tags, list) or len(parsed_tags) > 8 or any(not isinstance(t, str) or not re.fullmatch(r"[a-z0-9-]{1,24}", t) for t in parsed_tags):
         raise HTTPException(422, "Use up to eight short tags")
-    if submission_id and (saved := _existing_submission(db, user, submission_id, plant)) is not None:
-        return JSONResponse({"records": saved, "persisted": True, "duplicate": True}, status_code=200)
-    # Checklist evidence is linked to a recurring activity UUID, not a legacy OMTask.
-    if link_type == "pm" and checklist_item_id:
-        kind, ref = "pm", link_id.strip()
+    # Tracking activities use UUID links; legacy PM work orders retain their work-order links.
+    pm_activity_model = None
+    pm_tracking_activity = False
+    if link_type == "pm":
+        from app.pmplan.tracking import PMTrackingActivity as _PMActivity
+        pm_activity_model = _PMActivity
+        if checklist_item_id:
+            kind, ref = "pm", link_id.strip()
+            pm_tracking_activity = True
+        else:
+            try:
+                activity_id = uuid.UUID(link_id.strip())
+            except ValueError:
+                activity_id = None
+            activity = db.get(_PMActivity, activity_id) if activity_id else None
+            if activity is not None and activity.plant_id == plant.id:
+                kind, ref = "pm", str(activity.id)
+                pm_tracking_activity = True
+            else:
+                kind, ref = _resolve_link(db, plant.id, link_type, link_id)
     else:
         kind, ref = _resolve_link(db, plant.id, link_type, link_id)
     phase = (phase or "").strip().lower() or None
@@ -535,17 +557,48 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                 raise HTTPException(409, f"Upload one photo at a time to {phase} slot {slot}")
             washing_report = _check_washing_photo_write(db, user, ref)
         elif category == "other":
-            # A generic evidence attachment (no slot) through the daily-report evidence endpoint:
-            # the stricter submitter/O&M-Head/Assignee-before-review rule still applies.
+            # A generic attachment through the report evidence flow uses the same write scope.
             washing_report = _check_washing_photo_write(db, user, ref)
-        # category == "washing" with no phase/slot: a direct link from Photo Intelligence,
-        # not a slotted evidence upload — the plant scope check above is enough.
-    elif kind == "pm" and checklist_item_id:
+    if pm_tracking_activity:
+        if user.role not in {"Site Engineer", "Assignee", "O&M Head"} or (plant.status or "").casefold() == "inactive":
+            raise HTTPException(403, "Only a scoped Site Engineer, Assignee or O&M Head can record PM evidence")
+        try:
+            activity_for_submission = db.get(pm_activity_model, uuid.UUID(ref))
+        except ValueError:
+            raise HTTPException(422, "Invalid PM activity ID") from None
+        if activity_for_submission is None or activity_for_submission.plant_id != plant.id:
+            raise HTTPException(404, "PM activity not found at this plant")
+        ref = str(activity_for_submission.id)
+    if submission_id and (saved := _existing_submission(
+        db, user, submission_id, plant, kind, ref, category, phase, slot,
+        checklist_item_id, len(files)
+    )) is not None:
+        duplicate = {"records": saved, "persisted": True, "duplicate": True}
+        if kind == "issue":
+            issue = db.scalar(select(Issue).where(Issue.ticket_no == ref))
+            linked_count = db.scalar(select(func.count(SitePhoto.id)).where(
+                SitePhoto.link_type == "issue", SitePhoto.link_id == ref
+            )) or 0
+            legacy_count = len([
+                entry for entry in (issue.legacy_payload or {}).get("evidence", [])
+                if isinstance(entry, dict)
+            ]) if issue else 0
+            duplicate["issue_photo_count"] = linked_count + legacy_count
+        if pm_tracking_activity:
+            duplicate["pm_photo_count"] = db.scalar(select(func.count(SitePhoto.id)).where(
+                SitePhoto.link_type == "pm", SitePhoto.link_id == ref
+            )) or 0
+        return JSONResponse(duplicate, status_code=200)
+    if kind == "pm" and checklist_item_id:
         if category != "pm" or (phase, slot) not in {("before", 1), ("after", 2)} or len(files) != 1:
             raise HTTPException(422, "Choose one Before or After PM checkpoint photo")
-    elif phase is not None or slot is not None:
+    elif pm_tracking_activity and (phase is not None or slot is not None or category != "pm"):
+        raise HTTPException(422, "PM activity evidence must be uploaded without checkpoint slots")
+    elif kind != "washing" and (phase is not None or slot is not None):
         raise HTTPException(422, "Photo phase and slot are only valid for module cleaning or PM checkpoints")
     if kind == "issue":
+        if len(files) < 2:
+            raise HTTPException(422, "Attach at least 2 photos when submitting issue photo evidence")
         # A ticket carries at most four photos. The form caps it too, but a cap only the
         # browser applies is not a cap: this is what keeps the bucket's per-ticket cost fixed.
         attached = db.scalar(select(func.count(SitePhoto.id)).where(
@@ -557,16 +610,16 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                 f"A ticket can carry {MAX_ISSUE_PHOTOS} photos; {attached} are already attached",
             )
     pm_activity_snapshot = None
-    if kind == "pm" and checklist_item_id:
-        from app.pmplan.tracking import (PMTrackingActivity as _PMActivity, CHECKLISTS,
+    if pm_tracking_activity:
+        from app.pmplan.tracking import (CHECKLISTS,
             _checks_for, _checklist_item_id, _bounds, _blocker)
         from app.core.timeutil import business_today
 
-        def validate_pm_checkpoint(activity_row):
+        def validate_pm_activity(activity_row):
             if activity_row is None or activity_row.plant_id != plant.id:
                 raise HTTPException(404, "PM activity not found at this plant")
-            if user.role not in {"Site Engineer", "Assignee"} or (plant.status or "").casefold() == "inactive":
-                raise HTTPException(403, "Only a scoped Site Engineer or Assignee can record PM evidence")
+            if user.role not in {"Site Engineer", "Assignee", "O&M Head"} or (plant.status or "").casefold() == "inactive":
+                raise HTTPException(403, "Only a scoped Site Engineer, Assignee or O&M Head can record PM evidence")
             first, last = _bounds(activity_row.scheduled_on.strftime("%Y-%m"))
             first_open = db.scalar(select(_PMActivity).where(_PMActivity.plant_id == plant.id,
                 _PMActivity.scheduled_on.between(first, last), _PMActivity.status != "Approved")
@@ -574,31 +627,33 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
             if (activity_row.status not in {"Scheduled", "Returned"} or activity_row.scheduled_on > business_today()
                     or activity_row.equipment not in CHECKLISTS or _blocker(activity_row, first_open)):
                 raise HTTPException(409, "PM activity is not open for recording")
-            item_ids = {_checklist_item_id(activity_row.id, task) for task in _checks_for(activity_row)}
-            if checklist_item_id not in item_ids:
-                raise HTTPException(422, "Checklist item not found on this activity — refresh and try again")
-            if db.scalar(select(SitePhoto.id).where(SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
-                    SitePhoto.checklist_item_id == checklist_item_id, SitePhoto.slot == slot).limit(1)):
-                raise HTTPException(409, "This PM checkpoint photo slot is already occupied")
+            if checklist_item_id:
+                item_ids = {_checklist_item_id(activity_row.id, task) for task in _checks_for(activity_row)}
+                if checklist_item_id not in item_ids:
+                    raise HTTPException(422, "Checklist item not found on this activity — refresh and try again")
+                if db.scalar(select(SitePhoto.id).where(SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
+                        SitePhoto.checklist_item_id == checklist_item_id, SitePhoto.slot == slot).limit(1)):
+                    raise HTTPException(409, "This PM checkpoint photo slot is already occupied")
 
         try:
-            activity_row = db.get(_PMActivity, uuid.UUID(ref))
+            activity_row = db.get(pm_activity_model, uuid.UUID(ref))
         except ValueError:
             raise HTTPException(422, "Invalid PM activity ID") from None
-        validate_pm_checkpoint(activity_row)
+        validate_pm_activity(activity_row)
         ref = str(activity_row.id)
         pm_activity_snapshot = (activity_row.id, activity_row.scheduled_on)
-        # Hard cap: at most MAX_CHECKPOINT_PHOTOS per checkpoint.
-        attached_to_item = db.scalar(select(func.count(SitePhoto.id)).where(
-            SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
-            SitePhoto.checklist_item_id == checklist_item_id
-        )) or 0
-        if attached_to_item + len(files) > MAX_CHECKPOINT_PHOTOS:
-            raise HTTPException(
-                409,
-                f"A checkpoint can carry {MAX_CHECKPOINT_PHOTOS} photos; "
-                f"{attached_to_item} {'is' if attached_to_item == 1 else 'are'} already attached",
-            )
+        if checklist_item_id:
+            # Hard cap: at most MAX_CHECKPOINT_PHOTOS per checkpoint.
+            attached_to_item = db.scalar(select(func.count(SitePhoto.id)).where(
+                SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
+                SitePhoto.checklist_item_id == checklist_item_id
+            )) or 0
+            if attached_to_item + len(files) > MAX_CHECKPOINT_PHOTOS:
+                raise HTTPException(
+                    409,
+                    f"A checkpoint can carry {MAX_CHECKPOINT_PHOTOS} photos; "
+                    f"{attached_to_item} {'is' if attached_to_item == 1 else 'are'} already attached",
+                )
     elif checklist_item_id and kind != "pm":
         raise HTTPException(422, "checklist_item_id is only valid for PM photos")
     if category == "washing" and kind != "washing":
@@ -708,19 +763,24 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                 _PMActivity.plant_id == plant.id).with_for_update().execution_options(populate_existing=True))
             if current is None or current.scheduled_on != pm_activity_snapshot[1] or current.status not in {"Scheduled", "Returned"}:
                 raise HTTPException(409, "PM activity changed during upload; refresh and retry")
-            validate_pm_checkpoint(current)
-            attached = db.scalar(select(func.count(SitePhoto.id)).where(SitePhoto.link_type == "pm",
-                SitePhoto.link_id == ref, SitePhoto.checklist_item_id == checklist_item_id)) or 0
-            if attached + len(records) > MAX_CHECKPOINT_PHOTOS:
-                raise HTTPException(409, "PM checkpoint photo limit reached; refresh and retry")
-            # Pin the exact task list on first evidence upload, inside the same
-            # transaction. Future template revisions must not detach these photos.
-            if not current.checklist:
-                current.checklist = [{"id": _checklist_item_id(current.id, task), "task": task}
-                                     for task in _checks_for(current)]
+            validate_pm_activity(current)
+            if checklist_item_id:
+                attached = db.scalar(select(func.count(SitePhoto.id)).where(SitePhoto.link_type == "pm",
+                    SitePhoto.link_id == ref, SitePhoto.checklist_item_id == checklist_item_id)) or 0
+                if attached + len(records) > MAX_CHECKPOINT_PHOTOS:
+                    raise HTTPException(409, "PM checkpoint photo limit reached; refresh and retry")
+                # Pin the exact task list on first checkpoint upload so template changes cannot detach it.
+                if not current.checklist:
+                    current.checklist = [{"id": _checklist_item_id(current.id, task), "task": task}
+                                         for task in _checks_for(current)]
         db.add_all(records)
         db.flush()
         issue_photo_count = None
+        pm_photo_count = None
+        if pm_activity_snapshot is not None:
+            pm_photo_count = db.scalar(select(func.count(SitePhoto.id)).where(
+                SitePhoto.link_type == "pm", SitePhoto.link_id == ref
+            )) or 0
         if kind == "washing" and washing_report:
             retained = list(washing_report.evidence or [])
             if phase is not None:
@@ -772,12 +832,16 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
         return {
             "records": result, "persisted": True, "storage_warning": warning,
             "cleanup_warning": cleanup_warning, "issue_photo_count": issue_photo_count,
+            "pm_photo_count": pm_photo_count,
         }
     except IntegrityError:
         # the same submission finished first in a parallel request: keep that one, discard this copy
         db.rollback()
         storage.remove(uploaded)
-        saved = _existing_submission(db, user, submission_id, plant) if submission_id else None
+        saved = (_existing_submission(
+            db, user, submission_id, plant, kind, ref, category, phase, slot,
+            checklist_item_id, len(files)
+        ) if submission_id else None)
         if saved is None: raise
         return JSONResponse({"records": saved, "persisted": True, "duplicate": True}, status_code=200)
     except Exception:

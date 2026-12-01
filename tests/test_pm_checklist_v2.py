@@ -8,7 +8,7 @@ from app.core.models import Issue, SitePhoto
 from app.pmplan import tracking
 from app.pmplan.checklist_templates import CHECKLISTS, LEGACY_CHECKLISTS, guidance_for
 from tests.conftest import login_user
-from tests.test_pm_tracking import setup_rows, engineer, submit, act, BASE, state
+from tests.test_pm_tracking import setup_rows, engineer, submit, act, BASE, state, seed_pm_photos
 from tests.test_site_issue_responsibility_dialog import chromium
 
 COUNTS = {'Inverter':22, 'ACCB':28, 'IDT Transformer':28, 'VCB':22,
@@ -51,6 +51,7 @@ def test_optional_measurements_are_saved_audited_and_in_corrective_ticket(client
     plant,_,rows=setup_rows(db,monkeypatch);row=rows[0]
     head=login_user(client,db,role='O&M Head',email='measure-head@test.example')
     engineer(client,db,plant)
+    seed_pm_photos(db,row)
     checks=[{'result':'OK','item_id':tracking._checklist_item_id(row.id,t)} for t in CHECKLISTS[row.equipment]]
     checks[0].update(result='Not OK',note='Recorded abnormality',measurements=[{'value':0,'unit':'V','context':'L1'},{'value':1.25,'unit':'Ω','context':'Earth pit'}])
     bad=[dict(c) for c in checks];bad[0]['item_id']='wrong'
@@ -119,15 +120,29 @@ def test_mobile_guidance_and_optional_readings_are_lazy_and_submit(chromium,widt
           window.Solar91PortalFormat={escape:v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')};
           window.Solar91PortalNav={getState:()=>({activeView:'plant-sub',selectedPlant:'P1',selectedSubPage:'pm',pmCalendarOpen:true})};
           window.calls=[];window.saved=[];
-          const activity={id:'a1',plant_id:'p1',equipment:'Inverter',equipment_id:'INV 1',date:'2026-12-01',status:'Scheduled',label:'Due today',can_submit:true,checklist:[],checklistItemIds:['id1','id2'],permission:'None'};
-          const body={month:'2026-12',today:'2026-12-01',role:'Assignee',plants:[{id:'p1',site_code:'P1',name:'Test plant',configured:true}],activities:[activity],templates:{Inverter:['Check inverter cleanliness','Check cooling fan']},legacy:[],categories:['Inverter'],covered:['Inverter']};
-          window.Solar91PortalAPI={request:(url,opt)=>{calls.push(url);if(opt?.method==='POST'){saved.push(opt.body);return Promise.resolve({status:'Approved',corrective_issues:[]});}if(url.includes('/guidance/'))return Promise.resolve({items:{'Check inverter cleanliness':{description:'Check inverter cleanliness',parameters:'Surface and vent cleanliness',abnormalities:'Dust',corrective_actions:'OEM approved procedure',source_sheet:'Inverter',source_item:1}}});return Promise.resolve(body);}};
+          const activity={id:'a1',plant_id:'p1',equipment:'Inverter',equipment_id:'INV 1',date:'2026-12-01',status:'Scheduled',label:'Due today',can_submit:true,photo_count:0,checklist:[],checklistItemIds:['id1','id2'],permission:'None'};
+          window.body={month:'2026-12',today:'2026-12-01',role:'Assignee',plants:[{id:'p1',site_code:'P1',name:'Test plant',configured:true}],activities:[activity],templates:{Inverter:['Check inverter cleanliness','Check cooling fan']},legacy:[],categories:['Inverter'],covered:['Inverter']};
+          window.Solar91PortalAPI={request:(url,opt)=>{calls.push(url);if(opt?.method==='POST'){saved.push(opt.body);return Promise.resolve({status:'Approved',corrective_issues:[]});}if(url.includes('/guidance/'))return Promise.resolve({items:{'Check inverter cleanliness':{description:'Check inverter cleanliness',parameters:'Surface and vent cleanliness',abnormalities:'Dust',corrective_actions:'OEM approved procedure',source_sheet:'Inverter',source_item:1}}});return Promise.resolve(window.body);}};
         }''')
         page.add_script_tag(path=str(ROOT/'assets/js/pm-tracking.js'))
         page.evaluate("Solar91PMTracking.show(document.getElementById('host'),{siteCode:'P1',calendar:true,initialMonth:'2026-12',eventId:'a1'})")
         page.get_by_role('button',name='Record PM').click()
         assert page.evaluate("calls.filter(x=>x.includes('/guidance/')).length")==0
         form=page.locator('[data-pmx-submit-form]')
+        assert form.get_by_text('0/3 Photos Captured', exact=True).is_visible()
+        submit_button=form.get_by_role('button',name='Record and approve PM')
+        assert submit_button.is_disabled()
+        assert form.get_by_text('कृपया PM रिकॉर्ड सबमिट करने से पहले कम से कम 3 फोटो कैप्चर करें।').is_visible()
+        form.get_by_role('button',name='Cancel').click()
+        page.evaluate("""() => {
+          window.body.activities[0].photo_count=3;
+          Solar91PMTracking.show(document.getElementById('host'),{
+            siteCode:'P1',calendar:true,initialMonth:'2026-12',eventId:'a1'
+          });
+        }""")
+        page.get_by_role('button',name='Record PM').click()
+        form=page.locator('[data-pmx-submit-form]')
+        form.get_by_text('3/3 Photos Captured — Ready to Submit', exact=True).wait_for()
         assert form.locator('[name=result0]').count()==1
         form.locator('[name=result0]').select_option('OK');form.locator('[name=result1]').select_option('OK')
         first=form.locator('[data-pmx-guide="0"]');first.locator('summary').click()

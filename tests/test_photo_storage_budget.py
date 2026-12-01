@@ -257,7 +257,7 @@ def test_a_full_bucket_never_costs_the_ticket_its_photos_belonged_to(client, db,
     issue = _issue(db, plant, "BUD-3")
     budget(STORAGE_BLOCK_BYTES=1)
 
-    refused = _post(client, plant, link_type="issue", link_id=issue.ticket_no)
+    refused = _post(client, plant, link_type="issue", link_id=issue.ticket_no, count=2)
     assert refused.status_code == 507
 
     db.expire_all()
@@ -281,8 +281,8 @@ def test_field_evidence_uses_480px_thumbnails_and_the_gallery_keeps_640(client, 
     issue = _issue(db, plant)
 
     assert _post(client, plant, category="issue", link_type="issue",
-                 link_id=issue.ticket_no).status_code == 201
-    field = db.query(SitePhoto).filter(SitePhoto.category == "issue").one()
+                 link_id=issue.ticket_no, count=2).status_code == 201
+    field = db.query(SitePhoto).filter(SitePhoto.category == "issue").first()
     assert _thumb_side(field) == 480, "issue evidence is a 480px thumbnail"
 
     assert _post(client, plant, category="safety").status_code == 201
@@ -377,7 +377,7 @@ def test_a_phase_or_slot_outside_module_cleaning_is_refused(client, db):
     plant = _plant(db, "BUD08", "Phase Plant")
     issue = _issue(db, plant, "BUD-8")
     response = _post(client, plant, category="issue", link_type="issue",
-                     link_id=issue.ticket_no, phase="before", slot=1)
+                     link_id=issue.ticket_no, phase="before", slot=1, count=2)
     assert response.status_code == 422
     assert "module cleaning" in response.json()["detail"].lower()
 
@@ -596,7 +596,7 @@ def test_a_tickets_photos_can_be_read_back_by_its_number(client, db):
     assert _post(client, plant, category="issue", link_type="issue",
                  link_id=mine.ticket_no, count=2).status_code == 201
     assert _post(client, plant, category="issue", link_type="issue",
-                 link_id=other.ticket_no).status_code == 201
+                 link_id=other.ticket_no, count=2).status_code == 201
 
     found = client.get(f"/api/photos?link=issue&link_id={mine.ticket_no}&window=all&meta=false&limit=4")
     assert found.status_code == 200, found.text
@@ -624,7 +624,7 @@ def test_a_ticket_carries_at_most_four_photos_however_they_are_sent(client, db):
     db.expire_all()
     assert db.get(Issue, issue.id).photo_count == 4
 
-    fifth = _post(client, plant, category="issue", link_type="issue", link_id=issue.ticket_no)
+    fifth = _post(client, plant, category="issue", link_type="issue", link_id=issue.ticket_no, count=2)
     assert fifth.status_code == 409, fifth.text
     assert "4 photos" in fifth.json()["detail"] and "4 are already attached" in fifth.json()["detail"]
     db.expire_all()

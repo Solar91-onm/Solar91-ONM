@@ -135,6 +135,69 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
             browser.close()
 
 
+def test_mobile_tables_render_every_field_as_labeled_cards_without_sideways_scrolling():
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        executable = Path(playwright.chromium.executable_path)
+        if not executable.is_file():
+            pytest.skip("Chromium unavailable: run python -m playwright install chromium")
+        browser = playwright.chromium.launch(executable_path=str(executable), args=["--no-sandbox"])
+        try:
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.set_content("""
+              <main class="ep-main">
+                <div class="ep-table-wrap">
+                  <table class="ep-table">
+                    <thead><tr><th><button type="button" data-sort-key="activity">Activity</button></th>
+                      <th>Status</th><th>Due Date</th><th>Assigned To</th></tr></thead>
+                    <tbody><tr><td>Inverter thermal inspection</td><td>Pending review</td>
+                      <td>2026-12-01</td><td>Site Engineer 01</td></tr></tbody>
+                  </table>
+                </div>
+              </main>
+            """)
+            for name in ("tokens.css", "layout.css", "components.css", "mobile-density.css"):
+                page.add_style_tag(path=str(PORTAL_ASSETS / "css" / name))
+            page.add_script_tag(path=str(PORTAL_ASSETS / "js" / "responsive-tables.js"))
+            page.wait_for_function(
+                "document.querySelector('tbody td')?.getAttribute('data-label') === 'Activity'"
+            )
+
+            for width in (320, 360, 375, 390, 412, 430, 760):
+                page.set_viewport_size({"width": width, "height": 844})
+                assert page.evaluate(
+                    "document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"
+                ), f"page scrolls horizontally at {width}px"
+                assert page.locator(".ep-responsive-table-wrap").evaluate(
+                    "(el) => getComputedStyle(el).overflowX === 'visible'"
+                ), f"table wrapper scrolls horizontally at {width}px"
+                assert page.locator("table").evaluate(
+                    "(el) => el.getBoundingClientRect().width <= document.documentElement.clientWidth + 1"
+                ), f"table exceeds viewport at {width}px"
+                assert page.locator("td").evaluate_all(
+                    "(cells) => cells.map((cell) => [cell.dataset.label, cell.textContent.trim()])"
+                ) == [
+                    ["Activity", "Inverter thermal inspection"],
+                    ["Status", "Pending review"],
+                    ["Due Date", "2026-12-01"],
+                    ["Assigned To", "Site Engineer 01"],
+                ]
+                assert page.locator("[data-sort-key]").is_visible()
+                assert page.locator("[data-sort-key]").evaluate(
+                    "(el) => el.getBoundingClientRect().height >= 44"
+                )
+                assert page.locator("tbody tr").evaluate(
+                    "(el) => getComputedStyle(el).display === 'block'"
+                )
+            page.set_viewport_size({"width": 1280, "height": 900})
+            assert page.locator("table").evaluate(
+                "(el) => getComputedStyle(el).display === 'table'"
+            ), "desktop table layout changed"
+        finally:
+            browser.close()
+
+
 def test_security_register_supports_multiple_contacts_and_edit_overlay():
     security = (PORTAL_ASSETS / "js" / "security.js").read_text(encoding="utf-8")
     styles = (PORTAL_ASSETS / "css" / "security.css").read_text(encoding="utf-8")
@@ -475,6 +538,7 @@ def test_overview_area_filter_and_operational_trend_controls_are_wired(client):
     assert "data-trend-from" not in overview_markup and "data-trend-to" not in overview_markup
     assert "data-trend-apply" not in overview_markup
     assert 'data-filter="date"' in overview_markup
+    assert '<option value="last-month">Last month</option>' in overview_markup
     assert "districtsByKey" in overview and "(plant.district || \"\").trim()" in overview
     assert 'filters.district === "__all" || districtKey(plant.district) === districtKey(filters.district)' in overview
     assert overview.count("if (!districtMatches(plant)) return false;") == 1   # the tile rows
@@ -491,6 +555,15 @@ def test_overview_area_filter_and_operational_trend_controls_are_wired(client):
     assert 'data-overview-metrics' in overview_markup
     # The adapter keeps the endpoint it already exposed; only the Overview stopped calling it.
     assert "/api/portal/overview/trend?" in adapter
+
+
+def test_dashboard_last_month_selects_the_full_previous_calendar_month():
+    overview = (PORTAL_ASSETS / "js" / "overview.js").read_text(encoding="utf-8")
+    assert 'period === "last-month"' in overview
+    assert 'endDate = shiftDate(today.slice(0, 8) + "01", -1);' in overview
+    assert 'startDate = endDate.slice(0, 8) + "01";' in overview
+    assert "fromDate.value = startDate;" in overview
+    assert "toDate.value = endDate;" in overview
 
 
 def test_overview_filters_keep_full_options_and_metric_tiles_open_scoped_pages():

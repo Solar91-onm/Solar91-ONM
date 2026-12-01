@@ -716,7 +716,7 @@ def portfolio(db: Session, user: User) -> dict[str, Any]:
 
 # The periods the Overview's Range selector offers, resolved against the business date so the
 # browser never has to guess it. "all" reaches back ten years, the limit the route already allows.
-RANGE_PERIODS = ("today", "yesterday", "week", "month", "all")
+RANGE_PERIODS = ("today", "yesterday", "week", "month", "last-month", "all")
 
 
 def resolve_range_period(period: str, today: date | None = None) -> tuple[date, date]:
@@ -731,6 +731,9 @@ def resolve_range_period(period: str, today: date | None = None) -> tuple[date, 
         return end - timedelta(days=end.weekday()), end
     if period == "month":
         return end.replace(day=1), end
+    if period == "last-month":
+        last = end.replace(day=1) - timedelta(days=1)
+        return last.replace(day=1), last
     if period == "all":
         return end - timedelta(days=3650), end
     raise ValueError("Unknown period")

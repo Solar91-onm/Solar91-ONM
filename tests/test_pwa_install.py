@@ -63,10 +63,11 @@ def test_service_worker_caches_the_shell_and_nothing_private():
     """
     sw = SW.read_text(encoding="utf-8")
 
-    # Exactly one cache, named by a constant, so activate can delete every other one.
+    # One versioned cache, and cleanup is limited to this application's own prefix.
     assert re.search(r"const CACHE = 's91-shell-[^']+'", sw)
     assert sw.count("caches.open(") == 1 and "caches.open(CACHE)" in sw
-    assert "caches.delete(name)" in sw and "name !== CACHE" in sw
+    assert "caches.delete(name)" in sw and "name.startsWith('s91-shell-')" in sw
+    assert "name !== CACHE" in sw
 
     # Only the static shell is storable.
     allowed = re.search(r"function isShellAsset\(url\) \{(.*?)\n\}", sw, re.S)
@@ -81,3 +82,65 @@ def test_service_worker_caches_the_shell_and_nothing_private():
     assert "request.mode === 'navigate'" in sw
     navigate = sw.split("request.mode === 'navigate'", 1)[1].split("return;", 1)[0]
     assert "cache" not in navigate.lower()
+
+
+def test_install_and_update_controls_are_connected_and_user_initiated():
+    template = (ROOT / "frontend/templates/index.html").read_text(encoding="utf-8")
+    pwa = (ROOT / "frontend/static/js/pwa.js").read_text(encoding="utf-8")
+    sw = SW.read_text(encoding="utf-8")
+
+    assert 'data-pwa-install' in template and 'data-pwa-update' in template
+    assert 'data-pwa-dialog' in template and 'data-pwa-ios-help' in template
+    assert 'beforeinstallprompt' in pwa and 'appinstalled' in pwa
+    assert 'Add to Home Screen' in template
+    assert 'registration.waiting.postMessage({ type: "SKIP_WAITING" })' in pwa
+    assert "if (acceptedUpdate && !reloading)" in pwa
+    assert "self.addEventListener('install', () => self.skipWaiting())" not in sw
+    assert "e.data.type === 'SKIP_WAITING'" in sw
+
+
+def test_install_prompt_waits_for_explicit_user_confirmation():
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        executable = Path(playwright.chromium.executable_path)
+        if not executable.is_file():
+            import pytest
+            pytest.skip("Chromium unavailable: run python -m playwright install chromium")
+        browser = playwright.chromium.launch(executable_path=str(executable), args=["--no-sandbox"])
+        try:
+            page = browser.new_page()
+            page.set_content("""
+              <button data-pwa-install>Install Solar91</button>
+              <button data-pwa-update hidden>Update Solar91</button>
+              <dialog data-pwa-dialog>
+                <p data-pwa-message></p><ol data-pwa-ios-help hidden><li>Add to Home Screen</li></ol>
+                <p data-pwa-update-note hidden></p>
+                <button data-pwa-close>Close</button><button data-pwa-dismiss>Not now</button>
+                <button data-pwa-confirm hidden>Install Solar91</button>
+                <button data-pwa-update-confirm hidden>Update Solar91</button>
+              </dialog>
+            """)
+            page.evaluate("""() => {
+              Object.defineProperty(navigator, 'serviceWorker', {configurable: true, value: {
+                controller: null, addEventListener() {},
+                register: () => Promise.resolve({waiting: null, installing: null, addEventListener() {}})
+              }});
+              window.matchMedia = () => ({matches: false});
+              window.installPromptCalled = false;
+            }""")
+            page.add_script_tag(path=str(ROOT / "frontend/static/js/pwa.js"))
+            page.evaluate("window.dispatchEvent(new Event('load'))")
+            page.evaluate("""() => {
+              const event = new Event('beforeinstallprompt', {cancelable: true});
+              event.prompt = () => { window.installPromptCalled = true; return Promise.resolve(); };
+              event.userChoice = Promise.resolve({outcome: 'accepted'});
+              window.dispatchEvent(event);
+            }""")
+            page.get_by_role("button", name="Install Solar91").first.click()
+            assert page.evaluate("installPromptCalled") is False
+            page.get_by_role("button", name="Install Solar91").last.click()
+            page.wait_for_function("installPromptCalled === true")
+            page.wait_for_function("!document.querySelector('[data-pwa-dialog]').open")
+        finally:
+            browser.close()

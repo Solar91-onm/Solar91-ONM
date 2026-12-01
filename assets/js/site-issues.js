@@ -883,7 +883,7 @@
         '</div>' +
         '<div class="ep-issues__wizard-field"><span>Fix photos (optional, up to 10)</span>' +
           global.Solar91PhotoEvidence.sourceControl({
-            label: "Add photos", describe: "resolution photos", multiple: true,
+            label: "Add photos", describe: "resolution photos", multiple: true, maxFiles: 10,
             attrs: 'name="resolutionEvidence"'
           }) + '</div>' +
       '</fieldset>' +
@@ -1255,8 +1255,15 @@
       dueAt: "",
       problem: "",
       assignee: "",
-      evidenceFiles: []
+      evidenceFiles: [],
+      photoKey: "issue-create-" + Date.now() + "-" + Math.random().toString(16).slice(2)
     };
+  }
+
+  function clearDraftPhotoPending(draft) {
+    if (!draft || !draft.photoKey || !global.Solar91PhotoEvidence) return;
+    var input = active && active.host && active.host.querySelector('[name="evidence"]');
+    global.Solar91PhotoEvidence.clearPending(input || draft.photoKey);
   }
 
   function renderStepper() {
@@ -1453,14 +1460,19 @@
         '<small class="ep-issues__inline-error" data-breakdown-remark-error role="alert" hidden></small>' +
       '</label>' +
       '<div class="ep-issues__wizard-fields ep-issues__wizard-fields--evidence">' +
-        '<div class="ep-issues__wizard-field">Evidence photos (up to ' + MAX_ISSUE_PHOTOS + ')' +
+        '<div class="ep-issues__wizard-field">Evidence photos (optional, up to ' + MAX_ISSUE_PHOTOS + ')' +
           '<span class="ep-field-camera-actions">' + global.Solar91PhotoEvidence.sourceControl({
-            label: "Add photos", describe: "issue photos", multiple: true,
+            label: "Add photos", describe: "issue photos", multiple: true, maxFiles: MAX_ISSUE_PHOTOS, minFiles: 2,
+            pendingKey: draft.photoKey,
             attrs: 'name="evidence"'
           }) + '</span>' +
-          '<small>' + (draft.evidenceFiles.length
-            ? draft.evidenceFiles.length + " photo" + (draft.evidenceFiles.length === 1 ? "" : "s") + " selected"
-            : "No photos selected") + '</small><button type="button" class="ep-issues__button" data-issue-clear-draft-photos>Clear selected photos</button></div>' +
+          '<small>फोटो अपलोड करना वैकल्पिक है। यदि फोटो अपलोड कर रहे हैं, तो कम से कम 2 फोटो कैप्चर करें।</small>' +
+          '<small>' + (draft.evidenceFiles.length === 1
+            ? "1 photo captured — capture at least one more."
+            : draft.evidenceFiles.length >= 2
+              ? draft.evidenceFiles.length + " photos captured — ready to submit with evidence."
+              : "No photos selected — optional.") +
+          '</small><button type="button" class="ep-issues__button" data-issue-clear-draft-photos>Clear selected photos</button></div>' +
         assignmentField +
       '</div>' +
       '<p class="ep-issues__wizard-error" data-wizard-error role="alert"' +
@@ -1564,6 +1576,7 @@
       state.issueDateError = "";
     }
     if (active && previousScope !== nextScope) {
+      clearDraftPhotoPending(state.draft);
       state.modalId = "";
       state.modalMode = "";
       state.draft = null;
@@ -1576,6 +1589,7 @@
       state.issuePhotos = {};
       state.photoBusy = {};
       state.photoError = "";
+      state.submitNotice = "";
       state.selectedIssuePlantCode = "";
     }
     // Opened from the Overview's Inverters tile: that preset survives this render and
@@ -1651,6 +1665,12 @@
       var root = host.querySelector(".ep-issues");
       if (!root) return renderView();
       root.insertAdjacentHTML("beforeend", markup);
+    }
+    if (photoEvidence()) {
+      photoEvidence().restorePending(host);
+      if (state.modalMode === "create" && state.draft && state.draft.evidenceFiles.length) {
+        photoEvidence().setPending(host.querySelector('[name="evidence"]'), state.draft.evidenceFiles);
+      }
     }
 
     var overlay = host.querySelector("[data-issue-overlay]");
@@ -1751,6 +1771,7 @@
         headerControls +
       '</header>' + issuesMarkup + '</section>'
     : issuesMarkup;
+    if (photoEvidence()) photoEvidence().restorePending(host);
     refreshCompactCells(host);
     wireColumnFilterMenus(host);
     var fullDetails = host.querySelector("[data-issue-full-details]");
@@ -2171,7 +2192,7 @@
       if (event.target.name === "evidence" && state.modalMode === "create" && state.draft) {
         var picked = Array.prototype.slice.call(event.target.files || []);
         if (!picked.length) return;
-        var files = state.draft.evidenceFiles.concat(picked);
+        var files = picked;
         var error = host.querySelector("[data-wizard-error]");
         var supportedTypes = ["image/jpeg", "image/png", "image/webp"];
         if (files.length > MAX_ISSUE_PHOTOS || files.some(function (file) { return supportedTypes.indexOf(file.type) === -1; })) {
@@ -2193,6 +2214,12 @@
       else if (filter === "sort") state.sort = event.target.value;
       else return;
       renderView();
+    });
+    host.addEventListener("photo-pending-change", function (event) {
+      if (!active || active.host !== host || state.modalMode !== "create" || !state.draft ||
+          !event.target.matches('[name="evidence"]')) return;
+      state.draft.evidenceFiles = event.detail.files.slice();
+      renderWizardView();
     });
     function setCompactCell(cell, expanded) {
       var content = cell.querySelector("[data-compact-content]");
@@ -2223,7 +2250,12 @@
     });
     host.addEventListener("click", function (event) {
       if (!active || active.host !== host) return;
-      if (event.target.closest("[data-issue-clear-draft-photos]") && state.draft) { state.draft.evidenceFiles = []; renderWizardView(); return; }
+      if (event.target.closest("[data-issue-clear-draft-photos]") && state.draft) {
+        state.draft.evidenceFiles = [];
+        global.Solar91PhotoEvidence?.clearPending(host.querySelector('[name="evidence"]'));
+        renderWizardView();
+        return;
+      }
       var compactToggle = event.target.closest("[data-compact-cell-toggle]");
       if (compactToggle) {
         var cell = compactToggle.closest("[data-compact-cell]");
@@ -2523,7 +2555,10 @@
         if (state.submitting) return;
         var wasCreating = state.modalMode === "create";
         // Closing the wizard is a deliberate abandon, unlike a session expiring under it.
-        if (wasCreating) dropWizardDraft();
+        if (wasCreating) {
+          dropWizardDraft();
+          clearDraftPhotoPending(state.draft);
+        }
         state.modalId = "";
         state.modalMode = "";
         state.submitNotice = "";
@@ -2609,10 +2644,20 @@
         }
         var plant = state.plants.find(function (item) { return item.siteCode === state.draft.plantCode; });
         var problem = state.draft.problem.trim();
+        var evidenceInput = form.querySelector('[name="evidence"]');
+        var pendingEvidence = evidenceInput && evidenceInput.__s91PendingFiles || [];
+        var acceptedEvidence = state.draft.evidenceFiles || [];
+        var hasUnconfirmedEvidence = pendingEvidence.length !== acceptedEvidence.length ||
+          pendingEvidence.some(function (file, index) { return file !== acceptedEvidence[index]; });
         var validationMessage = "";
         if (!plant) validationMessage = "Select a plant in step 1.";
         else if (!categoryNames().includes(state.draft.equipment)) validationMessage = "Select a category in step 2.";
         else if (!problem) validationMessage = "Add issue details before submitting.";
+        else if (hasUnconfirmedEvidence) {
+          validationMessage = "Confirm and upload the pending photos, or remove them before creating the ticket.";
+        } else if (acceptedEvidence.length === 1) {
+          validationMessage = "Photo evidence is optional. If you add photos, capture at least 2.";
+        }
         if (validationMessage) {
           var wizardError = form.querySelector("[data-wizard-error]");
           if (wizardError) {
@@ -2636,6 +2681,7 @@
     host.addEventListener("keydown", function (event) {
       if (event.key === "Escape" && active && active.host === host && state.modalMode) {
         if (state.submitting || state.actionSaving) return;
+        if (state.modalMode === "create") clearDraftPhotoPending(state.draft);
         state.modalMode = "";
         state.modalId = "";
         state.draft = null;
@@ -2826,8 +2872,9 @@
       if (result && typeof result.issue_photo_count === "number") {
         issue.photoCount = result.issue_photo_count;
       }
+      state.submitNotice = "Photos uploaded for " + issue.id + ".";
       if (result && result.storage_warning && isStorageAdministrator()) {
-        state.submitNotice = result.storage_warning;
+        state.submitNotice += " " + result.storage_warning;
       }
       return result;
     }).catch(function (error) {
@@ -2888,7 +2935,12 @@
 
   function addIssuePhotos(ticket, files) {
     var issue = state.rows.find(function (row) { return row.id === ticket; });
-    if (!issue || !files.length) return;
+    if (!issue || !files.length || state.photoBusy[ticket]) return;
+    if (files.length < 2) {
+      state.photoError = "Photo evidence is optional. If you add photos, capture at least 2.";
+      renderView();
+      return;
+    }
     var already = (state.issuePhotos[ticket] || []).length;
     if (already + files.length > MAX_ISSUE_PHOTOS) {
       state.photoError = "A ticket carries at most " + MAX_ISSUE_PHOTOS + " photos; " +
@@ -2897,10 +2949,12 @@
       return;
     }
     state.photoError = "";
+    state.submitNotice = "Uploading photos for " + ticket + "…";
     renderView();
-    uploadIssuePhotos(issue, files, submissionIdFor()).then(function () {
+    uploadIssuePhotos(issue, files, submissionIdFor()).then(function (result) {
       delete state.issuePhotos[ticket];
       loadIssuePhotos(ticket);
+      if (result) state.submitNotice = "Photos uploaded for " + ticket + ".";
       renderView();
     });
   }
@@ -2936,7 +2990,8 @@
     if (busy && !photos) {
       body = '<p class="ep-issues__photo-status" role="status">Loading photos…</p>';
     } else if (photos && photos.length) {
-      body = '<div class="ep-issues__photo-grid">' + photos.map(function (photo) {
+      body = (busy ? '<p class="ep-issues__photo-status" role="status">Uploading photos…</p>' : "") +
+        '<div class="ep-issues__photo-grid">' + photos.map(function (photo) {
         return '<figure class="ep-issues__photo">' +
           '<button type="button" class="ep-issues__photo-open" data-issue-photo-open="' +
             escape(photo.id) + '" aria-label="Open photo ' + escape(photo.fileName || "") + '">' +
@@ -2953,15 +3008,20 @@
     } else {
       body = '<p class="ep-issues__photo-status">No photos attached.</p>';
     }
-    var room = MAX_ISSUE_PHOTOS - ((photos || []).length);
+    var room = MAX_ISSUE_PHOTOS - (photos || []).length;
     return '<section class="ep-issues__photos"><h4>Evidence photos</h4>' + body +
       (state.photoError ? '<p class="ep-issues__photo-error" role="alert">' + escape(state.photoError) + '</p>' : "") +
-      (canChange && room > 0
+    '<p class="ep-issues__photo-status">फोटो अपलोड करना वैकल्पिक है। यदि फोटो अपलोड कर रहे हैं, तो कम से कम 2 फोटो कैप्चर करें।</p>' +
+    (canChange && room >= 2
         ? global.Solar91PhotoEvidence.sourceControl({
-            label: "+ Add photo", describe: "evidence photos", multiple: true,
+            label: "+ Add photos", describe: "evidence photos", multiple: true, maxFiles: room, minFiles: 2,
+            pendingKey: "issue-" + issue.id,
             attrs: 'data-issue-photo-file="' + escape(issue.id) + '"'
           })
         : "") +
+    (canChange && room === 1
+      ? '<p class="ep-issues__photo-status">Only one photo slot remains; at least two are required for a new evidence batch.</p>'
+      : "") +
       (state.pendingPhotos && state.pendingPhotos.ticket === issue.id
         ? '<button type="button" class="ep-issues__button" data-issue-action="retry-photos">Retry photo upload</button>'
         : "") +
@@ -3254,6 +3314,7 @@
     }).then(function () {
       state.submitting = false;
       var saved = state.rows[0];
+      clearDraftPhotoPending(state.draft);
       state.modalMode = "details";
       state.modalId = saved.id;
       dropWizardDraft();   // the ticket exists; there is nothing left to protect

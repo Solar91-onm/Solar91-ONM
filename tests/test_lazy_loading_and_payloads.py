@@ -31,7 +31,7 @@ PORTAL_ASSETS = ROOT / "assets"
 
 # The shell: what every signed-in user needs before choosing a page.
 SHELL_SCRIPTS = ["format.js", "portal-api.js", "data-adapter.js", "modules.js",
-                 "navigation.js", "overview.js", "app.js"]
+                 "navigation.js", "responsive-tables.js", "overview.js", "app.js"]
 # Pages, fetched when first opened. The calendar alone is a quarter of the old payload.
 LAZY_MODULES = ["table-sort", "table-column-filter", "register-io", "plant-details", "plants-table", "site-issues",
                 "movable-assets", "bom", "design", "liasoning", "operations-calendar",
@@ -80,12 +80,10 @@ def test_the_page_loads_the_shell_and_names_the_rest_as_modules():
     shell_bytes = sum((PORTAL_ASSETS / "js" / name).stat().st_size for name in SHELL_SCRIPTS)
     lazy_bytes = sum((ROOT / url.lstrip("/").split("?")[0]).stat().st_size for url in modules.values())
     assert shell_bytes < lazy_bytes, (shell_bytes, lazy_bytes)
-    # A tight ceiling after the Inverter Health drill-down gained breakdown-only counts, issue
-    # descriptions, CSV export and immediate refresh behavior. Raised from 180 KB by ~0.5 KB for
-    # app.js's LAUNCH_ROUTES, without which the manifest's shortcuts open the dashboard instead of
-    # the page they name. The longer-term fix is unchanged and still the real one: lazy-load that
-    # ~40 KB drill-down from overview.js when its tile is opened.
-    assert shell_bytes < 181_000, shell_bytes
+    # Keep the shell bounded after adding the shared responsive-table controller alongside the
+    # Inverter Health drill-down and app.js launch routes. The longer-term improvement remains
+    # lazy-loading the ~40 KB health drill-down from overview.js when its tile is opened.
+    assert shell_bytes < 184_000, shell_bytes
 
 
 def test_module_urls_are_content_hashed_when_the_page_is_served(client):
@@ -595,6 +593,11 @@ def test_the_range_endpoint_resolves_a_named_period(db, client):
     assert client.get("/api/portal/overview/range?period=today").json()["startDate"] == today.isoformat()
     yesterday = (today - timedelta(days=1)).isoformat()
     assert client.get("/api/portal/overview/range?period=yesterday").json()["endDate"] == yesterday
+    last_month = client.get("/api/portal/overview/range?period=last-month")
+    previous_month_end = today.replace(day=1) - timedelta(days=1)
+    assert last_month.status_code == 200, last_month.text
+    assert last_month.json()["startDate"] == previous_month_end.replace(day=1).isoformat()
+    assert last_month.json()["endDate"] == previous_month_end.isoformat()
 
     # Explicit dates behave exactly as they did.
     explicit = client.get(f"/api/portal/overview/range?start_date={today.isoformat()}"
@@ -903,7 +906,7 @@ def test_raise_issue_photos_go_through_the_shared_pipeline_not_raw_bytes():
 
     assert "var MAX_ISSUE_PHOTOS = 4;" in issues
     assert "Select no more than \" + MAX_ISSUE_PHOTOS + \" photos." in issues
-    assert "Evidence photos (up to ' + MAX_ISSUE_PHOTOS + ')" in issues
+    assert "Evidence photos (optional, up to ' + MAX_ISSUE_PHOTOS + ')" in issues
 
     # The ticket is created first; photos follow, linked by its number.
     assert 'api.request("/api/issues", { method: "POST", body: payload })' in issues

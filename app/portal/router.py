@@ -65,7 +65,7 @@ def overview_range(
 ):
     """Date-bounded Overview metrics, with Site Engineers restricted to assigned plants.
 
-    ``period`` is one of today / yesterday / week / month / all and is resolved against the
+    ``period`` is one of today / yesterday / week / month / last-month / all and is resolved against the
     business date here, so the Overview can open on this one request instead of reading the whole
     portfolio first just to learn what today is. Explicit dates behave exactly as before.
     """

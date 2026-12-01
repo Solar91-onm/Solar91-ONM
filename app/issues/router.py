@@ -361,6 +361,8 @@ def upload_issue_evidence(issue_id:UUID,db:Annotated[Session,Depends(get_db)],us
     if not row: raise HTTPException(404,"Issue not found")
     _require_issue_action_scope(db,user,issue_id)
     if not files: raise HTTPException(422,"Choose at least one photo")
+    if len(files) < 2:
+        raise HTTPException(422,"Attach at least 2 photos when submitting issue photo evidence")
     existing=[dict(entry) for entry in (row.legacy_payload or {}).get("evidence",[]) if isinstance(entry,dict)]
     if len(existing)+len(files)>10: raise HTTPException(422,"An issue can have no more than 10 evidence photos")
     max_bytes=get_settings().max_upload_mb*1024*1024

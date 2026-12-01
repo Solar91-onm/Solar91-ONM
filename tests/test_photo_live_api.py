@@ -89,6 +89,98 @@ def test_saved_photo_search_refresh_image_and_issue_link(client, db):
     assert client.get('/api/photos', params={'plant':other.plant_name}).json()['total']==0
 
 
+def test_issue_photo_batches_are_optional_but_require_two_when_started(client, db):
+    login_user(client, db)
+    p = plant(db, "Optional Issue Photos")
+    issue = Issue(ticket_no="ISS-OPTIONAL", plant_id=p.id, description="Inverter noise",
+                  severity="Low", status="Open")
+    db.add(issue); db.commit()
+    one = submit(client, p, kind="issue", ref=issue.ticket_no, count=1)
+    assert one.status_code == 422
+    assert db.query(SitePhoto).count() == 0 and not StorageStub.objects
+    two = submit(client, p, kind="issue", ref=issue.ticket_no, count=2)
+    assert two.status_code == 201, two.text
+    assert two.json()["issue_photo_count"] == 2
+    assert db.query(SitePhoto).count() == 2
+
+
+def test_issue_edit_without_new_photos_preserves_existing_evidence(client, db):
+    login_user(client, db)
+    p = plant(db, "Issue Edit Evidence")
+    created = client.post("/api/issues", json={
+        "plant_id": str(p.id), "description": "Inverter fan noise",
+        "severity": "Low", "vertical": "Inverter",
+    })
+    assert created.status_code == 201, created.text
+    issue = created.json()
+    assert issue["photo_count"] == 0
+    uploaded = client.post("/api/photos", data={
+        "plant_id": str(p.id), "category": "issue", "link_type": "issue",
+        "link_id": issue["ticket_no"],
+    }, files=[photo_file("one.jpg"), photo_file("two.jpg")])
+    assert uploaded.status_code == 201, uploaded.text
+    saved_ids = {row["id"] for row in uploaded.json()["records"]}
+    one_new_photo = client.post("/api/photos", data={
+        "plant_id": str(p.id), "category": "issue", "link_type": "issue",
+        "link_id": issue["ticket_no"],
+    }, files=[photo_file("three.jpg")])
+    assert one_new_photo.status_code == 422
+    added_batch = client.post("/api/photos", data={
+        "plant_id": str(p.id), "category": "issue", "link_type": "issue",
+        "link_id": issue["ticket_no"],
+    }, files=[photo_file("three.jpg"), photo_file("four.jpg")])
+    assert added_batch.status_code == 201, added_batch.text
+    updated = client.patch(f"/api/issues/{issue['id']}", json={"description": "Fan noise checked"})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["photo_count"] == 4
+    listed = client.get("/api/photos", params={
+        "link": "issue", "link_id": issue["ticket_no"], "window": "all", "meta": "false",
+    })
+    assert saved_ids <= {row["id"] for row in listed.json()["items"]}
+    assert len(listed.json()["items"]) == 4
+
+
+def test_upload_submission_id_is_bound_to_its_issue_record(client, db):
+    login_user(client, db)
+    p = plant(db, "Submission Bound Plant")
+    issues = [
+        Issue(ticket_no=f"ISS-BOUND-{index}", plant_id=p.id, description="Evidence record",
+              severity="Low", status="Open")
+        for index in (1, 2)
+    ]
+    db.add_all(issues); db.commit()
+    submission_id = str(uuid.uuid4())
+    payload = {"plant_id": str(p.id), "category": "issue", "link_type": "issue",
+               "link_id": issues[0].ticket_no, "submission_id": submission_id}
+    def post():
+        return client.post("/api/photos", data=payload,
+                           files=[photo_file(f"evidence-{index}.jpg") for index in range(2)])
+    created = post()
+    assert created.status_code == 201, created.text
+    duplicate = post()
+    assert duplicate.status_code == 200 and duplicate.json()["duplicate"] is True
+    payload["link_id"] = issues[1].ticket_no
+    conflict = post()
+    assert conflict.status_code == 409
+    assert db.query(SitePhoto).count() == 2
+    assert len(StorageStub.objects) == 4
+
+
+def test_legacy_issue_evidence_requires_a_two_photo_batch(client, db, monkeypatch):
+    login_user(client, db)
+    monkeypatch.setattr("app.issues.router.SupabaseStorage", StorageStub)
+    p = plant(db, "Legacy Issue Evidence")
+    issue = Issue(ticket_no="ISS-LEGACY-EVIDENCE", plant_id=p.id, description="Cable damage",
+                  severity="Major", status="Open")
+    db.add(issue); db.commit()
+    one = client.post(f"/api/issues/{issue.id}/evidence", files=[photo_file("one.jpg")])
+    assert one.status_code == 422
+    assert not StorageStub.objects
+    two = client.post(f"/api/issues/{issue.id}/evidence",
+                      files=[photo_file("one.jpg"), photo_file("two.jpg")])
+    assert two.status_code == 200, two.text
+
+
 def test_scope_for_site_engineer_read_and_write(client, db):
     engineer=login_user(client,db,role='Site Engineer')
     own=plant(db,'Mine');other=plant(db,'Others')
@@ -287,7 +379,7 @@ def test_recurring_pm_camera_rejects_locked_and_wrong_role(client, db):
     login_user(client, db, role='Assignee', email='assignee-camera@example.com')
     assert client.post('/api/photos', data=payload, files=[photo_file()]).status_code == 409
     login_user(client, db, role='O&M Head', email='head-camera@example.com')
-    assert client.post('/api/photos', data=payload, files=[photo_file()]).status_code == 403
+    assert client.post('/api/photos', data=payload, files=[photo_file()]).status_code == 409
     assert not StorageStub.objects
     b.status = 'Approved'; db.commit()
     login_user(client, db, role='Assignee', email='eligible-assignee-camera@example.com')

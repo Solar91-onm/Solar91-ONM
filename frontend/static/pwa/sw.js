@@ -7,7 +7,7 @@
 // path allow-list rather than a block-list -- anything not explicitly listed goes to the
 // network untouched and is never written to a cache. A shared phone therefore still cannot
 // reveal one engineer's data to the next.
-const CACHE = 's91-shell-v1';
+const CACHE = 's91-shell-v2';
 const OFFLINE = '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline</title>' +
   '<body style="font-family:system-ui;display:grid;place-items:center;min-height:100vh;margin:0;background:#009710;color:#fff;text-align:center">' +
   '<div><h2>No internet connection</h2><p>Solar91 needs the internet to show live plant data.<br>Please reconnect and try again.</p>' +
@@ -20,13 +20,15 @@ function isShellAsset(url) {
     (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/static/pwa/'));
 }
 
-self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('message', e => {
+  if (e.data && e.data.type === 'SKIP_WAITING') self.skipWaiting();
+});
 
 self.addEventListener('activate', e => e.waitUntil((async () => {
-  // Drop every cache this version does not own, so a deploy can never strand an engineer on
-  // the previous build's assets.
+  // Remove only caches owned by this app; another same-origin app may own its own caches.
   const names = await caches.keys();
-  await Promise.all(names.filter(name => name !== CACHE).map(name => caches.delete(name)));
+  await Promise.all(names.filter(name => name.startsWith('s91-shell-') && name !== CACHE)
+    .map(name => caches.delete(name)));
   await self.clients.claim();
 })()));
 

@@ -8,8 +8,7 @@ Two symptoms had the same look on a phone -- the app "closing" -- and three diff
 
 The third is only partly testable here: the leak on the throw path is, the device OOM is not.
 
-Also covered: every photo control offers both a camera and a file, which used to differ from
-screen to screen because `capture="environment"` was set in some places and not others.
+Also covered: photo evidence controls use the live camera without a gallery picker.
 """
 from __future__ import annotations
 
@@ -143,13 +142,13 @@ def evidence_control() -> dict:
 
 
 def test_before_and_after_evidence_goes_straight_to_the_camera(evidence_control):
-    """A cleaning record claims someone stood at the array; an existing file does not show that."""
+    """Photo capture is explicitly camera-led, with no gallery picker fallback."""
     html = evidence_control["html"]
-    assert html.count('type="file"') == 1
-    assert 'capture="environment"' in html
-    # No menu to step through, and no way to pick an old file or a PDF.
+    assert 'data-photo-capture' in html
+    assert 'type="file"' in html and 'hidden type="file"' in html
+    assert 'capture="environment"' not in html
     assert "data-photo-source-toggle" not in html
-    assert "Choose file" not in html
+    assert "Choose file" not in html and "Choose document" not in html
     assert "application/pdf" not in html
 
 
@@ -160,37 +159,135 @@ def test_the_washing_and_pm_before_after_controls_are_camera_only():
     # which is why the viewer's own application/pdf handling stays.
     assert "accept:" not in calendar
     pm = (JS / "pm-tracking.js").read_text(encoding="utf-8")
-    assert "inp.capture='environment';" in pm
+    assert "Solar91PhotoEvidence.capture({" in pm
+    assert "minFiles:Math.max(1,3-saved)" in pm
+    assert "inp.click()" not in pm
 
 
-def test_the_control_offers_a_camera_and_a_file(washing_control):
+def test_the_control_offers_live_camera_and_separate_pdf_document_control(washing_control):
     html = washing_control["html"]
     assert html.count('type="file"') == 2
-    assert "Take photo" in html and "Choose file" in html
-    # One visible button; the inputs sit inside the menu it opens.
-    assert html.count("data-photo-source-toggle") == 1
+    assert "data-photo-capture" in html and "Choose document" in html
+    assert "Choose file" not in html
+    assert 'accept="application/pdf,.pdf"' in html
+    assert 'capture="environment"' not in html
 
 
-def test_only_the_camera_input_captures_and_only_the_file_input_takes_a_pdf(washing_control):
-    """`capture` on an input that also accepts PDFs makes the PDF unselectable on some Androids."""
-    camera, chooser = washing_control["html"].split("Choose file")[0], washing_control["html"].split("Take photo")[1]
-    assert 'capture="environment"' in camera
-    assert "application/pdf" not in camera
-    assert "application/pdf" in chooser
-    assert 'capture="environment"' not in chooser.split("Choose file", 1)[1]
+def test_camera_bridge_and_document_input_preserve_the_callers_existing_upload_hook(washing_control):
+    """Only captured images or explicitly allowed documents reach the upload change handler."""
+    camera, document = washing_control["html"].split("Choose document")
+    assert 'data-washing-photo-file' in camera
+    assert 'data-washing-photo-file' in document
+    assert 'accept="image/jpeg,image/png,image/webp"' in camera
+    assert 'accept="application/pdf,.pdf"' in document
 
 
-def test_both_inputs_carry_the_callers_own_hooks(washing_control):
-    """Both routes must land in the upload path the calling module already has."""
+def test_capture_and_document_controls_carry_the_callers_own_hooks(washing_control):
+    """Both supported evidence types keep using the module's existing upload path."""
     assert washing_control["html"].count("data-washing-photo-file") == 2
     assert washing_control["html"].count('data-phase="before"') == 2
 
 
-def test_the_menu_closes_on_escape_and_on_an_outside_click(washing_control):
-    assert washing_control["events"] == ["change", "click", "keydown"]
+def test_camera_stream_cleanup_and_user_cancel_are_wired(washing_control):
     evidence = (JS / "photo-evidence.js").read_text(encoding="utf-8")
-    assert 'event.key === "Escape"' in evidence
-    assert "aria-expanded" in evidence
+    assert "getUserMedia({" in evidence
+    assert "facingMode: { ideal: \"environment\" }" in evidence
+    assert "track.stop()" in evidence
+    assert "data-camera-cancel" in evidence
+    assert "visibilitychange" in evidence and "pagehide" in evidence
+
+
+def test_camera_capture_review_and_confirm_use_existing_upload_input():
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        executable = Path(playwright.chromium.executable_path)
+        if not executable.is_file():
+            pytest.skip("Chromium unavailable: run python -m playwright install chromium")
+        browser = playwright.chromium.launch(executable_path=str(executable), args=["--no-sandbox"])
+        try:
+            page = browser.new_page()
+            page.set_content('<main id="host"></main>')
+            page.evaluate("""() => {
+              Object.defineProperty(window, 'isSecureContext', {value: true});
+              window.cameraStreams = [];
+              Object.defineProperty(navigator, 'mediaDevices', {
+                configurable: true, value: {getUserMedia: () => {
+                  const track = {stopped: false, stop() { this.stopped = true; }};
+                  const stream = new MediaStream();
+                  stream.getTracks = () => [track];
+                  cameraStreams.push({stream, track});
+                  return Promise.resolve(stream);
+                }}
+              });
+              HTMLMediaElement.prototype.play = () => Promise.resolve();
+              Object.defineProperty(HTMLVideoElement.prototype, 'videoWidth', {get: () => 640});
+              Object.defineProperty(HTMLVideoElement.prototype, 'videoHeight', {get: () => 480});
+              HTMLCanvasElement.prototype.getContext = () => ({drawImage() {}});
+              HTMLCanvasElement.prototype.toBlob = function (callback, type) {
+                callback(new Blob(['captured'], {type}));
+              };
+              window.uploaded = [];
+              window.handlePhotoChange = event => {
+                if (event.target.name === 'evidence') {
+                  uploaded = Array.from(event.target.files).map(file => ({name: file.name, type: file.type}));
+                }
+              };
+            }""")
+            page.add_script_tag(path=str(JS / "photo-evidence.js"))
+            page.evaluate("""() => {
+              const host = document.getElementById('host');
+              host.innerHTML = Solar91PhotoEvidence.sourceControl({
+                label: 'Add photos', multiple: true, maxFiles: 3, minFiles: 2,
+                pendingKey: 'camera-test', attrs: 'name="evidence"'
+              });
+              host.addEventListener('change', handlePhotoChange);
+            }""")
+
+            page.get_by_role("button", name="Take Add photos with the camera").click()
+            page.wait_for_function("cameraStreams.length === 1")
+            page.get_by_role("button", name="Capture Photo").click()
+            page.locator("[data-camera-current]").wait_for()
+            assert page.locator("[data-camera-photos] img").count() == 0
+            page.locator("[data-camera-retake-current]").click()
+            page.wait_for_function("cameraStreams.length === 2")
+            page.get_by_role("button", name="Capture Photo").click()
+            page.locator("[data-camera-current]").wait_for()
+            page.get_by_role("button", name="Use Photo").click()
+            page.wait_for_function("document.querySelectorAll('[data-camera-photos] img').length === 1")
+            page.wait_for_function("cameraStreams.length === 3")
+            assert page.locator("[data-camera-confirm]").is_disabled()
+            page.get_by_role("button", name="Capture Photo").click()
+            page.locator("[data-camera-current]").wait_for()
+            page.get_by_role("button", name="Use Photo").click()
+            page.wait_for_function("document.querySelectorAll('[data-camera-photos] img').length === 2")
+            page.wait_for_function("cameraStreams.length === 4")
+            page.get_by_role("button", name="Capture Photo").click()
+            page.locator("[data-camera-current]").wait_for()
+            page.locator("[data-camera-cancel]").click()
+            page.wait_for_function("!document.querySelector('.ep-camera-capture').open")
+            assert page.evaluate("uploaded.length") == 0
+            assert page.locator("[data-photo-pending] img").count() == 2
+
+            page.get_by_role("button", name="Retake pending photo 2").click()
+            page.wait_for_function("cameraStreams.length === 5")
+            page.get_by_role("button", name="Capture Photo").click()
+            page.locator("[data-camera-current]").wait_for()
+            page.get_by_role("button", name="Use Photo").click()
+            page.wait_for_function("cameraStreams.length === 6")
+            page.get_by_role("button", name="Remove photo 1").click()
+            page.wait_for_function("document.querySelectorAll('[data-camera-photos] img').length === 1")
+            page.get_by_role("button", name="Capture Photo").click()
+            page.locator("[data-camera-current]").wait_for()
+            page.get_by_role("button", name="Use Photo").click()
+            page.wait_for_function("document.querySelectorAll('[data-camera-photos] img').length === 2")
+            page.get_by_role("button", name="Confirm and Upload").click()
+            page.wait_for_function("uploaded.length === 2")
+            assert all(item["type"] == "image/jpeg" for item in page.evaluate("uploaded"))
+            assert page.evaluate("cameraStreams.every(item => item.track.stopped)") is True
+            assert page.get_by_text("Choose file").count() == 0
+        finally:
+            browser.close()
 
 
 def test_every_photo_control_goes_through_the_shared_one():

@@ -233,13 +233,51 @@
     if(!g){box.textContent='Retained existing check. Follow the approved site procedure and OEM limits; no additional workbook guidance was supplied.';return;}
     box.innerHTML=`<p class="s91pm-guide-source">Workbook reference · ${e(g.source_sheet)} · item ${e(g.source_item)}. Not an approved work instruction. Verify OEM limits, site procedures and authorisation; never carry out intrusive work without isolation, PTW and LOTO.</p>${[['Workbook description',g.description],['Parameters to check',g.parameters],['Signs of abnormalities',g.abnormalities],['Corrective action guidance',g.corrective_actions]].map(([label,value])=>`<p><strong>${e(label)}</strong><br>${e(value||'Not specified')}</p>`).join('')}`;
   }
+  function photoEvidencePanel(s,a,preview){
+    const saved=Number(a.photo_count)||0,draft=s.photoDrafts?.get(a.id)||[];
+    const retry=s.photoPending?.get(a.id),shown=saved+(retry?.files.length||draft.length);
+    const ready=saved>=3,pending=!!retry;
+    const status=ready?`${saved}/3 Photos Captured — Ready to Submit`:
+      `${Math.min(shown,3)}/3 Photos Captured${pending?" — Upload incomplete":""}`;
+    const buttonText=s.photoUploading?"Uploading photos…":pending?"Retry photo upload":draft.length?"Continue photo capture":saved>=3?"Take more photos":"Take Photo";
+    return `<section class="s91pm-photo-evidence" data-pmx-photo-panel aria-label="PM photo evidence">
+      <div><strong data-pmx-photo-count>${e(status)}</strong><p>${ready?"All required photos are uploaded.":draft.length?"Accepted photos are pending upload. Use the camera to finish or remove them.":""}</p></div>
+      <div class="s91pm-photo-indicators" aria-label="${e(Math.min(shown,3))} of 3 required photos captured">
+        ${[1,2,3].map(n=>`<span class="${shown>=n?"is-captured":""}" aria-label="Photo ${n}${shown>=n?" captured":" needed"}">${shown>=n?"✓":n}</span>`).join("")}
+      </div>
+      <button type="button" class="s91pm-btn s91pm-outline" data-pmx-photo-btn data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}"${preview||s.photoBusy?" disabled":""}>${buttonText}</button>
+      ${saved<3?'<p class="s91pm-photo-validation" role="alert">कृपया PM रिकॉर्ड सबमिट करने से पहले कम से कम 3 फोटो कैप्चर करें।</p>':""}
+    </section>`;
+  }
+  function refreshPhotoEvidence(form,a,s){
+    const panel=form?.querySelector("[data-pmx-photo-panel]");
+    if(!panel)return;
+    const saved=Number(a.photo_count)||0,draft=s.photoDrafts?.get(a.id)||[];
+    const retry=s.photoPending?.get(a.id),shown=saved+(retry?.files.length||draft.length);
+    const ready=saved>=3,pending=!!retry;
+    panel.querySelector("[data-pmx-photo-count]").textContent=ready
+      ?`${saved}/3 Photos Captured — Ready to Submit`:
+        `${Math.min(shown,3)}/3 Photos Captured${pending?" — Upload incomplete":""}`;
+    panel.querySelector(".s91pm-photo-indicators").innerHTML=[1,2,3].map(n=>
+      `<span class="${shown>=n?"is-captured":""}" aria-label="Photo ${n}${shown>=n?" captured":" needed"}">${shown>=n?"✓":n}</span>`).join("");
+    const button=panel.querySelector("[data-pmx-photo-btn]");
+    button.textContent=s.photoUploading?"Uploading photos…":pending?"Retry photo upload":draft.length?"Continue photo capture":saved>=3?"Take more photos":"Take Photo";
+    button.disabled=!!s.photoBusy;
+    const note=panel.querySelector("div p");
+    note.textContent=ready&&!s.photoUploading?"All required photos are uploaded.":s.photoUploading?"Uploading photos…":pending?"Photo upload failed. Retry without recapturing.":draft.length?"Accepted photos are pending upload. Use the camera to finish or remove them.":"";
+    const validation=panel.querySelector(".s91pm-photo-validation");
+    if(validation)validation.hidden=ready;
+    const submit=form.querySelector('[type="submit"]');
+    if(submit)submit.disabled=saved<3||!!s.photoBusy||!!pending||draft.length>0;
+  }
   function checkForm(s,a) {
     let section="";
     const preview=!a.can_submit;
     const autoApproval=["Assignee","O&M Head"].includes(s.data.role);
     const submitLabel=autoApproval?"Record and approve PM":"Submit for approval";
-    const checks=a.checks.map((c,i)=>{const prev=a.checklist?.find(x=>x.task===c)||{};const parts=c.split(" — ");const group=parts.length>1?parts[0]:"";const label=group?parts.slice(1).join(" — "):c;const heading=group&&group!==section?`<h3 class="s91pm-check-group">${e(group)}</h3>`:"";section=group;const itemId=a.checklistItemIds?.[i]||"";const photoAttrs=itemId&&!preview?` data-pmx-photo-btn data-item-id="${e(itemId)}" data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}"`:' disabled';return `${heading}<fieldset><legend>${i+1}. ${e(label)}</legend><select name="result${i}" required aria-label="Result ${i+1}">${option("","Select result",prev.result||"")}${['OK','Not OK','N/A'].map(x=>option(x,x,prev.result||"")).join('')}</select><textarea rows="2" maxlength="2000" name="note${i}" placeholder="Observation / N/A justification (required unless OK)" aria-label="Observation ${i+1}">${e(prev.note||'')}</textarea>${inspectionExtras(a,c,i,prev)}<div class="s91pm-check-photos"><button type="button" class="s91pm-photo-slot" data-slot="1"${photoAttrs} title="${preview?'Photo visible in preview':'Before photo: take one or choose a file'}">📷 Before</button><button type="button" class="s91pm-photo-slot" data-slot="2"${photoAttrs} title="${preview?'Photo visible in preview':'After photo: take one or choose a file'}">📷 After</button></div></fieldset>`;}).join('');
-    return `<form class="s91pm-modal-form" data-pmx-submit-form${preview?' data-pmx-preview':' data-draft="pm-checklist:'+e(a.id)+'"'}><div class="s91pm-modal-body">${preview?`<div class="s91pm-callout"><b>Preview only — nothing is saved</b><p>This checklist is not open to you for recording${a.date>s.data.today?' until '+dlabel(a.date):''}. You can read and walk through it; no entry is created and no approval is requested.</p></div>`:''}<div class="s91pm-note"><b>Safety and applicability</b><p>Use approved OEM limits, authorised personnel and applicable isolation/permit-to-work procedures. Mark N/A only for genuinely absent or inapplicable components, with justification. Leave incomplete or deferred work unsubmitted. Not OK results are sent to the plant's PM Assignee, who reviews this record and raises the site issues; OK and N/A raise none.</p></div><label>Inspection date<input name="inspected_on" type="date" min="${e(a.date)}" max="${e(s.data.today)}" value="${e(a.inspected_on||s.data.today)}" required></label>${checks}<label>General remarks<textarea name="reason" maxlength="4000" rows="3">${e(a.remarks||'')}</textarea></label></div><footer class="s91pm-modal-foot"><div class="s91pm-wrap"><button class="s91pm-btn s91pm-primary" type="submit"${preview?' disabled title="Preview only: this activity is not open to you for recording"':''}>${submitLabel}</button>${btn(preview?"Close preview":"Cancel","cancel-record")}</div><p class="s91pm-foot">${preview?'Preview only: the entry is not stored and no approval is requested.':autoApproval?'This record is approved on submission. Your identity and submission time are captured automatically. Photos upload separately; wait for confirmation before submitting.':'Site Engineer submissions await O&M Head approval. Your identity and submission time are captured automatically. Photos upload separately; wait for confirmation before submitting.'}</p></footer></form>`;
+    const checks=a.checks.map((c,i)=>{const prev=a.checklist?.find(x=>x.task===c)||{};const parts=c.split(" — ");const group=parts.length>1?parts[0]:"";const label=group?parts.slice(1).join(" — "):c;const heading=group&&group!==section?`<h3 class="s91pm-check-group">${e(group)}</h3>`:"";section=group;return `${heading}<fieldset><legend>${i+1}. ${e(label)}</legend><select name="result${i}" required aria-label="Result ${i+1}">${option("","Select result",prev.result||"")}${['OK','Not OK','N/A'].map(x=>option(x,x,prev.result||"")).join('')}</select><textarea rows="2" maxlength="2000" name="note${i}" placeholder="Observation / N/A justification (required unless OK)" aria-label="Observation ${i+1}">${e(prev.note||'')}</textarea>${inspectionExtras(a,c,i,prev)}</fieldset>`;}).join('');
+    const photosUnfinished=s.photoBusy||s.photoPending?.has(a.id)||s.photoDrafts?.get(a.id)?.length;
+    return `<form class="s91pm-modal-form" data-pmx-submit-form${preview?' data-pmx-preview':' data-draft="pm-checklist:'+e(a.id)+'"'}><div class="s91pm-modal-body">${preview?`<div class="s91pm-callout"><b>Preview only — nothing is saved</b><p>This checklist is not open to you for recording${a.date>s.data.today?' until '+dlabel(a.date):''}. You can read and walk through it; no entry is created and no approval is requested.</p></div>`:''}<div class="s91pm-note"><b>Safety and applicability</b><p>Use approved OEM limits, authorised personnel and applicable isolation/permit-to-work procedures. Mark N/A only for genuinely absent or inapplicable components, with justification. Leave incomplete or deferred work unsubmitted. Not OK results are sent to the plant's PM Assignee, who reviews this record and raises the site issues; OK and N/A raise none.</p></div>${photoEvidencePanel(s,a,preview)}<label>Inspection date<input name="inspected_on" type="date" min="${e(a.date)}" max="${e(s.data.today)}" value="${e(a.inspected_on||s.data.today)}" required></label>${checks}<label>General remarks<textarea name="reason" maxlength="4000" rows="3">${e(a.remarks||'')}</textarea></label></div><footer class="s91pm-modal-foot"><div class="s91pm-wrap"><button class="s91pm-btn s91pm-primary" type="submit"${preview?' disabled title="Preview only: this activity is not open to you for recording"':Number(a.photo_count||0)<3||photosUnfinished?' disabled title="Upload at least three PM photos before submitting"':''}>${submitLabel}</button>${btn(preview?"Close preview":"Cancel","cancel-record")}</div><p class="s91pm-foot">${preview?'Preview only: the entry is not stored and no approval is requested.':autoApproval?'This record is approved on submission. Your identity and submission time are captured automatically. Photos upload separately; wait for confirmation before submitting.':'Site Engineer submissions await O&M Head approval. Your identity and submission time are captured automatically. Photos upload separately; wait for confirmation before submitting.'}</p></footer></form>`;
   }
   /**
    * The checklist as an overlay box, not a column that grows down the page. One per page, over
@@ -323,32 +361,46 @@
     host.addEventListener('click',ev=>{const s=active;if(!s||s.host!==host)return;const summaryExport=ev.target.closest('[data-pmx-export-summary]');if(summaryExport){summaryExport.disabled=true;api().downloadFile('/api/pm-plan/tracking/summary/export?month='+encodeURIComponent(s.month),'Solar91_PM_Summary.xlsx').catch(err=>global.alert(err?.message||'The PM summary could not be downloaded.')).then(()=>{summaryExport.disabled=false;});return;}
       const photoBtn=ev.target.closest('[data-pmx-photo-btn]');
       if(photoBtn&&!photoBtn.disabled){
-        const {activityId,itemId,slot,plantId}=photoBtn.dataset;
-        const form=photoBtn.closest('form');
-        if(!form||s.saving||s.photoBusy)return;
-        const key=activityId+'|'+itemId+'|'+slot;
+        const {activityId,plantId}=photoBtn.dataset;
+        const form=photoBtn.closest('form'),a=s.activities.find(x=>x.id===activityId);
+        if(!form||!a||s.saving||s.photoBusy)return;
         s.photoPending=s.photoPending||new Map();
+        s.photoDrafts=s.photoDrafts||new Map();
         async function send(pending){
-          s.photoBusy=true;photoBtn.disabled=true;photoBtn.textContent='Uploading…';
+          s.photoBusy=true;s.photoUploading=true;refreshPhotoEvidence(form,a,s);
           try{
-            const result=await global.Solar91PhotoEvidence.upload({plantId,category:'pm',linkType:'pm',linkId:activityId,checklistItemId:itemId,phase:slot==='1'?'before':'after',slot:Number(slot),files:[pending.file],submissionId:pending.id});
+            const result=await global.Solar91PhotoEvidence.upload({
+              plantId,category:'pm',linkType:'pm',linkId:activityId,
+              files:pending.files,submissionId:pending.id
+            });
             if(!result.persisted)throw new Error('Upload not confirmed');
-            s.photoPending.delete(key);photoBtn.textContent=slot==='1'?'✓ Before':'✓ After';photoBtn.classList.add('s91pm-photo-done');
-            form.querySelectorAll('[data-pmx-photo-btn]').forEach(b=>{if(b.dataset.itemId===itemId&&b.dataset.slot===slot){b.disabled=true;b.classList.add('s91pm-photo-done');}});
-          }catch(err){photoBtn.disabled=false;photoBtn.textContent='Retry upload';global.Solar91PortalToast?.error('Photo not saved',err.message||'Reconnect and retry.');}
-          finally{s.photoBusy=false;}
+            a.photo_count=Number(result.pm_photo_count)||Number(a.photo_count||0)+result.records.length;
+            s.photoPending.delete(activityId);s.photoDrafts.delete(activityId);
+            global.Solar91PortalToast?.success('Photos uploaded',`${a.equipment_id} · ${a.photo_count} captured`);
+          }catch(err){
+            global.Solar91PortalToast?.error('Photo not saved',err.message||'Reconnect and retry.');
+          }finally{s.photoBusy=false;s.photoUploading=false;refreshPhotoEvidence(form,a,s);}
         }
-        if(s.photoPending.has(key)){send(s.photoPending.get(key));return;}
-        const inp=global.document.createElement('input');
-        inp.type='file';inp.accept='image/jpeg,image/png,image/webp';
-        // Before/after evidence is a live photo: capture sends the engineer to the camera.
-        inp.capture='environment';
-        inp.addEventListener('change',()=>{
-          const file=inp.files[0];if(!file)return;
-          if(!global.Solar91PhotoEvidence){global.Solar91PortalToast?.error('Photo not saved','Photo module unavailable; reload and retry.');return;}
-          const pending={file,id:global.Solar91PhotoEvidence.submissionId()};s.photoPending.set(key,pending);send(pending);
+        if(s.photoPending.has(activityId)){send(s.photoPending.get(activityId));return;}
+        if(!global.Solar91PhotoEvidence){global.Solar91PortalToast?.error('Photo not saved','Photo module unavailable; reload and retry.');return;}
+        const saved=Number(a.photo_count)||0;
+        s.photoBusy=true;refreshPhotoEvidence(form,a,s);
+        global.Solar91PhotoEvidence.capture({
+          multiple:true,maxFiles:10,minFiles:Math.max(1,3-saved),
+          pendingFiles:s.photoDrafts.get(activityId)||[]
+        }).then(result=>{
+          s.photoBusy=false;
+          if(result.files.length)s.photoDrafts.set(activityId,result.files);
+          else s.photoDrafts.delete(activityId);
+          refreshPhotoEvidence(form,a,s);
+          if(result.confirmed&&result.files.length){
+            const pending={files:result.files,id:global.Solar91PhotoEvidence.submissionId()};
+            s.photoDrafts.delete(activityId);s.photoPending.set(activityId,pending);send(pending);
+          }
+        }).catch(err=>{
+          s.photoBusy=false;refreshPhotoEvidence(form,a,s);
+          global.Solar91PortalToast?.error('Photo not saved',err.message||'Camera could not be opened.');
         });
-        inp.click();
         return;
       }
       const b=ev.target.closest('[data-pmx]');if(!b)return;const a=b.dataset.pmx;
@@ -375,7 +427,7 @@
         ready.then(()=>{if(!global.Solar91PortalIssues)throw new Error('Issue register unavailable');nav().selectView('health');global.Solar91PortalIssues.openTicket(b.dataset.ticket,code,'details');})
           .catch(err=>global.Solar91PortalToast?.error('Could not open issue',err?.message||'Try again from Health.'));
       }
-      else if(a==='record'||a==='cancel-record'){if(s.photoBusy)return;if(a==='cancel-record'&&s.photoPending?.size){if(!global.confirm('Discard photos that have not uploaded?'))return;s.photoPending.clear();}s.form=a==='record'?'submit':'';render(s);}
+      else if(a==='record'||a==='cancel-record'){if(s.photoBusy)return;if(a==='cancel-record'&&(s.photoPending?.size||s.photoDrafts?.size)){if(!global.confirm('Discard photos that have not uploaded?'))return;s.photoPending?.clear();s.photoDrafts?.clear();}s.form=a==='record'?'submit':'';render(s);}
     });
     host.addEventListener('change',ev=>{
       const raiseForm=ev.target.closest('[data-pmx-raise-form]');
@@ -408,6 +460,8 @@
       const form=ev.target, a=s.activities.find(x=>x.id===s.selected);if(!a)return;
       const submit=form.matches('[data-pmx-submit-form]');
       if(submit&&(s.photoBusy||s.photoPending?.size)){global.Solar91PortalToast?.error('Photo upload incomplete','Wait for the upload or retry before submitting.');return;}
+      if(submit&&s.photoDrafts?.get(a.id)?.length){global.Solar91PortalToast?.error('PM photos not uploaded','Continue photo capture to confirm and upload, or remove pending photos before submitting.');return;}
+      if(submit&&Number(a.photo_count||0)<3){global.Solar91PortalToast?.error('PM photos required','कृपया PM रिकॉर्ड सबमिट करने से पहले कम से कम 3 फोटो कैप्चर करें।');return;}
       if(submit&&!a.can_submit){
         // The checklist was opened to be read, not recorded. Nothing is sent; the server would
         // refuse it in any case, and a refusal must never look like a saved entry.
