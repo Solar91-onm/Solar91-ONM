@@ -121,7 +121,7 @@ def test_mobile_guidance_and_optional_readings_are_lazy_and_submit(chromium,widt
           window.calls=[];window.saved=[];
           const activity={id:'a1',plant_id:'p1',equipment:'Inverter',equipment_id:'INV 1',date:'2026-12-01',status:'Scheduled',label:'Due today',can_submit:true,checklist:[],checklistItemIds:['id1','id2'],permission:'None'};
           const body={month:'2026-12',today:'2026-12-01',role:'Assignee',plants:[{id:'p1',site_code:'P1',name:'Test plant',configured:true}],activities:[activity],templates:{Inverter:['Check inverter cleanliness','Check cooling fan']},legacy:[],categories:['Inverter'],covered:['Inverter']};
-          window.Solar91PortalAPI={request:(url,opt)=>{calls.push(url);if(opt?.method==='POST'){saved.push(opt.body);return Promise.resolve({corrective_issues:[]});}if(url.includes('/guidance/'))return Promise.resolve({items:{'Check inverter cleanliness':{description:'Check inverter cleanliness',parameters:'Surface and vent cleanliness',abnormalities:'Dust',corrective_actions:'OEM approved procedure',source_sheet:'Inverter',source_item:1}}});return Promise.resolve(body);}};
+          window.Solar91PortalAPI={request:(url,opt)=>{calls.push(url);if(opt?.method==='POST'){saved.push(opt.body);return Promise.resolve({status:'Approved',corrective_issues:[]});}if(url.includes('/guidance/'))return Promise.resolve({items:{'Check inverter cleanliness':{description:'Check inverter cleanliness',parameters:'Surface and vent cleanliness',abnormalities:'Dust',corrective_actions:'OEM approved procedure',source_sheet:'Inverter',source_item:1}}});return Promise.resolve(body);}};
         }''')
         page.add_script_tag(path=str(ROOT/'assets/js/pm-tracking.js'))
         page.evaluate("Solar91PMTracking.show(document.getElementById('host'),{siteCode:'P1',calendar:true,initialMonth:'2026-12',eventId:'a1'})")
@@ -138,8 +138,9 @@ def test_mobile_guidance_and_optional_readings_are_lazy_and_submit(chromium,widt
         readings=form.locator('[data-pmx-measure="0"]');readings.locator('summary').click()
         readings.locator('[name=mv0_0]').fill('0');readings.locator('[name=mu0_0]').select_option('V');readings.locator('[name=mc0_0]').fill('L1')
         box=readings.bounding_box();assert box['x']>=0 and box['x']+box['width']<=width+1
-        form.get_by_role('button',name='Submit for approval').click()
+        form.get_by_role('button',name='Record and approve PM').click()
         page.wait_for_function('saved.length===1')
+        page.get_by_text('PM recorded and approved.',exact=True).wait_for()
         assert page.evaluate('saved[0].checks[0].measurements')==[{'value':0,'unit':'V','context':'L1'}]
         assert page.evaluate('saved[0].checks[1].measurements')==[]
         assert not errors,errors

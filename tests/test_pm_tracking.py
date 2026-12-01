@@ -1,5 +1,6 @@
 """PM tracking security, independent inverter rows and approval sequence."""
 from datetime import date
+import pytest
 from sqlalchemy import select
 
 from app.core.models import AuditLog, Plant, PMCyclePlan, UserPlantAssignment
@@ -76,6 +77,27 @@ def test_approval_sequence_override_and_scopes(client,db,monkeypatch):
     s=state(client); assert s['INV-03']['blocker'] is None and s['INV-04']['blocker'] is None
     assert s['INV-01']['status']=='Approved' and s['INV-02']['status']=='Approved'
     assert db.scalar(select(AuditLog).where(AuditLog.action=='PM tracking: grant')) is not None
+
+
+@pytest.mark.parametrize("role", ["Assignee", "O&M Head"])
+def test_assignee_and_head_submissions_are_auto_approved_and_unlock_next_activity(client,db,monkeypatch,role):
+    _, _, rows=setup_rows(db,monkeypatch)
+    actor=login_user(client,db,role=role,email=f"{role.replace('&','and').replace(' ','-').lower()}@example.com")
+
+    before=state(client)
+    assert before['INV-01']['can_submit']
+    assert submit(client,rows[0]).status_code==200
+
+    after=state(client)
+    assert after['INV-01']['status']=='Approved'
+    assert after['INV-01']['reviewed_by']==str(actor.id)
+    assert after['INV-01']['reviewed_name']==actor.display_name
+    assert after['INV-01']['reviewed_at']
+    assert after['INV-02']['can_submit']
+    assert act(client,rows[0],'approve').status_code==409
+    audit=db.scalar(select(AuditLog).where(
+        AuditLog.action=='PM tracking: submit',AuditLog.entity_id==str(rows[0].id)))
+    assert audit.after_state['status']=='Approved'
 
 
 def test_unassigned_marker_and_future_activity(client,db,monkeypatch):

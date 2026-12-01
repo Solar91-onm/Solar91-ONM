@@ -199,6 +199,30 @@ def test_submitting_a_checklist_notifies_the_head_once_with_the_activity_link(cl
                 if n.event_type == "pm_submitted" and n.user_id != head.id]
 
 
+def test_head_auto_approval_sends_approval_notification_to_pm_assignee(client, db, monkeypatch):
+    from app.core.models import PlantResponsibility
+
+    monkeypatch.setattr("app.pmplan.tracking.business_today", lambda: date(2026, 11, 25))
+    plant = _plant(db, code="PMA01", name="PM Auto Approved")
+    owner = login_user(client, db, role="Assignee", name="PM Owner", email="pm-auto-owner@example.com")
+    head = login_user(client, db, role="O&M Head", name="PM Head", email="pm-auto-head@example.com")
+    db.add(PlantResponsibility(plant_id=plant.id, area="pm", assigned_user_id=owner.id))
+    db.commit()
+    row = _activity(db, plant, unit="INV-08", day=2)
+
+    checks = [{"result": "OK"} for _ in CHECKLISTS[row.equipment]]
+    checks[0] = {"result": "Not OK", "note": "Cracked insulation"}
+    response = client.post(f"{PM}/{row.id}/action", json={
+        "action": "submit", "inspected_on": "2026-11-25", "checks": checks})
+
+    assert response.status_code == 200 and response.json()["status"] == "Approved"
+    sent = list(db.scalars(select(Notification).where(Notification.user_id == owner.id)))
+    assert [n.event_type for n in sent] == ["pm_approved"]
+    assert "approved by PM Head" in (sent[0].message or "")
+    assert "Not OK to follow up" in sent[0].title
+    assert "open the record to raise site issues" in (sent[0].message or "")
+
+
 def test_approval_and_return_notify_the_engineer_who_submitted(client, db, monkeypatch):
     monkeypatch.setattr("app.pmplan.tracking.business_today", lambda: date(2026, 11, 25))
     plant = _plant(db, code="PMN02", name="PM Review")

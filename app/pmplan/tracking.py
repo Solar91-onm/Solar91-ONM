@@ -208,7 +208,7 @@ def _out(row, blocker, user, today, summary=False, raised=None, pm_owner_id=None
             "raised_issues": {c["id"]: raised[c["id"]] for c in open_findings if c["id"] in raised},
             "can_raise_issues": status in RAISABLE_STATUSES and _may_raise_issues(user, pm_owner_id)
                                 and any(c["id"] not in raised for c in open_findings),
-            "can_submit": user.role in {"Site Engineer", "Assignee"} and not blocker and status in {"Scheduled", "Returned"}
+            "can_submit": user.role in {"Site Engineer", "Assignee", "O&M Head"} and not blocker and status in {"Scheduled", "Returned"}
                           and row.scheduled_on <= today and row.equipment in CHECKLISTS,
             "can_request": user.role == "Site Engineer" and bool(blocker) and row.permission in {"None", "Denied"},
             "can_grant": user.role in {"O&M Head", "Assignee"} and bool(blocker) and row.permission == "Requested",
@@ -285,6 +285,12 @@ def _notify_action(db: Session, row: PMTrackingActivity, plant: Plant, action: s
             message = f"{where} — {'approved' if action == 'approve' else 'returned'} by {actor.display_name}."
             if action == "return" and note:
                 message += f" Reason: {note[:300]}"
+            if action == "approve":
+                faults = len(findings(row))
+                if faults:
+                    title = f"PM checklist approved · {faults} Not OK to follow up"
+                    message += (f" {faults} Not OK finding{'' if faults == 1 else 's'} need follow-up; "
+                                "open the record to raise site issues.")
         elif action == "request":
             users = [u for u in pm_plant_recipients(db, plant_id=row.plant_id, equipment=row.equipment)
                      if u.id != actor.id and u.role in {"O&M Head", "Assignee"}]
@@ -577,8 +583,12 @@ def tracking_action(activity_id: uuid.UUID, payload: TrackingAction,
         ]
         row.inspected_on, row.remarks = payload.inspected_on, reason
         row.submitted_by, row.submitted_name, row.submitted_at = user.id, user.display_name, now
-        row.status = "Pending approval"
         row.reviewed_by = row.reviewed_name = row.reviewed_at = row.review_note = None
+        if user.role in {"Assignee", "O&M Head"}:
+            row.status = "Approved"
+            row.reviewed_by, row.reviewed_name, row.reviewed_at = user.id, user.display_name, now
+        else:
+            row.status = "Pending approval"
         # Not OK items no longer become site issues here: the plant's PM Assignee is notified
         # and raises the ones they confirm from the record (POST /{id}/raise-issues).
     elif action in {"approve", "return"}:
@@ -599,7 +609,8 @@ def tracking_action(activity_id: uuid.UUID, payload: TrackingAction,
             "equipment_id": row.equipment_id, "scheduled_on": _iso(row.scheduled_on),
             "corrective_issues": corrective_issues}))
     db.commit()
-    _notify_action(db, row, plant, action, user)
+    notification_action = "approve" if action == "submit" and row.status == "Approved" else action
+    _notify_action(db, row, plant, notification_action, user)
     return {"id": str(row.id), "status": row.status, "permission": row.permission, "corrective_issues": corrective_issues}
 
 
