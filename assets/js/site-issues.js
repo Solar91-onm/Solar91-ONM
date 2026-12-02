@@ -379,6 +379,9 @@
       if (Object.keys(state.columnFilters).some(function (key) {
         var term = String(state.columnFilters[key] || "").trim().toLowerCase();
         if (!term) return false;
+        if (key === "etc" && term.indexOf("deadline: ") === 0) {
+          return deadlineState(issue).toLowerCase() !== term.slice("deadline: ".length);
+        }
         return issueColumnValue(issue, key).toLowerCase() !== term;
       })) return false;
       if (!ignoreStatus && state.statusFilter !== "All" &&
@@ -541,17 +544,6 @@
     return (issue.latestAction && issue.latestAction.day_status) || "Action recorded";
   }
 
-  function toolbarOptions(values, selected, placeholder) {
-    var unique = Array.from(new Set(values.filter(Boolean).concat(selected ? [selected] : []))).sort();
-    return '<option value="">' + escape(placeholder) + '</option>' + unique.map(function (value) {
-      return '<option value="' + escape(value) + '"' + (selected === value ? ' selected' : '') + '>' + escape(value) + '</option>';
-    }).join("");
-  }
-
-  function toolbarSelect(key, label, values, selected, placeholder) {
-    return '<label class="ep-issues__toolbar-field"><span>' + escape(label) + '</span><select data-issue-filter="' + key + '">' + toolbarOptions(values, selected, placeholder) + '</select></label>';
-  }
-
   function activeFilterSummary(context) {
     var filters = [];
     function add(key, label, value) { if (value) filters.push({key:key, label:label + ": " + value}); }
@@ -565,7 +557,12 @@
     if (state.issueDateStart || state.issueDateEnd) add("dates", "Occurred", (state.issueDateStart || "Any date") + " – " + (state.issueDateEnd || "Any date"));
     Object.keys(state.columnFilters).forEach(function (key) {
       var column = COLUMNS.find(function (c) { return c.key === key; });
-      add("column:" + key, column ? column.label : key, state.columnFilters[key]);
+      var value = state.columnFilters[key];
+      if (key === "etc" && String(value || "").indexOf("Deadline: ") === 0) {
+        add("column:" + key, "Deadline", String(value).slice("Deadline: ".length));
+      } else {
+        add("column:" + key, column ? column.label : key, value);
+      }
     });
     return '<div class="ep-issues__active-filters" aria-label="Applied filters"><strong>Applied filters (' + filters.length + ')</strong>' +
       filters.map(function (f) { return '<button type="button" class="ep-issues__applied-chip" data-issue-remove-filter="' + escape(f.key) + '" aria-label="Remove ' + escape(f.label) + '"><span>' + escape(f.label) + '</span><span aria-hidden="true">×</span></button>'; }).join("") +
@@ -603,19 +600,6 @@
             plantOptions() + '</select></label>') +
         '<label class="ep-issues__select"><span class="ep-issues__sr-only">Sort issues</span><select data-issue-filter="sort">' +
           '<option value="priority">Default order</option><option value="recent">Recently reported</option><option value="oldest">Oldest first</option></select></label>' +
-      '</div><div class="ep-issues__toolbar-grid">' +
-        toolbarSelect("equipment", "Equipment", issueColumnOptions("equipment"), state.equipmentFilter, "All equipment") +
-        toolbarSelect("column:subpart", "Sub-problem", issueColumnOptions("subpart"), state.columnFilters.subpart, "All sub-problems") +
-        toolbarSelect("column:assignee", "Assigned to", issueColumnOptions("assignee").concat(["Unassigned"]), state.columnFilters.assignee, "All assignees") +
-        toolbarSelect("column:maker", "Maker / Supplier", issueColumnOptions("maker"), state.columnFilters.maker, "All suppliers") +
-        toolbarSelect("deadline", "Completion deadline", ["Overdue", "Due today", "Upcoming", "No deadline", "Finished"], state.deadlineFilter, "All deadlines") +
-        toolbarSelect("tracking", "Tracking", ["No actions", "Unknown", "Action recorded"].concat(DAY_STATUSES), state.trackingFilter, "All tracking statuses") +
-        toolbarSelect("column:problem", "Issue description", issueColumnOptions("problem"), state.columnFilters.problem, "All descriptions") +
-        toolbarSelect("column:occurred", "Occurred on", issueColumnOptions("occurred"), state.columnFilters.occurred, "All occurrence dates") +
-        toolbarSelect("column:etc", "Est. completion", issueColumnOptions("etc"), state.columnFilters.etc, "All completion dates") +
-        toolbarSelect("column:id", "Issue ID", issueColumnOptions("id"), state.columnFilters.id, "All issue IDs") +
-        toolbarSelect("column:current", "Action log", ["Has actions", "No actions", "Unknown"], state.columnFilters.current, "All action logs") +
-        toolbarSelect("column:action", "Available action", ["Editable", "Update only"], state.columnFilters.action, "All actions") +
       '</div><div class="ep-issues__status-filters" aria-label="Filter by issue status">' +
         '<button type="button" data-issue-status="Active" class="' + (state.statusFilter === "Active" ? "is-active" : "") + '">' +
           'Open + in progress <b>' + chipCount("Active") + '</b></button>' +
@@ -653,6 +637,7 @@
     var values = {
       id: issue.id, occurred: (issue.occurredAt || "").slice(0,10), etc: (issue.dueAt || "").slice(0,10),
       current: issue.actionCount ? "Has actions" : issue.actionCount === 0 ? "No actions" : "Unknown",
+      tracking: trackingState(issue),
       action: canEditIssue(issue) ? "Editable" : "Update only",
       plant: issue.plantCode + " " + issue.plantName,
       equipment: issue.equipment,
@@ -671,10 +656,20 @@
       var value = issueColumnValue(issue, key);
       if (value) values[value] = true;
     });
+    // Keep the deadline-state filter available from the Est. completion column menu,
+    // alongside exact dates, without adding another row of dropdowns above the table.
+    if (key === "etc") {
+      ["Overdue", "Due today", "Upcoming", "No deadline", "Finished"].forEach(function (value) {
+        values["Deadline: " + value] = true;
+      });
+    }
     return Object.keys(values).sort(function (a, b) { return a.localeCompare(b); });
   }
 
-  var FILTERABLE_ISSUE_COLUMNS = ["plant", "equipment", "subpart", "maker", "problem", "assignee", "status"];
+  var FILTERABLE_ISSUE_COLUMNS = [
+    "plant", "equipment", "subpart", "problem", "maker", "occurred", "etc",
+    "assignee", "status", "tracking", "current", "id", "action"
+  ];
 
   function issueColumnHeader(column) {
     var header = global.Solar91PortalSort.thHTML(column, state.columnSort, "data-issue-sort");

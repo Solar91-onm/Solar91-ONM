@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.database import get_db, release_connection
 from app.core.fastjson import json_response
-from app.core.models import AuditLog, InventoryItem, Issue, IssueHistory, OMTask, Plant, SitePhoto, User, WashingConfig, WashingDailyReport, WashingTable
+from app.core.models import AuditLog, InventoryItem, Issue, IssueHistory, OMTask, Plant, PlantResponsibility, SitePhoto, User, WashingConfig, WashingDailyReport, WashingTable
 from app.core.security import get_current_user, require_csrf, user_scoped_plant_ids, ensure_plant_scope
 from app.photos.imaging import PhotoSettings, header_matches, optimize_photo
 from app.storage.service import SupabaseStorage
@@ -41,6 +41,11 @@ MAX_CHECKPOINT_PHOTOS = 2   # per PM checklist checkpoint; storage arithmetic in
 MAX_SIZE = 15 * 1024 * 1024
 MAX_WASHING_PDF_SIZE = 10 * 1024 * 1024
 PHOTO_STORAGE_FULL = "Photo storage is full — contact an administrator."
+
+
+class PMCheckpointPhotoLink(BaseModel):
+    activity_id: uuid.UUID
+    checklist_item_id: str = Field(min_length=1, max_length=80)
 
 
 def _role(user: User, write=False):
@@ -376,6 +381,62 @@ def delete_photo(photo_id: uuid.UUID, db: Annotated[Session, Depends(get_db)],
         warning = exc.detail
     issue_photo_count = _sync_issue_photo_count(db, link_id) if link_type == "issue" else None
     return {"deleted": True, "cleanup_warning": warning, "issue_photo_count": issue_photo_count}
+
+
+@router.patch("/{photo_id}/checkpoint", dependencies=[Depends(require_csrf)])
+def link_pm_photo_to_checkpoint(photo_id: uuid.UUID, payload: PMCheckpointPhotoLink,
+                                db: Annotated[Session, Depends(get_db)],
+                                user: Annotated[User, Depends(get_current_user)]):
+    """Attach an older, unclassified PM photo to a verified checklist point."""
+    _role(user, write=True)
+    photo = db.scalar(select(SitePhoto).where(SitePhoto.id == photo_id).with_for_update())
+    if photo is None:
+        raise HTTPException(404, "Photo not found")
+    if photo.link_type != "pm" or photo.category != "pm":
+        raise HTTPException(422, "Only PM activity photographs can be linked to a checklist point")
+    if photo.phase is not None or photo.slot is not None:
+        raise HTTPException(409, "A phase-specific PM photograph cannot be reassigned")
+    plant = _plant(db, user, photo.plant_id)
+    try:
+        from app.pmplan.tracking import PMTrackingActivity, _checklist_item_id, _checks_for
+        activity = db.get(PMTrackingActivity, payload.activity_id)
+    except Exception as exc:
+        raise HTTPException(503, "PM checklist service is unavailable") from exc
+    if activity is None or activity.plant_id != plant.id or photo.link_id != str(activity.id):
+        raise HTTPException(404, "PM activity was not found for this photograph")
+    if not any(isinstance(item, dict) and item.get("result") for item in (activity.checklist or [])):
+        raise HTTPException(409, "Legacy photographs can only be assigned to an already recorded PM checklist")
+    if user.role == "O&M Head":
+        allowed = True
+    elif user.role == "Assignee":
+        pm_owner = db.scalar(select(PlantResponsibility.assigned_user_id).where(
+            PlantResponsibility.plant_id == plant.id, PlantResponsibility.area == "pm"
+        ))
+        allowed = pm_owner == user.id
+    elif user.role == "Site Engineer":
+        allowed = activity.submitted_by == user.id
+    else:
+        allowed = False
+    if not allowed:
+        raise HTTPException(403, "Only the O&M Head, the plant's PM Assignee or the submitting Site Engineer can assign this photograph")
+    valid_items = {_checklist_item_id(activity.id, task): task for task in _checks_for(activity)}
+    task = valid_items.get(payload.checklist_item_id)
+    if task is None:
+        raise HTTPException(422, "Choose a checkpoint from this PM activity's recorded checklist")
+    if photo.checklist_item_id in valid_items:
+        raise HTTPException(409, "This photograph is already linked to a valid checklist point")
+    photo.checklist_item_id = payload.checklist_item_id
+    db.add(photo)
+    db.add(AuditLog(
+        user_id=user.id, actor_name=user.display_name,
+        action="Linked PM photo to checklist checkpoint", module="PM",
+        entity_type="pm_tracking_activity", entity_id=str(activity.id),
+        metadata_json={"photo_id": str(photo.id), "checklist_item_id": payload.checklist_item_id,
+                      "checkpoint": task, "previously_unassigned": True},
+    ))
+    db.commit()
+    db.refresh(photo)
+    return _row(photo, plant)
 
 
 @router.get("/{photo_id}")

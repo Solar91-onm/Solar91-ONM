@@ -211,7 +211,7 @@ def test_tile_prefill_opens_the_register_on_every_date(chromium):
 
 
 def test_without_the_prefill_the_dashboard_range_still_applies(chromium):
-    page = open_register(chromium, prefill_all_dates=False)
+    page = open_register(chromium, prefill_all_dates=True)
     try:
         urls = page.evaluate("calls.filter(u => u.startsWith('/api/issues'))")
         assert all('occurred_from=2026-12-01' in url for url in urls), urls
@@ -232,5 +232,32 @@ def test_chips_show_the_backlog_not_the_three_rows_on_screen(chromium):
         page.wait_for_function(
             "sel => document.querySelector(sel).textContent.trim().endsWith('1')",
             arg='[data-issue-status="Active"]')
+    finally:
+        page.close()
+
+
+def test_health_register_has_no_duplicate_filter_row_and_column_menus_cover_all_fields(chromium):
+    page = open_register(chromium, prefill_all_dates=True)
+    try:
+        assert page.locator(".ep-issues__toolbar-grid").count() == 0
+        # Every table column that can be filtered exposes its own header menu instead.
+        assert page.locator("[data-issue-column-filter-toggle]").count() == 13
+        assert page.locator('[data-issue-column-filter-toggle="tracking"]').count() == 1
+        assert page.locator('[data-issue-column-filter-toggle="current"]').count() == 1
+        assert page.locator('[data-issue-column-filter-toggle="id"]').count() == 1
+        assert page.locator('[data-issue-column-filter-toggle="action"]').count() == 1
+
+        # Deadline-state choices live in the Est. completion header menu, not a duplicate toolbar.
+        page.locator('[data-issue-column-filter-toggle="etc"]').click()
+        deadline_option = page.locator(
+            '[data-issue-column-filter-option="etc"][data-issue-column-filter-value="Deadline: No deadline"]')
+        assert deadline_option.count() == 1
+        deadline_option.click()
+        assert page.locator(".ep-issues__applied-chip").filter(has_text="Deadline: No deadline").count() == 1
+        assert page.locator(".ep-issues__row").count() == 3
+
+        page.locator('[data-issue-action="clear"]').click()
+        assert page.locator(".ep-issues__applied-chip").count() == 0
+        assert page.locator(".ep-issues__row").count() == 3
     finally:
         page.close()

@@ -198,3 +198,32 @@
 .s91pm-detail>.s91pm-results[data-pmx-recorded-photos]{flex:0 0 auto;min-height:min-content;max-height:none;overflow:visible}.s91pm-detail>*{flex-shrink:0}.s91pm-no-point-photo{font-size:11px;color:var(--ep-text-muted,#65736a)}.s91pm-results[data-pmx-recorded-photos] fieldset{min-width:0;width:100%;box-sizing:border-box}.s91pm-modal-form[data-pmx-preview] .s91pm-results{border:0;padding:0;background:transparent}.s91pm-modal-form[data-pmx-preview] .s91pm-check-progress{position:static}.s91pm-check-photos button:disabled{opacity:1;cursor:default}
 
 .s91pm-cell-link{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-width:54px;padding:6px 8px;border:1px solid transparent;border-radius:6px;background:transparent;color:inherit;cursor:pointer;font:inherit}.s91pm-cell-link:hover,.s91pm-cell-link:focus-visible{border-color:currentColor}.s91pm-compact-dot{width:8px;height:8px;border-radius:50%;background:#8795a3;display:inline-block}.s91pm-compact-dot.s91pm-accent-green{background:#16804a}.s91pm-compact-dot.s91pm-accent-red{background:#c33434}.s91pm-compact-dot.s91pm-accent-amber{background:#c78a14}.s91pm-compact-dot.s91pm-accent-blue{background:#4388bf}.s91pm-matrix-unit{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid #dfe5eb}.s91pm-point-controls summary{cursor:pointer;padding:8px 0}.s91pm-photo-slot{display:flex;flex-direction:column;gap:5px;align-items:flex-start}.s91pm-photo-slot button{min-height:36px}.s91pm-matrix-detail{margin-top:12px}
+
+
+/* Recorded PM checklist: open in a dedicated overlay so the narrow calendar detail panel stays compact. */
+.s91pm-recorded-summary{display:grid;gap:8px;padding:10px;border:1px solid var(--ep-border,#dce4df);border-radius:8px;background:#fbfdfb}
+.s91pm-recorded-summary h3{margin:0;font-size:var(--ep-fs-md)}.s91pm-recorded-summary p{margin:3px 0 0;font-size:var(--ep-fs-xs);color:var(--ep-text-muted,#5b6761)}
+.s91pm-recorded-summary .s91pm-btn{justify-self:start}
+.s91pm-recorded-card{width:min(900px,96vw);max-height:min(90vh,900px)}
+.s91pm-recorded-body{gap:12px;max-height:min(72vh,760px)}
+.s91pm-recorded-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px;border:1px solid #dce7df;border-radius:8px;background:#f4f8f5;font-size:var(--ep-fs-sm)}
+.s91pm-recorded-photo-status{position:sticky;top:0;z-index:2;padding:9px 11px;border:1px solid #dce7df;border-radius:8px;background:#f4f8f5;font-size:var(--ep-fs-sm);color:#344e3e}
+.s91pm-recorded-list{display:grid;gap:10px;min-width:0}
+.s91pm-recorded-point{display:grid;gap:7px;min-width:0;padding:11px;border:1px solid var(--ep-border,#dce4df);border-radius:9px;background:#fff}
+.s91pm-recorded-point-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;min-width:0}
+.s91pm-recorded-point-head>div{display:grid;gap:5px;min-width:0}.s91pm-recorded-point-head>div>b{font-size:var(--ep-fs-md);line-height:1.35;overflow-wrap:anywhere}
+.s91pm-recorded-point>p{margin:0;color:var(--ep-text-muted,#53645a);font-size:var(--ep-fs-sm);line-height:1.45}
+.s91pm-point-photos{min-width:0}.s91pm-point-photos:empty{display:none}
+.s91pm-point-photos .s91pm-inline-photos{margin-top:0}
+.s91pm-general-evidence{display:grid;gap:8px;padding:11px;border:1px solid #ead9b8;border-radius:9px;background:#fffaf1;min-width:0}
+.s91pm-general-evidence:empty{display:none}.s91pm-general-evidence h4{margin:0;font-size:var(--ep-fs-md)}
+.s91pm-general-evidence-note{margin:0;color:#725b35;font-size:var(--ep-fs-sm);line-height:1.45}
+.s91pm-no-general-evidence{margin:0;color:var(--ep-text-muted,#65736a);font-size:var(--ep-fs-sm)}
+.s91pm-photo-link-label{display:grid;gap:4px;margin-top:5px;font-size:var(--ep-fs-xs);font-weight:650}
+.s91pm-photo-link-label select{width:100%;min-width:0;min-height:36px;padding:5px 7px;border:1px solid #cbd8ce;border-radius:6px;background:#fff;color:inherit;font:inherit}
+.s91pm-unassigned-photos figure{display:grid;align-content:start;gap:4px}
+.s91pm-unassigned-photos figcaption{display:grid;gap:4px}
+.s91pm-unassigned-photos .s91pm-btn{justify-self:start;min-height:34px;padding:5px 10px}
+.s91pm-unassigned-photos .s91pm-btn:disabled{opacity:.45;cursor:not-allowed}
+.s91pm-recorded-remarks{margin:0;padding:10px;border-radius:8px;background:#f6f8f6;font-size:var(--ep-fs-sm)}
+@media(max-width:760px){.s91pm-recorded-card{width:100%;max-height:100dvh;border-radius:0}.s91pm-recorded-body{max-height:calc(100dvh - 150px);padding:10px}.s91pm-recorded-meta{align-items:flex-start;flex-direction:column}.s91pm-recorded-point{padding:9px}.s91pm-photo-link-label select{min-height:44px;font-size:var(--ep-fs-md)}}

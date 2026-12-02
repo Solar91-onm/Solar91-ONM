@@ -1081,6 +1081,26 @@ def test_site_issue_plant_codes_filter_issue_rows_grouped_by_plant():
     assert ".ep-plantlink" in styles
 
 
+def test_health_issue_register_uses_column_menus_without_duplicate_filter_dropdown_grid():
+    issues = (PORTAL_ASSETS / "js" / "site-issues.js").read_text(encoding="utf-8")
+    styles = (PORTAL_ASSETS / "css" / "site-issues.css").read_text(encoding="utf-8")
+    assert 'class="ep-issues__toolbar-grid"' not in issues
+    assert 'data-issue-filter="deadline"' not in issues
+    assert 'data-issue-filter="tracking"' not in issues
+    assert 'data-issue-column-filter-toggle' in issues
+    assert 'global.Solar91PortalColumnFilter.headerHTML' in issues
+    assert '"tracking", "current", "id", "action"' in issues
+    assert 'values["Deadline: " + value] = true' in issues
+    assert 'deadlineState(issue).toLowerCase() !== term.slice("deadline: ".length)' in issues
+    assert 'data-issue-filter="search"' in issues
+    assert 'data-issue-filter="sort"' in issues
+    assert 'data-issue-status="Active"' in issues
+    assert 'data-issue-remove-filter' in issues
+    assert 'data-issue-action="clear"' in issues
+    assert '.ep-issues__toolbar-grid' not in styles
+    assert '.ep-issues__toolbar-field' not in styles
+
+
 def test_details_and_health_header_filters_are_limited_to_head_and_assignee():
     plants = (PORTAL_ASSETS / "js" / "plants-table.js").read_text(encoding="utf-8")
     issues = (PORTAL_ASSETS / "js" / "site-issues.js").read_text(encoding="utf-8")
