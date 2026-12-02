@@ -13,17 +13,36 @@ OPEN_ISSUE_STATUSES = (
 )
 
 
-# Presentation-only triage. No SLA, severity or assignment mutation.
-def triage_rank():
+# Internal ordering only: these ranks are not ticket severity, status or labels.
+# Match stored equipment names and historical aliases, independent of case.
+EQUIPMENT_PRIORITY = {
+    1: ("inverter", "inverters", "inv", "string", "strings", "solar pv modules",
+        "solar pv module", "pv module", "pv modules", "solar module", "module", "modules",
+        "grid side tripping and voltage issue", "grid", "gss", "gss visit", "gss / switchyard",
+        "switchyard", "switchyard - plant side", "transmission line", "tx line", "transmission",
+        "idt", "idt transformer", "transformer", "inverter duty transformer", "vcb", "vcb panel",
+        "vcb-kiosk", "vcb - gss side", "ht panel", "accb", "accb panel", "acdb", "acdb panel",
+        "dcdb", "scb", "mccb", "4 pole", "four pole", "four pole equipment", "4 pole - gss side"),
+    2: ("aux. transformer", "aux transformer", "auxiliary transformer", "aux. transformer + acdb",
+        "auxiliary tx", "aux tx", "aux. tx", "earthing", "earthing system", "earth pit", "earth pits",
+        "la", "lightning arrester", "water pipe line", "water pipeline", "water pump",
+        "water pipeline and motor", "water pipe line and motor", "water system", "motor", "vegetation",
+        "oltc(rtcc)"),
+    3: ("communication", "communication system", "scada", "rms", "com100", "wms", "weather station",
+        "weather monitoring system", "weather station & ups", "modules cleaning", "module cleaning",
+        "module washing", "module cleaning / washing", "washing", "cleaning", "robot"),
+    4: ("cctv", "street light", "streetlight", "street lights", "streetlights", "boundary wall",
+        "bike", "miscellaneous", "misc", "other", "others", "abt meters", "ups", "pv area"),
+    5: ("mms", "mms and modules tightness", "module mounting structure", "module mounting structure (mms)",
+        "structure", "4 pole structure", "module tightness", "modules tightness", "piling and foundation",
+        "foundation", "civil work", "civil works", "erection", "erection issue", "erection issues", "installation"),
+}
+
+
+def equipment_priority_rank():
     equipment = func.lower(func.trim(func.coalesce(Issue.vertical, "")))
-    return case(
-        (or_(func.lower(func.trim(Issue.severity)).in_(("critical", "high")),
-             equipment.in_(("grid side tripping and voltage issue", "grid", "gss", "gss visit", "transmission line", "vcb", "idt transformer", "transformer", "ht panel", "switchyard"))), 1),
-        (or_(equipment.in_(("inverter", "accb", "accb panel", "acdb", "aux tx", "aux. tx", "aux transformer", "aux. transformer", "auxiliary transformer", "auxiliary tx", "aux. transformer + acdb")), equipment.like("4 pole%")), 2),
-        (equipment.in_(("solar pv module", "solar pv modules", "pv module", "pv modules", "module", "modules", "string", "strings", "la", "lightning arrester", "earth pit", "earthing", "dcdb", "scb", "mms", "mms and modules tightness")), 3),
-        (equipment.in_(("module cleaning", "modules cleaning", "module washing", "washing", "water pipeline", "water pipe line", "water pump", "vegetation")), 4),
-        else_=5,
-    )
+    # Unknown/custom categories are ordinary non-generation equipment until mapped.
+    return case(*((equipment.in_(names), rank) for rank, names in EQUIPMENT_PRIORITY.items()), else_=4)
 
 
 class IssueRepository:
@@ -33,7 +52,7 @@ class IssueRepository:
     def list(
         self, *, plant_id=None, status=None, severity=None, assignee=None, vertical=None,
         site_code=None, project_number=None, occurred_from=None, occurred_to=None,
-        q=None, allowed_plant_ids=None, assigned_user: User | None = None, owner_id=None, offset=0, limit=50, include_deleted=False, deleted_only=False, triage_order=False, triage_priority=None,
+        q=None, allowed_plant_ids=None, assigned_user: User | None = None, owner_id=None, offset=0, limit=50, include_deleted=False, deleted_only=False, equipment_priority_order=False,
     ):
         stmt = select(Issue)
         if deleted_only:
@@ -74,9 +93,7 @@ class IssueRepository:
             like = f"%{q.lower()}%"
             stmt = stmt.where(or_(func.lower(Issue.ticket_no).like(like), func.lower(Issue.description).like(like), func.lower(func.coalesce(Issue.vertical, " ")).like(like)))
         # id breaks ties so offset paging ("Load more") never repeats or skips issues created in the same instant.
-        if triage_priority is not None:
-            stmt = stmt.where(triage_rank() == triage_priority)
-        ordering = [triage_rank()] if triage_order else []
+        ordering = [equipment_priority_rank()] if equipment_priority_order else []
         return list(self.db.scalars(stmt.order_by(*ordering, Issue.created_at.desc(), Issue.id.desc()).offset(offset).limit(limit)))
 
     def status_counts(

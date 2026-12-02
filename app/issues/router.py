@@ -17,7 +17,7 @@ from app.core.models import Issue, IssueHistory, OMTask, Plant, PMUnitConfig, Si
 from app.core.security import ROLE_PERMISSIONS, ensure_plant_scope, has_portfolio_scope, get_current_user, is_head, require_csrf, require_permission, text_is_current_user, user_scoped_plant_ids
 from app.issues import importer as issue_importer
 from app.issues.deadlines import deadline_settings, save_deadline_hours
-from app.issues.repository import OPEN_ISSUE_STATUSES, IssueRepository, triage_rank
+from app.issues.repository import OPEN_ISSUE_STATUSES, IssueRepository
 from app.issues.schemas import AssignmentRequest, BulkAssignRequest, CloseRequest, StepBackRequest, IssueCommentCreate, IssueCommentReview, IssueCreate, IssueDatesUpdate, IssueDeadlinesUpdate, IssueETCUpdate, IssueExportSelection, IssueOut, IssueStatusRequest, IssueStepCreate, IssueStepUpdate, IssueUpdate, IssueDeleteRequest, IssueRestoreRequest, ProgressRequest, ResolveRequest, ReopenRequest, normalize_issue_severity
 from app.issues.service import IssueService
 from app.photos.imaging import header_matches
@@ -197,37 +197,10 @@ def issue_equipment_units(
     }
 
 @router.get("",response_model=list[IssueOut])
-def list_issues(db:Annotated[Session,Depends(get_db)],user:Annotated[User,Depends(get_current_user)],plant_id:UUID|None=None,status:str|None=None,severity:str|None=None,assignee:str|None=None,vertical:str|None=None,site_code:str|None=None,project_number:str|None=None,occurred_from:datetime|None=None,occurred_to:datetime|None=None,q:str|None=None, mine:bool=False,offset:int=0,limit:int=Query(50,le=200),action_summary:bool=False,triage_order:bool=False,triage_priority:int|None=Query(None,ge=1,le=5)):
+def list_issues(db:Annotated[Session,Depends(get_db)],user:Annotated[User,Depends(get_current_user)],plant_id:UUID|None=None,status:str|None=None,severity:str|None=None,assignee:str|None=None,vertical:str|None=None,site_code:str|None=None,project_number:str|None=None,occurred_from:datetime|None=None,occurred_to:datetime|None=None,q:str|None=None, mine:bool=False,offset:int=0,limit:int=Query(50,le=200)):
     plant_scope=user_scoped_plant_ids(db,user)
     severity = normalize_issue_severity(severity)
-    rows = IssueRepository(db).list(plant_id=plant_id,status=status,severity=severity,assignee=assignee,vertical=vertical,site_code=site_code,project_number=project_number,occurred_from=occurred_from,occurred_to=occurred_to,q=q,allowed_plant_ids=plant_scope,owner_id=user.id if mine else None,offset=offset,limit=limit,triage_order=triage_order,triage_priority=triage_priority)
-    if not action_summary or not rows:
-        return rows
-    # Scope the window query to this authorized page; no per-ticket reads or full notes.
-    ranked = select(IssueHistory.issue_id, IssueHistory.day_status, IssueHistory.work_date,
-                    IssueHistory.created_at, IssueHistory.next_expected_on,
-                    func.count().over(partition_by=IssueHistory.issue_id).label("action_count"),
-                    func.row_number().over(partition_by=IssueHistory.issue_id,
-                        order_by=(IssueHistory.created_at.desc(), IssueHistory.id.desc())).label("rn")
-                    ).where(IssueHistory.issue_id.in_([r.id for r in rows]),
-                            IssueHistory.action == "issue.progress").subquery()
-    summaries = {r.ticket_id: r for r in db.execute(
-        select(Issue.id.label("ticket_id"), triage_rank().label("triage_priority"), ranked)
-        .outerjoin(ranked, (ranked.c.issue_id == Issue.id) & (ranked.c.rn == 1))
-        .where(Issue.id.in_([r.id for r in rows]))
-    )}
-    result = []
-    for row in rows:
-        entry = summaries.get(row.id)
-        item = IssueOut.model_validate(row)
-        item.triage_priority = entry.triage_priority if entry and triage_order else None
-        item.action_count = int(entry.action_count or 0) if entry else 0
-        if entry and entry.action_count:
-            item.latest_action = {"day_status": entry.day_status, "work_date": entry.work_date,
-                                  "at": entry.created_at, "next_expected_on": entry.next_expected_on}
-        result.append(item)
-    return result
-
+    return IssueRepository(db).list(plant_id=plant_id,status=status,severity=severity,assignee=assignee,vertical=vertical,site_code=site_code,project_number=project_number,occurred_from=occurred_from,occurred_to=occurred_to,q=q,allowed_plant_ids=plant_scope,owner_id=user.id if mine else None,offset=offset,limit=limit,equipment_priority_order=True)
 
 @router.get("/status-counts")
 def issue_status_counts(db:Annotated[Session,Depends(get_db)],user:Annotated[User,Depends(get_current_user)],plant_id:UUID|None=None,site_code:str|None=None,occurred_from:datetime|None=None,occurred_to:datetime|None=None,mine:bool=False):
