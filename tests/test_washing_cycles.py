@@ -129,10 +129,27 @@ def test_summary_overview_includes_saved_daily_and_cycle_table_ranges(client, db
     ]
 
 
+def _upload_four_washing_slots(client, report_id):
+    """Fill before 1-2 and after 1-2: what a photo-policy plant needs before confirmation."""
+    png = tiny_png_bytes()
+    for kind in ("before", "after"):
+        for index in (1, 2):
+            response = client.post(
+                f"{BASE}/daily-reports/{report_id}/evidence",
+                files=[("files", (f"{kind}-{index}.png", png, "image/png"))],
+                data={"kind": kind},
+            )
+            assert response.status_code == 200, response.text
+
+
 def test_cycle_requires_daily_reports_and_reviewer_confirmation(client, db, monkeypatch):
     _stub_washing_storage(monkeypatch)
     plant = _plant(db)
     _head, assignee = _setup_cycle_users(client, db, plant)
+    # Before/after photos gate confirmation only on plants whose photo policy is switched on.
+    conftest._CURRENT_USER = _head
+    assert client.put(f"{BASE}/plants/{plant.id}/photo-policy",
+                      json={"required": True}).status_code == 200
     engineer = login_user(client, db, role="Site Engineer", name="Cycle Engineer", email="cycle-engineer@example.com")
     db.add(UserPlantAssignment(user_id=engineer.id, plant_id=plant.id, assignment_role="Site Engineer"))
     db.commit()
@@ -156,9 +173,11 @@ def test_cycle_requires_daily_reports_and_reviewer_confirmation(client, db, monk
     # The configured Assignee confirms the first daily report.
     _act_as(assignee)
     confirmed = client.post(f"{BASE}/daily-reports/{first_report_id}/review", json={"decision": "Confirm"})
-    assert confirmed.status_code == 409 and "before and after" in confirmed.json()["detail"]
+    # The refusal names every slot still missing, so all four are listed here.
+    assert confirmed.status_code == 409
+    assert "before 1 and before 2 and after 1 and after 2" in confirmed.json()["detail"]
     _act_as(engineer)
-    _upload_washing_photos(client, first_report_id)
+    _upload_four_washing_slots(client, first_report_id)
     _act_as(assignee)
     confirmed = client.post(f"{BASE}/daily-reports/{first_report_id}/review", json={"decision": "Confirm"})
     assert confirmed.status_code == 200, confirmed.text
@@ -173,7 +192,7 @@ def test_cycle_requires_daily_reports_and_reviewer_confirmation(client, db, monk
     })
     assert last_report.status_code == 200, last_report.text
     _act_as(second)
-    _upload_washing_photos(client, last_report.json()["id"])
+    _upload_four_washing_slots(client, last_report.json()["id"])
 
     head = db.query(User).filter_by(email="cycle-head-setup@example.com").one()
     _act_as(head)

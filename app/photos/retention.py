@@ -7,12 +7,12 @@ import uuid
 from threading import Lock
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.database import release_connection
-from app.core.models import AppSetting, AuditLog, Plant, SitePhoto, User, WashingDailyReport
+from app.core.models import AppSetting, AuditLog, Issue, IssueHistory, Plant, SitePhoto, User, WashingDailyReport
 from app.storage.service import SupabaseStorage
 from app.storage.usage import adjust_bucket_usage
 
@@ -205,104 +205,122 @@ def purge_photo_originals(db: Session, **kwargs) -> dict:
         _SWEEP_LOCK.release()
 
 
-# ─────────────────────── Module Cleaning (washing) evidence ───────────────────────
-# Module Cleaning photographs are short-lived operational evidence, not audit history: the
-# washing report keeps its cleaned-table counts, reviewer and review trail forever, while the
-# images themselves are removed in full — original, thumbnail and photo record — three days
-# after upload, so the Supabase bucket does not grow without bound on the free tier.
-#
-# This is deliberately different from the originals sweep above, which only drops the full-size
-# original and keeps the record and thumbnail. Issue and PM evidence is audit history and is
-# never selected here: the sweep matches on link_type == "washing" only.
-WASHING_PHOTO_RETENTION_DAYS = 3
-WASHING_SWEEP_ACTION = "Automatically deleted module cleaning photo after 3 days"
-_WASHING_SWEEP_LOCK = Lock()
+# Expire Module Cleaning evidence after 15 days and PM / Site Issue evidence after one month.
+# Operational records and workflow history remain; only photo objects and SitePhoto rows expire.
+PHOTO_EVIDENCE_RETENTION_DAYS = 30
+WASHING_PHOTO_RETENTION_DAYS = 15
+PHOTO_EVIDENCE_LINK_TYPES = ("washing", "issue", "pm")
+PHOTO_EVIDENCE_RETENTION_BY_LINK_TYPE = {
+    "washing": WASHING_PHOTO_RETENTION_DAYS,
+    "issue": PHOTO_EVIDENCE_RETENTION_DAYS,
+    "pm": PHOTO_EVIDENCE_RETENTION_DAYS,
+}
+PHOTO_EVIDENCE_SWEEP_ACTIONS = {
+    "washing": "Automatically deleted module cleaning photo after 15 days",
+    "issue": "Automatically deleted site issue photo after 30 days",
+    "pm": "Automatically deleted PM photo after 30 days",
+}
+PHOTO_EVIDENCE_SWEEP_MODULES = {"washing": "Washing", "issue": "Issues", "pm": "PM"}
+WASHING_SWEEP_ACTION = PHOTO_EVIDENCE_SWEEP_ACTIONS["washing"]
+_PHOTO_EVIDENCE_SWEEP_LOCK = Lock()
+_WASHING_SWEEP_LOCK = _PHOTO_EVIDENCE_SWEEP_LOCK
 
 
-def _expired_washing_photos(db: Session, cutoff: datetime, limit: int) -> list[SitePhoto]:
-    """Oldest expired Module Cleaning photos first, never the whole table at once."""
+def _expired_photo_evidence(db: Session, now: datetime, limit: int) -> list[SitePhoto]:
+    """Oldest expired linked evidence first, never the whole table at once."""
+    washing_cutoff = now - timedelta(days=WASHING_PHOTO_RETENTION_DAYS)
+    record_cutoff = now - timedelta(days=PHOTO_EVIDENCE_RETENTION_DAYS)
     return list(db.scalars(
         select(SitePhoto)
-        .where(SitePhoto.link_type == "washing", SitePhoto.created_at < cutoff)
+        .where(or_(
+            and_(SitePhoto.link_type == "washing", SitePhoto.created_at < washing_cutoff),
+            and_(SitePhoto.link_type.in_(("issue", "pm")), SitePhoto.created_at < record_cutoff),
+        ))
         .order_by(SitePhoto.created_at, SitePhoto.id)
         .limit(limit)
     ))
 
 
-def _washing_photo_bytes(photo: SitePhoto) -> int:
-    """Bytes this photo still occupies: the original only if it has not already been purged."""
+def _photo_evidence_bytes(photo: SitePhoto) -> int:
     original = 0 if photo.original_purged_at is not None else int(photo.size_bytes or 0)
     return original + int(photo.thumbnail_size_bytes or 0)
 
 
-def _washing_photo_paths(photo: SitePhoto) -> list[str]:
+def _photo_evidence_paths(photo: SitePhoto) -> list[str]:
     original = photo.storage_path if photo.original_purged_at is None else None
     return [path for path in (original, photo.thumbnail_path) if path]
 
 
-def purge_expired_washing_photos(db: Session, *, dry_run: bool = False,
+def purge_expired_photo_evidence(db: Session, *, dry_run: bool = False,
                                  max_photos: int = MAX_PHOTOS_PER_RUN) -> dict:
-    """Delete Module Cleaning evidence completely once it is older than three days.
+    """Permanently delete linked Module Cleaning photos after 15 days and PM / Site Issue after 30.
 
-    Each photo is removed from Storage *before* its row, and committed one photo at a time, so a
-    Storage failure leaves that photo's record intact for the next run to retry instead of
-    creating a record that points at an object which no longer exists. The washing report's
-    ``evidence`` reference is dropped in the same transaction as the row, so no view is left
-    pointing at a deleted photo.
-
-    ``dry_run`` reports what would be removed and changes nothing.
+    Storage is removed before each database row is committed. A failed storage call leaves that
+    photo and its operational record references intact for the next scheduled run to retry.
     """
     now = datetime.now(timezone.utc)
-    cutoff = now - timedelta(days=WASHING_PHOTO_RETENTION_DAYS)
     limit = max(1, int(max_photos))
-    photos = _expired_washing_photos(db, cutoff, limit)
+    photos = _expired_photo_evidence(db, now, limit)
     more_remaining = len(photos) == limit
+    by_source = {source: sum(photo.link_type == source for photo in photos)
+                 for source in PHOTO_EVIDENCE_LINK_TYPES}
 
     if dry_run:
-        reclaimable = sum(_washing_photo_bytes(photo) for photo in photos)
-        logger.info("Module cleaning photo retention dry run: photos=%s reclaimable_bytes=%s",
+        reclaimable = sum(_photo_evidence_bytes(photo) for photo in photos)
+        logger.info("Photo evidence expiry dry run: photos=%s reclaimable_bytes=%s",
                     len(photos), reclaimable)
         return {
-            "dry_run": True,
-            "photos": len(photos),
+            "dry_run": True, "photos": len(photos), "by_source": by_source,
             "bytes_reclaimed": reclaimable,
-            "retention_days": WASHING_PHOTO_RETENTION_DAYS,
+            "retention_days": PHOTO_EVIDENCE_RETENTION_DAYS,
+            "retention_days_by_source": PHOTO_EVIDENCE_RETENTION_BY_LINK_TYPE.copy(),
             "more_remaining": more_remaining,
         }
 
-    if not _WASHING_SWEEP_LOCK.acquire(blocking=False):
-        raise ValueError("A Module Cleaning photo cleanup is already running; try again later")
+    if not _PHOTO_EVIDENCE_SWEEP_LOCK.acquire(blocking=False):
+        raise ValueError("A photo evidence cleanup is already running; try again later")
     deleted = 0
     reclaimed_total = 0
+    deleted_washing = False
     try:
         for photo in photos:
-            paths = _washing_photo_paths(photo)
-            reclaimed = _washing_photo_bytes(photo)
+            paths = _photo_evidence_paths(photo)
+            reclaimed = _photo_evidence_bytes(photo)
             plant = db.get(Plant, photo.plant_id)
             report = None
-            try:
-                report = db.get(WashingDailyReport, uuid.UUID(photo.link_id or ""))
-            except ValueError:
-                report = None
-            if report is not None and report.plant_id != photo.plant_id:
-                report = None
+            issue = None
+            if photo.link_type == "washing":
+                try:
+                    report = db.get(WashingDailyReport, uuid.UUID(photo.link_id or ""))
+                except ValueError:
+                    report = None
+                if report is not None and report.plant_id != photo.plant_id:
+                    report = None
+            elif photo.link_type == "issue":
+                issue = db.scalar(select(Issue).where(Issue.ticket_no == photo.link_id))
+                if issue is not None and issue.plant_id != photo.plant_id:
+                    issue = None
+
+            action = PHOTO_EVIDENCE_SWEEP_ACTIONS[photo.link_type]
+            retention_days = PHOTO_EVIDENCE_RETENTION_BY_LINK_TYPE[photo.link_type]
             metadata = {
                 "photo_id": str(photo.id), "plant_id": str(photo.plant_id),
-                "report_id": photo.link_id, "uploader": photo.uploader_name,
-                "file_name": photo.file_name, "uploaded_at": photo.created_at.isoformat(),
+                "record_id": photo.link_id, "source": photo.link_type,
+                "uploader": photo.uploader_name, "file_name": photo.file_name,
+                "uploaded_at": photo.created_at.isoformat(),
                 "phase": photo.phase, "slot": photo.slot,
                 "size_bytes": int(photo.size_bytes or 0),
                 "thumbnail_size_bytes": int(photo.thumbnail_size_bytes or 0),
-                "retention_days": WASHING_PHOTO_RETENTION_DAYS,
-                "reason": f"Removed automatically {WASHING_PHOTO_RETENTION_DAYS} days after upload",
+                "retention_days": retention_days,
+                "reason": f"Removed automatically {retention_days} days after upload",
             }
+            if photo.link_type == "washing":
+                metadata["report_id"] = photo.link_id
             if plant is not None:
-                metadata["plant_code"] = plant.site_code
-                metadata["plant_name"] = plant.plant_name
+                metadata.update(plant_code=plant.site_code, plant_name=plant.plant_name)
 
             release_connection(db)
             storage = SupabaseStorage()
-            # Storage first: a failure here must not leave a record pointing at a deleted object.
             if paths:
                 try:
                     storage.remove_strict(paths)
@@ -315,8 +333,24 @@ def purge_expired_washing_photos(db: Session, *, dry_run: bool = False,
                     if not isinstance(entry, dict)
                     or (entry.get("photo_id") or entry.get("id")) != str(photo.id)
                 ]
+                deleted_washing = True
+            if issue is not None:
+                issue.photo_count = int(db.scalar(select(func.count(SitePhoto.id)).where(
+                    SitePhoto.link_type == "issue", SitePhoto.link_id == issue.ticket_no,
+                    SitePhoto.id != photo.id,
+                )) or 0) + len([
+                    entry for entry in (issue.legacy_payload or {}).get("evidence", [])
+                    if isinstance(entry, dict)
+                ])
+                db.add(IssueHistory(
+                    issue_id=issue.id, action="issue.photo_expired",
+                    note=f"Evidence photo automatically deleted after {retention_days} days",
+                    actor_name="System", metadata_json={
+                        "photo_id": str(photo.id), "retention_days": retention_days,
+                    },
+                ))
             db.add(AuditLog(
-                actor_name="System", action=WASHING_SWEEP_ACTION, module="Washing",
+                actor_name="System", action=action, module=PHOTO_EVIDENCE_SWEEP_MODULES[photo.link_type],
                 entity_type="site_photo", entity_id=str(photo.id), metadata_json=metadata,
             ))
             db.delete(photo)
@@ -325,21 +359,26 @@ def purge_expired_washing_photos(db: Session, *, dry_run: bool = False,
             deleted += 1
             reclaimed_total += reclaimed
     finally:
-        _WASHING_SWEEP_LOCK.release()
+        _PHOTO_EVIDENCE_SWEEP_LOCK.release()
 
-    if deleted:
-        # The washing overview counts saved evidence, so its cached figures are now stale.
+    if deleted_washing:
         try:
             from app.scheduled.washing_cycles import invalidate_overview_cache
             invalidate_overview_cache()
         except Exception:  # pragma: no cover - cache invalidation must never fail a sweep
-            logger.warning("Could not invalidate washing overview cache after photo sweep")
-    logger.info("Module cleaning photo retention sweep: photos=%s bytes_reclaimed=%s",
+            logger.warning("Could not invalidate washing overview cache after photo expiry")
+    logger.info("Photo evidence expiry sweep: photos=%s bytes_reclaimed=%s",
                 deleted, reclaimed_total)
     return {
-        "dry_run": False,
-        "photos": deleted,
+        "dry_run": False, "photos": deleted, "by_source": by_source,
         "bytes_reclaimed": reclaimed_total,
-        "retention_days": WASHING_PHOTO_RETENTION_DAYS,
+        "retention_days": PHOTO_EVIDENCE_RETENTION_DAYS,
+        "retention_days_by_source": PHOTO_EVIDENCE_RETENTION_BY_LINK_TYPE.copy(),
         "more_remaining": more_remaining,
     }
+
+
+def purge_expired_washing_photos(db: Session, *, dry_run: bool = False,
+                                 max_photos: int = MAX_PHOTOS_PER_RUN) -> dict:
+    """Compatibility wrapper for callers of the former washing-only expiry job."""
+    return purge_expired_photo_evidence(db, dry_run=dry_run, max_photos=max_photos)

@@ -727,6 +727,20 @@ PORTFOLIO_SCRIPT = r"""
 const fs = require('fs');
 const vm = require('vm');
 
+// Pin the clock to the 20th of the real current month. The fixtures below place late work on
+// the first days of the month and expect it to read as overdue, which is only true once the
+// month is far enough along: unpinned, this harness passed mid-month and failed on the 1st-4th.
+// pm-overview.js derives its own business date from `new Date()`, so pinning here keeps the
+// page and the fixture on the same day.
+const RealDate = Date;
+const PINNED_MS = new RealDate(new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit'
+}).format(new RealDate()) + '-20T06:00:00Z').getTime();
+globalThis.Date = class extends RealDate {
+  constructor(...args) { if (args.length === 0) { super(PINNED_MS); } else { super(...args); } }
+  static now() { return PINNED_MS; }
+};
+
 const month = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit'
 }).format(new Date());

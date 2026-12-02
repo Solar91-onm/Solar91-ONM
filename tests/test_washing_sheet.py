@@ -8,6 +8,7 @@ from app.core.models import Notification, UserPlantAssignment, WashingDailyRepor
 from app.core.timeutil import business_today
 from tests import conftest
 from tests.conftest import grant_assignee_plants, login_user
+from tests.conftest import tiny_png_bytes
 from tests.test_washing_cycles import BASE, _plant, _setup_cycle_users, _stub_washing_storage, _upload_washing_photos
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -267,10 +268,27 @@ def test_same_day_next_cycle_requires_the_next_cycle_not_to_have_started_later(c
     assert "already started" in rollover.json()["detail"]
 
 
+def _upload_all_four_slots(client, report_id):
+    """Fill before 1-2 and after 1-2, which is what a photo-policy plant needs to confirm."""
+    png = tiny_png_bytes()
+    for kind in ("before", "after"):
+        for index in (1, 2):
+            response = client.post(
+                f"{BASE}/daily-reports/{report_id}/evidence",
+                files=[("files", (f"{kind}-{index}.png", png, "image/png"))],
+                data={"kind": kind},
+            )
+            assert response.status_code == 200, response.text
+
+
 def test_bulk_confirm_checks_reviewer_photos_and_completes_the_cycle(client, db, monkeypatch):
     _stub_washing_storage(monkeypatch)
     plant = _plant(db)
     head, assignee = _setup_cycle_users(client, db, plant)
+    # Before/after photos are required only on plants whose photo policy is switched on.
+    conftest._CURRENT_USER = head
+    assert client.put(f"{BASE}/plants/{plant.id}/photo-policy",
+                      json={"required": True}).status_code == 200
     engineer = _engineer(client, db, plant)
     d1, d2 = _days(2)
     old = _sheet(client, plant, [_done(d1, 2), _done(d2, 2)]).json()["reports"]
@@ -302,9 +320,10 @@ def test_bulk_confirm_checks_reviewer_photos_and_completes_the_cycle(client, db,
     assert len(engineer_notes) == 1 and "2 days" in engineer_notes[0].title
     assert confirm(ids).status_code == 409  # already reviewed
 
-    # today's day still needs its photos, then a single confirm works as before
+    # today's day still needs its photos, then a single confirm works as before. With the
+    # policy on, all four slots (before 1-2, after 1-2) must be filled, not just one of each.
     conftest._CURRENT_USER = engineer
-    _upload_washing_photos(client, today["id"])
+    _upload_all_four_slots(client, today["id"])
     conftest._CURRENT_USER = head
     assert confirm([today["id"]]).status_code == 200
 
@@ -312,6 +331,10 @@ def test_bulk_confirm_checks_reviewer_photos_and_completes_the_cycle(client, db,
 def test_single_review_also_skips_photos_for_backfilled_days(client, db):
     plant = _plant(db)
     _head, assignee = _setup_cycle_users(client, db, plant)
+    # The photo rule only applies where the plant's photo policy is switched on.
+    conftest._CURRENT_USER = _head
+    assert client.put(f"{BASE}/plants/{plant.id}/photo-policy",
+                      json={"required": True}).status_code == 200
     _engineer(client, db, plant)
     recent = client.post(f"{BASE}/daily-reports", json={"plant_id": str(plant.id), "job_status": "Done", "tables_cleaned": 1,
                                                        "report_date": (business_today() - timedelta(days=2)).isoformat()}).json()

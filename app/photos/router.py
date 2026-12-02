@@ -12,7 +12,7 @@ import re
 from sqlalchemy import Text
 import uuid
 from datetime import date, datetime, timedelta, timezone
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from fastapi.responses import JSONResponse
@@ -28,7 +28,10 @@ from app.core.fastjson import json_response
 from app.core.models import AuditLog, InventoryItem, Issue, IssueHistory, OMTask, Plant, PlantResponsibility, SitePhoto, User, WashingConfig, WashingDailyReport, WashingTable
 from app.core.security import get_current_user, require_csrf, user_scoped_plant_ids, ensure_plant_scope
 from app.photos.imaging import PhotoSettings, header_matches, optimize_photo
-from app.photos.retention import WASHING_PHOTO_RETENTION_DAYS
+from app.photos.retention import (
+    PHOTO_EVIDENCE_LINK_TYPES, PHOTO_EVIDENCE_RETENTION_BY_LINK_TYPE,
+    PHOTO_EVIDENCE_RETENTION_DAYS, PHOTO_EVIDENCE_SWEEP_ACTIONS,
+)
 from app.storage.service import SupabaseStorage
 from app.storage.usage import adjust_bucket_usage, bucket_usage_bytes
 
@@ -47,6 +50,10 @@ PHOTO_STORAGE_FULL = "Photo storage is full — contact an administrator."
 class PMCheckpointPhotoLink(BaseModel):
     activity_id: uuid.UUID
     checklist_item_id: str = Field(min_length=1, max_length=80)
+    # Optional so existing callers keep working; the portal always sends it, so an assigned
+    # photograph reads as Before or After wherever it is shown. before -> slot 1, after -> 2,
+    # the same convention newly captured checkpoint photos use.
+    phase: Literal["before", "after"] | None = None
 
 
 def _role(user: User, write=False):
@@ -356,23 +363,19 @@ def manual_retention_purge(db: Annotated[Session, Depends(get_db)], user: Annota
 # Site Engineers and Supervisors may still capture and view evidence inside the records they are
 # authorised to work on, but cannot open this gallery.
 PHOTO_GALLERY_ROLES = {"O&M Head", "Assignee", "Administration"}
-# Every photo source the gallery shows. Inventory, safety and other evidence stays out: there is
-# no operational record to show beside it, and no workflow asks for it here.
-GALLERY_LINK_TYPES = ("issue", "washing", "pm")
+# Inventory, safety and other unlinked evidence is outside this operational expiry workflow.
+GALLERY_LINK_TYPES = PHOTO_EVIDENCE_LINK_TYPES
 GALLERY_SOURCE_LABELS = {"issue": "Site Issue", "washing": "Module Cleaning",
                          "pm": "Preventive Maintenance"}
 # Which PlantResponsibility area configures the Assignee who may delete a photo of each source.
 # Module Cleaning keeps using WashingConfig, exactly as the rest of the washing workflow does.
 GALLERY_RESPONSIBILITY_AREA = {"pm": "pm", "issue": "health"}
-# Only Module Cleaning evidence is swept after three days. PM and Site Issue photographs are
-# audit history and are kept, so the gallery must not advertise a deletion date for them.
-GALLERY_SWEPT_LINK_TYPES = {"washing"}
+GALLERY_SWEPT_LINK_TYPES = set(GALLERY_LINK_TYPES)
 GALLERY_DELETE_ACTIONS = {"washing": "Deleted module cleaning photo",
                           "issue": "Deleted site issue photo",
                           "pm": "Deleted PM photo"}
 GALLERY_DELETE_MODULES = {"washing": "Washing", "issue": "Issues", "pm": "PM"}
-# WASHING_PHOTO_RETENTION_DAYS is defined in app/photos/retention.py, next to the sweep that
-# enforces it, so the window the gallery advertises and the window actually applied cannot drift.
+# The evidence expiry window and actions are defined beside the scheduled sweep.
 
 
 def _photo_gallery_role(user: User) -> None:
@@ -525,9 +528,12 @@ def photo_gallery(
             "plantCode": plant.site_code,
             "sourceLabel": GALLERY_SOURCE_LABELS.get(photo.link_type, "Evidence"),
             "canDelete": may_delete(photo, plant),
-            # Only Module Cleaning evidence is swept; the rest is audit history and is kept.
-            "deleteAfterAt": ((photo.created_at + timedelta(days=WASHING_PHOTO_RETENTION_DAYS)).isoformat()
-                              if photo.link_type in GALLERY_SWEPT_LINK_TYPES else None),
+            "deleteAfterAt": (
+                (photo.created_at + timedelta(
+                    days=PHOTO_EVIDENCE_RETENTION_BY_LINK_TYPE[photo.link_type]
+                )).isoformat()
+                if photo.link_type in GALLERY_SWEPT_LINK_TYPES else None
+            ),
         })
         if photo.link_type == "washing":
             item.update({
@@ -552,7 +558,14 @@ def photo_gallery(
                 "reportDate": issue.occurred_at.isoformat() if issue and issue.occurred_at else None,
             })
         else:
+            checkpoint = None
+            if activity is not None and photo.checklist_item_id:
+                checkpoint = next(
+                    (entry.get("task") for entry in (activity.checklist or [])
+                     if isinstance(entry, dict) and entry.get("id") == photo.checklist_item_id),
+                    None)
             item.update({
+                "checkpoint": checkpoint,
                 "recordRef": activity.equipment_id if activity else "Activity unavailable",
                 "recordStatus": activity.status if activity else "Activity unavailable",
                 "reviewStatus": activity.status if activity else "Activity unavailable",
@@ -572,11 +585,13 @@ def photo_gallery(
         "has_more": has_more, "next_offset": offset + len(items) if has_more else None,
         "uploaders": uploaders, "sources": list(GALLERY_LINK_TYPES),
         "source_labels": GALLERY_SOURCE_LABELS,
-        "retention_days": WASHING_PHOTO_RETENTION_DAYS,
+        "retention_days": PHOTO_EVIDENCE_RETENTION_DAYS,
+        "retention_days_by_source": PHOTO_EVIDENCE_RETENTION_BY_LINK_TYPE,
         "retention_active": get_settings().storage_configured,
         "retention_note": (
             "Module Cleaning photos are permanently deleted from Storage and the photo register "
-            "72 hours after upload. Site Issue and PM evidence is kept as audit history."
+            "15 days after upload; Site Issue and PM photos are deleted after 30 days. "
+            "Operational records and expiry audit history remain."
         ),
     })
 
@@ -589,7 +604,9 @@ def photo_gallery_activity(
     _photo_gallery_role(user)
     actions = (
         "Uploaded washing photo evidence", "Removed washing photo evidence",
-        "Deleted module cleaning photo", "Automatically deleted module cleaning photo after 3 days",
+        "Uploaded site issue photo evidence", "Uploaded PM photo evidence",
+        "Linked PM photo to checklist checkpoint", "Replaced PM checkpoint photo",
+        "Deleted module cleaning photo", *PHOTO_EVIDENCE_SWEEP_ACTIONS.values(),
         "Deleted site issue photo", "Deleted PM photo",
     )
     rows = list(db.scalars(select(AuditLog).where(
@@ -761,7 +778,30 @@ def delete_photo(photo_id: uuid.UUID, db: Annotated[Session, Depends(get_db)],
             actor_name=user.display_name, metadata_json={"photo_id": str(photo_id)},
         ))
     release_connection(db)
-    paths = [path for path in (photo.storage_path, photo.thumbnail_path) if path]
+    paths = [path for path in (
+        photo.storage_path if photo.original_purged_at is None else None,
+        photo.thumbnail_path,
+    ) if path]
+    reclaimed = (0 if photo.original_purged_at is not None else int(photo.size_bytes or 0)) + int(
+        photo.thumbnail_size_bytes or 0
+    )
+    if link_type in {"pm", "issue"}:
+        db.add(AuditLog(
+            user_id=user.id, actor_name=user.display_name,
+            action=GALLERY_DELETE_ACTIONS[link_type],
+            module=GALLERY_DELETE_MODULES[link_type],
+            entity_type="pm_tracking_activity" if link_type == "pm" else "issue",
+            entity_id=link_id,
+            metadata_json={
+                "photo_id": str(photo.id), "plant_id": str(plant.id),
+                "plant_code": plant.site_code, "plant_name": plant.plant_name,
+                "source": link_type, "record_id": link_id,
+                "uploader": photo.uploader_name, "file_name": photo.file_name,
+                "uploaded_at": photo.created_at.isoformat(),
+                "phase": photo.phase, "slot": photo.slot,
+                "reason": "Removed from the record's photo evidence",
+            },
+        ))
     db.delete(photo)
     try:
         db.commit()
@@ -772,7 +812,7 @@ def delete_photo(photo_id: uuid.UUID, db: Annotated[Session, Depends(get_db)],
     warning = None
     try:
         storage.remove_strict(paths)
-        adjust_bucket_usage(storage, -photo.size_bytes - int(photo.thumbnail_size_bytes or 0))
+        adjust_bucket_usage(storage, -reclaimed)
     except HTTPException as exc:
         warning = exc.detail
     issue_photo_count = _sync_issue_photo_count(db, link_id) if link_type == "issue" else None
@@ -785,7 +825,7 @@ def link_pm_photo_to_checkpoint(photo_id: uuid.UUID, payload: PMCheckpointPhotoL
                                 user: Annotated[User, Depends(get_current_user)]):
     """Attach an older, unclassified PM photo to a verified checklist point."""
     _role(user, write=True)
-    photo = db.scalar(select(SitePhoto).where(SitePhoto.id == photo_id).with_for_update())
+    photo = db.get(SitePhoto, photo_id)
     if photo is None:
         raise HTTPException(404, "Photo not found")
     if photo.link_type != "pm" or photo.category != "pm":
@@ -795,11 +835,21 @@ def link_pm_photo_to_checkpoint(photo_id: uuid.UUID, payload: PMCheckpointPhotoL
     plant = _plant(db, user, photo.plant_id)
     try:
         from app.pmplan.tracking import PMTrackingActivity, _checklist_item_id, _checks_for
-        activity = db.get(PMTrackingActivity, payload.activity_id)
+        db.scalar(select(Plant.id).where(Plant.id == plant.id).with_for_update())
+        activity = db.scalar(select(PMTrackingActivity).where(
+            PMTrackingActivity.id == payload.activity_id
+        ).with_for_update())
     except Exception as exc:
         raise HTTPException(503, "PM checklist service is unavailable") from exc
     if activity is None or activity.plant_id != plant.id or photo.link_id != str(activity.id):
         raise HTTPException(404, "PM activity was not found for this photograph")
+    photo = db.scalar(select(SitePhoto).where(SitePhoto.id == photo_id).with_for_update())
+    if photo is None:
+        raise HTTPException(404, "Photo not found")
+    if photo.link_type != "pm" or photo.category != "pm" or photo.link_id != str(activity.id):
+        raise HTTPException(409, "This photograph changed; refresh and try again")
+    if photo.phase is not None or photo.slot is not None:
+        raise HTTPException(409, "A phase-specific PM photograph cannot be reassigned")
     if not any(isinstance(item, dict) and item.get("result") for item in (activity.checklist or [])):
         raise HTTPException(409, "Legacy photographs can only be assigned to an already recorded PM checklist")
     # Checkpoint mapping is a PM workflow action, not an unrestricted photo edit.
@@ -817,14 +867,29 @@ def link_pm_photo_to_checkpoint(photo_id: uuid.UUID, payload: PMCheckpointPhotoL
         raise HTTPException(422, "Choose a checkpoint from this PM activity's recorded checklist")
     if photo.checklist_item_id in valid_items:
         raise HTTPException(409, "This photograph is already linked to a valid checklist point")
+    slot = {"before": 1, "after": 2}.get(payload.phase or "")
+    if slot is not None:
+        taken = db.scalar(select(SitePhoto.id).where(
+            SitePhoto.link_type == "pm", SitePhoto.link_id == str(activity.id),
+            SitePhoto.checklist_item_id == payload.checklist_item_id,
+            SitePhoto.slot == slot, SitePhoto.id != photo.id,
+        ))
+        if taken is not None:
+            raise HTTPException(409, f"This checkpoint already has a {payload.phase} photograph")
     photo.checklist_item_id = payload.checklist_item_id
+    photo.phase = payload.phase
+    photo.slot = slot
     db.add(photo)
     db.add(AuditLog(
         user_id=user.id, actor_name=user.display_name,
         action="Linked PM photo to checklist checkpoint", module="PM",
         entity_type="pm_tracking_activity", entity_id=str(activity.id),
         metadata_json={"photo_id": str(photo.id), "checklist_item_id": payload.checklist_item_id,
-                      "checkpoint": task, "previously_unassigned": True},
+                      "checkpoint": task, "phase": payload.phase,
+                      "previously_unassigned": True, "source": "pm",
+                      "plant_id": str(plant.id), "plant_code": plant.site_code,
+                      "plant_name": plant.plant_name, "record_id": str(activity.id),
+                      "photos": [{"id": str(photo.id)}]},
     ))
     db.commit()
     db.refresh(photo)
@@ -1100,10 +1165,17 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                         SitePhoto.link_type == "pm", SitePhoto.link_id == ref, SitePhoto.plant_id == plant.id,
                         SitePhoto.checklist_item_id == checklist_item_id, SitePhoto.phase == "before", SitePhoto.slot == 1).limit(1)):
                     raise HTTPException(422, "Rectification requires existing Before evidence for this checkpoint")
-                occupied = db.scalar(select(SitePhoto.id).where(SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
-                        SitePhoto.checklist_item_id == checklist_item_id, SitePhoto.slot == slot).limit(1))
+                if phase == "after" and not db.scalar(select(SitePhoto.id).where(
+                        SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
+                        SitePhoto.checklist_item_id == checklist_item_id,
+                        SitePhoto.phase == "before", SitePhoto.slot == 1).limit(1)):
+                    raise HTTPException(409, "Capture Before first")
+                occupied = db.scalar(select(SitePhoto.id).where(
+                    SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
+                    SitePhoto.checklist_item_id == checklist_item_id,
+                    SitePhoto.phase == phase, SitePhoto.slot == slot).limit(1))
                 if replace_photo_id:
-                    if rectification or occupied != replace_photo_id:
+                    if occupied != replace_photo_id:
                         raise HTTPException(409, "Saved photo changed or cannot be replaced; refresh and retry")
                 elif occupied:
                     raise HTTPException(409, "This PM checkpoint photo slot is already occupied")
@@ -1116,7 +1188,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
         ref = str(activity_row.id)
         pm_activity_snapshot = (activity_row.id, activity_row.scheduled_on)
         if checklist_item_id:
-            # Hard cap: at most MAX_CHECKPOINT_PHOTOS per checkpoint.
+            # One Before and one After photo are allowed per checkpoint.
             attached_to_item = db.scalar(select(func.count(SitePhoto.id)).where(
                 SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
                 SitePhoto.checklist_item_id == checklist_item_id
@@ -1165,7 +1237,9 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
             ))
     if replace_photo_id:
         replacing = db.get(SitePhoto, replace_photo_id)
-        if replacing is None or replacing.plant_id != plant.id or replacing.link_id != ref or replacing.checklist_item_id != checklist_item_id or replacing.slot != slot:
+        if (replacing is None or replacing.plant_id != plant.id or replacing.link_type != "pm"
+                or replacing.link_id != ref or replacing.checklist_item_id != checklist_item_id
+                or replacing.phase != phase or replacing.slot != slot):
             raise HTTPException(409, "Saved photo changed; refresh and retry")
     release_connection(db)
     settings = _photo_settings(category)
@@ -1174,7 +1248,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
     uploaded: list[str] = []
     records: list[SitePhoto] = []
     old_paths = [path for path in (
-        replacing.storage_path if replacing else None,
+        replacing.storage_path if replacing and replacing.original_purged_at is None else None,
         replacing.thumbnail_path if replacing else None,
     ) if path]
     replaced_bytes = 0
@@ -1232,6 +1306,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
             if mime != "application/pdf":
                 del photo
             del stored_data, thumbnail
+        cleared_after_ids = []
         if pm_activity_snapshot is not None:
             # Do not hold a connection during image/Storage I/O. Serialize the final evidence
             # write with PM schedule edits and workflow actions, then revalidate the snapshot.
@@ -1243,11 +1318,43 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
             validate_pm_activity(current)
             if replace_photo_id:
                 old_photo = db.get(SitePhoto, replace_photo_id)
-                if old_photo is None:
+                if (old_photo is None or old_photo.plant_id != plant.id or old_photo.link_type != "pm"
+                        or old_photo.link_id != ref or old_photo.checklist_item_id != checklist_item_id
+                        or old_photo.phase != phase or old_photo.slot != slot):
                     raise HTTPException(409, "Saved photo changed; refresh and retry")
                 db.delete(old_photo)
                 db.flush()
-                db.add(AuditLog(user_id=user.id, actor_name=user.display_name, action="Replaced PM checkpoint photo", module="PM", entity_type="pm_tracking_activity", entity_id=ref, metadata_json={"old_photo_id": str(replace_photo_id), "new_photo_id": str(records[0].id), "checkpoint_id": checklist_item_id, "slot": slot}))
+                if phase == "before":
+                    after_photos = list(db.scalars(select(SitePhoto).where(
+                        SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
+                        SitePhoto.checklist_item_id == checklist_item_id,
+                        SitePhoto.phase == "after", SitePhoto.slot == 2,
+                    ).with_for_update()))
+                    for after_photo in after_photos:
+                        old_paths.extend(path for path in (
+                            after_photo.storage_path if after_photo.original_purged_at is None else None,
+                            after_photo.thumbnail_path,
+                        ) if path)
+                        replaced_bytes += (
+                            0 if after_photo.original_purged_at else int(after_photo.size_bytes or 0)
+                        ) + int(after_photo.thumbnail_size_bytes or 0)
+                        cleared_after_ids.append(str(after_photo.id))
+                        db.delete(after_photo)
+                    db.flush()
+                db.add(AuditLog(
+                    user_id=user.id, actor_name=user.display_name,
+                    action="Replaced PM checkpoint photo", module="PM",
+                    entity_type="pm_tracking_activity", entity_id=ref,
+                    metadata_json={
+                        "old_photo_id": str(replace_photo_id),
+                        "new_photo_id": str(records[0].id),
+                        "checkpoint_id": checklist_item_id, "phase": phase, "slot": slot,
+                        "cleared_after_photo_ids": cleared_after_ids,
+                        "source": "pm", "plant_id": str(plant.id),
+                        "plant_code": plant.site_code, "plant_name": plant.plant_name,
+                        "record_id": ref, "photos": [{"id": str(records[0].id)}],
+                    },
+                ))
             if checklist_item_id:
                 attached = db.scalar(select(func.count(SitePhoto.id)).where(SitePhoto.link_type == "pm",
                     SitePhoto.link_id == ref, SitePhoto.checklist_item_id == checklist_item_id)) or 0
@@ -1308,6 +1415,24 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                     metadata_json={"photo_ids": [str(photo.id) for photo in records]},
                 ))
             issue_photo_count = _sync_issue_photo_count(db, ref)
+        if kind in {"issue", "pm"}:
+            is_pm = kind == "pm"
+            db.add(AuditLog(
+                user_id=user.id, actor_name=user.display_name,
+                action="Uploaded PM photo evidence" if is_pm else "Uploaded site issue photo evidence",
+                module="PM" if is_pm else "Issues",
+                entity_type="pm_tracking_activity" if is_pm else "issue",
+                entity_id=ref,
+                metadata_json={
+                    "source": kind, "record_id": ref, "plant_id": str(plant.id),
+                    "plant_code": plant.site_code, "plant_name": plant.plant_name,
+                    "photo_ids": [str(photo.id) for photo in records],
+                    "photos": [{"id": str(photo.id), "file_name": photo.file_name,
+                                "phase": photo.phase, "slot": photo.slot,
+                                "uploaded_at": photo.created_at.isoformat()} for photo in records],
+                    **({"phase": phase, "checkpoint_id": checklist_item_id} if is_pm else {}),
+                },
+            ))
         result = [_row(x, plant) for x in records]
         db.commit()
         added_bytes = sum(record.size_bytes + int(record.thumbnail_size_bytes or 0) for record in records)
@@ -1320,11 +1445,14 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
             except HTTPException as exc:
                 cleanup_warning = exc.detail
         warning = "Photo storage is nearing its limit. Contact an administrator." if projected_usage > get_settings().storage_warn_bytes else None
-        return {
+        response = {
             "records": result, "persisted": True, "storage_warning": warning,
             "cleanup_warning": cleanup_warning, "issue_photo_count": issue_photo_count,
             "pm_photo_count": pm_photo_count,
         }
+        if cleared_after_ids:
+            response["cleared_photo_ids"] = cleared_after_ids
+        return response
     except IntegrityError:
         # the same submission finished first in a parallel request: keep that one, discard this copy
         db.rollback()

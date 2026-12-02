@@ -157,7 +157,7 @@ def test_mounted_health_selector_reloads_after_plant_creation(chromium):
           const user={id:'head',role:'O&M Head'};
           window.Solar91PortalAPI={currentUser:()=>user,session:()=>Promise.resolve({user}),isPortalRoute:()=>true,
             plants:()=>{plantReads++;return Promise.resolve(Array.from({length:plantCount},(_,i)=>({dbId:String(i),siteCode:'P'+String(i).padStart(3,'0'),plantName:'Plant '+i})));},
-            request:url=>{if(url.startsWith('/api/issues?')){issueReads++;return Promise.resolve([]);}if(url==='/api/categories')return Promise.resolve({categories:[{name:'CCTV',sub_problems:['Other']}]});throw Error(url);}};
+            request:url=>{if(url.startsWith('/api/issues/status-counts'))return Promise.resolve({total:0,open:0,byStatus:{}});if(url.startsWith('/api/issues?')){issueReads++;return Promise.resolve([]);}if(url==='/api/categories')return Promise.resolve({categories:[{name:'CCTV',sub_problems:['Other']}]});throw Error(url);}};
         }''')
         for js in ('format.js','table-sort.js','table-column-filter.js','site-issues.js'):
             page.add_script_tag(path=str(ROOT/'assets/js'/js))

@@ -129,33 +129,40 @@ def test_mobile_guidance_and_optional_readings_are_lazy_and_submit(chromium,widt
         page.get_by_role('button',name='Record PM').click()
         assert page.evaluate("calls.filter(x=>x.includes('/guidance/')).length")==0
         form=page.locator('[data-pmx-submit-form]')
-        assert form.get_by_text('0/3 Photos Captured', exact=True).is_visible()
+        assert form.get_by_text('0 photos saved · 0/2 Before photos captured', exact=True).is_visible()
         submit_button=form.get_by_role('button',name='Record and approve PM')
         assert submit_button.is_disabled()
-        assert form.get_by_text('कृपया PM रिकॉर्ड सबमिट करने से पहले कम से कम 3 फोटो कैप्चर करें।').is_visible()
+        assert form.get_by_text('Capture a Before photo for every checkpoint.').is_visible()
         form.get_by_role('button',name='Cancel').click()
         page.evaluate("""() => {
-          window.body.activities[0].photo_count=3;
+          window.body.activities[0].photo_count=2;
+          window.body.activities[0].photo_slots=[
+            {item_id:'id1',phase:'before',slot:1,photo_id:'photo1'},
+            {item_id:'id2',phase:'before',slot:1,photo_id:'photo2'}
+          ];
           Solar91PMTracking.show(document.getElementById('host'),{
             siteCode:'P1',calendar:true,initialMonth:'2026-12',eventId:'a1'
           });
         }""")
         page.get_by_role('button',name='Record PM').click()
         form=page.locator('[data-pmx-submit-form]')
-        form.get_by_text('3/3 Photos Captured — Ready to Submit', exact=True).wait_for()
+        form.get_by_text('2 photos saved · 2/2 Before photos captured · Ready to submit', exact=True).wait_for()
         assert form.locator('[name=result0]').count()==1
-        form.locator('[name=result0]').select_option('OK');form.locator('[name=result1]').select_option('OK')
+        form.locator('[name=result0]').select_option('Not OK')
+        form.locator('[name=note0]').fill('Needs rectification')
+        assert form.get_by_role('button',name='After after rectification').is_disabled()
+        form.locator('[name=result1]').select_option('OK')
         first=form.locator('[data-pmx-guide="0"]');first.locator('summary').click()
         first.get_by_text('Surface and vent cleanliness').wait_for()
         form.locator('[data-pmx-guide="1"] summary').click()
         assert page.evaluate("calls.filter(x=>x.includes('/guidance/')).length")==1
-        assert form.locator('[name=result0]').input_value()=='OK'
+        assert form.locator('[name=result0]').input_value()=='Not OK'
         readings=form.locator('[data-pmx-measure="0"]');readings.locator('summary').click()
         readings.locator('[name=mv0_0]').fill('0');readings.locator('[name=mu0_0]').select_option('V');readings.locator('[name=mc0_0]').fill('L1')
         box=readings.bounding_box();assert box['x']>=0 and box['x']+box['width']<=width+1
         form.get_by_role('button',name='Record and approve PM').click()
         page.wait_for_function('saved.length===1')
-        page.get_by_text('PM recorded and approved.',exact=True).wait_for()
+        page.get_by_text('PM recorded and approved.').wait_for()
         assert page.evaluate('saved[0].checks[0].measurements')==[{'value':0,'unit':'V','context':'L1'}]
         assert page.evaluate('saved[0].checks[1].measurements')==[]
         assert not errors,errors

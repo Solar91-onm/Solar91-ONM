@@ -1100,7 +1100,7 @@
         // not filter: a ticket raised before the range is still open today. Handing the range
         // to the register would open it on the tickets that OCCURRED in the range, a smaller
         // number than the figure just clicked, so the register opens on every date instead.
-        global.Solar91IssuesPrefill = { filtered: true, allDates: false };
+        global.Solar91IssuesPrefill = { filtered: true, allDates: true };
       }
       if (filters.plant !== "__all") {
         const row = state.allRows.find(({ plant }) => plant.siteCode === filters.plant);

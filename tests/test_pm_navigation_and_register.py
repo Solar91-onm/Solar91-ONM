@@ -21,6 +21,15 @@ NAVIGATION = ASSETS / "js" / "navigation.js"
 CSS = ASSETS / "css" / "pm-tracking.css"
 
 HARNESS = r"""
+    // Every fixture below describes November 2026 and says so in BODY (as_of / today). The page
+    // derives the month it opens on from the clock, so pin the clock to that same business day:
+    // unpinned, these tests only passed while the real date happened to fall in 2026-11.
+    const RealDate = Date;
+    const PINNED_MS = new RealDate('2026-11-25T06:00:00+05:30').getTime();
+    globalThis.Date = class extends RealDate {
+      constructor(...args) { if (args.length === 0) { super(PINNED_MS); } else { super(...args); } }
+      static now() { return PINNED_MS; }
+    };
     const assert = (cond, msg) => { if (!cond) { throw new Error(msg); } };
     global.window = global;
     const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g,
@@ -401,7 +410,12 @@ def test_the_checklist_can_be_opened_for_a_walkthrough_but_never_records_an_entr
         assert(aside.indexOf('data-pmx-submit-form') === -1, 'the form is still inline in the detail panel');
         assert(html.indexOf('data-pmx-preview') !== -1, 'the form did not open in preview mode');
         assert(html.indexOf('Preview only') !== -1, 'the form does not say that nothing is saved');
-        assert(/type="submit" disabled/.test(html), 'the submit button must be disabled in a preview');
+        // A preview does not render a submit button at all, which is stronger than rendering a
+        // disabled one. Scoped to the checklist form, because the Raise-issues form on the page
+        // behind it legitimately has its own submit button.
+        const previewForm = html.slice(html.indexOf('data-pmx-submit-form'));
+        assert(previewForm.slice(0, previewForm.indexOf('</form>')).indexOf('type="submit"') === -1,
+          'a preview must not offer a submit button at all');
         assert(html.indexOf('Check one') !== -1, 'the real checklist items are shown');
         assert(html.indexOf('Close preview') !== -1, 'there is no way out of the preview');
 
@@ -464,7 +478,13 @@ def test_portfolio_date_and_compliance_controls_request_filtered_data_and_clear(
         assert(urls[urls.length - 1].indexOf('month=2026-12') !== -1, 'selected period not retained');
         assert(urls[urls.length - 1].indexOf('date=2026-12-01') !== -1, 'the selected date was not sent to the API');
         assert(host.html.indexOf('value="2026-12"') !== -1, 'the selected period was not retained');
-        assert(host.html.indexOf('INV 1, INV 2') !== -1, 'the daily equipment IDs are not shown');
+        // The matrix draws compact cells: the selected day's work reads as a count and status
+        // dots, and the equipment IDs themselves are one click away in the equipment detail.
+        // (The inline s91pm-day-units list belongs to the non-compact cell.)
+        const invCell = host.html.slice(host.html.indexOf('data-cat="Inverter"'));
+        const invBody = invCell.slice(0, invCell.indexOf('</td>'));
+        assert(invBody.indexOf('0/2') !== -1, 'the selected day two activities are not counted');
+        assert(invBody.indexOf('2 Scheduled') !== -1, 'the selected day statuses are not shown');
         assert(host.html.indexOf('Clear date') !== -1, 'there is no one-click way back to the full month');
 
         host.handlers.change({ target: { dataset: { pmxFilter: 'compliance' }, value: 'behind' } });

@@ -160,7 +160,9 @@ def test_the_washing_and_pm_before_after_controls_are_camera_only():
     assert "accept:" not in calendar
     pm = (JS / "pm-tracking.js").read_text(encoding="utf-8")
     assert "Solar91PhotoEvidence.capture({" in pm
-    assert "minFiles:Math.max(1,3-saved)" in pm
+    # A checkpoint slot takes exactly one photo; only the general (non-checkpoint) capture
+    # still asks for a batch.
+    assert "minFiles:itemId?1:Math.max(1,3-saved)" in pm
     assert "inp.click()" not in pm
 
 

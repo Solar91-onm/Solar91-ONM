@@ -339,19 +339,21 @@ async def _start_pm_daily_job_loop():
 async def _start_photo_retention_daily_job():
     """Check hourly; a waking free-tier worker catches up on the next tick.
 
-    Only an explicitly enabled portal policy or the legacy deployment opt-in can delete.
-    Single-worker deployment; the retention service serializes sweeps within the process.
+    Linked PM, Site Issue and Module Cleaning evidence expires on its fixed 30-day window.
+    Full-resolution original cleanup remains separately controlled by the stored policy.
     """
     last_completed = None
     def _run():
         from app.core.database import SessionLocal
-        from app.photos.retention import purge_photo_originals, stored_policy
+        from app.photos.retention import purge_expired_photo_evidence, purge_photo_originals, stored_policy
+        if not settings.storage_configured:
+            return None
         with SessionLocal() as db:
+            expired = purge_expired_photo_evidence(db)
             policy = stored_policy(db)
             enabled = policy.get("automatic", os.getenv("PHOTO_RETENTION_DAILY_JOB", "0") == "1")
-            if enabled is not True or not settings.storage_configured:
-                return None
-            return purge_photo_originals(db)
+            originals = purge_photo_originals(db) if enabled is True else None
+            return {"expired_evidence": expired, "expired_originals": originals}
 
     while True:
         if not app.state.bootstrap_ready:

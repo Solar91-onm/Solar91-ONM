@@ -38,7 +38,7 @@
     hasMore: false,
     uploaders: [],
     plants: [],
-    retentionDays: 3,
+    retentionDays: 30,
     retentionNote: "",
     loading: false,
     loadingMore: false,
@@ -89,7 +89,7 @@
     });
   }
 
-  /** How long before the three-day sweep removes this photo for good. */
+  /** How long remains before this photo's source-specific expiry. */
   function retentionLabel(item) {
     if (!item.deleteAfterAt) return "";
     var due = new Date(item.deleteAfterAt).getTime();

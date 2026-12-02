@@ -10,8 +10,7 @@ from tests.test_site_issue_responsibility_dialog import chromium  # noqa: F401  
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# One photo from each source. Only Module Cleaning evidence carries a deleteAfterAt, because only
-# that source is swept after three days; PM and Site Issue evidence is audit history and is kept.
+# One photo from each linked source; expiry is source-specific.
 STUB = '''() => {
   window.Solar91PortalFormat = {
     escape: v => String(v ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;')
@@ -33,12 +32,14 @@ STUB = '''() => {
   }
   window.PAGE1 = [
     photo('ph-issue', 'issue', true,
-          {sourceLabel: 'Site Issue', recordRef: 'ISS-1042', recordStatus: 'Open'}),
+          {sourceLabel: 'Site Issue', recordRef: 'ISS-1042', recordStatus: 'Open',
+           deleteAfterAt: '2099-12-31T06:30:00+00:00'}),
     photo('ph-wash', 'washing', false,
           {sourceLabel: 'Module Cleaning', recordRef: 'Cycle 1', recordStatus: 'Confirmed',
-           deleteAfterAt: '2099-12-04T06:30:00+00:00'}),
+           deleteAfterAt: '2099-12-16T06:30:00+00:00'}),
     photo('ph-pm', 'pm', true,
-          {sourceLabel: 'Preventive Maintenance', recordRef: 'INV 1', recordStatus: 'Approved'})
+          {sourceLabel: 'Preventive Maintenance', recordRef: 'INV 1', recordStatus: 'Approved',
+           deleteAfterAt: '2099-12-31T06:30:00+00:00'})
   ];
   window.PAGE2 = [photo('ph-extra', 'washing', true,
           {sourceLabel: 'Module Cleaning', recordRef: 'Cycle 2', recordStatus: 'Pending'})];
@@ -61,9 +62,10 @@ STUB = '''() => {
         has_more: offset === 0 && source === 'all',
         next_offset: (offset === 0 && source === 'all') ? 3 : null,
         uploaders: ['Cleaning Engineer'], sources: ['issue', 'washing', 'pm'],
-        retention_days: 3,
-        retention_note: 'Module Cleaning photos are permanently deleted 72 hours after upload. ' +
-                        'Site Issue and PM evidence is kept as audit history.'
+        retention_days: 30,
+        retention_days_by_source: {washing: 15, issue: 30, pm: 30},
+        retention_note: 'Module Cleaning photos are permanently deleted 15 days after upload; ' +
+                        'Site Issue and PM photos are deleted after 30 days.'
       };
     }
   };
@@ -104,15 +106,14 @@ def test_gallery_shows_all_three_sources_with_their_own_record_reference(chromiu
         page.close()
 
 
-def test_only_module_cleaning_photos_advertise_a_deletion_countdown(chromium):
+def test_linked_sources_advertise_their_own_deletion_countdown(chromium):
     page = _open(chromium)
     try:
-        # PM and Site Issue evidence is kept as audit history, so showing a countdown on them
-        # would tell the operator something untrue.
         assert page.locator('[data-gallery-tile="ph-wash"] .ep-gallery__retention-chip').count() == 1
-        assert page.locator('[data-gallery-tile="ph-issue"] .ep-gallery__retention-chip').count() == 0
-        assert page.locator('[data-gallery-tile="ph-pm"] .ep-gallery__retention-chip').count() == 0
-        assert 'audit history' in page.locator('[data-gallery-retention]').inner_text()
+        assert page.locator('[data-gallery-tile="ph-issue"] .ep-gallery__retention-chip').count() == 1
+        assert page.locator('[data-gallery-tile="ph-pm"] .ep-gallery__retention-chip').count() == 1
+        assert '15 days after upload' in page.locator('[data-gallery-retention]').inner_text()
+        assert '30 days' in page.locator('[data-gallery-retention]').inner_text()
     finally:
         page.close()
 

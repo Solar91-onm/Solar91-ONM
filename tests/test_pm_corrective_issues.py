@@ -11,10 +11,41 @@ from sqlalchemy import select, func
 from app.core.models import Issue, Notification, IssueHistory, PlantResponsibility
 from app.pmplan.tracking import CHECKLISTS, PMTrackingActivity
 from tests.conftest import login_user, seed_work_categories
-from tests.test_pm_tracking import setup_rows, engineer, submit, act, BASE
+from tests.test_pm_tracking import setup_rows, engineer, submit as _submit_checklist, act, BASE
 from tests.test_equipment_responsibility import _act_as, _assignee
 from tests.test_site_issue_routing import set_rule
 from tests.test_site_issue_responsibility_dialog import chromium  # noqa: F401  (browser fixture)
+
+
+def submit(client, row, checks=None):
+    """Submit a checklist, first saving the Before evidence every checkpoint requires.
+
+    These tests are about how confirmed findings become tickets, not about the evidence rule,
+    so they satisfy it the way the portal does: one Before photo per checkpoint. Seeding is
+    idempotent, because several tests submit the same activity more than once.
+    """
+    from app.core.database import SessionLocal
+    from app.core.models import SitePhoto
+    from app.pmplan.tracking import _checklist_item_id, _checks_for
+
+    with SessionLocal() as session:
+        stored = session.get(PMTrackingActivity, row.id)
+        if stored is not None:
+            saved = set(session.scalars(select(SitePhoto.checklist_item_id).where(
+                SitePhoto.link_type == "pm", SitePhoto.link_id == str(stored.id),
+                SitePhoto.phase == "before", SitePhoto.slot == 1)))
+            for index, task in enumerate(_checks_for(stored)):
+                item_id = _checklist_item_id(stored.id, task)
+                if item_id in saved:
+                    continue
+                session.add(SitePhoto(
+                    plant_id=stored.plant_id, uploader_name="Test Engineer", category="pm",
+                    link_type="pm", link_id=str(stored.id), checklist_item_id=item_id,
+                    storage_path=f"pm/{stored.id}/{index}-before.webp",
+                    file_name=f"{index}-before.webp", content_type="image/webp",
+                    size_bytes=100, phase="before", slot=1))
+            session.commit()
+    return _submit_checklist(client, row, checks)
 
 
 def findings(row):
@@ -299,8 +330,13 @@ def test_pm_assignee_reviews_and_raises_ticked_findings_in_one_go(chromium):
         page.get_by_text('1 site issue raised from INV 1: ISS-0101.').first.wait_for()
         assert page.evaluate('posts') == [['/api/pm-plan/tracking/a1/raise-issues', {'item_ids': ['n1']}]]
         assert page.evaluate('invalidated') == 1
-        chip = page.locator('.s91pm-results [data-pmx="open-ticket"]')
+        # The detail panel now shows a compact recorded-checklist summary; the raised-ticket
+        # chip sits beside its finding inside the "View checklist & photos" overlay.
+        page.locator('[data-pmx="open-recorded"]').click()
+        chip = page.locator('.s91pm-recorded-point [data-pmx="open-ticket"]')
+        chip.first.wait_for()
         assert chip.count() == 1 and chip.inner_text() == 'ISS-0101'
+        page.locator('[data-pmx="close-recorded"]').first.click()
         assert page.locator('[data-pmx-raise-form] [data-pmx-raise-btn]').inner_text() == 'Raise 1 site issue'
         assert page.locator('[data-pmx-raise-form] input[name=item]').count() == 1  # only the one left
         # The checklist no longer offers "Abnormality".

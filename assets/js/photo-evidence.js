@@ -159,6 +159,7 @@
         (isPdf ? "PDF evidence" : "Photo evidence") + '">' +
         '<button type="button" class="ep-photo-viewer__close" data-photo-close aria-label="Close evidence">×</button>' +
         '<p class="ep-photo-viewer__status" role="status">' + (isPdf ? "Loading PDF…" : "Loading photo…") + '</p>' +
+        '<p class="ep-photo-viewer__caption" data-photo-caption hidden></p>' +
         '<img alt="Photo evidence" width="' + Math.max(1, Number(photo.width) || 480) +
           '" height="' + Math.max(1, Number(photo.height) || 360) + '" hidden />' +
         (isPdf
@@ -172,6 +173,16 @@
     global.document.body.appendChild(overlay);
     var image = overlay.querySelector("img");
     var status = overlay.querySelector(".ep-photo-viewer__status");
+    var caption = overlay.querySelector("[data-photo-caption]");
+    var captionParts = [];
+    if (photo.phase === "before" || photo.phase === "after") {
+      captionParts.push(photo.phase === "before" ? "Before" : "After");
+    }
+    if (photo.checkpoint) captionParts.push(photo.checkpoint);
+    if (captionParts.length) {
+      caption.textContent = captionParts.join(" · ");
+      caption.hidden = false;
+    }
     var objectUrl = "";
     var closed = false;
     function close() {

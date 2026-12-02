@@ -36,7 +36,7 @@ def test_issue_for_update_query_compiles_to_postgresql_row_lock():
     assert session.statement.get_execution_options()["populate_existing"] is True
 
 
-def test_issue_pagination_uses_newest_first_and_rejects_oversized_page(client, db):
+def test_issue_pagination_is_stable_and_rejects_oversized_page(client, db):
     login_user(client, db)
     plant = client.post(
         "/api/plants",
@@ -65,7 +65,10 @@ def test_issue_pagination_uses_newest_first_and_rejects_oversized_page(client, d
     first = client.get("/api/issues?limit=1&offset=0")
     second = client.get("/api/issues?limit=1&offset=1")
     assert first.status_code == second.status_code == 200
-    assert first.json()[0]["ticket_no"] == "PAGE-3"
+    # The register's default order is equipment priority, then the oldest ticket inside each
+    # rank. These three share a rank (no equipment recorded), so paging walks them oldest
+    # first, and the pages neither repeat nor skip a row.
+    assert first.json()[0]["ticket_no"] == "PAGE-1"
     assert second.json()[0]["ticket_no"] == "PAGE-2"
     assert client.get("/api/issues?limit=201").status_code == 422
 

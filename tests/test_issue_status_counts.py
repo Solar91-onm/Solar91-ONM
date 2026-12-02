@@ -113,7 +113,9 @@ def test_open_site_issues_tile_opens_the_register_on_every_date():
     overview = (PORTAL_ASSETS / "overview.js").read_text(encoding="utf-8")
     assert 'title: "Open Site Issues"' in overview and 'destination: "health"' in overview
     assert 'if (destination === "health") {' in overview
-    assert "global.Solar91IssuesPrefill = { allDates: true };" in overview
+    # The tile also clears any stale register filters on the way in, so the prefill carries
+    # both flags; allDates is what keeps the register off the Dashboard's range.
+    assert "global.Solar91IssuesPrefill = { filtered: true, allDates: true };" in overview
 
     issues = (PORTAL_ASSETS / "site-issues.js").read_text(encoding="utf-8")
     assert "var prefill = global.Solar91IssuesPrefill;" in issues
@@ -197,7 +199,13 @@ def open_register(browser, prefill_all_dates):
     # The Dashboard hands the register its own range; the tile's figure is not filtered by it.
     page.evaluate("Solar91PortalIssues.render(document.getElementById('host'),"
                   " {startDate: '2026-12-01', endDate: '2026-12-01'})")
-    page.locator('[data-issue-open="ISS-0001"]').wait_for(timeout=5000)
+    if prefill_all_dates:
+        page.locator('[data-issue-open="ISS-0001"]').wait_for(timeout=5000)
+    else:
+        # The Dashboard's one-day range filters the stub's tickets out, so no row is expected:
+        # wait for the register to have asked the server instead.
+        page.wait_for_function(
+            "() => calls.some(u => u.startsWith('/api/issues'))", timeout=5000)
     return page
 
 
@@ -214,7 +222,9 @@ def test_tile_prefill_opens_the_register_on_every_date(chromium):
 
 
 def test_without_the_prefill_the_dashboard_range_still_applies(chromium):
-    page = open_register(chromium, prefill_all_dates=True)
+    # Without the tile's prefill the register honours the Dashboard's range, which is the
+    # whole point of the allDates flag the test above covers.
+    page = open_register(chromium, prefill_all_dates=False)
     try:
         urls = page.evaluate("calls.filter(u => u.startsWith('/api/issues'))")
         assert all('occurred_from=2026-12-01' in url for url in urls), urls

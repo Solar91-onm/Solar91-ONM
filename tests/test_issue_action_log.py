@@ -66,12 +66,14 @@ def open_editor(browser, role="Assignee", status="Assigned", activity=None, widt
     for js in ("table-sort.js", "table-column-filter.js", "site-issues.js"):
         page.add_script_tag(path=str(ROOT / "assets/js" / js))
     page.evaluate("Solar91PortalIssues.render(document.getElementById('host'), {})")
-    if page.locator('[data-issue-edit="ISS-0001"]').count() == 0:
+    if page.locator('[data-issue-actions="ISS-0001"]').count() == 0:
         # The register opens on active work and the status chips were removed, so reach a
         # finished ticket the way the UI now does: search for it.
         page.locator('[data-issue-filter="search"]').fill("ISS-0001")
-        page.locator('[data-issue-edit="ISS-0001"]').wait_for()
-    page.locator('[data-issue-edit="ISS-0001"]').click()
+        page.locator('[data-issue-actions="ISS-0001"]').wait_for()
+    # The action log is its own drawer now, opened from the register's "View actions" button,
+    # not a section of the edit form.
+    page.locator('[data-issue-actions="ISS-0001"]').click()
     page.locator(".ep-issues__action-log").wait_for()
     return page
 
@@ -179,7 +181,8 @@ def test_a_failed_log_read_offers_a_retry_and_never_reads_as_empty(chromium):
                       " window.calls.push([u, o || null]);"
                       " return Promise.reject(new Error('network down')); }; }")
         page.keyboard.press("Escape")
-        page.locator('[data-issue-edit="ISS-0001"]').click()
+        # Reopening the log is what re-reads it, so reopen the drawer that owns it.
+        page.locator('[data-issue-actions="ISS-0001"]').click()
         page.get_by_text("network down").wait_for()
         log = page.locator(".ep-issues__action-log")
         assert "No action recorded yet." not in log.inner_text()
@@ -225,8 +228,14 @@ def test_current_column_opens_reusable_action_log_overlay_for_the_selected_issue
         assert "for 27-11-26" in page.locator(".ep-issues__action-entry").first.inner_text()
 
         page.keyboard.press("Escape")
+        # The action log is one reusable drawer reached from the Current column; the edit form
+        # no longer embeds a second copy of it, so exactly one log exists at a time.
         page.locator('[data-issue-edit="ISS-0002"]').click()
         page.locator("[data-issue-edit-form]").wait_for()
+        assert page.locator(".ep-issues__action-log").count() == 0
+        page.keyboard.press("Escape")
+        page.locator('[data-issue-actions="ISS-0002"]').click()
+        page.locator(".ep-issues__action-log").wait_for()
         assert page.locator(".ep-issues__action-log").count() == 1
         assert not errors, errors
     finally:

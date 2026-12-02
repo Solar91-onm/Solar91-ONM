@@ -367,6 +367,7 @@
 
     function plantRows(totals) {
       const descByPlant = new Map();
+      const breakdownsByPlant = ticketsByPlant();
       panelState.tickets.forEach((ticket) => {
         if (!isDownTicket(ticket)) return;
         const plant = detailsPlant(ticket);
@@ -387,7 +388,8 @@
         return {
           plant, config, total, down, running, percent,
           derivedFromTableCount: !!(config && config.inferred_from_table_count),
-          tickets: Number(count.open) || 0, issueDesc: descList
+          tickets: Number(count.open) || 0, breakdownTickets: (breakdownsByPlant.get(plant.siteCode) || []).length,
+          issueDesc: descList
         };
       }).sort((a, b) => {
         if (a.percent === null && b.percent !== null) return 1;
@@ -405,7 +407,7 @@
     function filteredPlantRows(rows) {
       const query = panelState.plantSearch.trim().toLowerCase();
       return rows.filter((row) => {
-        if (panelState.onlyIssues && !(row.tickets > 0 || (row.down || 0) > 0)) return false;
+        if (panelState.onlyIssues && row.breakdownTickets === 0) return false;
         if (!filterMatches(panelState.plantFilters, PLANT_COLUMNS,
             (column) => (PLANT_COLUMN_VALUE[column.key] || (() => ""))(row))) return false;
         if (!query) return true;

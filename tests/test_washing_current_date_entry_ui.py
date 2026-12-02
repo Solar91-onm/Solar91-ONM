@@ -1,0 +1,147 @@
+from pathlib import Path
+
+from app.core.timeutil import business_today
+from tests.test_site_issue_responsibility_dialog import chromium
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_site_engineer_can_open_and_submit_missing_current_day_from_date_drawer(chromium):
+    today = business_today().isoformat()
+    month = today[:7]
+    page = chromium.new_page(viewport={"width": 430, "height": 900})
+    page.set_default_timeout(5000)
+    page_errors = []
+    page.on("pageerror", lambda error: page_errors.append(str(error)))
+    try:
+        page.set_content('<main id="host"></main>')
+        page.add_style_tag(path=str(ROOT / "assets" / "css" / "tokens.css"))
+        page.add_style_tag(path=str(ROOT / "assets" / "css" / "calendar.css"))
+        page.evaluate(
+            """({today, month}) => {
+              window.Solar91PortalFormat = {escape:value=>String(value??'')};
+              window.Solar91PortalAPI = {
+                currentUser:()=>({role:'Site Engineer'}),
+                isPortalRoute:()=>true,
+                plants:async()=>[{dbId:'plant-1',siteCode:'SITE1',plantName:'Test plant'}],
+                request:async(url, options={})=>{
+                  (window.calls||(window.calls=[])).push({url,method:options.method,body:options.body});
+                  if(url.includes('/overview?'))return {
+                    today,plants:[{plant_id:'plant-1',plant:'Test plant',site_code:'SITE1',table_count:2}]
+                  };
+                  if(url.includes('/cycles?'))return {
+                    today,table_count:2,summary:{extra_tables:0},reports:window.savedReport?[window.savedReport]:[],
+                    cycles:[{cycle_no:1,state:'In progress',start_date:month+'-01',
+                      due_date:month+'-28',confirmed:0}]
+                  };
+                  if(url.endsWith('/daily-reports/sheet')){
+                    window.submitted=options.body;
+                    window.savedReport={id:'report-1',report_date:today,job_status:'Done',
+                      review_status:'Pending',cycle_no:1,tables_cleaned:1,table_numbers:[1],
+                      cycle_completed:false,can_edit:false,can_delete:false};
+                    return {reports:[window.savedReport]};
+                  }
+                  throw new Error('Unexpected request: '+url);
+                }
+              };
+              window.Solar91PhotoEvidence={watch:()=>{},sourceControl:()=>'<span></span>'};
+            }""",
+            {"today": today, "month": month},
+        )
+        page.add_script_tag(path=str(ROOT / "assets" / "js" / "extra-cleaning.js"))
+        page.add_script_tag(path=str(ROOT / "assets" / "js" / "operations-calendar.js"))
+        page.evaluate(
+            """({month})=>Solar91PortalCalendar.render(document.getElementById('host'),{
+              type:'washing',plantCode:'SITE1',initialMonth:month
+            })""",
+            {"month": month},
+        )
+        page.locator(
+            f'[data-calendar-action="open-date"][data-date="{today}"]'
+        ).click()
+        page.get_by_text("No Module Cleaning report recorded for this date.").wait_for()
+        page.get_by_role("button", name="Record this date").click()
+        row = page.locator(f'[data-record-date="{today}"]')
+        row.locator("[data-record-list]").fill("1")
+        page.locator('[data-calendar-action="save-record"]').click()
+        page.wait_for_timeout(250)
+        assert page.evaluate("window.submitted && window.submitted.entries.length===1"), (
+            page.locator("[data-calendar-record-modal]").inner_text() +
+            " calls=" + str(page.evaluate("window.calls")) +
+            " diagnostics=" + str(page.evaluate("""today => ({
+              input:document.querySelector('[data-record-date="'+today+'"] [data-record-list]')?.value,
+              saveDisabled:document.querySelector('[data-calendar-action="save-record"]')?.disabled,
+              summary:document.querySelector('.ep-calendar__record-tables')?.innerText,
+              errors:Array.from(document.querySelectorAll('.ep-calendar__setup-error')).map(item=>item.innerText),
+              parser:Solar91ExtraCleaning.parseTableList('1',2)
+            })""", today)) +
+            " pageErrors=" + str(page_errors)
+        )
+        assert page.evaluate("window.submitted.entries[0].report_date") == today
+        assert page.evaluate("window.submitted.entries[0].table_numbers") == [1]
+    finally:
+        page.close()
+
+
+def test_om_head_can_confirm_pending_module_cleaning_report(chromium):
+    today = business_today().isoformat()
+    month = today[:7]
+    page = chromium.new_page(viewport={"width": 430, "height": 900})
+    page.set_default_timeout(5000)
+    try:
+        page.set_content('<main id="host"></main>')
+        page.add_style_tag(path=str(ROOT / "assets" / "css" / "tokens.css"))
+        page.add_style_tag(path=str(ROOT / "assets" / "css" / "calendar.css"))
+        page.evaluate(
+            """({today, month}) => {
+              window.Solar91PortalFormat = {escape:value=>String(value??'')};
+              window.Solar91PortalAPI = {
+                currentUser:()=>({role:'O&M Head'}),
+                isPortalRoute:()=>true,
+                plants:async()=>[{dbId:'plant-1',siteCode:'SITE1',plantName:'Test plant'}],
+                request:async(url, options={})=>{
+                  if(url.includes('/overview?'))return {
+                    today,plants:[{plant_id:'plant-1',plant:'Test plant',site_code:'SITE1',table_count:2}]
+                  };
+                  if(url.includes('/cycles?'))return {
+                    today,table_count:2,summary:{extra_tables:0},
+                    reports:[{id:'report-1',report_date:today,job_status:'Done',
+                      review_status:window.confirmed?'Confirmed':'Pending',cycle_no:1,
+                      tables_cleaned:1,table_numbers:[1],reported_by:'Site Engineer',
+                      can_review:!window.confirmed,can_edit:false,can_delete:false}],
+                    cycles:[{cycle_no:1,state:'In progress',start_date:month+'-01',
+                      due_date:month+'-28',confirmed:window.confirmed?1:0}]
+                  };
+                  if(url.endsWith('/daily-reports/report-1/review')){
+                    window.reviewRequest={method:options.method,body:options.body};
+                    window.confirmed=options.body.decision==='Confirm';
+                    return {review_status:'Confirmed'};
+                  }
+                  throw new Error('Unexpected request: '+url);
+                }
+              };
+              window.Solar91PhotoEvidence={watch:()=>{},sourceControl:()=>'<span></span>'};
+            }""",
+            {"today": today, "month": month},
+        )
+        page.add_script_tag(path=str(ROOT / "assets" / "js" / "extra-cleaning.js"))
+        page.add_script_tag(path=str(ROOT / "assets" / "js" / "operations-calendar.js"))
+        page.evaluate(
+            """({month})=>Solar91PortalCalendar.render(document.getElementById('host'),{
+              type:'washing',plantCode:'SITE1',initialMonth:month
+            })""",
+            {"month": month},
+        )
+        page.locator(
+            f'[data-calendar-action="open-date"][data-date="{today}"]'
+        ).click()
+        page.locator("[data-calendar-event-index]").click()
+        page.get_by_role("button", name="Confirm entry").click()
+        page.wait_for_function("window.confirmed === true")
+        assert page.evaluate("window.reviewRequest") == {
+            "method": "POST",
+            "body": {"decision": "Confirm", "remarks": None},
+        }
+    finally:
+        page.close()

@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     resend_api_key: str = ""
     mail_from: str = ""  # e.g. "Solar91 <invites@yourdomain.com>" (domain must be verified in Resend)
     app_public_url: str = ""  # link used in e-mails, e.g. https://solar91-om.onrender.com
-    invite_direct_per_hour: int = 20
+    invite_direct_per_hour: int = 45
     invite_profile_per_hour: int = 5
     invite_bulk_per_hour: int = 500
     invite_bulk_max_per_import: int = 500

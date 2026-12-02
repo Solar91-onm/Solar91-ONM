@@ -53,7 +53,39 @@ def _activity(db, plant, equipment="Inverter", unit="INV-01", day=1, **kwargs):
     return row
 
 
+def _seed_before_evidence(row):
+    """Every checkpoint needs its Before photo before a PM record can be submitted.
+
+    These tests are about where PM notifications go, not the evidence rule, so they satisfy
+    it the way the portal does. Idempotent: some tests submit the same activity twice.
+    """
+    from sqlalchemy import select as _select
+    from app.core.database import SessionLocal
+    from app.core.models import SitePhoto
+    from app.pmplan.tracking import _checklist_item_id, _checks_for
+
+    with SessionLocal() as session:
+        stored = session.get(PMTrackingActivity, row.id)
+        if stored is None:
+            return
+        saved = set(session.scalars(_select(SitePhoto.checklist_item_id).where(
+            SitePhoto.link_type == "pm", SitePhoto.link_id == str(stored.id),
+            SitePhoto.phase == "before", SitePhoto.slot == 1)))
+        for index, task in enumerate(_checks_for(stored)):
+            item_id = _checklist_item_id(stored.id, task)
+            if item_id in saved:
+                continue
+            session.add(SitePhoto(
+                plant_id=stored.plant_id, uploader_name="Test Engineer", category="pm",
+                link_type="pm", link_id=str(stored.id), checklist_item_id=item_id,
+                storage_path=f"pm/{stored.id}/{index}-before.webp",
+                file_name=f"{index}-before.webp", content_type="image/webp",
+                size_bytes=100, phase="before", slot=1))
+        session.commit()
+
+
 def _submit(client, row):
+    _seed_before_evidence(row)
     return client.post(f"{PM}/{row.id}/action", json={
         "action": "submit", "inspected_on": "2026-11-25",
         "checks": [{"result": "OK"} for _ in CHECKLISTS[row.equipment]]})
@@ -212,6 +244,7 @@ def test_head_auto_approval_sends_approval_notification_to_pm_assignee(client, d
 
     checks = [{"result": "OK"} for _ in CHECKLISTS[row.equipment]]
     checks[0] = {"result": "Not OK", "note": "Cracked insulation"}
+    _seed_before_evidence(row)
     response = client.post(f"{PM}/{row.id}/action", json={
         "action": "submit", "inspected_on": "2026-11-25", "checks": checks})
 

@@ -56,20 +56,20 @@ def test_sidebar_order_and_overview_metric_grid(client):
 
 
 
-def test_module_cleaning_photo_gallery_is_a_role_gated_top_level_page(client):
+def test_record_photo_evidence_is_not_a_top_level_gallery_page(client):
     page = _page(client)
-    assert '<span class="ep-nav-item__label">Photo Gallery</span>' in page
-    assert 'data-nav="photo-gallery"' in page
-    assert 'data-tab-view="photo-gallery"' in page
-    assert re.search(r'"photo-gallery": "/assets/js/photo-gallery\.js\?v=[a-f0-9]+"', page)
-    assert (PORTAL_ASSETS / "js" / "photo-gallery.js").is_file()
-    assert (PORTAL_ASSETS / "css" / "photo-gallery.css").is_file()
-    assert 'data-tab-view="photo-gallery" hidden aria-hidden="true"' in page
+    assert 'data-nav="photo-gallery"' not in page
+    assert 'data-tab-view="photo-gallery"' not in page
+    assert "/assets/js/photo-gallery.js" not in page
+    assert "/assets/css/photo-gallery.css" not in page
     navigation = (PORTAL_ASSETS / "js" / "navigation.js").read_text(encoding="utf-8")
-    assert 'PHOTO_GALLERY_ROLES = ["O&M Head", "Assignee", "Administration"]' in navigation
-    assert 'photoGallery.hidden = !photoGalleryAllowed' in navigation
-    assert 'photoGalleryView.hidden = !photoGalleryAllowed' in navigation
-    assert 'if (!canOpenPhotoGallery(currentRole)) setOverviewState()' in navigation
+    assert "photo-gallery" not in navigation
+    pm = (PORTAL_ASSETS / "js" / "pm-tracking.js").read_text(encoding="utf-8")
+    washing = (PORTAL_ASSETS / "js" / "operations-calendar.js").read_text(encoding="utf-8")
+    issues = (PORTAL_ASSETS / "js" / "site-issues.js").read_text(encoding="utf-8")
+    assert "/api/photos?link=pm" in pm
+    assert "/api/photos?link=washing" in washing
+    assert "/api/photos?link=issue" in issues
 
 
 def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
@@ -1079,10 +1079,12 @@ def test_site_issue_plant_codes_filter_issue_rows_grouped_by_plant():
     assert '"/api/bom?site_code="' not in issues
     assert "BOM_PAGE_SIZE" not in issues
     assert "data-issue-bom-" not in issues
-    assert "groupsByCode[code]" in issues
-    assert "group.issues.map" in issues
+    # The register is one flat table; clicking a row's plant code filters every row down to that
+    # plant instead of collapsing the table into per-plant groups.
+    assert "return renderIssueRow(issue, headers);" in issues
     assert 'selectedIssuePlantCode: ""' in issues
-    assert 'return !state.selectedIssuePlantCode || group.siteCode === state.selectedIssuePlantCode' in issues
+    assert ("if (state.selectedIssuePlantCode && issue.plantCode !== state.selectedIssuePlantCode)"
+            " return false;") in issues
     assert 'state.selectedIssuePlantCode = state.selectedIssuePlantCode === plantCode ? "" : plantCode' in issues
     assert "reportedAtSort: String(issue.created_at || \"\")" in issues
     assert "bReportedAt.localeCompare(aReportedAt)" in issues
@@ -1142,8 +1144,18 @@ def test_details_and_health_header_filters_are_limited_to_head_and_assignee():
     assert "columnFilterRowHTML" not in plants
     assert 'data-pt-column-filter="' not in plants
     assert 'FILTERABLE_COLUMNS.some(function (key)' in plants
-    assert '["plant", "equipment", "subpart", "maker", "problem", "assignee", "status"]' in issues
-    assert "if (state.canEdit && Object.keys(state.columnFilters).some(function (key)" in issues
+    # Column menus now cover every register column, not only the original seven.
+    assert "var FILTERABLE_ISSUE_COLUMNS = [" in issues
+    for _column in ("plant", "equipment", "subpart", "problem", "maker", "occurred", "etc",
+                    "assignee", "status", "tracking", "current", "id", "action"):
+        assert '"%s"' % _column in issues
+    # The issue register's column menus are offered to every role and now filter on the exact
+    # value picked from the menu, so they are applied without a canEdit gate: the gate only ever
+    # made a viewer's chosen filter do nothing. Role-restricted Details/Health header filters are
+    # asserted against plants-table.js above; this is a display filter, not an authorisation one.
+    assert "if (Object.keys(state.columnFilters).some(function (key)" in issues
+    assert "state.canEdit && Object.keys(state.columnFilters)" not in issues
+    assert "return issueColumnValue(issue, key).toLowerCase() !== term;" in issues
     assert '"data-issue-column-filter-toggle"' in issues
     assert '"data-issue-column-filter-search"' in issues
     assert '"data-issue-column-filter-option"' in issues
@@ -1529,7 +1541,8 @@ def test_site_issue_register_places_id_before_action_and_labels_description():
     assert '{ key: "occurred", label: "Occurred on"' in columns
     assert '{ key: "etc", label: "Est. completion"' in columns
     assert 'subpart: issue.subpart' in issues
-    assert 'var FILTERABLE_ISSUE_COLUMNS = ["plant", "equipment", "subpart", "maker", "problem", "assignee", "status"]' in issues
+    assert "var FILTERABLE_ISSUE_COLUMNS = [" in issues
+    assert '"occurred", "etc",' in issues and '"id", "action"' in issues
     # Both read stored fields: occurred_at and etc_at, already mapped onto the row.
     assert "occurredAt: String(issue.occurred_at" in issues
     assert "dueAt: issue.etc_at" in issues
@@ -2330,7 +2343,10 @@ def test_plant_washing_range_sheet_and_health_issue_wizard_are_wired():
     assert "ep-calendar__record-modal" in calendar_styles
     assert "function renderDraftRecordPhotos(state, row)" in calendar
     assert 'data-record-draft-photo data-date="' in calendar
-    assert 'summary>Evidence · before and after photos, taken here, upload when this entry is saved' in calendar
+    # The disclosure now names how many of the four before/after slots are filled, so the
+    # engineer can see what is still missing without opening it.
+    assert "'/4 selected</summary>'" in calendar
+    assert "<summary>Photos · " in calendar
     # Before/after evidence is a live photo: one button straight to the camera, rendered by the
     # shared control in photo-evidence.js, so no accept list or capture attribute is written here.
     assert "Solar91PhotoEvidence.sourceControl({" in calendar
@@ -2399,8 +2415,13 @@ def test_health_issue_date_filter_is_local_and_supports_a_date_range():
     assert "state.issueDateStart = context.startDate || \"\";" in issues
     assert "state.issueDateDraftStart = state.issueDateStart;" in issues
     clear_action = issues[issues.index('action === "clear"'):issues.index("renderView();", issues.index('action === "clear"'))]
-    assert 'state.issueDatePeriod = "all";' in clear_action
-    assert 'state.issueDateRangeMode = false;' in clear_action
+    # Clearing the register resets the date filter through the one helper that owns that state.
+    assert "clearIssueDates();" in clear_action
+    clear_dates = issues[issues.index("function clearIssueDates()"):]
+    clear_dates = clear_dates[:clear_dates.index(chr(10) + "  }")]
+    assert 'state.issueDatePeriod = "all";' in clear_dates
+    assert 'state.issueDateStart = ""' in clear_dates and 'state.issueDateEnd = ""' in clear_dates
+    assert 'state.issueDateRangeMode = false;' in clear_dates
     assert "issue.occurredAt < context.startDate" not in issues
     assert ".ep-issues__date-filter" in styles and ".ep-issues__date-separator" in styles
     assert "min-height: 44px;" in styles and "border-radius: var(--ep-radius-md);" in styles
@@ -3559,7 +3580,14 @@ def test_inverter_health_hero_band_fleet_composition_and_fitted_ticket_table():
     # The per-plant toolbar: search, the issues-only filter, and the export moved up into it.
     assert "data-ih-plant-search" in inverter_health and "data-ih-only-issues" in inverter_health
     assert "function filteredPlantRows(rows)" in inverter_health
-    assert "panelState.onlyIssues && !(row.tickets > 0 || (row.down || 0) > 0)" in inverter_health
+    # "Only plants with issues" is on by default and narrows the per-plant table to plants that
+    # have an active Breakdown ticket (equipment_running === false), not any open ticket. The
+    # count comes from the same down-ticket map the Open Tickets table uses, so the two agree.
+    assert "onlyIssues: true" in inverter_health
+    assert "panelState.onlyIssues && row.breakdownTickets === 0" in inverter_health
+    assert "breakdownTickets: (breakdownsByPlant.get(plant.siteCode) || []).length" in inverter_health
+    assert "const breakdownsByPlant = ticketsByPlant();" in inverter_health
+    assert "return ticket.equipment_running === false;" in inverter_health
 
     # An unconfigured plant says so once, across the four cells that would repeat it.
     assert '<td class="ep-ih__unset" colspan="4">Not configured</td>' in inverter_health

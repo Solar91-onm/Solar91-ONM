@@ -386,7 +386,7 @@ def test_recurring_pm_camera_rejects_locked_and_wrong_role(client, db):
     assert client.post('/api/photos', data=payload, files=[photo_file()]).status_code == 201
 
 
-def test_pm_requires_both_photos_per_checkpoint(client, db):
+def test_pm_requires_before_photos_but_defers_after_until_rectification(client, db):
     from app.pmplan.tracking import PMTrackingActivity, CHECKLISTS, _checklist_item_id
     from app.core.timeutil import business_today
     today = business_today()
@@ -405,10 +405,11 @@ def test_pm_requires_both_photos_per_checkpoint(client, db):
         payload={'plant_id':str(p.id),'category':'pm','link_type':'pm','link_id':str(a.id),'checklist_item_id':item,'phase':'before','slot':'1'}
         r=client.post('/api/photos',data=payload,files=[photo_file()]); assert r.status_code==201,r.text
     r=client.post(endpoint,json=body)
-    assert r.status_code==422 and 'After evidence' in r.text
+    assert r.status_code==200, r.text
+    assert r.json()['status']=='Approved'
 
 
-def test_pm_retake_keeps_two_slots_and_replaces_only_selected_photo(client, db):
+def test_pm_retake_before_clears_after_slot(client, db):
     from app.pmplan.tracking import PMTrackingActivity, CHECKLISTS, _checklist_item_id
     from app.core.timeutil import business_today
     login_user(client, db, role='O&M Head')
@@ -423,9 +424,9 @@ def test_pm_retake_keeps_two_slots_and_replaces_only_selected_photo(client, db):
     assert after.status_code == 201, after.text
     new = client.post('/api/photos', data={**payload,'replace_photo_id':old_id}, files=[photo_file()])
     assert new.status_code == 201, new.text
-    assert db.query(SitePhoto).count() == 2
+    assert db.query(SitePhoto).count() == 1
     assert new.json()['records'][0]['id'] != old_id
-    assert len(StorageStub.objects) == 4
+    assert len(StorageStub.objects) == 2
 
 
 def test_cleaning_confirmation_requires_four_distinct_slots():

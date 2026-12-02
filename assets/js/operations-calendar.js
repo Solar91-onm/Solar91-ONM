@@ -180,6 +180,9 @@
         extraRemarks: "",
         extraSaving: false,
         extraError: "",
+        extraReviewing: "",
+        extraReviewError: "",
+        extraRejectConfirmId: "",
         tooltips: {}
       };
     }
@@ -1020,7 +1023,12 @@
     // by assets/js/extra-cleaning.js -- the same markup, wording and disabled states the Module
     // Cleaning board shows, so the two screens can never offer different actions.
     var extraActions = "";
-    if (event.isExtra && event.reportId && event.canEdit) {
+    var reviewReport = (state.washingReports || []).find(function (report) {
+      return String(report.id) === String(event.reportId);
+    });
+    if (reviewReport && reviewReport.can_review) {
+      extraActions = extras().reviewHTML(reviewReport, state, { attr: "data-calendar-action" });
+    } else if (event.isExtra && event.reportId && event.canEdit) {
       extraActions = extras().actionsHTML(event, state, { attr: "data-calendar-action" });
     } else if (event.source === "cycle_plan") {
       extraActions = '<p class="ep-calendar__detail-note">Cycle-plan marker only; no work order has been generated from this phase yet.</p>';
@@ -1184,6 +1192,10 @@
       eventCards = '<p class="ep-calendar__not-recorded-message">No Module Cleaning report recorded for this date.</p>' +
         (events.length ? eventCards : "");
     }
+    var recordSelectedDay = context.type === "washing" && state.liveWashing && state.washingPlant &&
+      !dayHasWashingReport && canRecordWashing() &&
+      state.modalDate >= earliestRecordDate(state) &&
+      state.modalDate <= (state.washingDataToday || "");
     return '<div class="ep-calendar__modal ep-calendar__modal--drawer" data-calendar-modal>' +
       '<button class="ep-calendar__backdrop" type="button" data-calendar-action="close-modal" aria-label="Close date details"></button>' +
       '<section class="ep-calendar__dialog ep-calendar__drawer" role="dialog" aria-modal="true" aria-labelledby="calendar-dialog-title">' +
@@ -1199,7 +1211,11 @@
         filters +
         eventCards +
         '</div><footer class="ep-calendar__drawer-footer"><span>' +
-          (context.type === "pm" ? "Saved work orders and plan markers · Read only" : "Saved records · Read only") + '</span>' +
+          (context.type === "pm" ? "Saved work orders and plan markers · Read only" :
+            recordSelectedDay ? "Enter the missing report for this date." : "Saved records · Read only") + '</span>' +
+          (recordSelectedDay
+            ? '<button type="button" class="ep-calendar__setup-submit" data-calendar-action="record-selected-day">Record this date</button>'
+            : "") +
           '<button type="button" class="ep-calendar__close-button" data-calendar-action="close-modal">Close</button></footer>' +
       '</section>' +
     '</div>';
@@ -2130,7 +2146,11 @@
           (row.report.can_edit && !state.recordSaving
             ? '<button type="button" class="ep-calendar__record-edit" data-record-edit="' + escape(row.report.id) +
               '" aria-label="Edit ' + escape(dateLabel) + '">Edit</button>'
-            : "") + '</span>' + renderRecordPhotos(state, row.report) + '</div>';
+            : "") + '</span>' +
+          (row.report.review_status === "Pending"
+            ? '<span class="ep-calendar__detail-note">Awaiting review</span>' : "") +
+          extras().reviewHTML(row.report, state, { attr: "data-calendar-action" }) +
+          renderRecordPhotos(state, row.report) + '</div>';
       }
       var reason = row.draft.reason || "";
       var zero = row.zero;
@@ -2472,7 +2492,7 @@
         : '') +
       '<p class="ep-calendar__disclaimer">' +
         (state.liveWashing
-          ? "Entries are live and role-scoped. Tap a date to review saved records or see if a Module Cleaning report is missing. Record daily table ranges from the plant calendar."
+          ? "Entries are live and role-scoped. Tap a date to review saved records or record a missing Module Cleaning report when the date is eligible."
           : "Entries are live, role-scoped, read-only records. Scheduling and reporting happen in their own workflows.") +
       '</p>' +
       renderModal(state, context) +
@@ -3150,8 +3170,10 @@
         state.setupOpen = false;
         state.setupError = "";
         renderView(host, state, context);
-      } else if (action.dataset.calendarAction === "open-record") {
+      } else if (action.dataset.calendarAction === "open-record" ||
+                 action.dataset.calendarAction === "record-selected-day") {
         if (!canRecordWashing() || !state.washingPlant) return;
+        var focusDate = action.dataset.calendarAction === "record-selected-day" ? state.modalDate : "";
         clearDraftRecordPhotos(state);
         var cycles = state.washingPlant.cycles || [];
         var selectedCycle = cycles.find(function (cycle) { return cycle.state === "In progress"; }) ||
@@ -3165,7 +3187,15 @@
         state.recordDrafts = {};
         state.recordError = "";
         state.recordNotice = "";
+        if (focusDate) state.modalDate = "";
         renderView(host, state, context);
+        if (focusDate) {
+          var focusRow = host.querySelector('[data-record-date="' + focusDate + '"]');
+          if (focusRow) {
+            focusRow.scrollIntoView({ block: "center" });
+            focusRow.querySelector("[data-record-list]")?.focus();
+          }
+        }
       } else if (action.dataset.calendarAction === "open-same-day-next-cycle") {
         var sameDayCandidate = sameDayNextCycleCandidate(state);
         if (!canRecordWashing() || !state.recordOpen || !sameDayCandidate) return;

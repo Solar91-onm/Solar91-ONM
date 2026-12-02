@@ -336,11 +336,14 @@ def test_issue_evidence_rejects_mismatched_image_content(client, db):
     })
     assert created.status_code == 201, created.text
 
+    # An evidence batch must carry at least two photos, so send two: one file alone is
+    # refused for the batch size (422) before the content of any of them is inspected.
     response = client.post(
         f"/api/issues/{created.json()['id']}/evidence",
-        files=[('files', ('not-a-png.png', b'x' * 64, 'image/png'))],
+        files=[('files', ('not-a-png.png', b'x' * 64, 'image/png')),
+               ('files', ('also-not-a-png.png', b'y' * 64, 'image/png'))],
     )
-    assert response.status_code == 415
+    assert response.status_code == 415, response.text
     assert 'content does not match' in response.json()['detail']
 
 

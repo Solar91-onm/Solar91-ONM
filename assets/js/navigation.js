@@ -43,18 +43,12 @@
   // The server enforces the same roles (SECURITY_CONTACT_ROLES / SECURITY_MOVE_ROLES).
   var SECURITY_PAGE_ROLES = ["O&M Head", "Assignee", "Administration"];
   var REQUIREMENTS_PAGE_ROLES = ["O&M Head", "Assignee", "Administration", "Site Engineer", "Supervisor"];
-  var PHOTO_GALLERY_ROLES = ["O&M Head", "Assignee", "Administration"];
-
   function canOpenSecurity(role) {
     return SECURITY_PAGE_ROLES.indexOf(role) !== -1;
   }
 
   function canOpenRequirements(role) {
     return REQUIREMENTS_PAGE_ROLES.indexOf(role) !== -1;
-  }
-
-  function canOpenPhotoGallery(role) {
-    return PHOTO_GALLERY_ROLES.indexOf(role) !== -1;
   }
 
   function restrictedPages() {
@@ -91,7 +85,7 @@
 
   // Current navigation state
   var navState = {
-    activeView: "overview",      // overview, plant-sub, view-sub, requirements, photo-gallery, security, settings
+    activeView: "overview",      // overview, plant-sub, view-sub, requirements, security, settings
     selectedPlant: null,         // siteCode
     selectedSubPage: null,       // e.g. "details", "health"
     selectedViewPage: null,      // e.g. "details", "health"
@@ -163,8 +157,7 @@
       details = "details";
     }
     if (snapshot.activeView === "overview" || snapshot.activeView === "settings" ||
-        snapshot.activeView === "security" || snapshot.activeView === "requirements" ||
-        snapshot.activeView === "photo-gallery") {
+        snapshot.activeView === "security" || snapshot.activeView === "requirements") {
       return {
         activeView: snapshot.activeView,
         selectedPlant: null,
@@ -664,7 +657,6 @@
   function modulesForState() {
     if (navState.activeView === "overview") return [];
     if (navState.activeView === "requirements") return ["requirements"];
-    if (navState.activeView === "photo-gallery") return ["photo-gallery"];
     if (navState.activeView === "security") return ["security"];
     if (navState.activeView === "settings") return ["settings"];
 
@@ -698,7 +690,6 @@
   /** Where the page being opened draws itself, so a skeleton can stand in while its script loads. */
   function hostForState() {
     if (navState.activeView === "requirements") return document.querySelector("[data-requirements-host]");
-    if (navState.activeView === "photo-gallery") return document.querySelector("[data-photo-gallery-host]");
     if (navState.activeView === "security") return document.querySelector("[data-security-host]");
     if (navState.activeView === "settings") return document.querySelector("[data-settings-host]");
     var plantCode = navState.activeView === "plant-sub" ? navState.selectedPlant : null;
@@ -782,10 +773,6 @@
       if (!canOpenRequirements(currentRole)) setOverviewState();
       return;
     }
-    if (navState.activeView === "photo-gallery") {
-      if (!canOpenPhotoGallery(currentRole)) setOverviewState();
-      return;
-    }
     if (navState.activeView === "plant-sub") {
       navState.selectedSubPage = normalizePlantPage(navState.selectedSubPage);
     }
@@ -823,7 +810,6 @@
     var movableAssetsEl = document.querySelector('[data-tab-view="movable-assets"]');
     var detailsEl = document.querySelector('[data-tab-view="plant-details"]');
     var requirementsEl = document.querySelector('[data-tab-view="requirements"]');
-    var photoGalleryEl = document.querySelector('[data-tab-view="photo-gallery"]');
     var securityEl = document.querySelector('[data-tab-view="security"]');
     var settingsEl = document.querySelector('[data-tab-view="settings"]');
     var placeholderEl = document.querySelector('[data-tab-view="placeholder"]');
@@ -835,7 +821,7 @@
     var viewHealthPanel = document.querySelector('[data-view-section-panel="health"]');
 
     function showOnly(el) {
-      [overviewEl, infoHealthEl, pmOverviewEl, calendarEl, washingBoardEl, movableAssetsEl, detailsEl, requirementsEl, photoGalleryEl, securityEl, settingsEl, placeholderEl].forEach(function (section) {
+      [overviewEl, infoHealthEl, pmOverviewEl, calendarEl, washingBoardEl, movableAssetsEl, detailsEl, requirementsEl, securityEl, settingsEl, placeholderEl].forEach(function (section) {
         if (section) section.classList.toggle("is-visible", section === el);
       });
       document.dispatchEvent(new CustomEvent("portal:route-changed"));
@@ -886,15 +872,6 @@
       if (titleEl) titleEl.textContent = "Requirements";
       if (global.Solar91PortalRequirements) {
         global.Solar91PortalRequirements.show(document.querySelector("[data-requirements-host]"));
-      }
-      try { sessionStorage.setItem("solar91Portal.navState", JSON.stringify(navState)); } catch (_) {}
-      return;
-    }
-    if (navState.activeView === "photo-gallery") {
-      showOnly(photoGalleryEl);
-      if (titleEl) titleEl.textContent = "Photo Gallery";
-      if (global.Solar91PhotoGallery) {
-        global.Solar91PhotoGallery.show(document.querySelector("[data-photo-gallery-host]"));
       }
       try { sessionStorage.setItem("solar91Portal.navState", JSON.stringify(navState)); } catch (_) {}
       return;
@@ -1113,10 +1090,6 @@
         btn.classList.toggle("is-active", navState.activeView === "requirements");
         return;
       }
-      if (nav === "photo-gallery") {
-        btn.classList.toggle("is-active", navState.activeView === "photo-gallery");
-        return;
-      }
       if (nav.indexOf("plant:") === 0) return; // rendered with the selected plant sub-navigation
 
       var isActive = false;
@@ -1157,24 +1130,10 @@
     if (security) security.hidden = !canOpenSecurity(role);
     var requirements = document.querySelector('[data-nav="requirements"]');
     if (requirements) requirements.hidden = !canOpenRequirements(role);
-    var photoGalleryAllowed = canOpenPhotoGallery(role);
-    var photoGallery = document.querySelector('[data-nav="photo-gallery"]');
-    var photoGalleryView = document.querySelector('[data-tab-view="photo-gallery"]');
-    if (photoGallery) {
-      photoGallery.hidden = !photoGalleryAllowed;
-      photoGallery.setAttribute("aria-hidden", String(!photoGalleryAllowed));
-    }
-    if (photoGalleryView) {
-      photoGalleryView.hidden = !photoGalleryAllowed;
-      photoGalleryView.setAttribute("aria-hidden", String(!photoGalleryAllowed));
-    }
     if (navState.activeView === "security" && security && security.hidden) {
       setOverviewState();
     }
     if (navState.activeView === "requirements" && requirements && requirements.hidden) {
-      setOverviewState();
-    }
-    if (navState.activeView === "photo-gallery" && photoGallery && photoGallery.hidden) {
       setOverviewState();
     }
     renderPlantList(document.querySelector("[data-plant-search]")?.value || "");
@@ -1204,19 +1163,6 @@
     if (requirementsBtn) requirementsBtn.addEventListener("click", function () {
       if (!canOpenRequirements(currentRole)) return;
       navState.activeView = "requirements";
-      navState.selectedPlant = null;
-      navState.selectedSubPage = null;
-      navState.selectedViewPage = null;
-      navState.selectedRange = null;
-      writeNavigationHistory(false);
-      renderPlantList(document.querySelector("[data-plant-search]")?.value || "");
-      updateContentArea();
-      updateHighlights();
-    });
-    var photoGalleryBtn = document.querySelector('[data-nav="photo-gallery"]');
-    if (photoGalleryBtn) photoGalleryBtn.addEventListener("click", function () {
-      if (!canOpenPhotoGallery(currentRole)) return;
-      navState.activeView = "photo-gallery";
       navState.selectedPlant = null;
       navState.selectedSubPage = null;
       navState.selectedViewPage = null;

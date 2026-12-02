@@ -48,10 +48,9 @@ LAZY_MODULES = ["table-sort", "table-column-filter", "register-io", "plant-detai
                 "welcome-splash",
                 # The notification centre: one bell and one shared poller for the whole portal,
                 # fetched once when the portal boots rather than shipped in the shell.
-                "notifications",
-                # The central Photo Gallery (Site Issue, Module Cleaning and PM evidence):
-                # a role-gated page only three roles can open, so it is never in the shell.
-                "photo-gallery"]
+                "notifications"]
+# The standalone Photo Gallery page is gone: Site Issue, Module Cleaning and PM evidence is
+# viewed inside the record that owns it, so no gallery module is named here.
 
 
 def _script_tags(page: str) -> list[str]:
@@ -160,8 +159,8 @@ def test_navigation_loads_a_pages_module_before_it_renders():
 
 # ── Washing summary ──────────────────────────────────────────────────────────
 
-def _washing_plant(db, code: str, tables: int = 6, days: int = 12):
-    today = business_today()
+def _washing_plant(db, code: str, tables: int = 6, days: int = 12, today=None):
+    today = today or business_today()
     plant = Plant(site_code=code, plant_name=f"Plant {code}")
     db.add(plant)
     db.flush()
@@ -184,11 +183,19 @@ def _washing_plant(db, code: str, tables: int = 6, days: int = 12):
 OMITTED_BY_SUMMARY = ("daily_status", "cycles", "productivity", "daily_productivity")
 
 
-def test_washing_summary_keeps_every_figure_and_drops_only_the_lists(db, client):
-    """The summary must be the same answer, smaller: no figure may move."""
+def test_washing_summary_keeps_every_figure_and_drops_only_the_lists(db, client, monkeypatch):
+    """The summary must be the same answer, smaller: no figure may move.
+
+    The overview only covers the current month, so pin the business date late in one: on the
+    2nd there are barely two daily rows to leave out and the size claim below cannot hold,
+    which made this test pass or fail purely on the day it ran.
+    """
+    pinned = business_today().replace(day=28)
+    monkeypatch.setattr("app.scheduled.washing_cycles.business_today", lambda: pinned)
+    monkeypatch.setattr(service, "business_today", lambda: pinned, raising=False)
     user = login_user(client, db, role="O&M Head")
     for code in ("SUM01", "SUM02"):
-        _washing_plant(db, code)
+        _washing_plant(db, code, days=12, today=pinned)
 
     full = get_overview(db, user, include_reports=False)
     summary = get_overview(db, user, include_reports=False, summary=True)
@@ -206,10 +213,9 @@ def test_washing_summary_keeps_every_figure_and_drops_only_the_lists(db, client)
         assert "cycle_table_data" in summary_row
     assert summary["portfolio"] == full["portfolio"]
     assert summary["overdue_matrix"] == full["overdue_matrix"]
-    today = business_today()
     current_row = next(row for row in summary["plants"] if row["site_code"] == "SUM01")
-    assert today.isoformat() in current_row["cleaning_dates"]
-    assert min(3, (today.day - 1) // 10 + 1) in current_row["cleaned_cycles"]
+    assert pinned.isoformat() in current_row["cleaning_dates"]
+    assert min(3, (pinned.day - 1) // 10 + 1) in current_row["cleaned_cycles"]
 
     # And it is substantially smaller, which is the whole point.
     assert len(json.dumps(summary)) * 2 < len(json.dumps(full))
@@ -821,7 +827,10 @@ def test_no_list_or_month_view_ever_requests_a_full_size_original():
     """Originals are fetched only by the full-screen viewer, on an explicit click. A list,
     grid or month view that asked for one would undo the whole thumbnail budget."""
     viewer = (PORTAL_ASSETS / "js" / "photo-evidence.js").read_text(encoding="utf-8")
-    assert "fetchBlob(photo.originalUrl)" in viewer, "the viewer is the one place that reads an original"
+    # The viewer is the one place that reads an original, and once retention has purged the
+    # original it shows the retained thumbnail rather than asking for an object that is gone.
+    assert "fetchBlob(photo.originalPurgedAt ? photo.thumbnailUrl : photo.originalUrl)" in viewer
+    assert viewer.count("photo.originalUrl") == 1, "only the viewer's own read may touch an original"
 
     for name in ("operations-calendar", "site-issues", "plants-table", "overview", "washing-board"):
         source = PORTAL_ASSETS / "js" / f"{name}.js"

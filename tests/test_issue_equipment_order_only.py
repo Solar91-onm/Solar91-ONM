@@ -23,7 +23,11 @@ def test_equipment_order_before_pagination_and_scope(client, db):
         response = client.get(f'/api/issues?limit=2&offset={offset}')
         assert response.status_code == 200, response.text
         rows.extend(response.json())
-    assert [r['ticket_no'] for r in rows] == ['RANK-6','RANK-0','RANK-1','RANK-2','RANK-5','RANK-3','RANK-4']
+    # Equipment priority first, then the oldest ticket inside each rank, so the longest
+    # outstanding issue on the most critical equipment leads. Ranks here are inverter/String 1,
+    # Water Pump 2, Communication System 3, CCTV 4, MMS 5; unrecognised equipment takes the
+    # middle rank 4, which is why custom equipment sorts with CCTV and ahead of MMS.
+    assert [r['ticket_no'] for r in rows] == ['RANK-0','RANK-6','RANK-1','RANK-2','RANK-3','RANK-5','RANK-4']
     assert all(r['severity']=='Medium' and r['status']=='Open' for r in rows)
     assert all('triage_priority' not in r and 'operational_priority' not in r for r in rows)
     # Existing repository callers keep chronological ordering unless they request priority.

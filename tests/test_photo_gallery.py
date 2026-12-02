@@ -9,7 +9,10 @@ from sqlalchemy import select
 
 from app.core.models import (AuditLog, Issue, IssueHistory, Plant, PlantResponsibility, SitePhoto,
                              User, WashingConfig, WashingDailyReport)
-from app.photos.retention import WASHING_PHOTO_RETENTION_DAYS, purge_expired_washing_photos
+from app.photos.retention import (
+    PHOTO_EVIDENCE_RETENTION_DAYS, PHOTO_EVIDENCE_RETENTION_BY_LINK_TYPE,
+    PHOTO_EVIDENCE_SWEEP_ACTIONS, purge_expired_photo_evidence,
+)
 from tests.conftest import login_user
 
 
@@ -85,7 +88,11 @@ def test_gallery_is_role_gated_and_returns_plant_report_and_uploader_details(cli
     response = client.get("/api/photos/gallery")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["total"] == 1 and body["retention_days"] == 3
+    assert body["total"] == 1 and body["retention_days"] == PHOTO_EVIDENCE_RETENTION_DAYS
+    assert body["retention_days_by_source"] == PHOTO_EVIDENCE_RETENTION_BY_LINK_TYPE
+    assert body["items"][0]["deleteAfterAt"] == (
+        photo.created_at + timedelta(days=PHOTO_EVIDENCE_RETENTION_BY_LINK_TYPE["washing"])
+    ).isoformat()
     item = body["items"][0]
     assert item["id"] == str(photo.id)
     assert item["plant"] == plant.plant_name and item["plantCode"] == plant.site_code
@@ -219,58 +226,82 @@ def test_manual_delete_keeps_photo_row_when_private_storage_delete_fails(client,
     assert not db.scalars(select(AuditLog).where(AuditLog.action == "Deleted module cleaning photo")).all()
 
 
-def test_three_day_sweep_deletes_only_washing_photo_rows_objects_and_report_refs(client, db):
-    from app.core.models import Issue
-
+def test_source_specific_expiry_deletes_only_expired_linked_evidence(client, db):
     plant = _plant(db, "MCG05")
     report = _report(db, plant)
-    expired = _photo(db, plant, report, age_days=4, name="expired.jpg")
-    recent = _photo(db, plant, report, age_days=2, phase="after", name="recent.jpg")
+    expired = _photo(db, plant, report, age_days=16, name="expired.jpg")
+    recent = _photo(db, plant, report, age_days=10, phase="after", name="recent.jpg")
+    activity = _pm_activity(db, plant, equipment_id="INV EXP")
     pm_photo = SitePhoto(
-        plant_id=plant.id, uploader_name="PM Engineer", category="pm", link_type="pm", link_id=str(uuid.uuid4()),
+        plant_id=plant.id, uploader_name="PM Engineer", category="pm", link_type="pm", link_id=str(activity.id),
         storage_path="pm-original.webp", thumbnail_path="pm-thumb.webp", file_name="pm.jpg",
         content_type="image/webp", size_bytes=500, thumbnail_size_bytes=100,
-        created_at=datetime.now(timezone.utc) - timedelta(days=10),
+        created_at=datetime.now(timezone.utc) - timedelta(days=31),
     )
+    issue = _issue(db, plant, ticket="ISS-1")
     issue_photo = SitePhoto(
-        plant_id=plant.id, uploader_name="Issue Engineer", category="issue", link_type="issue", link_id="ISS-1",
+        plant_id=plant.id, uploader_name="Issue Engineer", category="issue", link_type="issue", link_id=issue.ticket_no,
         storage_path="issue-original.webp", thumbnail_path="issue-thumb.webp", file_name="issue.jpg",
         content_type="image/webp", size_bytes=500, thumbnail_size_bytes=100,
-        created_at=datetime.now(timezone.utc) - timedelta(days=10),
+        created_at=datetime.now(timezone.utc) - timedelta(days=31),
     )
-    db.add_all([pm_photo, issue_photo])
+    recent_activity = _pm_activity(db, plant, equipment_id="INV RECENT")
+    recent_issue = _issue(db, plant, ticket="ISS-RECENT")
+    recent_pm_photo = SitePhoto(
+        plant_id=plant.id, uploader_name="PM Engineer", category="pm", link_type="pm",
+        link_id=str(recent_activity.id), storage_path="pm-recent-original.webp",
+        thumbnail_path="pm-recent-thumb.webp", file_name="pm-recent.jpg",
+        content_type="image/webp", size_bytes=500, thumbnail_size_bytes=100,
+        created_at=datetime.now(timezone.utc) - timedelta(days=16),
+    )
+    recent_issue_photo = SitePhoto(
+        plant_id=plant.id, uploader_name="Issue Engineer", category="issue", link_type="issue",
+        link_id=recent_issue.ticket_no, storage_path="issue-recent-original.webp",
+        thumbnail_path="issue-recent-thumb.webp", file_name="issue-recent.jpg",
+        content_type="image/webp", size_bytes=500, thumbnail_size_bytes=100,
+        created_at=datetime.now(timezone.utc) - timedelta(days=16),
+    )
+    db.add_all([pm_photo, issue_photo, recent_pm_photo, recent_issue_photo])
     db.commit()
 
-    result = purge_expired_washing_photos(db)
-    assert result["photos"] == 1 and result["retention_days"] == WASHING_PHOTO_RETENTION_DAYS
+    result = purge_expired_photo_evidence(db)
+    assert result["photos"] == 3 and result["retention_days"] == PHOTO_EVIDENCE_RETENTION_DAYS
+    assert result["by_source"] == {"washing": 1, "issue": 1, "pm": 1}
     assert expired.storage_path in StorageStub.removed and expired.thumbnail_path in StorageStub.removed
     assert db.get(SitePhoto, expired.id) is None
     assert db.get(SitePhoto, recent.id) is not None
-    assert db.get(SitePhoto, pm_photo.id) is not None
-    assert db.get(SitePhoto, issue_photo.id) is not None
+    assert db.get(SitePhoto, pm_photo.id) is None
+    assert db.get(SitePhoto, issue_photo.id) is None
+    assert db.get(SitePhoto, recent_pm_photo.id) is not None
+    assert db.get(SitePhoto, recent_issue_photo.id) is not None
+    db.refresh(issue)
+    assert issue.photo_count == 0
+    assert db.scalar(select(IssueHistory).where(
+        IssueHistory.issue_id == issue.id, IssueHistory.action == "issue.photo_expired"
+    )) is not None
     db.refresh(report)
     assert all(entry.get("photo_id") != str(expired.id) for entry in report.evidence)
     assert any(entry.get("photo_id") == str(recent.id) for entry in report.evidence)
-    audit = db.scalar(select(AuditLog).where(
-        AuditLog.action == "Automatically deleted module cleaning photo after 3 days"
-    ))
-    assert audit and audit.metadata_json["retention_days"] == 3
+    for source, photo in (("washing", expired), ("pm", pm_photo), ("issue", issue_photo)):
+        audit = db.scalar(select(AuditLog).where(AuditLog.action == PHOTO_EVIDENCE_SWEEP_ACTIONS[source]))
+        assert audit and audit.metadata_json["retention_days"] == PHOTO_EVIDENCE_RETENTION_BY_LINK_TYPE[source]
+        assert audit.metadata_json["photo_id"] == str(photo.id)
 
 
-def test_three_day_sweep_dry_run_and_storage_failure_are_safe(db, monkeypatch):
+def test_source_specific_sweep_dry_run_and_storage_failure_are_safe(db, monkeypatch):
     plant = _plant(db, "MCG06")
     report = _report(db, plant)
-    photo = _photo(db, plant, report, age_days=5)
-    preview = purge_expired_washing_photos(db, dry_run=True)
+    photo = _photo(db, plant, report, age_days=35)
+    preview = purge_expired_photo_evidence(db, dry_run=True)
     assert preview["dry_run"] and preview["photos"] == 1
     assert db.get(SitePhoto, photo.id) is not None
 
     StorageStub.fail = True
     with pytest.raises(HTTPException):
-        purge_expired_washing_photos(db)
+        purge_expired_photo_evidence(db)
     assert db.get(SitePhoto, photo.id) is not None
     assert not db.scalars(select(AuditLog).where(
-        AuditLog.action == "Automatically deleted module cleaning photo after 3 days"
+        AuditLog.action == PHOTO_EVIDENCE_SWEEP_ACTIONS["washing"]
     )).all()
 
 
@@ -338,9 +369,7 @@ def test_gallery_returns_issue_washing_and_pm_evidence_with_each_record_referenc
     assert by_source["pm"]["recordStatus"] == "Approved"
 
 
-def test_only_module_cleaning_evidence_carries_a_deletion_date(client, db):
-    """PM and Site Issue photographs are audit history: the sweep keeps them, so the gallery
-    must not advertise a deletion date for them."""
+def test_all_linked_evidence_carries_a_deletion_date(client, db):
     login_user(client, db, role="O&M Head", name="Retention Head", email="retention-gallery@example.com")
     plant = _plant(db, "MCG-KEEP")
     report = _report(db, plant)
@@ -351,9 +380,7 @@ def test_only_module_cleaning_evidence_carries_a_deletion_date(client, db):
     _linked_photo(db, plant, link_type="pm", link_id=activity.id, name="pm.jpg")
 
     by_source = {item["linkType"]: item for item in client.get("/api/photos/gallery").json()["items"]}
-    assert by_source["washing"]["deleteAfterAt"]
-    assert by_source["issue"]["deleteAfterAt"] is None
-    assert by_source["pm"]["deleteAfterAt"] is None
+    assert all(item["deleteAfterAt"] for item in by_source.values())
 
 
 @pytest.mark.parametrize("source,expected", [("issue", "issue.jpg"), ("washing", "wash.jpg"),
