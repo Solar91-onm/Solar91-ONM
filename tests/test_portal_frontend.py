@@ -1106,19 +1106,24 @@ def test_health_issue_register_uses_column_menus_without_duplicate_filter_dropdo
     assert 'data-issue-filter="tracking"' not in issues
     assert 'data-issue-column-filter-toggle' in issues
     assert 'global.Solar91PortalColumnFilter.headerHTML' in issues
-    assert '"tracking", "current", "id", "action"' in issues
+    # The Tracking column was removed from the register; Action Log, Issue ID and Action remain.
+    assert '"current", "id", "action"' in issues
+    assert '{ key: "tracking"' not in issues
     assert 'values["Deadline: " + value] = true' in issues
     assert 'deadlineState(issue).toLowerCase() !== term.slice("deadline: ".length)' in issues
     assert 'data-issue-filter="search"' in issues
     assert 'data-issue-filter="sort"' in issues
-    # The status chips and the "Applied filters" strip were removed from the register: it
-    # always opens on Open + In Progress, and search / plant / sort cover the rest.
+    # The status chips were removed: the register always opens on Open + In Progress.
     assert 'data-issue-status=' not in issues
-    assert 'data-issue-remove-filter' not in issues
     assert 'ep-issues__status-filters' not in issues
-    assert 'ep-issues__active-filters' not in issues
-    # The empty-state "Clear filters" button stays: it rescues a search that matched nothing.
+    # The "Applied filters" strip stays: it is how you see what is narrowing the register,
+    # drop one filter, or clear them all.
+    assert 'ep-issues__active-filters' in issues
+    assert 'data-issue-remove-filter' in issues
     assert 'data-issue-action="clear"' in issues
+    assert 'Clear all filters' in issues
+    # The permanent Open + In Progress baseline is not listed as an applied filter.
+    assert 'add("status", "Status"' not in issues
     assert '.ep-issues__toolbar-grid' not in styles
     assert '.ep-issues__toolbar-field' not in styles
 

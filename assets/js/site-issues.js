@@ -544,6 +544,34 @@
     return (issue.latestAction && issue.latestAction.day_status) || "Action recorded";
   }
 
+  // What is narrowing the register right now, and one button to drop it all. The permanent
+  // Open + In Progress default is deliberately NOT listed: it is the register's baseline, not
+  // something the user applied, and with the status chips gone there is no way to undo it.
+  function activeFilterSummary() {
+    var filters = [];
+    function add(key, label, value) { if (value) filters.push({key:key, label:label + ": " + value}); }
+    add("search", "Search", state.search.trim());
+    add("plant", "Plant", state.plantFilter);
+    add("row-plant", "Selected plant", state.selectedIssuePlantCode);
+    add("equipment", "Equipment", state.equipmentFilter);
+    add("deadline", "Deadline", state.deadlineFilter);
+    add("tracking", "Work tracking", state.trackingFilter);
+    if (state.issueDateStart || state.issueDateEnd) add("dates", "Occurred", (state.issueDateStart || "Any date") + " – " + (state.issueDateEnd || "Any date"));
+    Object.keys(state.columnFilters).forEach(function (key) {
+      var column = COLUMNS.find(function (c) { return c.key === key; });
+      var value = state.columnFilters[key];
+      if (key === "etc" && String(value || "").indexOf("Deadline: ") === 0) {
+        add("column:" + key, "Deadline", String(value).slice("Deadline: ".length));
+      } else {
+        add("column:" + key, column ? column.label : key, value);
+      }
+    });
+    return '<div class="ep-issues__active-filters" aria-label="Applied filters"><strong>Applied filters (' + filters.length + ')</strong>' +
+      filters.map(function (f) { return '<button type="button" class="ep-issues__applied-chip" data-issue-remove-filter="' + escape(f.key) + '" aria-label="Remove ' + escape(f.label) + '"><span>' + escape(f.label) + '</span><span aria-hidden="true">×</span></button>'; }).join("") +
+      (!filters.length ? '<span class="ep-issues__filter-hint">No filters applied</span>' : '') +
+      '<button type="button" class="ep-issues__button ep-issues__clear-all" data-issue-action="clear">Clear all filters</button></div>';
+  }
+
   function clearIssueDates() {
     state.issueDatePeriod = "all"; state.issueMonth = ""; state.issueDateRangeMode = false;
     state.issueDateStart = ""; state.issueDateEnd = "";
@@ -566,7 +594,7 @@
             plantOptions() + '</select></label>') +
         '<label class="ep-issues__select"><span class="ep-issues__sr-only">Sort issues</span><select data-issue-filter="sort">' +
           '<option value="priority">Default order</option><option value="recent">Recently reported</option><option value="oldest">Oldest first</option></select></label>' +
-      '</div></section>';
+      '</div>' + activeFilterSummary() + '</section>';
   }
 
   // Keep the issue ID beside the row action so plant and issue details lead the register.
@@ -582,7 +610,6 @@
     { key: "assignee", label: "Assigned to", sort: function (i) { return i.assignee; } },
     { key: "status", label: "Status",
       sort: function (i) { return ["Unhealthy", "In Progress", "Solved"].indexOf(statusGroup(i.status)); } },
-    { key: "tracking", label: "Tracking", sort: trackingState },
     { key: "current", label: "Action Log" },
     { key: "id", label: "Issue ID", sort: function (i) { return i.id; } },
     { key: "action", label: "Action" }
@@ -592,7 +619,6 @@
     var values = {
       id: issue.id, occurred: (issue.occurredAt || "").slice(0,10), etc: (issue.dueAt || "").slice(0,10),
       current: issue.actionCount ? "Has actions" : issue.actionCount === 0 ? "No actions" : "Unknown",
-      tracking: trackingState(issue),
       action: canEditIssue(issue) ? "Editable" : "Update only",
       plant: issue.plantCode + " " + issue.plantName,
       equipment: issue.equipment,
@@ -749,15 +775,34 @@
       }).join("") + '</tbody></table></div>';
   }
 
+  // The latest action collapses to a single line with a "More" toggle, exactly like the Issue
+  // Description column, and the whole entry is on the cell's tooltip for hover. "View actions"
+  // still opens the full log; it stays on an issue with no entries so the first one can be
+  // recorded from here.
   function actionCell(issue) {
     var latest = issue.latestAction;
-    var summary = latest ? '<div class="ep-issues__action-summary"><strong>' + escape(trackingState(issue)) + '</strong>' +
-      '<small>' + escape(formatIssueDate(latest.work_date || String(latest.at || "").slice(0,10))) + (latest.actor ? ' · ' + escape(latest.actor) : '') + '</small>' +
-      (latest.note ? '<span class="ep-issues__action-preview" title="' + escape(latest.note) + '">Latest: ' + escape(latest.note) + '</span>' : '') +
-      (latest.next_step ? '<small class="ep-issues__action-preview">Next: ' + escape(latest.next_step) + '</small>' : '') +
-      (latest.next_expected_on ? '<small class="ep-issues__action-next' + (statusGroup(issue.status) !== "Solved" && latest.next_expected_on < todayISO() ? ' is-late' : '') + '">Next due: ' + escape(formatIssueDate(latest.next_expected_on)) + '</small>' : '') + '</div>' :
-      '<small class="ep-issues__action-summary">' + escape(trackingState(issue) === "Unknown" ? "History not loaded" : "No actions recorded") + '</small>';
-    return summary + '<button type="button" class="ep-issues__button ep-issues__button--small ep-issues__current-action" data-issue-actions="' + escape(issue.id) + '" aria-label="View actions for ' + escape(issue.id) + '">View actions' + (issue.actionCount == null ? '' : ' (' + issue.actionCount + ')') + '</button>';
+    var when = latest ? formatIssueDate(latest.work_date || String(latest.at || "").slice(0, 10)) : "";
+    var lines = latest
+      ? [trackingState(issue),
+         when + (latest.actor ? ' · ' + latest.actor : ''),
+         latest.note ? 'Latest: ' + latest.note : '',
+         latest.next_step ? 'Next: ' + latest.next_step : '',
+         latest.next_expected_on ? 'Next due: ' + formatIssueDate(latest.next_expected_on) : ''
+        ].filter(Boolean)
+      : [trackingState(issue) === "Unknown" ? "History not loaded" : "No actions recorded"];
+    var inner = latest
+      ? '<strong>' + escape(trackingState(issue)) + '</strong>' +
+        '<small>' + escape(when) + (latest.actor ? ' · ' + escape(latest.actor) : '') + '</small>' +
+        (latest.note ? '<span>Latest: ' + escape(latest.note) + '</span>' : '') +
+        (latest.next_step ? '<small>Next: ' + escape(latest.next_step) + '</small>' : '') +
+        (latest.next_expected_on ? '<small class="ep-issues__action-next' + (statusGroup(issue.status) !== "Solved" && latest.next_expected_on < todayISO() ? ' is-late' : '') + '">Next due: ' + escape(formatIssueDate(latest.next_expected_on)) + '</small>' : '')
+      : '<small>' + escape(lines[0]) + '</small>';
+    return '<div class="ep-compact-cell" data-compact-cell>' +
+        '<div class="ep-compact-cell__content is-collapsed ep-issues__action-summary" data-compact-content' +
+          ' title="' + escape(lines.join(' — ')) + '">' + inner + '</div>' +
+        '<button type="button" class="ep-compact-cell__toggle" data-compact-cell-toggle aria-expanded="false" hidden>More</button>' +
+      '</div>' +
+      '<button type="button" class="ep-issues__button ep-issues__button--small ep-issues__current-action" data-issue-actions="' + escape(issue.id) + '" aria-label="View actions for ' + escape(issue.id) + '">View actions' + (issue.actionCount == null ? '' : ' (' + issue.actionCount + ')') + '</button>';
   }
 
   function pmSourceBadge(issue) {
@@ -794,11 +839,10 @@
             : '<span class="ep-issues__unassigned">Unassigned</span>') + '</td>' +
           '<td data-label="' + labels[8] + '"><span class="ep-issues__status ep-issues__status--' +
             statusTone(issue.status) + '"><i></i>' + escape(issue.status) + '</span></td>' +
-          '<td data-label="Tracking"><span class="ep-issues__tracking">' + escape(trackingState(issue)) + '</span></td>' +
-          '<td data-label="' + labels[10] + '" class="ep-issues__action-cell">' + actionCell(issue) + '</td>' +
-          '<td data-label="' + labels[11] + '"><button type="button" class="ep-issues__ticket-link" data-issue-open="' +
+          '<td data-label="' + labels[9] + '" class="ep-issues__action-cell">' + actionCell(issue) + '</td>' +
+          '<td data-label="' + labels[10] + '"><button type="button" class="ep-issues__ticket-link" data-issue-open="' +
             escape(issue.id) + '">' + escape(issue.id) + '</button></td>' +
-          '<td data-label="' + labels[12] + '">' + (!canEditIssue(issue)
+          '<td data-label="' + labels[11] + '">' + (!canEditIssue(issue)
             // Not editable by this role, but they can still report on it: the column opens the
             // ticket on its updates rather than saying "Saved" and offering nothing.
             ? '<button type="button" class="ep-issues__ticket-link" data-issue-update-open="' +
@@ -2649,6 +2693,19 @@
         },
         onImported: function () { state.loaded = false; renderView(); }
       })) return;
+      var removeFilter = event.target.closest("[data-issue-remove-filter]");
+      if (removeFilter) {
+        var key = removeFilter.dataset.issueRemoveFilter;
+        if (key === "dates") { clearIssueDates(); load(); return; }
+        if (key === "search") state.search = "";
+        else if (key === "plant") state.plantFilter = "";
+        else if (key === "row-plant") state.selectedIssuePlantCode = "";
+        else if (key === "equipment") state.equipmentFilter = "";
+        else if (key === "deadline") state.deadlineFilter = "";
+        else if (key === "tracking") state.trackingFilter = "";
+        else if (key.indexOf("column:") === 0) delete state.columnFilters[key.slice(7)];
+        renderView(); return;
+      }
       var sortButton = event.target.closest("[data-issue-sort]");
       if (sortButton) {
         global.Solar91PortalSort.next(state.columnSort, sortButton.getAttribute("data-issue-sort"));
@@ -2747,7 +2804,7 @@
       } else if (action === "clear") {
         state.search = ""; state.plantFilter = ""; state.selectedIssuePlantCode = "";
         state.equipmentFilter = ""; state.deadlineFilter = ""; state.trackingFilter = "";
-        state.columnFilters = {}; state.statusFilter = "All";
+        state.columnFilters = {}; state.statusFilter = "Active";
         state.sort = "priority"; state.columnSort = {key:"", dir:"asc"};
         clearIssueDates();
         load();

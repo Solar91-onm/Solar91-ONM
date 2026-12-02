@@ -232,9 +232,12 @@ def test_the_heading_shows_the_backlog_not_the_three_rows_on_screen(chromium):
     try:
         heading = page.locator('.ep-issues__section-head h2')
         assert '170' in heading.inner_text(), heading.inner_text()
-        # The removed chips must not come back without this test being reconsidered.
+        # The removed chips must not come back without this test being reconsidered, but the
+        # applied-filters strip stays, showing nothing applied over the default view.
         assert page.locator('[data-issue-status]').count() == 0
-        assert page.locator('.ep-issues__active-filters').count() == 0
+        assert page.locator('.ep-issues__active-filters').count() == 1
+        assert page.locator('.ep-issues__applied-chip').count() == 0
+        assert 'No filters applied' in page.locator('.ep-issues__active-filters').inner_text()
         # A filter only the browser knows about falls back to the rows it holds.
         page.locator('[data-issue-filter="search"]').fill('Fault 1')
         page.wait_for_function(
@@ -250,8 +253,9 @@ def test_health_register_has_no_duplicate_filter_row_and_column_menus_cover_all_
     try:
         assert page.locator(".ep-issues__toolbar-grid").count() == 0
         # Every table column that can be filtered exposes its own header menu instead.
-        assert page.locator("[data-issue-column-filter-toggle]").count() == 13
-        assert page.locator('[data-issue-column-filter-toggle="tracking"]').count() == 1
+        assert page.locator("[data-issue-column-filter-toggle]").count() == 12
+        # Tracking was removed from the register, so it must not have a column menu either.
+        assert page.locator('[data-issue-column-filter-toggle="tracking"]').count() == 0
         assert page.locator('[data-issue-column-filter-toggle="current"]').count() == 1
         assert page.locator('[data-issue-column-filter-toggle="id"]').count() == 1
         assert page.locator('[data-issue-column-filter-toggle="action"]').count() == 1
@@ -262,16 +266,16 @@ def test_health_register_has_no_duplicate_filter_row_and_column_menus_cover_all_
             '[data-issue-column-filter-option="etc"][data-issue-column-filter-value="Deadline: No deadline"]')
         assert deadline_option.count() == 1
         deadline_option.click()
-        # The "Applied filters" strip was removed along with the status chips, so no chip is
-        # drawn for this filter. All three stub rows have no deadline, so all three still match.
-        assert page.locator(".ep-issues__applied-chip").count() == 0
+        # The applied-filters strip tracks it. All three stub rows have no deadline, so all
+        # three still match.
+        assert page.locator(".ep-issues__applied-chip").filter(
+            has_text="Deadline: No deadline").count() == 1
         assert page.locator(".ep-issues__row").count() == 3
 
-        # Each column menu clears itself through its own "All ..." entry, which is why losing
-        # the "Clear all filters" button does not strand a filter.
-        page.locator('[data-issue-column-filter-toggle="etc"]').click()
-        page.locator('[data-issue-column-filter-option="etc"]').first.click()
+        # Clear all filters drops it and returns to the Open + In Progress default.
+        page.locator('[data-issue-action="clear"]').click()
         assert page.locator(".ep-issues__applied-chip").count() == 0
         assert page.locator(".ep-issues__row").count() == 3
+        assert 'Open Issues' in page.locator('.ep-issues__section-head h2').inner_text()
     finally:
         page.close()
