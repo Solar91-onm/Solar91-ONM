@@ -32,7 +32,7 @@
     dayActivity: null, dayActivityDate: "", dayActivityLoading: false, dayActivityError: "",
     // The month's extra-cleaning entries, read only while the filter that shows them is on.
     // null = not asked for. extraNotice is what the form says after a save.
-    extraEntries: null, extraNotice: ""
+    extraEntries: null, extraNotice: "", photoPolicyPlant: "", photoPolicySaving: false, photoPolicyMessage: ""
   };
   // The state assets/js/extra-cleaning.js keeps for its form and for the three per-entry actions.
   // The field names are the ones the plant calendar uses, because the same module reads them.
@@ -813,6 +813,17 @@
     }).join("");
   }
 
+  function photoPolicyHTML() {
+    var user = api().currentUser && api().currentUser();
+    if (!user || user.role !== "O&M Head") return "";
+    var plants = st.rows.filter(function(row) { return !row.washing_unconfigured && row.table_count > 0; });
+    var selected = plants.find(function(row) { return row.plant_id === st.photoPolicyPlant; });
+    return '<details class="ep-wb__photo-policy"' + (selected ? ' open' : '') + '><summary>Photo requirements</summary>' +
+      '<div class="ep-wb__filters"><label><span>Plant</span><select data-wb-photo-policy-plant><option value="">Choose plant</option>' + plants.map(function(row) {
+        return '<option value="' + escape(row.plant_id) + '"' + (selected === row ? ' selected' : '') + '>' + escape(row.plant || row.site_code) + '</option>';
+      }).join('') + '</select></label>' + (selected ? '<label><span>Cleaning photos</span><select data-wb-photo-policy-mode' + (st.photoPolicySaving ? ' disabled' : '') + '><option value="optional"' + (!selected.photo_required ? ' selected' : '') + '>Optional</option><option value="required"' + (selected.photo_required ? ' selected' : '') + '>Required (2 before + 2 after)</option></select></label><button type="button" data-wb-photo-policy-save' + (st.photoPolicySaving ? ' disabled' : '') + '>Save</button>' : '') + '</div>' + (st.photoPolicyMessage ? '<p role="status">' + escape(st.photoPolicyMessage) + '</p>' : '') + '</details>';
+  }
+
   function render(container) {
     var rows = visibleRows();
     var selectedPlant = ui.plant !== "__all" ? rows.find(function (row) {
@@ -880,7 +891,7 @@
           (ui.view === "table" ? "Table" : "Cards") + "</button>" +
       '</div></div></div>' +
       (st.extraNotice ? '<p class="ep-wb__notice" role="status">' + escape(st.extraNotice) + '</p>' : "") +
-      (st.loading || st.error ? "" : extraPanelHTML()) +
+      (st.loading || st.error ? "" : photoPolicyHTML() + extraPanelHTML()) +
       (st.loading
         ? '<div class="ep-pt__loading" role="status">Loading Module Cleaning…</div>'
         : st.error
@@ -910,6 +921,22 @@
   }
 
   function wire(container) {
+    var policyPlant = container.querySelector('[data-wb-photo-policy-plant]');
+    if (policyPlant) policyPlant.addEventListener('change', function() {
+      st.photoPolicyPlant = policyPlant.value; st.photoPolicyMessage = ''; render(container);
+    });
+    var policySave = container.querySelector('[data-wb-photo-policy-save]');
+    if (policySave) policySave.addEventListener('click', function() {
+      var id = st.photoPolicyPlant, mode = container.querySelector('[data-wb-photo-policy-mode]');
+      if (!id || !mode || st.photoPolicySaving) return;
+      st.photoPolicySaving = true; st.photoPolicyMessage = ''; var required = mode.value === 'required'; render(container);
+      api().request('/api/scheduled/washing/plants/' + encodeURIComponent(id) + '/photo-policy', {method:'PUT', body:JSON.stringify({required:required})}).then(function(result) {
+        st.rows.forEach(function(row) { if (row.plant_id === id) row.photo_required = result.photo_required; });
+        st.photoPolicyMessage = 'Photo requirement saved.';
+        if (global.Solar91PortalData && global.Solar91PortalData.invalidate) global.Solar91PortalData.invalidate();
+      }).catch(function(err) { st.photoPolicyMessage = err.message || 'Could not save photo requirement.'; }).then(function() { st.photoPolicySaving = false; if (container.isConnected) render(container); });
+    });
+
     var viewToggle = container.querySelector("[data-wb-view-toggle]");
     if (viewToggle) {
       viewToggle.addEventListener("click", function () {
@@ -1137,7 +1164,7 @@
       global.Solar91WashingBoardPrefill = null;
     }
     clearDayActivity();
-    var month = selectedMonth || st.selectedMonth || monthKey(new Date());
+    var month = (prefill && prefill.month) || selectedMonth || st.selectedMonth || monthKey(new Date());
     st.selectedMonth = month;
     st.month = month;
     st.loading = true;

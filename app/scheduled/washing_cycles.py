@@ -589,21 +589,42 @@ def _is_backfilled(report: WashingDailyReport) -> bool:
     return (created.astimezone(BUSINESS_TZ).date() - report.report_date).days >= PHOTO_REQUIRED_DAYS
 
 
-def _photos_required(report: WashingDailyReport, total_tables: int) -> bool:
-    # Extra cleaning is never required work, and blocking its confirmation on before/after photos
-    # would leave it Pending and uncounted -- which is the very thing that stopped it being recorded
-    # at all. The photo slots stay open on it, so evidence can still be attached.
-    if getattr(report, "is_extra", False):
-        return False
-    return report.job_status == "Done" and report.tables_cleaned < total_tables and not _is_backfilled(report)
+PHOTO_POLICY_KEY = "photo_policy"
 
 
-def _missing_photo_kinds(report: WashingDailyReport, total_tables: int) -> list[str]:
-    """Photo kinds still needed before this report can be confirmed (empty when none are required)."""
-    if not _photos_required(report, total_tables):
+def washing_photo_policy(config: WashingConfig | None) -> bool:
+    policy = (config.cycle_overrides or {}).get(PHOTO_POLICY_KEY, {}) if config else {}
+    return isinstance(policy, dict) and policy.get("required") is True
+
+
+def set_washing_photo_policy(db: Session, user: User, plant_id: UUID, required: bool) -> dict:
+    if user.role != "O&M Head" or not user.is_active:
+        raise HTTPException(403, "Only the O&M Head can change cleaning photo requirements")
+    plant = _plant_for_id(db, plant_id)
+    config = db.scalar(select(WashingConfig).where(WashingConfig.plant_id == plant.id).with_for_update())
+    if config is None:
+        raise HTTPException(409, "Set up module cleaning for this plant first")
+    previous = washing_photo_policy(config)
+    config.cycle_overrides = {**(config.cycle_overrides or {}), PHOTO_POLICY_KEY: {"required": required}}
+    db.add(AuditLog(user_id=user.id, actor_name=user.display_name,
+                    action="Changed cleaning photo requirement", module="Washing", entity_type="plant",
+                    entity_id=plant.site_code, metadata_json={"from": previous, "to": required}))
+    db.commit()
+    invalidate_overview_cache()
+    return {"plant_id": str(plant.id), "photo_required": required}
+
+
+def _photos_required(report: WashingDailyReport, total_tables: int, required: bool = False) -> bool:
+    # Retain the established extra-cleaning and older backfill exemptions. Reviewed records remain frozen.
+    return bool(required and report.job_status == "Done" and not getattr(report, "is_extra", False)
+                and getattr(report, "review_status", "Pending") == "Pending" and not _is_backfilled(report))
+
+
+def _missing_photo_kinds(report: WashingDailyReport, total_tables: int, required: bool = False) -> list[str]:
+    if not _photos_required(report, total_tables, required):
         return []
-    kinds = {str(entry.get("kind", "")).lower() for entry in (report.evidence or []) if isinstance(entry, dict)}
-    return [kind for kind in ("before", "after") if kind not in kinds]
+    slots = {(str(entry.get("kind", "")).lower(), str(entry.get("slot", ""))) for entry in (report.evidence or []) if isinstance(entry, dict) and entry.get("photo_id")}
+    return [f"{kind} {slot}" for kind in ("before", "after") for slot in (1, 2) if (kind, str(slot)) not in slots]
 
 
 def _post_cycle_ids(rows, total_tables: int) -> set:
@@ -684,7 +705,8 @@ def _report_out(report: WashingDailyReport, plant: Plant, viewer: User, config: 
         "has_before": any(e.get("kind") == "before" for e in (report.evidence or []) if isinstance(e, dict)),
         "has_after": any(e.get("kind") == "after" for e in (report.evidence or []) if isinstance(e, dict)),
         "backfilled": backfilled,
-        "photos_required": report.job_status == "Done" and not backfilled and (not table_total or report.tables_cleaned < table_total),
+        "photos_required": _photos_required(report, table_total, washing_photo_policy(config)),
+        "missing_photo_slots": _missing_photo_kinds(report, table_total, washing_photo_policy(config)),
     }
 
 
@@ -1239,6 +1261,7 @@ def _build_overview(db: Session, user: User, include_tables: bool = False, repor
             "table_count": table_count,
             **({"table_range": table_ranges.get(plant.id)} if summary else {}),
             "active": config.active,
+            "photo_required": washing_photo_policy(config),
             "notes": config.notes,
             "district": plant.district,
             "location": plant.location,
@@ -1948,7 +1971,7 @@ def _add_report(
     db: Session, user: User, plant: Plant, manager: bool, total_tables: int, *,
     report_date: date, job_status: str, tables_cleaned: int, exception_reason: str | None,
     remarks: str | None, cleaned_codes: list[str] | None = None, is_extra: bool = False,
-    created_at: datetime | None = None,
+    created_at: datetime | None = None, photo_required: bool = False,
 ) -> tuple[WashingDailyReport, bool]:
     """Create one daily report (no commit, no notification). Returns the report and whether it completed a cycle.
 
@@ -1973,10 +1996,11 @@ def _add_report(
         is_extra=is_extra,
         reported_by_id=user.id,
         reported_by=user.display_name,
+        review_status="Pending",
     )
     if created_at is not None:
         report.created_at = created_at
-    if manager and user.role != "Site Engineer":
+    if manager and user.role != "Site Engineer" and not _photos_required(report, total_tables, photo_required):
         # An O&M entry (e.g. back-filling an older date) is the O&M team's own record, so it needs no second review.
         report.review_status = "Confirmed"
         report.reviewed_by_id = user.id
@@ -2007,7 +2031,7 @@ def create_daily_report(db: Session, user: User, payload: WashingDailyReportRequ
         report_date=report_date, job_status=payload.job_status,
         tables_cleaned=payload.tables_cleaned, exception_reason=payload.exception_reason,
         remarks=payload.remarks, cleaned_codes=payload.cleaned_table_codes,
-        is_extra=payload.is_extra,
+        is_extra=payload.is_extra, photo_required=washing_photo_policy(config),
     )
     _assert_distinct_tables(db, plant.id, [report.cycle_month], total_tables, {report.id})
     cycle_no = report.cycle_no
@@ -2167,6 +2191,7 @@ def create_sheet_reports(db: Session, user: User, payload: WashingSheetRequest) 
             report_date=entry.report_date, job_status=entry.job_status, tables_cleaned=entry.tables_cleaned,
             exception_reason=entry.exception_reason, remarks=entry.remarks, cleaned_codes=cleaned_codes,
             is_extra=entry.is_extra, created_at=stamp + timedelta(microseconds=index),
+            photo_required=washing_photo_policy(config),
         )
         created.append(report)
     months = [report.cycle_month for report in created]
@@ -2673,6 +2698,7 @@ def month_cycles(db: Session, user: User, plant_id: UUID, month: str) -> dict:
         "plant_id": str(plant.id), "plant": plant.plant_name, "site_code": plant.site_code, "month": month,
         "first_day": first.isoformat(), "last_day": first.replace(day=last).isoformat(), "table_count": table_count,
         "cycles": cycles, "pattern": _pattern_out(config), "can_edit": manager,
+        "photo_required": washing_photo_policy(config),
         "summary": _month_wash_summary(month_reports, table_count),
         # every report of the month (rejected ones included) so the cycle sheet can show each day on one row
         "reports": [_report_out(r, plant, user, config, manager, table_count,
@@ -2767,7 +2793,7 @@ def review_daily_report(db: Session, user: User, report_id: UUID, payload: Washi
         raise HTTPException(409, "This washing report has already been reviewed")
     total_tables = _plant_table_count(db, plant.id, config)
     if payload.decision == "Confirm":
-        missing = _missing_photo_kinds(report, total_tables)
+        missing = _missing_photo_kinds(report, total_tables, washing_photo_policy(config))
         if missing:
             raise HTTPException(409, f"Upload {' and '.join(missing)} cleaning photo evidence before confirming this report")
     if payload.decision == "Confirm":
@@ -2846,7 +2872,7 @@ def confirm_sheet_reports(db: Session, user: User, payload: WashingBulkConfirmRe
     if reviewed:
         raise HTTPException(409, "Already reviewed: " + ", ".join(_day_label(report.report_date) for report in reviewed) + ". Refresh and try again.")
     total_tables = _plant_table_count(db, plant.id, config)
-    missing = [report for report in reports if _missing_photo_kinds(report, total_tables)]
+    missing = [report for report in reports if _missing_photo_kinds(report, total_tables, washing_photo_policy(config))]
     if missing:
         raise HTTPException(409, "Upload before and after photos first for " + ", ".join(_day_label(report.report_date) for report in missing))
 

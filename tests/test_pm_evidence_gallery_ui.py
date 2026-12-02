@@ -42,7 +42,8 @@ def test_pm_evidence_gallery_and_progress(chromium):
         assert page.evaluate('sent.checklistItemId') == 'id2'
         assert page.evaluate('sent.phase') == 'after'
         assert page.evaluate('sent.slot') == 2
-        form.get_by_text('4/3 Photos Captured — Ready to Submit',exact=True).wait_for()
+        form.get_by_text('4 photos saved · 0/2 checkpoints complete',exact=True).wait_for()
+        assert form.locator('button[type=submit]').is_disabled()
         assert form.locator('[name=note1]').input_value() == 'Fan abnormality'
     finally:
         page.close()

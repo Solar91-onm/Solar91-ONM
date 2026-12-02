@@ -384,3 +384,56 @@ def test_recurring_pm_camera_rejects_locked_and_wrong_role(client, db):
     b.status = 'Approved'; db.commit()
     login_user(client, db, role='Assignee', email='eligible-assignee-camera@example.com')
     assert client.post('/api/photos', data=payload, files=[photo_file()]).status_code == 201
+
+
+def test_pm_requires_both_photos_per_checkpoint(client, db):
+    from app.pmplan.tracking import PMTrackingActivity, CHECKLISTS, _checklist_item_id
+    from app.core.timeutil import business_today
+    today = business_today()
+    login_user(client, db, role='O&M Head')
+    p = plant(db, 'Required evidence')
+    a = PMTrackingActivity(plant_id=p.id, equipment='Inverter', equipment_id='INV 1', scheduled_on=today)
+    db.add(a); db.commit()
+    checks = [{'result':'OK'} for _ in CHECKLISTS['Inverter']]
+    body={'action':'submit','inspected_on':today.isoformat(),'checks':checks}
+    endpoint=f'/api/pm-plan/tracking/{a.id}/action'
+    assert submit(client,p,kind='pm',ref=str(a.id),category='pm',count=3).status_code==201
+    r=client.post(endpoint,json=body)
+    assert r.status_code==422 and 'Before evidence' in r.text
+    for task in CHECKLISTS['Inverter']:
+        item = _checklist_item_id(a.id, task)
+        payload={'plant_id':str(p.id),'category':'pm','link_type':'pm','link_id':str(a.id),'checklist_item_id':item,'phase':'before','slot':'1'}
+        r=client.post('/api/photos',data=payload,files=[photo_file()]); assert r.status_code==201,r.text
+    r=client.post(endpoint,json=body)
+    assert r.status_code==422 and 'After evidence' in r.text
+
+
+def test_pm_retake_keeps_two_slots_and_replaces_only_selected_photo(client, db):
+    from app.pmplan.tracking import PMTrackingActivity, CHECKLISTS, _checklist_item_id
+    from app.core.timeutil import business_today
+    login_user(client, db, role='O&M Head')
+    p = plant(db, 'Retake')
+    a = PMTrackingActivity(plant_id=p.id, equipment='Inverter', equipment_id='INV 1', scheduled_on=business_today())
+    db.add(a); db.commit()
+    payload = {'plant_id':str(p.id),'category':'pm','link_type':'pm','link_id':str(a.id),'checklist_item_id':_checklist_item_id(a.id,CHECKLISTS['Inverter'][0]),'phase':'before','slot':'1'}
+    old = client.post('/api/photos', data=payload, files=[photo_file()])
+    assert old.status_code == 201, old.text
+    old_id = old.json()['records'][0]['id']
+    after = client.post('/api/photos', data={**payload,'phase':'after','slot':'2'}, files=[photo_file()])
+    assert after.status_code == 201, after.text
+    new = client.post('/api/photos', data={**payload,'replace_photo_id':old_id}, files=[photo_file()])
+    assert new.status_code == 201, new.text
+    assert db.query(SitePhoto).count() == 2
+    assert new.json()['records'][0]['id'] != old_id
+    assert len(StorageStub.objects) == 4
+
+
+def test_cleaning_confirmation_requires_four_distinct_slots():
+    from app.scheduled.washing_cycles import _missing_photo_kinds
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    report = SimpleNamespace(job_status='Done', tables_cleaned=10, is_extra=False, created_at=datetime.now(timezone.utc), report_date=datetime.now(timezone.utc).date(), evidence=[])
+    assert _missing_photo_kinds(report, 10) == []
+    assert len(_missing_photo_kinds(report, 10, True)) == 4
+    report.evidence = [{'kind':phase,'slot':slot,'photo_id':str(uuid.uuid4())} for phase in ('before','after') for slot in (1,2)]
+    assert _missing_photo_kinds(report, 10) == []

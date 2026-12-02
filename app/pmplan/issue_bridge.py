@@ -113,6 +113,7 @@ def create_corrective_issues(db: Session, row, plant: Plant, actor: User, now: d
                       occurred_at=occurred, etc_at=due, source_task=source,
                       legacy_payload={'evidence': [], 'pm_source': {'activity_id': str(row.id),
                           'checklist_item_id': c['id'], 'task': c['task'], 'result': c['result'],
+                          'rectification_evidence_required': bool(c.get('rectification_evidence_required')),
                           'observation': c['note'], 'equipment_id': row.equipment_id,
                           'submitted_by': str(row.submitted_by) if row.submitted_by else None,
                           'submitted_name': row.submitted_name,

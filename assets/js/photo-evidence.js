@@ -86,6 +86,7 @@
       body.append("link_id", options.linkId);
       body.append("submission_id", options.submissionId || submissionId());
       if (options.checklistItemId) body.append("checklist_item_id", options.checklistItemId);
+      if (options.replacePhotoId) body.append("replace_photo_id", options.replacePhotoId);
       if (options.phase) body.append("phase", options.phase);
       if (options.slot !== undefined && options.slot !== null) body.append("slot", String(options.slot));
       files.forEach(function (file) { body.append("files", file.blob, file.name); });

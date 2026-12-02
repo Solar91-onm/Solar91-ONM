@@ -508,8 +508,13 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                   submission_id: uuid.UUID | None = Form(None), phase: str | None = Form(None),
                   slot: int | None = Form(None),
                   checklist_item_id: str | None = Form(None),
+                  replace_photo_id: uuid.UUID | None = Form(None),
                   files: list[UploadFile] = File(...)):
     _role(user, write=True)
+    # Direct Python callers do not receive FastAPI form defaults.
+    replace_photo_id = replace_photo_id if isinstance(replace_photo_id, uuid.UUID) else None
+    if replace_photo_id and (link_type != "pm" or not checklist_item_id or len(files) != 1):
+        raise HTTPException(422, "Replacement requires one PM checkpoint photo")
     plant = _plant(db, user, plant_id)
     if category not in CATEGORIES: raise HTTPException(422, "Choose a valid photo category")
     if len(description) > 300: raise HTTPException(422, "Remark cannot exceed 300 characters")
@@ -627,15 +632,27 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
             first_open = db.scalar(select(_PMActivity).where(_PMActivity.plant_id == plant.id,
                 _PMActivity.scheduled_on.between(first, last), _PMActivity.status != "Approved")
                 .order_by(_PMActivity.scheduled_on, _PMActivity.id).limit(1))
-            if (activity_row.status not in {"Scheduled", "Returned"} or activity_row.scheduled_on > business_today()
+            rectification = (activity_row.status in {"Pending approval", "Approved"}
+                             and phase == "after" and slot == 2 and checklist_item_id
+                             and any(c.get("id") == checklist_item_id and c.get("result") == "Not OK"
+                                     for c in (activity_row.checklist or [])))
+            if not rectification and (activity_row.status not in {"Scheduled", "Returned"} or activity_row.scheduled_on > business_today()
                     or activity_row.equipment not in CHECKLISTS or _blocker(activity_row, first_open)):
                 raise HTTPException(409, "PM activity is not open for recording")
             if checklist_item_id:
                 item_ids = {_checklist_item_id(activity_row.id, task) for task in _checks_for(activity_row)}
                 if checklist_item_id not in item_ids:
                     raise HTTPException(422, "Checklist item not found on this activity — refresh and try again")
-                if db.scalar(select(SitePhoto.id).where(SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
-                        SitePhoto.checklist_item_id == checklist_item_id, SitePhoto.slot == slot).limit(1)):
+                if rectification and not db.scalar(select(SitePhoto.id).where(
+                        SitePhoto.link_type == "pm", SitePhoto.link_id == ref, SitePhoto.plant_id == plant.id,
+                        SitePhoto.checklist_item_id == checklist_item_id, SitePhoto.phase == "before", SitePhoto.slot == 1).limit(1)):
+                    raise HTTPException(422, "Rectification requires existing Before evidence for this checkpoint")
+                occupied = db.scalar(select(SitePhoto.id).where(SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
+                        SitePhoto.checklist_item_id == checklist_item_id, SitePhoto.slot == slot).limit(1))
+                if replace_photo_id:
+                    if rectification or occupied != replace_photo_id:
+                        raise HTTPException(409, "Saved photo changed or cannot be replaced; refresh and retry")
+                elif occupied:
                     raise HTTPException(409, "This PM checkpoint photo slot is already occupied")
 
         try:
@@ -651,7 +668,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                 SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
                 SitePhoto.checklist_item_id == checklist_item_id
             )) or 0
-            if attached_to_item + len(files) > MAX_CHECKPOINT_PHOTOS:
+            if attached_to_item + len(files) - int(bool(replace_photo_id)) > MAX_CHECKPOINT_PHOTOS:
                 raise HTTPException(
                     409,
                     f"A checkpoint can carry {MAX_CHECKPOINT_PHOTOS} photos; "
@@ -693,6 +710,10 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                 SitePhoto.link_type == "washing", SitePhoto.link_id == ref,
                 SitePhoto.phase == phase, SitePhoto.slot == slot
             ))
+    if replace_photo_id:
+        replacing = db.get(SitePhoto, replace_photo_id)
+        if replacing is None or replacing.plant_id != plant.id or replacing.link_id != ref or replacing.checklist_item_id != checklist_item_id or replacing.slot != slot:
+            raise HTTPException(409, "Saved photo changed; refresh and retry")
     release_connection(db)
     settings = _photo_settings(category)
     storage = SupabaseStorage()
@@ -742,7 +763,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
             thumb_path = f"site-photo-thumbnails/{plant.id}/{photo_id}.webp"
             storage.upload(thumb_path, thumbnail, "image/webp")
             uploaded.append(thumb_path)
-            if replacing is not None:
+            if replacing is not None and not replace_photo_id:
                 db.delete(replacing)
                 db.flush()
                 replacing = None
@@ -764,9 +785,16 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
             db.scalar(select(Plant.id).where(Plant.id == plant.id).with_for_update())
             current = db.scalar(select(_PMActivity).where(_PMActivity.id == pm_activity_snapshot[0],
                 _PMActivity.plant_id == plant.id).with_for_update().execution_options(populate_existing=True))
-            if current is None or current.scheduled_on != pm_activity_snapshot[1] or current.status not in {"Scheduled", "Returned"}:
+            if current is None or current.scheduled_on != pm_activity_snapshot[1]:
                 raise HTTPException(409, "PM activity changed during upload; refresh and retry")
             validate_pm_activity(current)
+            if replace_photo_id:
+                old_photo = db.get(SitePhoto, replace_photo_id)
+                if old_photo is None:
+                    raise HTTPException(409, "Saved photo changed; refresh and retry")
+                db.delete(old_photo)
+                db.flush()
+                db.add(AuditLog(user_id=user.id, actor_name=user.display_name, action="Replaced PM checkpoint photo", module="PM", entity_type="pm_tracking_activity", entity_id=ref, metadata_json={"old_photo_id": str(replace_photo_id), "new_photo_id": str(records[0].id), "checkpoint_id": checklist_item_id, "slot": slot}))
             if checklist_item_id:
                 attached = db.scalar(select(func.count(SitePhoto.id)).where(SitePhoto.link_type == "pm",
                     SitePhoto.link_id == ref, SitePhoto.checklist_item_id == checklist_item_id)) or 0

@@ -94,7 +94,7 @@ class IssueRepository:
             stmt = stmt.where(or_(func.lower(Issue.ticket_no).like(like), func.lower(Issue.description).like(like), func.lower(func.coalesce(Issue.vertical, " ")).like(like)))
         # id breaks ties so offset paging ("Load more") never repeats or skips issues created in the same instant.
         ordering = [equipment_priority_rank()] if equipment_priority_order else []
-        return list(self.db.scalars(stmt.order_by(*ordering, Issue.created_at.desc(), Issue.id.desc()).offset(offset).limit(limit)))
+        return list(self.db.scalars(stmt.order_by(*ordering, Issue.created_at.asc() if equipment_priority_order else Issue.created_at.desc(), Issue.id.asc() if equipment_priority_order else Issue.id.desc()).offset(offset).limit(limit)))
 
     def status_counts(
         self, *, plant_id=None, site_code=None, occurred_from=None, occurred_to=None,

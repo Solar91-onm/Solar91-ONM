@@ -121,6 +121,10 @@ class TaskUnitPlanEdit(BaseModel):
     units_per_day: int = Field(ge=1, le=500)
 
 
+class WashingPhotoPolicyRequest(BaseModel):
+    required: bool
+
+
 class WashingSetupRequest(BaseModel):
     plant_id: UUID
     table_count: int = Field(ge=1, le=5000)

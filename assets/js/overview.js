@@ -307,6 +307,17 @@
       if (isRange && fromDate && toDate) applyRange(fromDate.value, toDate.value);
       else loadQuickPeriod(document.querySelector('[data-filter="date"]').value);
     });
+    document.querySelector('[data-overview-clear-view]')?.addEventListener('click', () => {
+      Object.keys(filters).forEach(key => { filters[key] = '__all'; });
+      if (plantInput) plantInput.value = '';
+      if (plantPanel) plantPanel.classList.remove('is-open');
+      document.querySelectorAll('[data-filter]').forEach(sel => { sel.value = sel.dataset.filter === 'date' ? DEFAULT_PERIOD : '__all'; });
+      if (dateToggle) dateToggle.checked = false;
+      if (quickView) quickView.style.display = '';
+      if (rangeView) rangeView.style.display = 'none';
+      recomputeAndRender();
+      loadQuickPeriod(DEFAULT_PERIOD);
+    });
     // The period on screen has just been loaded; reading it again here would be the same
     // request twice on every sign-in.
   }
@@ -1078,6 +1089,7 @@
       if (destination === "washing") {
         global.Solar91WashingBoardPrefill = {
           plant: filters.plant,
+          month: state.rangeEnd.slice(0,7),
           cycle: "all"
         };
         global.Solar91PortalNav.selectView(destination, dateRange);
@@ -1088,7 +1100,7 @@
         // not filter: a ticket raised before the range is still open today. Handing the range
         // to the register would open it on the tickets that OCCURRED in the range, a smaller
         // number than the figure just clicked, so the register opens on every date instead.
-        global.Solar91IssuesPrefill = { allDates: true };
+        global.Solar91IssuesPrefill = { filtered: true, allDates: false };
       }
       if (filters.plant !== "__all") {
         const row = state.allRows.find(({ plant }) => plant.siteCode === filters.plant);

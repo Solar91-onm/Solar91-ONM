@@ -43,7 +43,7 @@
       open: false, loading: false, units: [], summary: null, tickets: [],
       unitsRestricted: false, unitsError: "", summaryError: "", ticketsError: "",
       canEdit: false, plantFilter: "", search: "", severity: "", status: "",
-      plantSearch: "", onlyIssues: false,
+      plantSearch: "", onlyIssues: true,
       saveMessage: "", saveError: false, navigationError: "",
       expanded: [],
       plantSort: { key: "", dir: "" },

@@ -201,6 +201,7 @@ def _out(row, blocker, user, today, summary=False, raised=None, pm_owner_id=None
         return base
     base["photo_count"] = photo_count
     base["photo_slots"] = photo_slots or []
+    base["can_capture_rectification"] = status in {"Pending approval", "Approved"} and user.role in {"Site Engineer", "Assignee", "O&M Head"}
     checks = _checks_for(row)
     # Deterministic checklist item IDs: stable across template edits, same as the DB backfill.
     # Derived here without a write so the GET endpoint stays read-only.
@@ -480,13 +481,13 @@ def tracking_month(db: Annotated[Session, Depends(get_db)], user: Annotated[User
         activity_ids = [str(row.id) for row in rows]
         for offset in range(0, len(activity_ids), 500):
             batch = activity_ids[offset:offset + 500]
-            for link_id, item_id, slot in db.execute(select(
-                    SitePhoto.link_id, SitePhoto.checklist_item_id, SitePhoto.slot
+            for link_id, item_id, slot, photo_id in db.execute(select(
+                    SitePhoto.link_id, SitePhoto.checklist_item_id, SitePhoto.slot, SitePhoto.id
                 ).where(SitePhoto.link_type == "pm", SitePhoto.link_id.in_(batch))):
                 entry = photo_metadata.setdefault(link_id, {"count": 0, "slots": []})
                 entry["count"] += 1
                 if item_id is not None and slot is not None:
-                    entry["slots"].append({"item_id": item_id, "slot": slot})
+                    entry["slots"].append({"item_id": item_id, "slot": slot, "photo_id": str(photo_id)})
     legacy = legacy_calendar(db, user, "pm", month, [p.id for p in portfolio_plants], limit=20001, scheduled_date=scheduled_date)
     legacy_truncated = len(legacy) > 20000
     managed_codes = {p.site_code: (p.id, managed[p.id]) for p in plants if p.id in managed}
@@ -598,9 +599,26 @@ def tracking_action(activity_id: uuid.UUID, payload: TrackingAction,
             raise HTTPException(422, "कृपया PM रिकॉर्ड सबमिट करने से पहले कम से कम 3 फोटो कैप्चर करें।")
         # Preserve the historical item identity and any stored metadata on return.
         previous = {c["task"]: c for c in (row.checklist or []) if isinstance(c, dict) and c.get("task")}
+        evidence = set(db.execute(select(SitePhoto.checklist_item_id, SitePhoto.phase).where(
+            SitePhoto.link_type == "pm", SitePhoto.link_id == str(row.id), SitePhoto.plant_id == row.plant_id,
+            SitePhoto.category == "pm", SitePhoto.checklist_item_id.is_not(None),
+            or_((SitePhoto.phase == "before") & (SitePhoto.slot == 1), (SitePhoto.phase == "after") & (SitePhoto.slot == 2))
+        )).all())
+        missing_before, missing_after = [], []
+        for i, (task, check) in enumerate(zip(expected, payload.checks), 1):
+            item_id = _checklist_item_id(row.id, task)
+            if (item_id, "before") not in evidence:
+                missing_before.append(str(i))
+            if (item_id, "after") not in evidence:
+                missing_after.append(str(i))
+        if missing_before:
+            raise HTTPException(422, "Capture Before evidence for checkpoint(s): " + ", ".join(missing_before))
+        if missing_after:
+            raise HTTPException(422, "Capture After evidence for checkpoint(s): " + ", ".join(missing_after))
         row.checklist = [
             {**previous.get(task, {}), "id": _checklist_item_id(row.id, task), "task": task,
              "result": c.result, "note": c.note.strip(),
+             **({"rectification_evidence_required": True} if c.result == "Not OK" else {}),
              **({"measurements": [m.model_dump() for m in c.measurements]}
                 if "measurements" in c.model_fields_set else {})}
             for task, c in zip(expected, payload.checks)

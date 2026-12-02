@@ -951,7 +951,7 @@
           document.querySelector(navState.pmCalendarOpen ? "[data-calendar-host]" : "[data-pm-overview-host]"),
           { siteCode: plantCode, parent: navState.pmParent, calendar: navState.pmCalendarOpen,
             calendarParent: navState.pmCalendarParent,
-            initialMonth: navState.pmCalendarOpen ? navState.pmCalendarMonth : null,
+            initialMonth: navState.pmCalendarOpen ? navState.pmCalendarMonth : (navState.selectedRange?.endDate || "").slice(0,7) || null,
             eventId: navState.pmCalendarOpen ? navState.pmCalendarEventId : null }
         );
       }

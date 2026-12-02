@@ -1878,7 +1878,7 @@
             (isPdf ? " PDF file" : " photo") + ' ' + slot + '" />' +
         '</button>' +
         (isPdf ? '<small class="ep-calendar__photo-file">PDF · ' + escape(photo.fileName || "evidence.pdf") + '</small>' : "") +
-        '<small class="ep-calendar__photo-file">' + escape(photo.uploader || "Unknown uploader") +
+        '<small class="ep-calendar__photo-file">Captured · ' + escape(photo.uploader || "Unknown uploader") +
           (photo.uploadedAt ? ' · ' + escape(new Date(photo.uploadedAt).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})) : "") + '</small>' +
         (photo.originalPurgedAt ? '<small class="ep-calendar__photo-file">Original purged · thumbnail retained</small>' : "") +
         (report.can_add_evidence
@@ -1892,8 +1892,8 @@
     }
     return '<div class="ep-calendar__photo-slot">' +
       (report.can_add_evidence
-        ? photoSource(report.id, phase, slot, "+ Add " + phase)
-        : '<span class="ep-calendar__photo-empty">Not added</span>') +
+        ? photoSource(report.id, phase, slot, "Capture " + phase + " " + slot)
+        : '<span class="ep-calendar__photo-empty">Not captured</span>') +
       retryAction +
       (error ? '<small class="ep-calendar__photo-error" role="alert">' + escape(error) + '</small>' : "") +
     '</div>';
@@ -1914,7 +1914,7 @@
     var draftId = "draft:" + row.date;
     var opened = state.recordPhotoOpenId === draftId;
     return '<details class="ep-calendar__record-photos" data-record-draft-photos="' + escape(row.date) + '"' +
-      (opened ? " open" : "") + '><summary>Evidence · before and after photos, taken here, upload when this entry is saved</summary>' +
+      (opened ? " open" : "") + '><summary>Photos · ' + ["before","after"].reduce(function(n,phase){return n+[1,2].filter(function(slot){return !!state.recordPendingPhotos[recordPhotoKey(draftId,phase,slot)];}).length;},0) + '/4 selected</summary>' +
       '<div class="ep-calendar__photo-rows">' +
         ["before", "after"].map(function (phase) {
           return '<div class="ep-calendar__photo-row"><strong>' +
@@ -1972,7 +1972,7 @@
   function renderRecordPhotos(state, report) {
     var opened = state.recordPhotoOpenId === report.id;
     return '<details class="ep-calendar__record-photos" data-record-photos="' + escape(report.id) + '"' +
-      (opened ? " open" : "") + '><summary>Photos</summary>' +
+      (opened ? " open" : "") + '><summary>Photo gallery' + (state.recordPhotosLoaded[report.id] ? ' · ' + (state.recordPhotos[report.id] || []).filter(function(p){return p.phase && p.slot;}).length + '/4 captured' : '') + '</summary>' +
       '<div data-record-photo-content="' + escape(report.id) + '">' +
         renderRecordPhotoContent(state, report) +
       '</div>' +

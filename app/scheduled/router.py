@@ -26,6 +26,8 @@ from app.pmplan.alerts import alert_log_out, task_alert_scope
 from app.core.fastjson import json_response
 from app.scheduled.history import history_since, recent_or_open
 from app.scheduled.washing_cycles import add_excused_reason, confirm_sheet_reports, create_daily_report, create_sheet_reports, day_activity, delete_daily_report, export_summary_bytes, get_overview, list_assignees, list_excused_reasons, month_cycles, recount_month, remove_excused_reason, review_daily_report, save_cycle_schedule, save_excused_reasons, set_cycle_date, setup_plant, update_daily_report
+from app.scheduled.schemas import WashingPhotoPolicyRequest
+from app.scheduled.washing_cycles import set_washing_photo_policy
 from app.scheduled.washing_import import MAX_IMPORT_BYTES, export_bytes, import_setup, template_bytes
 
 router = APIRouter(prefix="/api/scheduled", tags=["Preventive Maintenance"])
@@ -650,6 +652,11 @@ def add_washing_compliance_reason(payload: WashingExcusedReasonRequest, db: Anno
 @router.delete("/washing/compliance-reasons", dependencies=[Depends(require_csrf)])
 def remove_washing_compliance_reason(reason: str, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(get_current_user)]):
     return remove_excused_reason(db, user, reason)
+
+
+@router.put("/washing/plants/{plant_id}/photo-policy", dependencies=[Depends(require_csrf)])
+def change_washing_photo_policy(plant_id: UUID, payload: WashingPhotoPolicyRequest, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(get_current_user)]):
+    return set_washing_photo_policy(db, user, plant_id, payload.required)
 
 
 @router.post("/washing/setup", dependencies=[Depends(require_csrf)])
