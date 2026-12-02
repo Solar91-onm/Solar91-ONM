@@ -48,7 +48,10 @@ LAZY_MODULES = ["table-sort", "table-column-filter", "register-io", "plant-detai
                 "welcome-splash",
                 # The notification centre: one bell and one shared poller for the whole portal,
                 # fetched once when the portal boots rather than shipped in the shell.
-                "notifications"]
+                "notifications",
+                # The central Photo Gallery (Site Issue, Module Cleaning and PM evidence):
+                # a role-gated page only three roles can open, so it is never in the shell.
+                "photo-gallery"]
 
 
 def _script_tags(page: str) -> list[str]:

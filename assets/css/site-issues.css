@@ -666,31 +666,35 @@
   white-space: nowrap;
 }
 
+/* 13 columns, 100% exactly, so the register never scrolls sideways. */
 .ep-issues__table th:nth-child(1),
-.ep-issues__table td:nth-child(1) { width: 8%; }
+.ep-issues__table td:nth-child(1) { width: 8%; }  /* Plant */
 .ep-issues__table th:nth-child(2),
-.ep-issues__table td:nth-child(2) { width: 8%; }
+.ep-issues__table td:nth-child(2) { width: 7%; }  /* Equipment */
 .ep-issues__table th:nth-child(3),
-.ep-issues__table td:nth-child(3) { width: 8%; }
+.ep-issues__table td:nth-child(3) { width: 7%; }  /* Sub-problem */
 .ep-issues__table th:nth-child(4),
-.ep-issues__table td:nth-child(4) { width: 12%; }
+.ep-issues__table td:nth-child(4) { width: 12%; }  /* Issue Description */
 .ep-issues__table th:nth-child(5),
-.ep-issues__table td:nth-child(5) { width: 8%; }
+.ep-issues__table td:nth-child(5) { width: 7%; }  /* Maker / Supplier */
 .ep-issues__table th:nth-child(6),
-.ep-issues__table td:nth-child(6) { width: 8%; }
+.ep-issues__table td:nth-child(6) { width: 7%; }  /* Occurred on */
 .ep-issues__table th:nth-child(7),
-.ep-issues__table td:nth-child(7) { width: 8%; }
+.ep-issues__table td:nth-child(7) { width: 7%; }  /* Est. completion */
 .ep-issues__table th:nth-child(8),
-.ep-issues__table td:nth-child(8) { width: 11%; }
+.ep-issues__table td:nth-child(8) { width: 10%; }  /* Assigned to */
 .ep-issues__table th:nth-child(9),
-.ep-issues__table td:nth-child(9) { width: 9%; }
+.ep-issues__table td:nth-child(9) { width: 8%; }  /* Status */
 .ep-issues__table th:nth-child(10),
-.ep-issues__table td:nth-child(10) { width: 7%; }
+.ep-issues__table td:nth-child(10) { width: 8%; }  /* Tracking */
 .ep-issues__table th:nth-child(11),
-.ep-issues__table td:nth-child(11) { width: 8%; }
-/* Action: just the tick, so it takes the icon's width and no more. */
+.ep-issues__table td:nth-child(11) { width: 10%; }  /* Action Log */
 .ep-issues__table th:nth-child(12),
-.ep-issues__table td:nth-child(12) { width: 44px; text-align: center; }
+.ep-issues__table td:nth-child(12) { width: 5%; }  /* Issue ID */
+.ep-issues__table th:nth-child(13),
+.ep-issues__table td:nth-child(13) { width: 4%; }  /* Action */
+.ep-issues__table th:nth-child(13),
+.ep-issues__table td:nth-child(13) { text-align: center; }
 .ep-issues__current-action { max-width: 100%; padding-inline: 5px; white-space: normal; line-height: 1.15; }
 .ep-issues__edit-icon {
   display: inline-flex;
@@ -1380,5 +1384,7 @@
 .ep-issues__active-filters{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 0;border-top:1px solid var(--ep-border,#e6eae7);font-size:11px}
 .ep-issues__active-filters strong{white-space:nowrap}.ep-issues__applied-chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;border:1px solid #c7ddce;border-radius:5px;background:#eff7f1;color:#185333;padding:4px 7px;cursor:pointer;font:inherit}.ep-issues__applied-chip span:first-child{overflow-wrap:anywhere}.ep-issues__clear-all{margin-left:auto}.ep-issues__filter-hint{color:var(--ep-text-muted,#647168);font-size:11px;margin:3px 0}
 .ep-issues__action-cell{min-width:0}.ep-issues__action-summary{display:grid;gap:3px;min-width:0;margin-bottom:5px;color:var(--ep-text,#24372b);font-size:11px;line-height:1.35}.ep-issues__action-summary strong{font-weight:700}.ep-issues__action-summary small{font-size:10px;overflow-wrap:anywhere;color:var(--ep-text-muted,#53645a)}.ep-issues__action-preview{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}.ep-issues__action-next.is-late{color:#a82b24;font-weight:700}
-@media(min-width:761px){.ep-issues__table-wrap{overflow-x:auto;overflow-y:visible}.ep-issues__table{min-width:1100px}.ep-issues__table th:nth-child(10),.ep-issues__table td:nth-child(10){width:15%}.ep-issues__table th{font-size:10px;white-space:normal}.ep-issues__table td{overflow-wrap:anywhere}}
+/* Every column fits the frame: no sideways scrolling on the register. The table is no
+   longer pinned to 1100px, headers and cells wrap instead of being clipped. */
+@media(min-width:761px){.ep-issues__table-wrap{overflow:hidden}.ep-issues__table{min-width:0;width:100%}.ep-issues__table th{font-size:10px;white-space:normal}.ep-issues__table td{overflow-wrap:anywhere;white-space:normal}}
 @media(max-width:760px){.ep-issues__applied-chip,.ep-issues__clear-all{min-height:36px}.ep-issues__clear-all{margin-left:0}}

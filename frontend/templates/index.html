@@ -51,6 +51,7 @@
 <link rel="stylesheet" href="/assets/css/settings.css"/>
 <link rel="stylesheet" href="/assets/css/site-issues.css"/>
 <link rel="stylesheet" href="/assets/css/requirements.css"/>
+<link rel="stylesheet" href="/assets/css/photo-gallery.css"/>
 <link rel="stylesheet" href="/assets/css/plant-details.css"/>
 <link rel="stylesheet" href="/assets/css/design.css"/>
 <link rel="stylesheet" href="/assets/css/liasoning.css"/>
@@ -187,6 +188,14 @@
             <path d="M3 6h.01M3 12h.01M3 18h.01"></path>
           </svg>
           <span class="ep-nav-item__label">Requirements</span>
+        </button>
+        <button class="ep-nav-item ep-nav-item--top" type="button" data-nav="photo-gallery" hidden>
+          <svg class="ep-nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+            <circle cx="8.5" cy="9" r="1.5"></circle>
+            <path d="m21 15-5-5L5 20"></path>
+          </svg>
+          <span class="ep-nav-item__label">Photo Gallery</span>
         </button>
       </div>
 
@@ -414,6 +423,11 @@
             <div data-requirements-host></div>
           </section>
 
+          <!-- ═════════════ PHOTO GALLERY ═════════════ -->
+          <section class="ep-tab-view" data-tab-view="photo-gallery" hidden aria-hidden="true">
+            <div data-photo-gallery-host></div>
+          </section>
+
           <!-- ═════════════ SETTINGS ═════════════ -->
           <section class="ep-tab-view" data-tab-view="settings">
             <div data-settings-host></div>
@@ -503,6 +517,7 @@ window.S91_CONFIG = JSON.parse(document.getElementById("s91-config").textContent
   "plants-table": "/assets/js/plants-table.js",
   "security": "/assets/js/security.js",
   "requirements": "/assets/js/requirements.js",
+  "photo-gallery": "/assets/js/photo-gallery.js",
   "site-issues": "/assets/js/site-issues.js",
   "movable-assets": "/assets/js/movable-assets.js",
   "bom": "/assets/js/bom.js",

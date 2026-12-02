@@ -67,8 +67,10 @@ def open_editor(browser, role="Assignee", status="Assigned", activity=None, widt
         page.add_script_tag(path=str(ROOT / "assets/js" / js))
     page.evaluate("Solar91PortalIssues.render(document.getElementById('host'), {})")
     if page.locator('[data-issue-edit="ISS-0001"]').count() == 0:
-        # The register opens on active work; a finished ticket needs its status filter.
-        page.locator('[data-issue-status="All"]').click()
+        # The register opens on active work and the status chips were removed, so reach a
+        # finished ticket the way the UI now does: search for it.
+        page.locator('[data-issue-filter="search"]').fill("ISS-0001")
+        page.locator('[data-issue-edit="ISS-0001"]').wait_for()
     page.locator('[data-issue-edit="ISS-0001"]').click()
     page.locator(".ep-issues__action-log").wait_for()
     return page

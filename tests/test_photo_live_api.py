@@ -474,6 +474,65 @@ def test_legacy_pm_photo_can_be_linked_to_a_verified_checkpoint(client, db):
     assert audit.metadata_json['photo_id'] == str(photo.id)
 
 
+def test_assigned_pm_assignee_can_link_legacy_photo_to_checkpoint(client, db):
+    from app.pmplan.tracking import PMTrackingActivity, CHECKLISTS, _checklist_item_id
+    from app.core.models import PlantResponsibility
+    from app.core.timeutil import business_today
+
+    assignee = login_user(client, db, role='Assignee', email='pm-photo-link-assignee@example.com')
+    p = plant(db, 'PM Photo Link Assignee')
+    db.add(PlantResponsibility(plant_id=p.id, area='pm', assigned_user_id=assignee.id))
+    task = CHECKLISTS['Inverter'][0]
+    activity = PMTrackingActivity(
+        plant_id=p.id, equipment='Inverter', equipment_id='INV 1',
+        scheduled_on=business_today(), status='Approved', submitted_name='Site Engineer',
+    )
+    db.add(activity); db.flush()
+    activity.checklist = [{'id': _checklist_item_id(activity.id, task), 'task': task, 'result': 'OK'}]
+    photo = SitePhoto(
+        plant_id=p.id, uploaded_by=assignee.id, uploader_name=assignee.display_name,
+        category='pm', description='Older PM evidence', link_type='pm', link_id=str(activity.id),
+        storage_path='legacy/assignee-pm-photo.webp', file_name='assignee-pm-photo.webp',
+        content_type='image/webp', size_bytes=1200,
+    )
+    db.add(photo); db.commit(); db.refresh(photo)
+
+    response = client.patch(f'/api/photos/{photo.id}/checkpoint', json={
+        'activity_id': str(activity.id), 'checklist_item_id': _checklist_item_id(activity.id, task),
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()['checklistItemId'] == _checklist_item_id(activity.id, task)
+
+
+def test_non_pm_assignee_cannot_link_another_plants_legacy_photo(client, db):
+    from app.pmplan.tracking import PMTrackingActivity, CHECKLISTS, _checklist_item_id
+    from app.core.timeutil import business_today
+
+    assignee = login_user(client, db, role='Assignee', email='pm-photo-link-other-assignee@example.com')
+    p = plant(db, 'PM Photo Link Other Assignee')
+    task = CHECKLISTS['Inverter'][0]
+    activity = PMTrackingActivity(
+        plant_id=p.id, equipment='Inverter', equipment_id='INV 1',
+        scheduled_on=business_today(), status='Approved',
+    )
+    db.add(activity); db.flush()
+    activity.checklist = [{'id': _checklist_item_id(activity.id, task), 'task': task, 'result': 'OK'}]
+    photo = SitePhoto(
+        plant_id=p.id, uploaded_by=assignee.id, uploader_name=assignee.display_name,
+        category='pm', description='Older PM evidence', link_type='pm', link_id=str(activity.id),
+        storage_path='legacy/unassigned-pm-photo.webp', file_name='unassigned-pm-photo.webp',
+        content_type='image/webp', size_bytes=1200,
+    )
+    db.add(photo); db.commit(); db.refresh(photo)
+
+    response = client.patch(f'/api/photos/{photo.id}/checkpoint', json={
+        'activity_id': str(activity.id), 'checklist_item_id': _checklist_item_id(activity.id, task),
+    })
+    assert response.status_code == 403
+    db.refresh(photo)
+    assert photo.checklist_item_id is None
+
+
 def test_legacy_pm_photo_link_rejects_checkpoint_from_another_activity(client, db):
     from app.pmplan.tracking import PMTrackingActivity, CHECKLISTS, _checklist_item_id
     from app.core.timeutil import business_today

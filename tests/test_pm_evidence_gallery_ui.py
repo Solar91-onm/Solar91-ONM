@@ -95,3 +95,30 @@ def test_recorded_checklist_opens_overlay_and_legacy_photos_can_be_assigned(chro
         assert page.get_by_role('dialog').count()==0
     finally:
         page.close()
+
+
+def test_pm_assignee_can_see_legacy_photo_checkpoint_assignment_controls(chromium):
+    page = chromium.new_page(viewport={'width': 430, 'height': 900})
+    page.set_default_timeout(5000)
+    try:
+        page.set_content('<main id="host"></main>')
+        for css in ('tokens.css', 'pm-tracking.css'):
+            page.add_style_tag(path=str(ROOT / 'assets/css' / css))
+        page.evaluate('''() => {
+          window.Solar91PortalFormat={escape:v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')};
+          window.Solar91PortalNav={getState:()=>({activeView:'plant-sub',selectedPlant:'P1',selectedSubPage:'pm',pmCalendarOpen:true})};
+          const a={id:'a1',plant_id:'p1',equipment:'Inverter',equipment_id:'INV 1',date:'2026-12-01',status:'Approved',can_submit:false,photo_count:1,checklist:[{id:'id1',task:'Check inverter cleanliness',result:'OK'}],checklistItemIds:['id1'],checks:['Check inverter cleanliness'],permission:'None'};
+          const body={month:'2026-12',today:'2026-12-02',role:'Assignee',plants:[{id:'p1',site_code:'P1',name:'Test plant',configured:true}],activities:[a],templates:{Inverter:['Check inverter cleanliness']},legacy:[],categories:['Inverter'],covered:['Inverter']};
+          window.Solar91PortalAPI={request:async url=>url.startsWith('/api/photos?')?{items:[{id:'legacy-1',thumbnailUrl:'/private/legacy',uploader:'Engineer'}],has_more:false}:body};
+          window.Solar91PhotoEvidence={watch:()=>{},open:()=>{}};
+        }''')
+        page.add_script_tag(path=str(ROOT / 'assets/js' / 'pm-tracking.js'))
+        page.evaluate("Solar91PMTracking.show(document.getElementById('host'),{siteCode:'P1',calendar:true,initialMonth:'2026-12',eventId:'a1'})")
+        page.get_by_role('button', name='View checklist & photos (1)').click()
+        dialog = page.get_by_role('dialog', name='INV 1 · Recorded checklist')
+        dialog.wait_for()
+        card = dialog.locator('[data-pmx-recorded-photo="legacy-1"]').locator('xpath=ancestor::figure')
+        card.locator('[data-pmx-assign-checkpoint]').select_option('id1')
+        assert card.get_by_role('button', name='Assign photo').is_enabled()
+    finally:
+        page.close()

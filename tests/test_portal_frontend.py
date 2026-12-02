@@ -55,6 +55,23 @@ def test_sidebar_order_and_overview_metric_grid(client):
     assert "@media (max-width: 760px) { .ep-metrics { grid-template-columns: 1fr; } }" in styles
 
 
+
+def test_module_cleaning_photo_gallery_is_a_role_gated_top_level_page(client):
+    page = _page(client)
+    assert '<span class="ep-nav-item__label">Photo Gallery</span>' in page
+    assert 'data-nav="photo-gallery"' in page
+    assert 'data-tab-view="photo-gallery"' in page
+    assert re.search(r'"photo-gallery": "/assets/js/photo-gallery\.js\?v=[a-f0-9]+"', page)
+    assert (PORTAL_ASSETS / "js" / "photo-gallery.js").is_file()
+    assert (PORTAL_ASSETS / "css" / "photo-gallery.css").is_file()
+    assert 'data-tab-view="photo-gallery" hidden aria-hidden="true"' in page
+    navigation = (PORTAL_ASSETS / "js" / "navigation.js").read_text(encoding="utf-8")
+    assert 'PHOTO_GALLERY_ROLES = ["O&M Head", "Assignee", "Administration"]' in navigation
+    assert 'photoGallery.hidden = !photoGalleryAllowed' in navigation
+    assert 'photoGalleryView.hidden = !photoGalleryAllowed' in navigation
+    assert 'if (!canOpenPhotoGallery(currentRole)) setOverviewState()' in navigation
+
+
 def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
     from playwright.sync_api import sync_playwright
 
@@ -1094,8 +1111,13 @@ def test_health_issue_register_uses_column_menus_without_duplicate_filter_dropdo
     assert 'deadlineState(issue).toLowerCase() !== term.slice("deadline: ".length)' in issues
     assert 'data-issue-filter="search"' in issues
     assert 'data-issue-filter="sort"' in issues
-    assert 'data-issue-status="Active"' in issues
-    assert 'data-issue-remove-filter' in issues
+    # The status chips and the "Applied filters" strip were removed from the register: it
+    # always opens on Open + In Progress, and search / plant / sort cover the rest.
+    assert 'data-issue-status=' not in issues
+    assert 'data-issue-remove-filter' not in issues
+    assert 'ep-issues__status-filters' not in issues
+    assert 'ep-issues__active-filters' not in issues
+    # The empty-state "Clear filters" button stays: it rescues a search that matched nothing.
     assert 'data-issue-action="clear"' in issues
     assert '.ep-issues__toolbar-grid' not in styles
     assert '.ep-issues__toolbar-field' not in styles

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.database import release_connection
-from app.core.models import AppSetting, AuditLog, Plant, SitePhoto, User
+from app.core.models import AppSetting, AuditLog, Plant, SitePhoto, User, WashingDailyReport
 from app.storage.service import SupabaseStorage
 from app.storage.usage import adjust_bucket_usage
 
@@ -203,3 +203,143 @@ def purge_photo_originals(db: Session, **kwargs) -> dict:
         return _purge_photo_originals(db, **kwargs)
     finally:
         _SWEEP_LOCK.release()
+
+
+# ─────────────────────── Module Cleaning (washing) evidence ───────────────────────
+# Module Cleaning photographs are short-lived operational evidence, not audit history: the
+# washing report keeps its cleaned-table counts, reviewer and review trail forever, while the
+# images themselves are removed in full — original, thumbnail and photo record — three days
+# after upload, so the Supabase bucket does not grow without bound on the free tier.
+#
+# This is deliberately different from the originals sweep above, which only drops the full-size
+# original and keeps the record and thumbnail. Issue and PM evidence is audit history and is
+# never selected here: the sweep matches on link_type == "washing" only.
+WASHING_PHOTO_RETENTION_DAYS = 3
+WASHING_SWEEP_ACTION = "Automatically deleted module cleaning photo after 3 days"
+_WASHING_SWEEP_LOCK = Lock()
+
+
+def _expired_washing_photos(db: Session, cutoff: datetime, limit: int) -> list[SitePhoto]:
+    """Oldest expired Module Cleaning photos first, never the whole table at once."""
+    return list(db.scalars(
+        select(SitePhoto)
+        .where(SitePhoto.link_type == "washing", SitePhoto.created_at < cutoff)
+        .order_by(SitePhoto.created_at, SitePhoto.id)
+        .limit(limit)
+    ))
+
+
+def _washing_photo_bytes(photo: SitePhoto) -> int:
+    """Bytes this photo still occupies: the original only if it has not already been purged."""
+    original = 0 if photo.original_purged_at is not None else int(photo.size_bytes or 0)
+    return original + int(photo.thumbnail_size_bytes or 0)
+
+
+def _washing_photo_paths(photo: SitePhoto) -> list[str]:
+    original = photo.storage_path if photo.original_purged_at is None else None
+    return [path for path in (original, photo.thumbnail_path) if path]
+
+
+def purge_expired_washing_photos(db: Session, *, dry_run: bool = False,
+                                 max_photos: int = MAX_PHOTOS_PER_RUN) -> dict:
+    """Delete Module Cleaning evidence completely once it is older than three days.
+
+    Each photo is removed from Storage *before* its row, and committed one photo at a time, so a
+    Storage failure leaves that photo's record intact for the next run to retry instead of
+    creating a record that points at an object which no longer exists. The washing report's
+    ``evidence`` reference is dropped in the same transaction as the row, so no view is left
+    pointing at a deleted photo.
+
+    ``dry_run`` reports what would be removed and changes nothing.
+    """
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=WASHING_PHOTO_RETENTION_DAYS)
+    limit = max(1, int(max_photos))
+    photos = _expired_washing_photos(db, cutoff, limit)
+    more_remaining = len(photos) == limit
+
+    if dry_run:
+        reclaimable = sum(_washing_photo_bytes(photo) for photo in photos)
+        logger.info("Module cleaning photo retention dry run: photos=%s reclaimable_bytes=%s",
+                    len(photos), reclaimable)
+        return {
+            "dry_run": True,
+            "photos": len(photos),
+            "bytes_reclaimed": reclaimable,
+            "retention_days": WASHING_PHOTO_RETENTION_DAYS,
+            "more_remaining": more_remaining,
+        }
+
+    if not _WASHING_SWEEP_LOCK.acquire(blocking=False):
+        raise ValueError("A Module Cleaning photo cleanup is already running; try again later")
+    deleted = 0
+    reclaimed_total = 0
+    try:
+        for photo in photos:
+            paths = _washing_photo_paths(photo)
+            reclaimed = _washing_photo_bytes(photo)
+            plant = db.get(Plant, photo.plant_id)
+            report = None
+            try:
+                report = db.get(WashingDailyReport, uuid.UUID(photo.link_id or ""))
+            except ValueError:
+                report = None
+            if report is not None and report.plant_id != photo.plant_id:
+                report = None
+            metadata = {
+                "photo_id": str(photo.id), "plant_id": str(photo.plant_id),
+                "report_id": photo.link_id, "uploader": photo.uploader_name,
+                "file_name": photo.file_name, "uploaded_at": photo.created_at.isoformat(),
+                "phase": photo.phase, "slot": photo.slot,
+                "size_bytes": int(photo.size_bytes or 0),
+                "thumbnail_size_bytes": int(photo.thumbnail_size_bytes or 0),
+                "retention_days": WASHING_PHOTO_RETENTION_DAYS,
+                "reason": f"Removed automatically {WASHING_PHOTO_RETENTION_DAYS} days after upload",
+            }
+            if plant is not None:
+                metadata["plant_code"] = plant.site_code
+                metadata["plant_name"] = plant.plant_name
+
+            release_connection(db)
+            storage = SupabaseStorage()
+            # Storage first: a failure here must not leave a record pointing at a deleted object.
+            if paths:
+                try:
+                    storage.remove_strict(paths)
+                except Exception:
+                    db.rollback()
+                    raise
+            if report is not None:
+                report.evidence = [
+                    entry for entry in (report.evidence or [])
+                    if not isinstance(entry, dict)
+                    or (entry.get("photo_id") or entry.get("id")) != str(photo.id)
+                ]
+            db.add(AuditLog(
+                actor_name="System", action=WASHING_SWEEP_ACTION, module="Washing",
+                entity_type="site_photo", entity_id=str(photo.id), metadata_json=metadata,
+            ))
+            db.delete(photo)
+            db.commit()
+            adjust_bucket_usage(storage, -reclaimed)
+            deleted += 1
+            reclaimed_total += reclaimed
+    finally:
+        _WASHING_SWEEP_LOCK.release()
+
+    if deleted:
+        # The washing overview counts saved evidence, so its cached figures are now stale.
+        try:
+            from app.scheduled.washing_cycles import invalidate_overview_cache
+            invalidate_overview_cache()
+        except Exception:  # pragma: no cover - cache invalidation must never fail a sweep
+            logger.warning("Could not invalidate washing overview cache after photo sweep")
+    logger.info("Module cleaning photo retention sweep: photos=%s bytes_reclaimed=%s",
+                deleted, reclaimed_total)
+    return {
+        "dry_run": False,
+        "photos": deleted,
+        "bytes_reclaimed": reclaimed_total,
+        "retention_days": WASHING_PHOTO_RETENTION_DAYS,
+        "more_remaining": more_remaining,
+    }

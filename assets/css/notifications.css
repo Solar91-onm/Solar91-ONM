@@ -241,11 +241,39 @@
 @keyframes ep-task-pop { 0% { transform: scale(.85); } 60% { transform: scale(1.09); } 100% { transform: none; } }
 @keyframes ep-alert-arrive { from { opacity: 0; transform: translateY(-10px) scale(.97); } to { opacity: 1; transform: none; } }
 @media (max-width: 760px) {
-  .ep-notification-alerts { right: max(10px, env(safe-area-inset-right, 0px)); left: max(10px, env(safe-area-inset-left, 0px)); width: auto; top: calc(58px + env(safe-area-inset-top, 0px)); }
-  .ep-notification-alert { grid-template-columns: 42px minmax(0, 1fr) 44px; padding: 10px 8px 10px 10px; gap: 6px 8px; }
-  .ep-alert-bell { width: 42px; height: 42px; border-radius: 12px; }
-  .ep-alert-bell svg { width: 34px; height: 34px; }
-  .ep-notification-alert .ep-toast__view, .ep-notification-alert .ep-toast__close { min-height: 44px; min-width: 44px; }
+  /* Compact field-PWA alerts: keep the alert visible without covering the work screen. */
+  .ep-notification-alerts {
+    right: max(8px, env(safe-area-inset-right, 0px));
+    left: max(8px, env(safe-area-inset-left, 0px));
+    width: auto; top: calc(54px + env(safe-area-inset-top, 0px));
+    max-height: min(44dvh, 330px); overflow-y: auto; overscroll-behavior: contain;
+    gap: 7px; padding: 2px 18px 6px 2px;
+  }
+  .ep-notification-alert {
+    grid-template-columns: 34px minmax(0, 1fr) 44px;
+    padding: 7px 7px 7px 8px; gap: 5px 7px;
+    border-width: 1px; border-radius: 12px 12px 4px 12px;
+    box-shadow: 2px 3px 0 var(--bubble-shadow), 0 4px 12px #1018141c;
+  }
+  .ep-notification-alert::before { right: -9px; width: 16px; height: 12px; }
+  .ep-notification-alert::after { right: -6px; width: 13px; height: 10px; }
+  .ep-alert-bell { width: 34px; height: 34px; border-radius: 9px; }
+  .ep-alert-bell svg { width: 27px; height: 27px; }
+  .ep-alert-label { font-size: 9px; letter-spacing: .035em; }
+  .ep-notification-alert .ep-toast__body { gap: 2px; }
+  .ep-notification-alert .ep-toast__title { font-size: var(--ep-fs-sm); line-height: 1.25; }
+  .ep-notification-alert .ep-toast__text {
+    font-size: var(--ep-fs-xs); line-height: 1.3; max-height: 3.9em;
+    overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+  }
+  /* Preserve comfortable 44px touch targets even while the bubble itself is compact. */
+  .ep-notification-alert .ep-toast__view,
+  .ep-notification-alert .ep-toast__close { min-height: 44px; min-width: 44px; }
+  .ep-notification-alert .ep-toast__view { padding: 5px 8px; border-radius: 7px; font-size: var(--ep-fs-xs); }
+  .ep-notification-alert .ep-toast__close { font-size: 16px; border-radius: 7px; }
+}
+@media all and (display-mode: standalone) and (max-width: 760px) {
+  .ep-notification-alerts { top: calc(50px + env(safe-area-inset-top, 0px)); max-height: min(42dvh, 300px); }
 }
 @media (prefers-reduced-motion: reduce) {
   .ep-notification-alert, .ep-notification-alert.is-leaving, .ep-notification-alert.is-repeat,

@@ -544,51 +544,17 @@
     return (issue.latestAction && issue.latestAction.day_status) || "Action recorded";
   }
 
-  function activeFilterSummary(context) {
-    var filters = [];
-    function add(key, label, value) { if (value) filters.push({key:key, label:label + ": " + value}); }
-    add("search", "Search", state.search.trim());
-    add("plant", "Plant", state.plantFilter);
-    add("row-plant", "Selected plant", state.selectedIssuePlantCode);
-    add("equipment", "Equipment", state.equipmentFilter);
-    add("deadline", "Deadline", state.deadlineFilter);
-    add("tracking", "Work tracking", state.trackingFilter);
-    if (state.statusFilter !== "All") add("status", "Status", state.statusFilter === "Active" ? "Open + in progress" : statusLabel(state.statusFilter));
-    if (state.issueDateStart || state.issueDateEnd) add("dates", "Occurred", (state.issueDateStart || "Any date") + " – " + (state.issueDateEnd || "Any date"));
-    Object.keys(state.columnFilters).forEach(function (key) {
-      var column = COLUMNS.find(function (c) { return c.key === key; });
-      var value = state.columnFilters[key];
-      if (key === "etc" && String(value || "").indexOf("Deadline: ") === 0) {
-        add("column:" + key, "Deadline", String(value).slice("Deadline: ".length));
-      } else {
-        add("column:" + key, column ? column.label : key, value);
-      }
-    });
-    return '<div class="ep-issues__active-filters" aria-label="Applied filters"><strong>Applied filters (' + filters.length + ')</strong>' +
-      filters.map(function (f) { return '<button type="button" class="ep-issues__applied-chip" data-issue-remove-filter="' + escape(f.key) + '" aria-label="Remove ' + escape(f.label) + '"><span>' + escape(f.label) + '</span><span aria-hidden="true">×</span></button>'; }).join("") +
-      (!filters.length ? '<span class="ep-issues__filter-hint">No filters applied</span>' : '') +
-      '<button type="button" class="ep-issues__button ep-issues__clear-all" data-issue-action="clear">Clear all filters</button></div>';
-  }
-
   function clearIssueDates() {
     state.issueDatePeriod = "all"; state.issueMonth = ""; state.issueDateRangeMode = false;
     state.issueDateStart = ""; state.issueDateEnd = "";
     state.issueDateDraftStart = ""; state.issueDateDraftEnd = ""; state.issueDateError = "";
   }
 
-  function renderFilters(context, unfilteredRows) {
+  // The status chips and the "Applied filters" strip were removed: the register always opens
+  // on Open + In Progress, and search / plant / sort remain for everything else. unfilteredRows
+  // is still accepted so the call sites stay unchanged.
+  function renderFilters(context, unfilteredRows) {   // eslint-disable-line no-unused-vars
     var isPlant = !!context.plantCode;
-    var totals = serverTotals(context);
-    function chipCount(status) {
-      if (totals) return totalForStatus(totals, status);
-      if (status === "All") return unfilteredRows.length;
-      if (status === "Active") {
-        return unfilteredRows.filter(function (issue) {
-          return statusGroup(issue.status) !== "Solved";
-        }).length;
-      }
-      return countByStatus(unfilteredRows, status);
-    }
     return '<section class="ep-issues__filters" aria-label="Issue filters">' +
       '<div class="ep-issues__filter-row">' +
         '<label class="ep-issues__search"><span class="ep-issues__sr-only">Search issues</span>' +
@@ -600,18 +566,7 @@
             plantOptions() + '</select></label>') +
         '<label class="ep-issues__select"><span class="ep-issues__sr-only">Sort issues</span><select data-issue-filter="sort">' +
           '<option value="priority">Default order</option><option value="recent">Recently reported</option><option value="oldest">Oldest first</option></select></label>' +
-      '</div><div class="ep-issues__status-filters" aria-label="Filter by issue status">' +
-        '<button type="button" data-issue-status="Active" class="' + (state.statusFilter === "Active" ? "is-active" : "") + '">' +
-          'Open + in progress <b>' + chipCount("Active") + '</b></button>' +
-        '<button type="button" data-issue-status="All" class="' + (state.statusFilter === "All" ? "is-active" : "") + '">All <b>' +
-          chipCount("All") + '</b></button>' +
-        STATUSES.map(function (status) {
-          return '<button type="button" data-issue-status="' + escape(status) + '"' +
-            (state.statusFilter === status ? ' class="is-active"' : "") + ">" +
-            '<i class="ep-issues__dot ep-issues__dot--' + statusTone(status) + '"></i>' +
-            escape(statusLabel(status)) + ' <b>' + chipCount(status) + '</b></button>';
-        }).join("") +
-      '</div>' + activeFilterSummary(context) + '</section>';
+      '</div></section>';
   }
 
   // Keep the issue ID beside the row action so plant and issue details lead the register.
@@ -2694,20 +2649,6 @@
         },
         onImported: function () { state.loaded = false; renderView(); }
       })) return;
-      var removeFilter = event.target.closest("[data-issue-remove-filter]");
-      if (removeFilter) {
-        var key = removeFilter.dataset.issueRemoveFilter;
-        if (key === "dates") { clearIssueDates(); load(); return; }
-        if (key === "search") state.search = "";
-        else if (key === "plant") state.plantFilter = "";
-        else if (key === "row-plant") state.selectedIssuePlantCode = "";
-        else if (key === "equipment") state.equipmentFilter = "";
-        else if (key === "deadline") state.deadlineFilter = "";
-        else if (key === "tracking") state.trackingFilter = "";
-        else if (key === "status") state.statusFilter = "All";
-        else if (key.indexOf("column:") === 0) delete state.columnFilters[key.slice(7)];
-        renderView(); return;
-      }
       var sortButton = event.target.closest("[data-issue-sort]");
       if (sortButton) {
         global.Solar91PortalSort.next(state.columnSort, sortButton.getAttribute("data-issue-sort"));

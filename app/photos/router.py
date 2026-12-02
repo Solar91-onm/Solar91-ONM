@@ -11,14 +11,14 @@ import json
 import re
 from sqlalchemy import Text
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from PIL import Image, ImageDraw
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import and_, case, cast, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -28,6 +28,7 @@ from app.core.fastjson import json_response
 from app.core.models import AuditLog, InventoryItem, Issue, IssueHistory, OMTask, Plant, PlantResponsibility, SitePhoto, User, WashingConfig, WashingDailyReport, WashingTable
 from app.core.security import get_current_user, require_csrf, user_scoped_plant_ids, ensure_plant_scope
 from app.photos.imaging import PhotoSettings, header_matches, optimize_photo
+from app.photos.retention import WASHING_PHOTO_RETENTION_DAYS
 from app.storage.service import SupabaseStorage
 from app.storage.usage import adjust_bucket_usage, bucket_usage_bytes
 
@@ -251,6 +252,24 @@ def _valid_uuid(s):
     except (ValueError, AttributeError): return False
 
 
+
+
+def _may_assign_pm_checkpoint_photo(db: Session, user: User, plant: Plant, activity) -> bool:
+    """Return whether this user may map an unassigned photo on this PM activity."""
+    if not user.is_active:
+        return False
+    if user.role == "O&M Head":
+        return True
+    if user.role == "Assignee":
+        pm_owner = db.scalar(select(PlantResponsibility.assigned_user_id).where(
+            PlantResponsibility.plant_id == plant.id,
+            PlantResponsibility.area == "pm",
+        ))
+        return pm_owner == user.id
+    if user.role == "Site Engineer":
+        return activity.submitted_by == user.id
+    return False
+
 def _admin(user: User) -> None:
     if not user.is_active or user.role not in {"O&M Head", "Administration"}:
         raise HTTPException(403, "Administrator access is required")
@@ -333,6 +352,383 @@ def manual_retention_purge(db: Annotated[Session, Depends(get_db)], user: Annota
         raise HTTPException(422, str(error)) from error
 
 
+# The portfolio-wide Photo Gallery is intentionally narrower than record-level evidence access.
+# Site Engineers and Supervisors may still capture and view evidence inside the records they are
+# authorised to work on, but cannot open this gallery.
+PHOTO_GALLERY_ROLES = {"O&M Head", "Assignee", "Administration"}
+# Every photo source the gallery shows. Inventory, safety and other evidence stays out: there is
+# no operational record to show beside it, and no workflow asks for it here.
+GALLERY_LINK_TYPES = ("issue", "washing", "pm")
+GALLERY_SOURCE_LABELS = {"issue": "Site Issue", "washing": "Module Cleaning",
+                         "pm": "Preventive Maintenance"}
+# Which PlantResponsibility area configures the Assignee who may delete a photo of each source.
+# Module Cleaning keeps using WashingConfig, exactly as the rest of the washing workflow does.
+GALLERY_RESPONSIBILITY_AREA = {"pm": "pm", "issue": "health"}
+# Only Module Cleaning evidence is swept after three days. PM and Site Issue photographs are
+# audit history and are kept, so the gallery must not advertise a deletion date for them.
+GALLERY_SWEPT_LINK_TYPES = {"washing"}
+GALLERY_DELETE_ACTIONS = {"washing": "Deleted module cleaning photo",
+                          "issue": "Deleted site issue photo",
+                          "pm": "Deleted PM photo"}
+GALLERY_DELETE_MODULES = {"washing": "Washing", "issue": "Issues", "pm": "PM"}
+# WASHING_PHOTO_RETENTION_DAYS is defined in app/photos/retention.py, next to the sweep that
+# enforces it, so the window the gallery advertises and the window actually applied cannot drift.
+
+
+def _photo_gallery_role(user: User) -> None:
+    if not user.is_active or user.role not in PHOTO_GALLERY_ROLES:
+        raise HTTPException(403, "The Photo Gallery is not available for this account")
+
+
+def _can_delete_gallery_photo(db: Session, user: User, plant_id: uuid.UUID, link_type: str) -> bool:
+    """O&M Head and Administration may delete any gallery photo.
+
+    An Assignee may delete only for a plant they are configured for, in the area that owns that
+    photo's record: WashingConfig for Module Cleaning, PlantResponsibility('pm') for PM and
+    PlantResponsibility('health') for Site Issues.
+    """
+    if user.role in {"O&M Head", "Administration"}:
+        return True
+    if user.role != "Assignee":
+        return False
+    if link_type == "washing":
+        config = db.get(WashingConfig, plant_id)
+        return bool(config and config.assigned_user_id == user.id)
+    area = GALLERY_RESPONSIBILITY_AREA.get(link_type)
+    if area is None:
+        return False
+    owner = db.get(PlantResponsibility, (plant_id, area))
+    return bool(owner and owner.assigned_user_id == user.id)
+
+
+def _uuid_text_match(column):
+    # link_id is text for the shared SitePhoto model; normalize UUID formatting so these joins
+    # work with both PostgreSQL UUIDs and SQLite's CHAR(32) test representation.
+    return func.replace(cast(column, Text), "-", "") == func.replace(SitePhoto.link_id, "-", "")
+
+
+def _washing_report_join():
+    # Constrained on link_type too: with several photo sources in one query, an unconstrained id
+    # comparison could in principle attach a report to a photo of another kind.
+    return and_(SitePhoto.link_type == "washing", _uuid_text_match(WashingDailyReport.id))
+
+
+def _gallery_joins(stmt, activity_model):
+    """Plant plus each source's own record, so one page needs no follow-up query per photo."""
+    return (stmt
+            .join(Plant, SitePhoto.plant_id == Plant.id)
+            .outerjoin(WashingDailyReport, _washing_report_join())
+            .outerjoin(Issue, and_(SitePhoto.link_type == "issue",
+                                   Issue.ticket_no == SitePhoto.link_id,
+                                   Issue.deleted_at.is_(None)))
+            .outerjoin(activity_model, and_(SitePhoto.link_type == "pm",
+                                            _uuid_text_match(activity_model.id))))
+
+
+@router.get("/gallery")
+def photo_gallery(
+    db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(get_current_user)],
+    plant_id: str = "all", q: str = "", uploader: str = "all", phase: str = "all",
+    source: str = "all", review_status: str = "all", from_date: date | None = None,
+    to_date: date | None = None, sort: str = "newest", offset: int = Query(0, ge=0, le=5000),
+    limit: int = Query(48, ge=1, le=100),
+):
+    """A role-gated, searchable gallery of Site Issue, Module Cleaning and PM evidence."""
+    _photo_gallery_role(user)
+    from app.pmplan.tracking import PMTrackingActivity   # imported here to avoid an import cycle
+
+    if source not in {"all", *GALLERY_LINK_TYPES}:
+        raise HTTPException(422, "Choose a valid photo source")
+    if phase not in {"all", "before", "after", "general"}:
+        raise HTTPException(422, "Choose a valid photo phase")
+    if review_status not in {"all", "Pending", "Confirmed", "Rejected"}:
+        raise HTTPException(422, "Choose a valid report status")
+    if sort not in {"newest", "oldest"}:
+        raise HTTPException(422, "Choose newest or oldest first")
+    if from_date and to_date and from_date > to_date:
+        raise HTTPException(422, "The start date must be on or before the end date")
+
+    stmt = _gallery_joins(
+        select(SitePhoto, Plant, WashingDailyReport, Issue, PMTrackingActivity), PMTrackingActivity
+    ).where(SitePhoto.link_type.in_(GALLERY_LINK_TYPES))
+    if source != "all":
+        stmt = stmt.where(SitePhoto.link_type == source)
+    if plant_id != "all":
+        if not _valid_uuid(plant_id):
+            raise HTTPException(422, "Choose a valid plant")
+        stmt = stmt.where(SitePhoto.plant_id == uuid.UUID(plant_id))
+    if uploader != "all":
+        stmt = stmt.where(SitePhoto.uploader_name == uploader)
+    if phase == "general":
+        stmt = stmt.where(SitePhoto.phase.is_(None))
+    elif phase != "all":
+        stmt = stmt.where(SitePhoto.phase == phase)
+    if review_status != "all":
+        # The review state belongs to a Module Cleaning report, so this also narrows the view to
+        # Module Cleaning photographs.
+        stmt = stmt.where(SitePhoto.link_type == "washing",
+                          WashingDailyReport.review_status == review_status)
+    if from_date:
+        stmt = stmt.where(SitePhoto.created_at >= datetime.combine(from_date, datetime.min.time(), timezone.utc))
+    if to_date:
+        stmt = stmt.where(SitePhoto.created_at < datetime.combine(to_date + timedelta(days=1), datetime.min.time(), timezone.utc))
+    if q.strip():
+        for word in q.strip().split()[:8]:
+            term = f"%{word[:70]}%"
+            stmt = stmt.where(or_(
+                SitePhoto.description.ilike(term), SitePhoto.file_name.ilike(term),
+                SitePhoto.uploader_name.ilike(term), Plant.site_code.ilike(term),
+                Plant.plant_name.ilike(term), WashingDailyReport.remarks.ilike(term),
+                cast(WashingDailyReport.cycle_no, Text).ilike(term),
+                Issue.ticket_no.ilike(term), Issue.description.ilike(term),
+                Issue.status.ilike(term),
+                PMTrackingActivity.equipment.ilike(term),
+                PMTrackingActivity.equipment_id.ilike(term),
+                PMTrackingActivity.remarks.ilike(term),
+            ))
+
+    filtered = stmt.order_by(None).with_only_columns(SitePhoto.id).subquery()
+    total = int(db.scalar(select(func.count()).select_from(filtered)) or 0)
+    order = ((SitePhoto.created_at.asc(), SitePhoto.id.asc()) if sort == "oldest"
+             else (SitePhoto.created_at.desc(), SitePhoto.id.desc()))
+    rows = db.execute(stmt.order_by(*order).offset(offset).limit(limit + 1)).all()
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+
+    # One lookup per responsibility table for the whole page, never one per photo. Only an
+    # Assignee needs them: the other two roles may delete regardless.
+    configs: dict = {}
+    responsibilities: dict = {}
+    plant_ids = {plant.id for _, plant, _, _, _ in rows}
+    if plant_ids and user.role == "Assignee":
+        configs = {row.plant_id: row for row in db.scalars(
+            select(WashingConfig).where(WashingConfig.plant_id.in_(plant_ids)))}
+        responsibilities = {(row.plant_id, row.area): row for row in db.scalars(
+            select(PlantResponsibility).where(PlantResponsibility.plant_id.in_(plant_ids)))}
+
+    def may_delete(photo: SitePhoto, plant: Plant) -> bool:
+        if user.role in {"O&M Head", "Administration"}:
+            return True
+        if user.role != "Assignee":
+            return False
+        if photo.link_type == "washing":
+            config = configs.get(plant.id)
+            return bool(config and config.assigned_user_id == user.id)
+        area = GALLERY_RESPONSIBILITY_AREA.get(photo.link_type)
+        owner = responsibilities.get((plant.id, area)) if area else None
+        return bool(owner and owner.assigned_user_id == user.id)
+
+    items = []
+    for photo, plant, report, issue, activity in rows:
+        item = _row(photo, plant)
+        item.update({
+            "plantCode": plant.site_code,
+            "sourceLabel": GALLERY_SOURCE_LABELS.get(photo.link_type, "Evidence"),
+            "canDelete": may_delete(photo, plant),
+            # Only Module Cleaning evidence is swept; the rest is audit history and is kept.
+            "deleteAfterAt": ((photo.created_at + timedelta(days=WASHING_PHOTO_RETENTION_DAYS)).isoformat()
+                              if photo.link_type in GALLERY_SWEPT_LINK_TYPES else None),
+        })
+        if photo.link_type == "washing":
+            item.update({
+                "recordRef": f"Cycle {report.cycle_no}" if report else "Report unavailable",
+                "recordStatus": report.review_status if report else "Report unavailable",
+                "reportDate": report.report_date.isoformat() if report else None,
+                "cycleMonth": report.cycle_month if report else None,
+                "cycleNo": report.cycle_no if report else None,
+                "jobStatus": report.job_status if report else None,
+                "reviewStatus": report.review_status if report else "Report unavailable",
+                "reportedBy": report.reported_by if report else None,
+                "reportRemarks": report.remarks if report else None,
+            })
+        elif photo.link_type == "issue":
+            item.update({
+                "recordRef": issue.ticket_no if issue else (photo.link_id or "Issue unavailable"),
+                "recordStatus": issue.status if issue else "Issue unavailable",
+                "reviewStatus": issue.status if issue else "Issue unavailable",
+                "issueTicket": issue.ticket_no if issue else photo.link_id,
+                "issueStatus": issue.status if issue else None,
+                "issueDescription": (issue.description or "")[:280] if issue else None,
+                "reportDate": issue.occurred_at.isoformat() if issue and issue.occurred_at else None,
+            })
+        else:
+            item.update({
+                "recordRef": activity.equipment_id if activity else "Activity unavailable",
+                "recordStatus": activity.status if activity else "Activity unavailable",
+                "reviewStatus": activity.status if activity else "Activity unavailable",
+                "pmEquipment": activity.equipment if activity else None,
+                "pmEquipmentId": activity.equipment_id if activity else None,
+                "pmStatus": activity.status if activity else None,
+                "reportDate": activity.scheduled_on.isoformat() if activity else None,
+            })
+        items.append(item)
+
+    uploaders = sorted({name for name in db.scalars(
+        select(SitePhoto.uploader_name).where(SitePhoto.link_type.in_(GALLERY_LINK_TYPES))
+        .distinct().order_by(SitePhoto.uploader_name)
+    ) if name})
+    return json_response({
+        "items": items, "total": total, "offset": offset, "limit": limit,
+        "has_more": has_more, "next_offset": offset + len(items) if has_more else None,
+        "uploaders": uploaders, "sources": list(GALLERY_LINK_TYPES),
+        "source_labels": GALLERY_SOURCE_LABELS,
+        "retention_days": WASHING_PHOTO_RETENTION_DAYS,
+        "retention_active": get_settings().storage_configured,
+        "retention_note": (
+            "Module Cleaning photos are permanently deleted from Storage and the photo register "
+            "72 hours after upload. Site Issue and PM evidence is kept as audit history."
+        ),
+    })
+
+
+@router.get("/gallery/activity")
+def photo_gallery_activity(
+    db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(get_current_user)],
+    limit: int = Query(100, ge=1, le=200),
+):
+    _photo_gallery_role(user)
+    actions = (
+        "Uploaded washing photo evidence", "Removed washing photo evidence",
+        "Deleted module cleaning photo", "Automatically deleted module cleaning photo after 3 days",
+        "Deleted site issue photo", "Deleted PM photo",
+    )
+    rows = list(db.scalars(select(AuditLog).where(
+        AuditLog.action.in_(actions)
+    ).order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(limit)))
+    report_ids = set()
+    plant_ids = set()
+    for row in rows:
+        metadata = row.metadata_json or {}
+        if row.entity_type == "washing_daily_report":
+            try:
+                report_ids.add(uuid.UUID(row.entity_id or ""))
+            except ValueError:
+                pass
+        if metadata.get("plant_id") and _valid_uuid(metadata.get("plant_id")):
+            plant_ids.add(uuid.UUID(metadata["plant_id"]))
+    reports = {report.id: report for report in db.scalars(
+        select(WashingDailyReport).where(WashingDailyReport.id.in_(report_ids))
+    )} if report_ids else {}
+    plant_ids.update(report.plant_id for report in reports.values())
+    plants = {plant.id: plant for plant in db.scalars(
+        select(Plant).where(Plant.id.in_(plant_ids))
+    )} if plant_ids else {}
+    result = []
+    for row in rows:
+        metadata = dict(row.metadata_json or {})
+        report = None
+        if row.entity_type == "washing_daily_report":
+            try:
+                report = reports.get(uuid.UUID(row.entity_id or ""))
+            except ValueError:
+                report = None
+        plant_id = uuid.UUID(metadata["plant_id"]) if metadata.get("plant_id") and _valid_uuid(metadata.get("plant_id")) else (report.plant_id if report else None)
+        plant = plants.get(plant_id) if plant_id else None
+        if plant:
+            metadata.setdefault("plant_code", plant.site_code)
+            metadata.setdefault("plant_name", plant.plant_name)
+        if report:
+            metadata.setdefault("report_date", report.report_date.isoformat())
+            metadata.setdefault("cycle_no", report.cycle_no)
+            metadata.setdefault("cycle_month", report.cycle_month)
+            metadata.setdefault("review_status", report.review_status)
+        if "photos" not in metadata and isinstance(metadata.get("photo_ids"), list):
+            metadata["photos"] = [{"id": photo_id} for photo_id in metadata["photo_ids"]]
+        result.append({
+            "id": str(row.id), "action": row.action, "actor": row.actor_name or "System",
+            "at": row.created_at.isoformat() if row.created_at else None,
+            "entityId": row.entity_id, "metadata": metadata,
+        })
+    return result
+
+
+@router.delete("/gallery/{photo_id}", dependencies=[Depends(require_csrf)])
+def delete_gallery_photo(
+    photo_id: uuid.UUID, db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+):
+    """Permanently remove one gallery photo from private Storage and the photo register.
+
+    The operational record it belonged to is never changed: a Module Cleaning report keeps its
+    counts and review trail, an issue keeps its history (and gains a line recording the removal),
+    and a PM activity keeps its checklist. Only the photograph goes.
+    """
+    _photo_gallery_role(user)
+    photo = db.scalar(select(SitePhoto).where(SitePhoto.id == photo_id).with_for_update())
+    if photo is None or photo.link_type not in GALLERY_LINK_TYPES:
+        raise HTTPException(404, "Gallery photo was not found")
+    plant = db.get(Plant, photo.plant_id)
+    if plant is None:
+        raise HTTPException(404, "The photo's plant was not found")
+    if not _can_delete_gallery_photo(db, user, plant.id, photo.link_type):
+        raise HTTPException(403, "Only the configured Assignee for this plant, O&M Head or Administration can delete this photo")
+
+    report = None
+    issue = None
+    if photo.link_type == "washing":
+        try:
+            report = db.get(WashingDailyReport, uuid.UUID(photo.link_id or ""))
+        except ValueError:
+            report = None
+        if report is not None and report.plant_id != plant.id:
+            report = None
+    elif photo.link_type == "issue":
+        issue = db.scalar(select(Issue).where(Issue.ticket_no == photo.link_id,
+                                             Issue.deleted_at.is_(None)))
+        if issue is not None and issue.plant_id != plant.id:
+            issue = None
+
+    metadata = {
+        "photo_id": str(photo.id), "plant_id": str(plant.id), "plant_code": plant.site_code,
+        "plant_name": plant.plant_name, "source": photo.link_type,
+        "record_id": photo.link_id, "uploader": photo.uploader_name,
+        "file_name": photo.file_name, "uploaded_at": photo.created_at.isoformat(),
+        "phase": photo.phase, "slot": photo.slot, "size_bytes": photo.size_bytes,
+        "thumbnail_size_bytes": int(photo.thumbnail_size_bytes or 0),
+        "reason": "Manually deleted from the Photo Gallery",
+    }
+    if photo.link_type == "washing":
+        metadata["report_id"] = photo.link_id
+    paths = [path for path in (photo.storage_path if photo.original_purged_at is None else None,
+                               photo.thumbnail_path) if path]
+    reclaimed = (0 if photo.original_purged_at is not None else int(photo.size_bytes or 0)) + int(photo.thumbnail_size_bytes or 0)
+    link_type, link_id, photo_pk = photo.link_type, photo.link_id, str(photo.id)
+    release_connection(db)
+    storage = SupabaseStorage()
+    # Storage deletion must succeed before the database row is removed. A failed Storage call
+    # leaves the gallery row intact so the operator can retry instead of creating an orphan.
+    storage.remove_strict(paths)
+    if report is not None:
+        report.evidence = [entry for entry in (report.evidence or [])
+                           if not isinstance(entry, dict) or
+                           (entry.get("photo_id") or entry.get("id")) != photo_pk]
+    if issue is not None:
+        # The issue's own action log must show that evidence was removed, and by whom.
+        db.add(IssueHistory(
+            issue_id=issue.id, action="issue.photo_removed",
+            note="Removed linked evidence photo from the Photo Gallery", actor_id=user.id,
+            actor_name=user.display_name, metadata_json={"photo_id": photo_pk},
+        ))
+    db.add(AuditLog(
+        user_id=user.id, actor_name=user.display_name,
+        action=GALLERY_DELETE_ACTIONS[link_type], module=GALLERY_DELETE_MODULES[link_type],
+        entity_type="site_photo", entity_id=photo_pk, metadata_json=metadata,
+    ))
+    db.delete(photo)
+    db.commit()
+    adjust_bucket_usage(storage, -reclaimed)
+    issue_photo_count = _sync_issue_photo_count(db, link_id) if link_type == "issue" else None
+    if link_type == "washing":
+        try:
+            from app.scheduled.washing_cycles import invalidate_overview_cache
+            invalidate_overview_cache()
+        except Exception:
+            pass
+    return {"deleted": True, "photo_id": str(photo_id), "plant": plant.site_code,
+            "source": link_type, "issue_photo_count": issue_photo_count,
+            "bytes_reclaimed": reclaimed}
+
+
 @router.delete("/{photo_id}", dependencies=[Depends(require_csrf)])
 def delete_photo(photo_id: uuid.UUID, db: Annotated[Session, Depends(get_db)],
                  user: Annotated[User, Depends(get_current_user)]):
@@ -346,8 +742,15 @@ def delete_photo(photo_id: uuid.UUID, db: Annotated[Session, Depends(get_db)],
         report = _check_washing_photo_write(db, user, link_id)
         report.evidence = [
             entry for entry in (report.evidence or [])
-            if not isinstance(entry, dict) or entry.get("photo_id") != str(photo.id)
+            if not isinstance(entry, dict) or (entry.get("photo_id") or entry.get("id")) != str(photo.id)
         ]
+        db.add(AuditLog(
+            user_id=user.id, actor_name=user.display_name,
+            action="Removed washing photo evidence", module="Washing",
+            entity_type="washing_daily_report", entity_id=str(link_id),
+            metadata_json={"photo_id": str(photo.id), "plant_id": str(photo.plant_id),
+                           "uploader": photo.uploader_name, "file_name": photo.file_name},
+        ))
     elif photo.link_type == "issue":
         issue = db.scalar(select(Issue).where(Issue.ticket_no == link_id, Issue.deleted_at.is_(None)))
         if issue is None or issue.plant_id != plant.id:
@@ -356,13 +759,6 @@ def delete_photo(photo_id: uuid.UUID, db: Annotated[Session, Depends(get_db)],
             issue_id=issue.id, action="issue.photo_removed",
             note="Removed linked evidence photo", actor_id=user.id,
             actor_name=user.display_name, metadata_json={"photo_id": str(photo_id)},
-        ))
-    elif photo.link_type == "washing":
-        db.add(AuditLog(
-            user_id=user.id, actor_name=user.display_name,
-            action="Removed washing photo evidence", module="Washing",
-            entity_type="washing_daily_report", entity_id=str(link_id),
-            metadata_json={"photo_id": str(photo_id)},
         ))
     release_connection(db)
     paths = [path for path in (photo.storage_path, photo.thumbnail_path) if path]
@@ -406,19 +802,15 @@ def link_pm_photo_to_checkpoint(photo_id: uuid.UUID, payload: PMCheckpointPhotoL
         raise HTTPException(404, "PM activity was not found for this photograph")
     if not any(isinstance(item, dict) and item.get("result") for item in (activity.checklist or [])):
         raise HTTPException(409, "Legacy photographs can only be assigned to an already recorded PM checklist")
-    if user.role == "O&M Head":
-        allowed = True
-    elif user.role == "Assignee":
-        pm_owner = db.scalar(select(PlantResponsibility.assigned_user_id).where(
-            PlantResponsibility.plant_id == plant.id, PlantResponsibility.area == "pm"
-        ))
-        allowed = pm_owner == user.id
-    elif user.role == "Site Engineer":
-        allowed = activity.submitted_by == user.id
-    else:
-        allowed = False
-    if not allowed:
-        raise HTTPException(403, "Only the O&M Head, the plant's PM Assignee or the submitting Site Engineer can assign this photograph")
+    # Checkpoint mapping is a PM workflow action, not an unrestricted photo edit.
+    # The O&M Head can map evidence portfolio-wide; an Assignee can do so only for
+    # plants where they hold the PM responsibility; a Site Engineer can map only
+    # evidence on the checklist they personally submitted.
+    if not _may_assign_pm_checkpoint_photo(db, user, plant, activity):
+        raise HTTPException(
+            403,
+            "Only the O&M Head, this plant's PM Assignee or the submitting Site Engineer can assign this photograph",
+        )
     valid_items = {_checklist_item_id(activity.id, task): task for task in _checks_for(activity)}
     task = valid_items.get(payload.checklist_item_id)
     if task is None:
@@ -897,7 +1289,14 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                 user_id=user.id, actor_name=user.display_name,
                 action="Uploaded washing photo evidence", module="Washing",
                 entity_type="washing_daily_report", entity_id=str(ref),
-                metadata_json={"photo_ids": [str(photo.id) for photo in records]},
+                metadata_json={
+                    "photo_ids": [str(photo.id) for photo in records],
+                    "photos": [{"id": str(photo.id), "file_name": photo.file_name,
+                                "phase": photo.phase, "slot": photo.slot,
+                                "uploaded_at": photo.created_at.isoformat()} for photo in records],
+                    "plant_id": str(plant.id), "plant_code": plant.site_code,
+                    "plant_name": plant.plant_name, "report_id": str(ref),
+                },
             ))
         if kind == "issue":
             issue = db.scalar(select(Issue).where(Issue.ticket_no == ref))

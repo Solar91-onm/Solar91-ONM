@@ -1,0 +1,435 @@
+/**
+ * photo-gallery.css — the central Module Cleaning photo gallery.
+ *
+ * Uses the portal's existing tokens (tokens.css) only: white surfaces, warm neutral borders,
+ * Solar91 green as the single accent. No new colours, fonts, shadows or animations are
+ * introduced, so this page reads as part of the same portal as Requirements and Site Issues.
+ *
+ * The grid is auto-fill so one rule covers desktop, tablet and the installed PWA on a phone;
+ * tiles keep a fixed aspect ratio and the <img> carries width/height, so the gallery never
+ * reflows as thumbnails arrive.
+ */
+
+.ep-gallery {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ep-s-4);
+  max-width: var(--ep-content-max);
+}
+
+/* ───────────────────────────── header ───────────────────────────── */
+
+.ep-gallery__hero {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ep-s-3);
+  flex-wrap: wrap;
+}
+
+.ep-gallery__title {
+  margin: 0;
+  font-size: var(--ep-fs-xl);
+  line-height: var(--ep-lh-tight);
+  color: var(--ep-text-strong);
+}
+
+.ep-gallery__subtitle {
+  margin: var(--ep-s-1) 0 0;
+  font-size: var(--ep-fs-sm);
+  color: var(--ep-text-muted);
+}
+
+.ep-gallery__hero-actions {
+  display: flex;
+  gap: var(--ep-s-2);
+  flex-wrap: wrap;
+}
+
+.ep-gallery__ghost-button {
+  font: inherit;
+  font-size: var(--ep-fs-sm);
+  padding: var(--ep-s-2) var(--ep-s-3);
+  border: 1px solid var(--ep-border);
+  border-radius: var(--ep-radius-sm);
+  background: var(--ep-bg);
+  color: var(--ep-text);
+  cursor: pointer;
+}
+
+.ep-gallery__ghost-button:hover {
+  border-color: var(--ep-border-strong);
+  background: var(--ep-bg-subtle);
+}
+
+.ep-gallery__ghost-button:focus-visible {
+  outline: 2px solid var(--ep-accent-ring);
+  outline-offset: 1px;
+}
+
+.ep-gallery__retention {
+  margin: 0;
+  padding: var(--ep-s-2) var(--ep-s-3);
+  border: 1px solid var(--ep-amber-soft);
+  border-radius: var(--ep-radius-sm);
+  background: var(--ep-amber-soft);
+  color: var(--ep-text);
+  font-size: var(--ep-fs-xs);
+}
+
+/* ───────────────────────────── filters ───────────────────────────── */
+
+.ep-gallery__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ep-s-2) var(--ep-s-3);
+  align-items: flex-end;
+  padding: var(--ep-s-3);
+  border: 1px solid var(--ep-border-soft);
+  border-radius: var(--ep-radius-md);
+  background: var(--ep-bg-subtle);
+}
+
+.ep-gallery__field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ep-s-1);
+  min-width: 9rem;
+  flex: 0 1 auto;
+}
+
+.ep-gallery__field--search {
+  flex: 1 1 16rem;
+  min-width: 12rem;
+}
+
+.ep-gallery__field > span {
+  font-size: var(--ep-fs-micro);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ep-text-faint);
+}
+
+.ep-gallery__field input,
+.ep-gallery__field select {
+  font: inherit;
+  font-size: var(--ep-fs-sm);
+  padding: var(--ep-s-2);
+  border: 1px solid var(--ep-border);
+  border-radius: var(--ep-radius-sm);
+  background: var(--ep-bg);
+  color: var(--ep-text);
+  min-height: 2.25rem;
+}
+
+.ep-gallery__field input:focus-visible,
+.ep-gallery__field select:focus-visible {
+  outline: 2px solid var(--ep-accent-ring);
+  outline-offset: 1px;
+  border-color: var(--ep-accent);
+}
+
+.ep-gallery__clear {
+  font: inherit;
+  font-size: var(--ep-fs-sm);
+  padding: var(--ep-s-2) var(--ep-s-3);
+  border: 1px solid var(--ep-border);
+  border-radius: var(--ep-radius-sm);
+  background: var(--ep-bg);
+  color: var(--ep-text-muted);
+  cursor: pointer;
+  min-height: 2.25rem;
+}
+
+.ep-gallery__clear:hover {
+  color: var(--ep-text);
+  border-color: var(--ep-border-strong);
+}
+
+/* ───────────────────────── messages and states ───────────────────────── */
+
+.ep-gallery__message {
+  margin: 0;
+  padding: var(--ep-s-2) var(--ep-s-3);
+  border-radius: var(--ep-radius-sm);
+  font-size: var(--ep-fs-sm);
+  border: 1px solid var(--ep-accent-soft);
+  background: var(--ep-accent-soft);
+  color: var(--ep-text);
+}
+
+.ep-gallery__message.is-error {
+  border-color: var(--ep-red-soft);
+  background: var(--ep-red-soft);
+  color: var(--ep-red);
+}
+
+.ep-gallery__loading,
+.ep-gallery__empty {
+  margin: 0;
+  padding: var(--ep-s-6) var(--ep-s-3);
+  text-align: center;
+  color: var(--ep-text-muted);
+  font-size: var(--ep-fs-sm);
+  grid-column: 1 / -1;
+}
+
+/* ───────────────────────────── the grid ───────────────────────────── */
+
+.ep-gallery__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+  gap: var(--ep-s-3);
+}
+
+.ep-gallery__tile {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  border: 1px solid var(--ep-border-soft);
+  border-radius: var(--ep-radius-md);
+  background: var(--ep-bg);
+  box-shadow: var(--ep-shadow-sm);
+  overflow: hidden;
+}
+
+.ep-gallery__thumb {
+  position: relative;
+  display: block;
+  padding: 0;
+  border: 0;
+  background: var(--ep-bg-muted);
+  cursor: zoom-in;
+  aspect-ratio: 4 / 3;
+  width: 100%;
+}
+
+.ep-gallery__thumb:focus-visible {
+  outline: 2px solid var(--ep-accent-ring);
+  outline-offset: -2px;
+}
+
+.ep-gallery__thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* The image has no src until it scrolls into view; keep the box calm until then. */
+  background: var(--ep-bg-muted);
+}
+
+.ep-gallery__phase {
+  position: absolute;
+  top: var(--ep-s-1);
+  left: var(--ep-s-1);
+  padding: 0.1rem 0.4rem;
+  border-radius: var(--ep-radius-xs);
+  background: rgba(16, 24, 20, 0.72);
+  color: var(--ep-text-inverse);
+  font-size: var(--ep-fs-micro);
+  letter-spacing: 0.03em;
+}
+
+.ep-gallery__meta {
+  display: grid;
+  gap: 0.1rem;
+  padding: var(--ep-s-2);
+  font-size: var(--ep-fs-xs);
+  color: var(--ep-text-muted);
+  min-width: 0;
+}
+
+.ep-gallery__meta > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ep-gallery__plant {
+  font-family: var(--ep-font-mono);
+  font-size: var(--ep-fs-xs);
+  color: var(--ep-text-strong);
+}
+
+.ep-gallery__plant-name,
+.ep-gallery__uploaded {
+  color: var(--ep-text-faint);
+}
+
+.ep-gallery__report {
+  color: var(--ep-text);
+}
+
+/* Which workflow the photo came from: Site Issue, Module Cleaning or PM. */
+.ep-gallery__source {
+  justify-self: start;
+  font-size: var(--ep-fs-micro);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--ep-accent-strong);
+}
+
+.ep-gallery__status {
+  justify-self: start;
+  padding: 0.05rem 0.4rem;
+  border-radius: var(--ep-radius-xs);
+  font-size: var(--ep-fs-micro);
+  border: 1px solid var(--ep-border);
+  background: var(--ep-bg-subtle);
+  color: var(--ep-text-muted);
+}
+
+.ep-gallery__status.is-confirmed {
+  border-color: var(--ep-accent-soft);
+  background: var(--ep-accent-soft);
+  color: var(--ep-accent-strong);
+}
+
+.ep-gallery__status.is-pending {
+  border-color: var(--ep-amber-soft);
+  background: var(--ep-amber-soft);
+  color: var(--ep-amber);
+}
+
+.ep-gallery__status.is-rejected {
+  border-color: var(--ep-red-soft);
+  background: var(--ep-red-soft);
+  color: var(--ep-red);
+}
+
+.ep-gallery__retention-chip {
+  justify-self: start;
+  font-family: var(--ep-font-mono);
+  font-size: var(--ep-fs-micro);
+  color: var(--ep-amber);
+}
+
+.ep-gallery__delete {
+  font: inherit;
+  font-size: var(--ep-fs-xs);
+  margin: 0 var(--ep-s-2) var(--ep-s-2);
+  padding: var(--ep-s-2);
+  border: 1px solid var(--ep-border);
+  border-radius: var(--ep-radius-sm);
+  background: var(--ep-bg);
+  color: var(--ep-red);
+  cursor: pointer;
+  min-height: 2.25rem;     /* a comfortable touch target on a phone */
+}
+
+.ep-gallery__delete:hover:not(:disabled) {
+  border-color: var(--ep-red);
+  background: var(--ep-red-soft);
+}
+
+.ep-gallery__delete:disabled {
+  cursor: progress;
+  color: var(--ep-text-faint);
+}
+
+/* ───────────────────────── upload history ───────────────────────── */
+
+.ep-gallery__activity {
+  border: 1px solid var(--ep-border-soft);
+  border-radius: var(--ep-radius-md);
+  background: var(--ep-bg);
+  padding: var(--ep-s-2);
+  max-height: 20rem;
+  overflow: auto;
+}
+
+.ep-gallery__activity-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 1px;
+}
+
+.ep-gallery__activity-row {
+  display: grid;
+  grid-template-columns: minmax(10rem, 1.4fr) minmax(8rem, 1.4fr) minmax(6rem, 1fr) auto;
+  gap: var(--ep-s-2);
+  align-items: baseline;
+  padding: var(--ep-s-2);
+  border-bottom: 1px solid var(--ep-border-soft);
+  font-size: var(--ep-fs-xs);
+}
+
+.ep-gallery__activity-row:last-child {
+  border-bottom: 0;
+}
+
+.ep-gallery__activity-action {
+  color: var(--ep-text-strong);
+}
+
+.ep-gallery__activity-where,
+.ep-gallery__activity-actor {
+  color: var(--ep-text-muted);
+}
+
+.ep-gallery__activity-at {
+  color: var(--ep-text-faint);
+  font-family: var(--ep-font-mono);
+  font-size: var(--ep-fs-micro);
+  text-align: right;
+}
+
+/* ───────────────────────────── footer ───────────────────────────── */
+
+.ep-gallery__footer {
+  display: flex;
+  justify-content: center;
+}
+
+.ep-gallery__more {
+  font: inherit;
+  font-size: var(--ep-fs-sm);
+  padding: var(--ep-s-2) var(--ep-s-5);
+  border: 1px solid var(--ep-border);
+  border-radius: var(--ep-radius-sm);
+  background: var(--ep-bg);
+  color: var(--ep-text);
+  cursor: pointer;
+  min-height: 2.5rem;
+}
+
+.ep-gallery__more:hover:not(:disabled) {
+  border-color: var(--ep-accent);
+  color: var(--ep-accent-strong);
+}
+
+.ep-gallery__more:disabled {
+  cursor: progress;
+  color: var(--ep-text-faint);
+}
+
+/* ───────────────────────── phone and PWA ───────────────────────── */
+
+@media (max-width: 760px) {
+  .ep-gallery__grid {
+    grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
+    gap: var(--ep-s-2);
+  }
+
+  .ep-gallery__filters {
+    padding: var(--ep-s-2);
+  }
+
+  .ep-gallery__field,
+  .ep-gallery__field--search {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  /* Stack the history rows rather than squeezing four columns onto a phone. */
+  .ep-gallery__activity-row {
+    grid-template-columns: 1fr;
+    gap: 0.1rem;
+  }
+
+  .ep-gallery__activity-at {
+    text-align: left;
+  }
+}
