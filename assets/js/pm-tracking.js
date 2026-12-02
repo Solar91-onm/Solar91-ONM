@@ -7,7 +7,7 @@
   const todayMonth = () => new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit"}).format(new Date());
   const short = {"Inverter":"Inverter","ACCB":"ACCB","IDT Transformer":"IDT","VCB":"VCB","4 Pole + ACDB + Aux. TX":"4 Pole + ACDB + Aux","Transmission line":"TX line","GSS visit":"GSS","Earth pit":"Earth pit","Miscellaneous":"Misc."};
   const statuses = ["Approved","Pending approval","Overdue","Returned","Locked","Due today","Scheduled","Permission requested","Permission granted","Permission denied","Not assigned","Existing work order"];
-  const tones = {"Approved":"green","Pending approval":"amber","Overdue":"red","Returned":"red","Locked":"purple","Due today":"today-tone","Scheduled":"blue","Not assigned":"neutral","Existing work order":"neutral","Existing completed":"green","Existing plan":"neutral"};
+  const tones = {"Approved":"green","Pending approval":"amber","Overdue":"red","Returned":"orange","Locked":"purple","Due today":"today-tone","Scheduled":"blue","Not assigned":"neutral","Existing work order":"neutral","Existing completed":"green","Existing plan":"neutral"};
   const statusTone = a => tones[a.label] || "neutral";
   let rememberedMonth = "", active = null, portfolioMemo = null;
   const roleName = a => a.role || "";
@@ -29,7 +29,11 @@
   const pill = (label,tone) => `<span class="s91pm-pill s91pm-${tone||tones[label]||"neutral"}">${e(label)}</span>`;
   const option = (value,label,current) => `<option value="${e(value)}"${value===current?" selected":""}>${e(label)}</option>`;
   const count = (r, predicate) => r.filter(predicate).length;
-  const stats = r => ({total:r.length,approved:count(r,a=>a.status==="Approved"),pending:count(r,a=>a.status==="Pending approval"),late:count(r,a=>a.late),locked:count(r,a=>!!a.blocker),requests:count(r,a=>a.permission==="Requested"&&!!a.blocker)});
+  const stats = r => ({total:r.length,approved:count(r,a=>a.status==="Approved"),pending:count(r,a=>a.status==="Pending approval"),returned:count(r,a=>a.status==="Returned"),late:count(r,a=>a.late),locked:count(r,a=>!!a.blocker),requests:count(r,a=>a.permission==="Requested"&&!!a.blocker)});
+  // Primary states are mutually exclusive. Past due and locked can overlap with them.
+  function distribution(r){const result={Approved:0,"Pending approval":0,Returned:0,Overdue:0,Scheduled:0};for(const a of r){const state=a.status==="Approved"?"Approved":a.status==="Pending approval"?"Pending approval":a.status==="Returned"?"Returned":a.late?"Overdue":"Scheduled";result[state]++;}return result;}
+  function statusSegments(r){const parts=Object.entries(distribution(r)).filter(([,n])=>n);const desc=parts.map(([label,n])=>`${label}: ${n}`).join(' · ');return `<div class="s91pm-segments" role="img" aria-label="${e(desc)}" title="${e(desc)}">${parts.map(([label,n])=>`<i class="s91pm-seg-${tones[label]}" style="flex:${n}"></i>`).join('')}</div><small class="s91pm-segment-label">${parts.map(([label,n])=>`${e(label)} ${n}`).join(' · ')}</small>`;}
+
   const pct = s => s.total?Math.round(s.approved/s.total*100):null;
   const matches = (a,s) => (!s.equipment||a.equipment===s.equipment) && (!s.status||(s.status==="Overdue"?a.late||a.label==="Overdue":s.status.startsWith("Permission ")?a.permission?.toLowerCase()===s.status.slice(11):a.label===s.status)) && (!s.day||a.date===s.day) && (!s.query||[a.equipment,a.equipment_id,a.label,a.date,a.reference].join(" ").toLowerCase().includes(s.query.toLowerCase()));
   function category(a) {
@@ -59,10 +63,12 @@
     if(!n.total)return p.configured?"Awaiting assignment":"Not planned";
     if(n.approved===n.total)return "Completed";
     if(n.late)return "Overdue";
+    if(n.returned)return "Returned";
     if(n.pending)return "Pending approval";
+    if(!n.approved)return "Not started";
     return "On track";
   }
-  function plantTone(status) {return {"Completed":"green","On track":"green","Pending approval":"amber","Overdue":"red","Awaiting assignment":"neutral","Not planned":"neutral"}[status]||"neutral";}
+  function plantTone(status) {return {"Completed":"green","On track":"green","Pending approval":"amber","Returned":"orange","Not started":"neutral","Overdue":"red","Awaiting assignment":"neutral","Not planned":"neutral"}[status]||"neutral";}
   const complianceLabels={on_schedule:"On schedule",behind:"Behind",not_started:"Not started",not_planned:"Not planned"};
   const complianceTones={on_schedule:"green",behind:"red",not_started:"amber",not_planned:"neutral"};
   const complianceBadge=p=>p.compliance?pill(complianceLabels[p.compliance]||p.compliance,complianceTones[p.compliance]||"neutral"):"";
@@ -100,9 +106,9 @@
       if(l.length) return `<div class="s91pm-cell s91pm-cell-neutral"><b>${l.some(a=>a.label==='Not assigned')?'Not assigned':l.some(a=>a.source==='legacy')?'Existing':'Plan only'}</b>${compact?'':`<small>${l.length} record${l.length===1?'':'s'}</small>`}</div>`;
       return `<span class="s91pm-muted">—</span>`;
     }
-    const c=n.approved===n.total?"green":n.late?"red":n.pending?"amber":n.locked?"purple":"blue";
-    const text=n.approved===n.total?"Approved":n.late?`${n.late} overdue`:n.pending?`${n.pending} review`:n.locked?`${n.locked} locked`:"Scheduled";
-    return `<div class="s91pm-cell s91pm-cell-${c}"><div><b>${n.approved}/${n.total}</b><span>${e(text)}</span></div><div class="s91pm-cellbar"><i style="width:${pct(n)||0}%"></i></div>${s.selectedDate?`<small class="s91pm-day-units">${listed.map(a=>e(a.equipment_id)).join(", ")}</small>`:""}</div>`;
+    const c=n.approved===n.total?"green":n.late?"red":n.returned?"orange":n.pending?"amber":n.locked?"purple":"blue";
+    const text=n.approved===n.total?"Approved":n.late?`${n.late} overdue`:n.returned?`${n.returned} returned`:n.pending?`${n.pending} review`:n.locked?`${n.locked} locked`:"Scheduled";
+    return `<div class="s91pm-cell s91pm-cell-${c}"><div><b>${n.approved}/${n.total}</b><span>${e(text)}</span></div>${statusSegments(r)}${n.locked?`<small>${n.locked} locked (overlap)</small>`:""}${s.selectedDate?`<small class="s91pm-day-units">${listed.map(a=>e(a.equipment_id)).join(", ")}</small>`:""}</div>`;
   }
   function portfolio(s) {
     const rows=s.data.plants.filter(p=>{
@@ -112,14 +118,15 @@
     return header(s)+kpis(s,s.activities,true)+`<div class="s91pm-panel"><div class="s91pm-section-head"><div><h2>Plant-wise maintenance</h2><p>Approved / assigned activities · ${rows.length} plants shown</p></div>${viewToggle(s)}</div>${s.selectedDate?`<div class="s91pm-note s91pm-date-scope" role="status">Showing work scheduled on ${e(dlabel(s.selectedDate))}.${btn("Clear date","clear-date")}</div>`:""}${filters(s,true)}${legend()}`+
       (!rows.length?`<div class="s91pm-empty" role="status">${s.selectedDate?`No plants have work scheduled on ${e(dlabel(s.selectedDate))} that matches these filters.`:"No plants match these filters."}</div>`:
       s.layout==="cards"?`<div class="s91pm-cards">${rows.map(p=>{const r=rollup(s,p),st=plantStatus(r,p);return `<button type="button" class="s91pm-plantcard s91pm-accent-${plantTone(st)}" data-pmx="plant" data-code="${e(p.site_code)}"><div class="s91pm-cardhead"><strong>${e(p.name)}</strong><small>${e(p.site_code)} · ${e(p.pm_assignee||"PM unassigned")}</small></div>${progress(r)}<div class="s91pm-mini-grid">${cats.map(c=>`<div><small>${e(short[c]||c)}</small>${cell(s,p,c,true)}</div>`).join("")}</div><div class="s91pm-wrap">${pill(st,plantTone(st))}${complianceBadge(p)}</div></button>`;}).join("")}</div>`:
-      `<div class="s91pm-scroll" tabindex="0" role="region" aria-label="Plant maintenance matrix, scroll for more columns"><table class="s91pm-matrix"><thead><tr><th>Plant</th><th>Approved progress</th>${cats.map(c=>`<th title="${e(c)}">${e(short[c]||c)}</th>`).join("")}<th>Attention</th></tr></thead><tbody>${rows.map(p=>{const r=rollup(s,p),n=stats(r),st=plantStatus(r,p);return `<tr><th><button class="s91pm-plant-link" data-pmx="plant" data-code="${e(p.site_code)}">${e(p.name)}<small>${e(p.site_code)} · ${e(p.pm_assignee||"PM unassigned")}</small></button></th><td>${progress(r)}</td>${cats.map(c=>`<td>${cell(s,p,c)}</td>`).join("")}<td><div class="s91pm-wrap">${pill(st,plantTone(st))}${complianceBadge(p)}</div><small class="s91pm-block">${n.pending} review · ${n.locked} locked</small></td></tr>`;}).join("")}</tbody></table></div>`)+`<p class="s91pm-foot">Existing plans/work orders are context, not included in the new checklist approval totals. Unassigned plan markers are not counted as completed.</p></div>`;
+      `<div class="s91pm-scroll" tabindex="0" role="region" aria-label="Plant maintenance matrix, scroll for more columns"><table class="s91pm-matrix"><thead><tr><th>Plant</th><th>Approved progress</th>${cats.map(c=>`<th title="${e(c)}">${e(short[c]||c)}</th>`).join("")}<th>Attention</th></tr></thead><tbody>${rows.map(p=>{const r=rollup(s,p),n=stats(r),st=plantStatus(r,p);return `<tr><th><button class="s91pm-plant-link" data-pmx="plant" data-code="${e(p.site_code)}">${e(p.name)}<small>${e(p.site_code)} · ${e(p.pm_assignee||"PM unassigned")}</small></button></th><td>${progress(r)}</td>${cats.map(c=>`<td>${cell(s,p,c)}</td>`).join("")}<td><div class="s91pm-wrap">${pill(st,plantTone(st))}${complianceBadge(p)}</div><small class="s91pm-block">${n.pending} review · ${n.returned} returned · ${n.late} past due · ${n.locked} locked</small></td></tr>`;}).join("")}</tbody></table></div>`)+`<p class="s91pm-foot">Existing plans/work orders are context, not included in the new checklist approval totals. Unassigned plan markers are not counted as completed.</p></div>`;
   }
   function statusBadges(a) {return pill(a.label,statusTone(a))+(a.permission==="Granted"?pill("Permission granted","blue"):a.permission==="Requested"?pill("Permission requested","amber"):a.permission==="Denied"?pill("Permission denied","red"):"")+(a.late&&a.label!=="Overdue"?pill("Past due","red"):"");}
-  const catTone = status => ({"Completed":"green","On track":"green","Pending approval":"amber","Overdue":"red","Locked":"purple"}[status]||"neutral");
+  const catTone = status => ({"Completed":"green","On track":"green","Pending approval":"amber","Overdue":"red","Returned":"orange","Locked":"purple"}[status]||"neutral");
   function catStatus(n,hasLegacy,covered) {
     if(!n.total)return hasLegacy?(covered?"Not assigned":"Existing workflow"):"Not scheduled";
     if(n.approved===n.total)return "Completed";
     if(n.late)return "Overdue";
+    if(n.returned)return "Returned";
     if(n.pending)return "Pending approval";
     if(n.locked)return "Locked";
     return "On track";
@@ -136,7 +143,7 @@
   /** One equipment category's own units, listed inside its register row only once expanded. */
   function unitRows(s,rows) {
     if(!rows.length)return '<p class="s91pm-foot">No activity of this equipment matches the selected filters.</p>';
-    return `<table class="s91pm-subtable"><thead><tr><th>Unit ID</th><th>Scheduled date</th><th>Status</th><th>Inspected by</th><th>Inspection date</th><th>Next action</th></tr></thead><tbody>${rows.map(a=>`<tr><td><strong>${e(a.equipment_id)}</strong></td><td>${dlabel(a.date)}</td><td><div class="s91pm-wrap">${statusBadges(a)}</div></td><td>${e(a.submitted_name||"—")}</td><td>${dlabel(a.inspected_on)}</td><td>${btn(a.can_review?"Review":a.can_submit?"Record PM":a.can_request?"Request permission":"Open in calendar","event",`data-id="${e(a.id)}"`)}</td></tr>`).join("")}</tbody></table>`;
+    return `<table class="s91pm-subtable"><thead><tr><th>Unit ID</th><th>Scheduled date</th><th>Status</th><th>Inspected by</th><th>Inspection date</th><th>Next action</th></tr></thead><tbody>${rows.map(a=>`<tr><td><strong>${e(a.equipment_id)}</strong></td><td>${dlabel(a.date)}</td><td><div class="s91pm-wrap">${statusBadges(a)}</div></td><td>${e(a.submitted_name||"—")}</td><td>${dlabel(a.inspected_on)}</td><td>${btn(a.can_review?"Review":a.can_submit?"Record PM":a.can_request?"Request permission":"Open in calendar","event",`data-id="${e(a.id)}"`)}<small>${a.photo_count==null?"Photos: —":`${a.photo_count} photo${a.photo_count===1?"":"s"}`}${a.reviewed_name?` · Reviewed: ${e(a.reviewed_name)}`:""}</small></td></tr>`).join("")}</tbody></table>`;
   }
   /**
    * Monthly activity register: one row per equipment category, counted from the plant's own
@@ -190,6 +197,16 @@
       `<button type="submit" class="s91pm-btn s91pm-primary" data-pmx-raise-btn>${raiseLabel(pending.length)}</button></form>`;
   }
   const raiseLabel=n=>n?`Raise ${n} site issue${n===1?'':'s'}`:'Choose findings to raise';
+  function gallery(a){return `<details class="s91pm-gallery" data-pmx-gallery="${e(a.id)}"><summary>View PM Photos (${Number(a.photo_count)||0})</summary><div data-pmx-gallery-content><p>Open to load saved evidence.</p></div></details>`;}
+  function galleryRender(node,a){const g=node._pmGallery;const body=node.querySelector('[data-pmx-gallery-content]');if(!g||!body)return;
+    const groups=new Map();for(const p of g.items){const key=p.checklistItemId||'';if(!groups.has(key))groups.set(key,[]);groups.get(key).push(p);}
+    const cards=items=>`<div class="s91pm-gallery-grid">${items.map(p=>`<figure><button type="button" data-pmx-gallery-photo="${e(p.id)}" aria-label="Open ${e(p.phase||'PM')} photo"><img data-photo-src="${e(p.thumbnailUrl)}" width="${Math.max(1,Number(p.width)||480)}" height="${Math.max(1,Number(p.height)||360)}" alt="${e(p.phase||'PM')} evidence" loading="lazy"></button><figcaption><b>${e(p.phase==='before'?'Before':p.phase==='after'?'After':'General evidence')}</b><small>${e(a.equipment_id)}</small><small>${e(p.uploader||'Unknown')} · ${e(p.uploadedAt?new Date(p.uploadedAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}):'')}</small>${p.originalPurgedAt?'<small>Original purged · thumbnail retained</small>':''}</figcaption></figure>`).join('')}</div>`;
+    const sections=[];if(groups.has(''))sections.push(`<h4>General PM Evidence</h4>${cards(groups.get(''))}`);
+    for(const [key,items] of groups){if(!key)continue;const found=a.checklist?.find(c=>c.id===key),index=a.checklistItemIds?.indexOf(key);const title=found?.task||(index>=0?a.checks[index]:'Historical checkpoint');sections.push(`<h4>${e(title)}</h4>${cards(items.slice().sort((x,y)=>(x.slot||0)-(y.slot||0)))}`);}
+    body.innerHTML=sections.join('')+(g.loading?'<p role="status">Loading photos…</p>':g.error?`<p role="alert">${e(g.error)} <button type="button" data-pmx-gallery-retry>Retry</button></p>`:!g.items.length?'<p>No photographs have been uploaded for this PM activity.</p>':g.cursor?'<button type="button" class="s91pm-btn" data-pmx-gallery-more>Load more photos</button>':'');
+    global.Solar91PhotoEvidence?.watch(body);
+  }
+  async function loadGallery(node,a,reset=false){if(!node.isConnected)return;let g=node._pmGallery;if(reset||!g)g=node._pmGallery={items:[],cursor:null,loading:false,error:''};if(g.loading)return;g.loading=true;g.error='';galleryRender(node,a);try{const result=await api().request('/api/photos?link=pm&link_id='+encodeURIComponent(a.id)+'&window=all&meta=false&limit=24'+(g.cursor?'&cursor='+encodeURIComponent(g.cursor):''));if(node._pmGallery!==g||!node.isConnected)return;const seen=new Set(g.items.map(p=>p.id));g.items.push(...(result.items||[]).filter(p=>!seen.has(p.id)));g.cursor=result.has_more?result.next_cursor:null;}catch(err){g.error=err?.message||'Photos could not be loaded.';}finally{g.loading=false;if(node._pmGallery===g&&node.isConnected)galleryRender(node,a);}}
   function detail(s,a) {
     let h=`<div class="s91pm-detail-head"><small class="s91pm-eyebrow">${a.source==='tracking'?'ASSIGNED ACTIVITY':'EXISTING RECORD'}</small><h2>${e(a.equipment_id)}</h2><p>${e(a.equipment)} · ${dlabel(a.date)}</p><div class="s91pm-wrap">${statusBadges(a)}</div></div>`;
     if(a.source!=="tracking")return h+`<p>${a.source==='plan'?(a.label==='Not assigned'?'This plan marker needs an explicit assignment before a checklist can be recorded.':'No Monthly checklist is available for this equipment. Existing workflow retained.'):'Existing PM work order. Its original workflow and history are unchanged.'}</p><p><b>Reference:</b> ${e(a.reference||'—')}</p><p><b>Stored status:</b> ${e(a.raw?.status||'—')}</p>${a.raw?.assignee?`<p><b>Assignee:</b> ${e(a.raw.assignee)}</p>`:''}${a.raw?.completedOn?`<p><b>Completed on:</b> ${dlabel(a.raw.completedOn)}</p>`:''}`;
@@ -201,7 +218,7 @@
     const ticketChip=(c)=>raised[c.id]?`<button type="button" class="s91pm-ticket" data-pmx="open-ticket" data-ticket="${e(raised[c.id])}" data-plant-id="${e(a.plant_id)}" title="Open site issue ${e(raised[c.id])}">${e(raised[c.id])}</button>`:'';
     if(a.checklist?.some(c=>c.result))h+=`<h3>Recorded checklist</h3><p>${e(a.submitted_name||'')} · ${dlabel(a.inspected_on)}</p><div class="s91pm-results">${a.checklist.map(c=>`<div><b>${e(c.task)}</b><span class="s91pm-wrap">${pill(c.result,c.result==='OK'?'green':c.result==='N/A'?'neutral':'red')}${ticketChip(c)}</span>${c.note?`<p>${e(c.note)}</p>`:''}${c.measurements?.length?`<ul class="s91pm-reading-list">${c.measurements.map(m=>`<li>${e(m.context?m.context+': ':'')}${e(m.value)} ${e(m.unit)}</li>`).join('')}</ul>`:''}</div>`).join('')}</div>${a.remarks?`<p><b>Remarks:</b> ${e(a.remarks)}</p>`:''}`;
     else h+=`<h3>Monthly checklist · ${a.checks.length} checks</h3><ol class="s91pm-check-preview">${a.checks.map(c=>`<li>${e(c)}</li>`).join('')}</ol>`;
-    h+=raiseSection(a,raised);
+    h+=gallery(a)+raiseSection(a,raised);
     if(a.equipment.startsWith('4 Pole'))h+='<p class="s91pm-foot">Four Pole, shared ACDB panel checks and Auxiliary Transformer. Each section must be reviewed.</p>';
     if(a.can_submit)h+=btn("Record PM","record","",true);
     else if(a.source==='tracking'&&a.checks?.length)h+=btn("Open checklist (preview)","record","",false,"s91pm-outline");
@@ -235,7 +252,7 @@
   }
   function photoEvidencePanel(s,a,preview){
     const saved=Number(a.photo_count)||0,draft=s.photoDrafts?.get(a.id)||[];
-    const retry=s.photoPending?.get(a.id),shown=saved+(retry?.files.length||draft.length);
+    const retry=s.photoPending?.get(a.id),shown=saved;
     const ready=saved>=3,pending=!!retry;
     const status=ready?`${saved}/3 Photos Captured — Ready to Submit`:
       `${Math.min(shown,3)}/3 Photos Captured${pending?" — Upload incomplete":""}`;
@@ -253,7 +270,7 @@
     const panel=form?.querySelector("[data-pmx-photo-panel]");
     if(!panel)return;
     const saved=Number(a.photo_count)||0,draft=s.photoDrafts?.get(a.id)||[];
-    const retry=s.photoPending?.get(a.id),shown=saved+(retry?.files.length||draft.length);
+    const retry=s.photoPending?.get(a.id),shown=saved;
     const ready=saved>=3,pending=!!retry;
     panel.querySelector("[data-pmx-photo-count]").textContent=ready
       ?`${saved}/3 Photos Captured — Ready to Submit`:
@@ -263,6 +280,7 @@
     const button=panel.querySelector("[data-pmx-photo-btn]");
     button.textContent=s.photoUploading?"Uploading photos…":pending?"Retry photo upload":draft.length?"Continue photo capture":saved>=3?"Take more photos":"Take Photo";
     button.disabled=!!s.photoBusy;
+    form.querySelectorAll('[data-pmx-photo-btn][data-item-id]').forEach(b=>{const exists=(a.photo_slots||[]).some(p=>p.item_id===b.dataset.itemId&&Number(p.slot)===Number(b.dataset.slot));b.disabled=!!s.photoBusy||pending||exists;b.textContent=(exists?'Saved':'Capture')+' '+b.dataset.phase+' photo';});
     const note=panel.querySelector("div p");
     note.textContent=ready&&!s.photoUploading?"All required photos are uploaded.":s.photoUploading?"Uploading photos…":pending?"Photo upload failed. Retry without recapturing.":draft.length?"Accepted photos are pending upload. Use the camera to finish or remove them.":"";
     const validation=panel.querySelector(".s91pm-photo-validation");
@@ -270,14 +288,16 @@
     const submit=form.querySelector('[type="submit"]');
     if(submit)submit.disabled=saved<3||!!s.photoBusy||!!pending||draft.length>0;
   }
+  function checkpointButtons(a,i,preview){const id=a.checklistItemIds?.[i];if(!id)return '';return `<div class="s91pm-check-photos">${['before','after'].map((phase,index)=>{const slot=index+1,exists=(a.photo_slots||[]).some(p=>p.item_id===id&&Number(p.slot)===slot);return `<button type="button" class="s91pm-btn s91pm-outline" data-pmx-photo-btn data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}"${preview||exists?' disabled':''}>${exists?'Saved':'Capture'} ${phase} photo</button>`;}).join('')}<small>Optional checkpoint evidence · saved images appear in View PM Photos.</small></div>`;}
+  function updateChecklistProgress(form){const fields=[...form.querySelectorAll('[data-pmx-check]')],counts={OK:0,'Not OK':0,'N/A':0};let answered=0;for(const f of fields){const result=f.querySelector('select'),note=f.querySelector('textarea'),value=result.value;const needs=value==='Not OK'||value==='N/A';note.required=needs;note.placeholder=value==='Not OK'?'Describe the actual abnormality (required)':value==='N/A'?'Explain why not applicable (required)':'Observation (optional)';f.dataset.result=value||'pending';if(Object.prototype.hasOwnProperty.call(counts,value)&&(!needs||note.value.trim())){counts[value]++;answered++;}}const bar=form.querySelector('[data-pmx-check-progress]');if(bar){bar.querySelector('strong').textContent=`${answered} / ${fields.length} checkpoints completed`;bar.querySelector('progress').max=fields.length||1;bar.querySelector('progress').value=answered;bar.querySelector('small').textContent=`OK ${counts.OK} · Not OK ${counts['Not OK']} · N/A ${counts['N/A']} · Remaining ${fields.length-answered}`;}}
   function checkForm(s,a) {
     let section="";
     const preview=!a.can_submit;
     const autoApproval=["Assignee","O&M Head"].includes(s.data.role);
     const submitLabel=autoApproval?"Record and approve PM":"Submit for approval";
-    const checks=a.checks.map((c,i)=>{const prev=a.checklist?.find(x=>x.task===c)||{};const parts=c.split(" — ");const group=parts.length>1?parts[0]:"";const label=group?parts.slice(1).join(" — "):c;const heading=group&&group!==section?`<h3 class="s91pm-check-group">${e(group)}</h3>`:"";section=group;return `${heading}<fieldset><legend>${i+1}. ${e(label)}</legend><select name="result${i}" required aria-label="Result ${i+1}">${option("","Select result",prev.result||"")}${['OK','Not OK','N/A'].map(x=>option(x,x,prev.result||"")).join('')}</select><textarea rows="2" maxlength="2000" name="note${i}" placeholder="Observation / N/A justification (required unless OK)" aria-label="Observation ${i+1}">${e(prev.note||'')}</textarea>${inspectionExtras(a,c,i,prev)}</fieldset>`;}).join('');
+    const checks=a.checks.map((c,i)=>{const prev=a.checklist?.find(x=>x.task===c)||{};const parts=c.split(" — ");const group=parts.length>1?parts[0]:"";const label=group?parts.slice(1).join(" — "):c;const heading=group&&group!==section?`<h3 class="s91pm-check-group">${e(group)}</h3>`:"";section=group;return `${heading}<fieldset data-pmx-check data-result="${e(prev.result||'pending')}"><legend>${i+1}. ${e(label)}</legend><select name="result${i}" required aria-label="Result ${i+1}">${option("","Select result",prev.result||"")}${['OK','Not OK','N/A'].map(x=>option(x,x,prev.result||"")).join('')}</select><textarea rows="2" maxlength="2000" name="note${i}" placeholder="Observation / N/A justification (required unless OK)" aria-label="Observation ${i+1}">${e(prev.note||'')}</textarea>${inspectionExtras(a,c,i,prev)}${checkpointButtons(a,i,preview)}</fieldset>`;}).join('');
     const photosUnfinished=s.photoBusy||s.photoPending?.has(a.id)||s.photoDrafts?.get(a.id)?.length;
-    return `<form class="s91pm-modal-form" data-pmx-submit-form${preview?' data-pmx-preview':' data-draft="pm-checklist:'+e(a.id)+'"'}><div class="s91pm-modal-body">${preview?`<div class="s91pm-callout"><b>Preview only — nothing is saved</b><p>This checklist is not open to you for recording${a.date>s.data.today?' until '+dlabel(a.date):''}. You can read and walk through it; no entry is created and no approval is requested.</p></div>`:''}<div class="s91pm-note"><b>Safety and applicability</b><p>Use approved OEM limits, authorised personnel and applicable isolation/permit-to-work procedures. Mark N/A only for genuinely absent or inapplicable components, with justification. Leave incomplete or deferred work unsubmitted. Not OK results are sent to the plant's PM Assignee, who reviews this record and raises the site issues; OK and N/A raise none.</p></div>${photoEvidencePanel(s,a,preview)}<label>Inspection date<input name="inspected_on" type="date" min="${e(a.date)}" max="${e(s.data.today)}" value="${e(a.inspected_on||s.data.today)}" required></label>${checks}<label>General remarks<textarea name="reason" maxlength="4000" rows="3">${e(a.remarks||'')}</textarea></label></div><footer class="s91pm-modal-foot"><div class="s91pm-wrap"><button class="s91pm-btn s91pm-primary" type="submit"${preview?' disabled title="Preview only: this activity is not open to you for recording"':Number(a.photo_count||0)<3||photosUnfinished?' disabled title="Upload at least three PM photos before submitting"':''}>${submitLabel}</button>${btn(preview?"Close preview":"Cancel","cancel-record")}</div><p class="s91pm-foot">${preview?'Preview only: the entry is not stored and no approval is requested.':autoApproval?'This record is approved on submission. Your identity and submission time are captured automatically. Photos upload separately; wait for confirmation before submitting.':'Site Engineer submissions await O&M Head approval. Your identity and submission time are captured automatically. Photos upload separately; wait for confirmation before submitting.'}</p></footer></form>`;
+    return `<form class="s91pm-modal-form" data-pmx-submit-form${preview?' data-pmx-preview':' data-draft="pm-checklist:'+e(a.id)+'"'}><div class="s91pm-modal-body">${preview?`<div class="s91pm-callout"><b>Preview only — nothing is saved</b><p>This checklist is not open to you for recording${a.date>s.data.today?' until '+dlabel(a.date):''}. You can read and walk through it; no entry is created and no approval is requested.</p></div>`:''}<div class="s91pm-note"><b>Safety and applicability</b><p>Use approved OEM limits, authorised personnel and applicable isolation/permit-to-work procedures. Mark N/A only for genuinely absent or inapplicable components, with justification. Leave incomplete or deferred work unsubmitted. Not OK results are sent to the plant's PM Assignee, who reviews this record and raises the site issues; OK and N/A raise none.</p></div><div class="s91pm-check-progress" data-pmx-check-progress role="status"><strong>0 / ${a.checks.length} checkpoints completed</strong><progress max="${a.checks.length||1}" value="0"></progress><small></small></div>${photoEvidencePanel(s,a,preview)}${gallery(a)}<label>Inspection date<input name="inspected_on" type="date" min="${e(a.date)}" max="${e(s.data.today)}" value="${e(a.inspected_on||s.data.today)}" required></label>${checks}<label>General remarks<textarea name="reason" maxlength="4000" rows="3">${e(a.remarks||'')}</textarea></label></div><footer class="s91pm-modal-foot"><div class="s91pm-wrap"><button class="s91pm-btn s91pm-primary" type="submit"${preview?' disabled title="Preview only: this activity is not open to you for recording"':Number(a.photo_count||0)<3||photosUnfinished?' disabled title="Upload at least three PM photos before submitting"':''}>${submitLabel}</button>${btn(preview?"Close preview":"Cancel","cancel-record")}</div><p class="s91pm-foot">${preview?'Preview only: the entry is not stored and no approval is requested.':autoApproval?'This record is approved on submission. Your identity and submission time are captured automatically. Photos upload separately; wait for confirmation before submitting.':'Site Engineer submissions await O&M Head approval. Your identity and submission time are captured automatically. Photos upload separately; wait for confirmation before submitting.'}</p></footer></form>`;
   }
   /**
    * The checklist as an overlay box, not a column that grows down the page. One per page, over
@@ -304,6 +324,7 @@
     if(s.restoreScroll!=null){const y=s.restoreScroll;s.restoreScroll=null;setTimeout(()=>{if(typeof global.scrollTo==="function")global.scrollTo(0,y);},0);}
     s.host.innerHTML=`<div class="s91pm">${s.notice?`<div class="s91pm-notice" role="status">${e(s.notice)}</div>`:''}${s.error?`<div class="s91pm-callout" role="status">Showing last successful PM data · ${e(s.error)} ${btn("Retry","reload")}</div>`:''}${s.data.legacy_truncated?'<div class="s91pm-callout">Existing record list truncated. Select an individual plant to see its records.</div>':''}${s.view==='calendar'?calendar(s,p):p?plant(s,p):portfolio(s)}${formOverlay(s,p)}</div>`;
     global.Solar91Drafts?.attachAll();
+    const form=s.host.querySelector("[data-pmx-submit-form]");if(form)updateChecklistProgress(form);
   }
   let pollTimer=null;
   const recent=new Map();
@@ -353,15 +374,19 @@
     // Native disclosure controls keep long combined visits compact and mobile friendly.
     // Update only the expanded content, never re-render the form while recording.
     host.addEventListener('toggle',ev=>{const d=ev.target,s=active;if(!s||s.host!==host||!d.open||!d.dataset)return;
-      const a=s.activities.find(x=>x.id===s.selected);if(!a||!s.form)return;
+      const a=s.activities.find(x=>x.id===s.selected);if(!a)return;
+      if(d.dataset.pmxGallery!==undefined){const activity=s.activities.find(x=>x.id===d.dataset.pmxGallery);if(activity&&!d._pmGallery)loadGallery(d,activity);return;}
+      if(!s.form)return;
       if(d.dataset.pmxMeasure!==undefined){const i=Number(d.dataset.pmxMeasure),box=d.querySelector('.s91pm-measure-fields');if(box&&!box.children.length){const prev=a.checklist?.find(x=>x.task===a.checks[i]);box.innerHTML=measurementFields(i,prev?.measurements||[]);}return;}
       if(d.dataset.pmxGuide===undefined)return;const i=Number(d.dataset.pmxGuide),task=a.checks[i],box=d.querySelector('.s91pm-guide-content');if(!box)return;
       box.textContent='Loading inspection guidance…';pmGuidance(a.equipment).then(items=>{if(d.isConnected)showGuidance(d,items,task);}).catch(()=>{if(d.isConnected)box.textContent='Guidance unavailable. Close and reopen to retry; follow the approved site procedure.';});
     },true);
     host.addEventListener('click',ev=>{const s=active;if(!s||s.host!==host)return;const summaryExport=ev.target.closest('[data-pmx-export-summary]');if(summaryExport){summaryExport.disabled=true;api().downloadFile('/api/pm-plan/tracking/summary/export?month='+encodeURIComponent(s.month),'Solar91_PM_Summary.xlsx').catch(err=>global.alert(err?.message||'The PM summary could not be downloaded.')).then(()=>{summaryExport.disabled=false;});return;}
+      const galleryNode=ev.target.closest('[data-pmx-gallery]');
+      if(galleryNode){const activity=s.activities.find(x=>x.id===galleryNode.dataset.pmxGallery);const photo=ev.target.closest('[data-pmx-gallery-photo]');if(photo){const record=galleryNode._pmGallery?.items.find(p=>p.id===photo.dataset.pmxGalleryPhoto);if(record)global.Solar91PhotoEvidence?.open(record);return;}if(activity&&ev.target.closest('[data-pmx-gallery-more],[data-pmx-gallery-retry]')){loadGallery(galleryNode,activity);return;}}
       const photoBtn=ev.target.closest('[data-pmx-photo-btn]');
       if(photoBtn&&!photoBtn.disabled){
-        const {activityId,plantId}=photoBtn.dataset;
+        const {activityId,plantId,itemId,phase,slot}=photoBtn.dataset;
         const form=photoBtn.closest('form'),a=s.activities.find(x=>x.id===activityId);
         if(!form||!a||s.saving||s.photoBusy)return;
         s.photoPending=s.photoPending||new Map();
@@ -371,10 +396,14 @@
           try{
             const result=await global.Solar91PhotoEvidence.upload({
               plantId,category:'pm',linkType:'pm',linkId:activityId,
-              files:pending.files,submissionId:pending.id
+              files:pending.files,submissionId:pending.id,...(pending.itemId?{checklistItemId:pending.itemId,phase:pending.phase,slot:pending.slot}:{})
             });
             if(!result.persisted)throw new Error('Upload not confirmed');
-            a.photo_count=Number(result.pm_photo_count)||Number(a.photo_count||0)+result.records.length;
+            if(typeof result.pm_photo_count!=="number")throw new Error('Server did not confirm the photo count; retry to reconcile.');
+            a.photo_count=result.pm_photo_count;
+            if(pending.itemId){a.photo_slots=a.photo_slots||[];if(!a.photo_slots.some(p=>p.item_id===pending.itemId&&Number(p.slot)===pending.slot))a.photo_slots.push({item_id:pending.itemId,slot:pending.slot});}
+            recent.clear();global.Solar91PortalData?.invalidate?.(true);
+            s.host.querySelectorAll('[data-pmx-gallery]').forEach(node=>{if(node.dataset.pmxGallery!==a.id)return;node.querySelector('summary').textContent=`View PM Photos (${a.photo_count})`;if(node.open)loadGallery(node,a,true);else delete node._pmGallery;});
             s.photoPending.delete(activityId);s.photoDrafts.delete(activityId);
             global.Solar91PortalToast?.success('Photos uploaded',`${a.equipment_id} · ${a.photo_count} captured`);
           }catch(err){
@@ -382,19 +411,20 @@
           }finally{s.photoBusy=false;s.photoUploading=false;refreshPhotoEvidence(form,a,s);}
         }
         if(s.photoPending.has(activityId)){send(s.photoPending.get(activityId));return;}
+        if(itemId&&s.photoDrafts.get(activityId)?.length){global.Solar91PortalToast?.info("Finish current capture","Confirm or discard pending general photos first.");return;}
         if(!global.Solar91PhotoEvidence){global.Solar91PortalToast?.error('Photo not saved','Photo module unavailable; reload and retry.');return;}
         const saved=Number(a.photo_count)||0;
         s.photoBusy=true;refreshPhotoEvidence(form,a,s);
         global.Solar91PhotoEvidence.capture({
-          multiple:true,maxFiles:10,minFiles:Math.max(1,3-saved),
-          pendingFiles:s.photoDrafts.get(activityId)||[]
+          multiple:!itemId,maxFiles:itemId?1:10,minFiles:itemId?1:Math.max(1,3-saved),
+          pendingFiles:itemId?[]:s.photoDrafts.get(activityId)||[]
         }).then(result=>{
           s.photoBusy=false;
-          if(result.files.length)s.photoDrafts.set(activityId,result.files);
+          if(!itemId&&result.files.length)s.photoDrafts.set(activityId,result.files);
           else s.photoDrafts.delete(activityId);
           refreshPhotoEvidence(form,a,s);
           if(result.confirmed&&result.files.length){
-            const pending={files:result.files,id:global.Solar91PhotoEvidence.submissionId()};
+            const pending={files:result.files,id:global.Solar91PhotoEvidence.submissionId(),itemId,phase,slot:Number(slot)};
             s.photoDrafts.delete(activityId);s.photoPending.set(activityId,pending);send(pending);
           }
         }).catch(err=>{
@@ -429,7 +459,9 @@
       }
       else if(a==='record'||a==='cancel-record'){if(s.photoBusy)return;if(a==='cancel-record'&&(s.photoPending?.size||s.photoDrafts?.size)){if(!global.confirm('Discard photos that have not uploaded?'))return;s.photoPending?.clear();s.photoDrafts?.clear();}s.form=a==='record'?'submit':'';render(s);}
     });
+    host.addEventListener('input',ev=>{const form=ev.target.closest('[data-pmx-submit-form]');if(form&&ev.target.closest('[data-pmx-check]'))updateChecklistProgress(form);});
     host.addEventListener('change',ev=>{
+      const form=ev.target.closest('[data-pmx-submit-form]');if(form&&ev.target.closest('[data-pmx-check]'))updateChecklistProgress(form);
       const raiseForm=ev.target.closest('[data-pmx-raise-form]');
       if(raiseForm){const n=raiseForm.querySelectorAll('input[name="item"]:checked').length,btnEl=raiseForm.querySelector('[data-pmx-raise-btn]');btnEl.textContent=raiseLabel(n);btnEl.disabled=!n;}
     });
@@ -489,7 +521,7 @@
       }
       const errNode=document.createElement('p');errNode.className='s91pm-form-error';errNode.setAttribute('role','alert');form.querySelector('.s91pm-form-error')?.remove();
       s.saving=true;Array.from(form.querySelectorAll('button')).forEach(b=>b.disabled=true);
-      try{const saved=await api().request('/api/pm-plan/tracking/'+encodeURIComponent(a.id)+'/action',{method:'POST',body:payload});recent.clear();if(submit)global.Solar91Drafts?.clear('pm-checklist:'+a.id);if(active!==s||!routeMatches(s))return;s.form='';s.notice=submit&&saved.status==='Approved'?'PM recorded and approved.':({submit:'Checklist submitted for O&M Head approval.',approve:'PM approved. Sequence recalculated.',return:'PM returned for correction.',request:'Permission requested.',grant:'Permission granted for this activity only.',deny:'Permission denied.'}[action]);
+      try{const saved=await api().request('/api/pm-plan/tracking/'+encodeURIComponent(a.id)+'/action',{method:'POST',body:payload});recent.clear();global.Solar91PortalData?.invalidate?.(true);if(submit)global.Solar91Drafts?.clear('pm-checklist:'+a.id);if(active!==s||!routeMatches(s))return;s.form='';s.notice=submit&&saved.status==='Approved'?'PM recorded and approved.':({submit:'Checklist submitted for O&M Head approval.',approve:'PM approved. Sequence recalculated.',return:'PM returned for correction.',request:'Permission requested.',grant:'Permission granted for this activity only.',deny:'Permission denied.'}[action]);
       const faults=submit?payload.checks.filter(c=>c.result==='Not OK').length:0;
       if(faults)s.notice+=` ${faults} Not OK finding${faults===1?' was':'s were'} sent to the plant's PM Assignee to review and raise as site issues.`;
       global.Solar91PortalToast?.success(s.notice,`${a.equipment_id} · ${dlabel(a.date)}`);
@@ -501,7 +533,7 @@
   }
   function show(host,opts={}){if(!host)return;const month=monthKey(opts.initialMonth)||rememberedMonth||todayMonth();rememberedMonth=month;const siteCode=opts.siteCode||null;const s={host,siteCode,parent:opts.parent||'overview',view:opts.calendar?'calendar':'overview',calendarParent:opts.calendarParent==='overview'?'overview':'plant',month,selected:opts.eventId||'',form:'',query:'',status:'',equipment:'',day:'',selectedDate:'',compliance:'',plan:'all',layout:'matrix',filtersOpen:false,open:new Set(),loading:true,error:'',notice:'',saving:false,token:0};if(!siteCode&&!opts.calendar)takePortfolio(s);const cached=recent.get(cacheKey(s));if(cached&&Date.now()-cached.at<60000){s.data=cached.data;s.loading=false;enrich(s);}active=s;wire(host);if(s.data){render(s);planPoll(s);}else load(s);}
   function resume(){if(active&&visible(active)&&!busy(active)&&!active.loading&&global.navigator?.onLine!==false)load(active,true);}
-  document.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&active&&active.form==='submit'&&!active.saving){active.form='';render(active);}});
+  document.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&active&&active.form==='submit'&&!active.saving&&!active.photoBusy&&!document.querySelector('.ep-photo-viewer,.ep-camera-capture[open]')){if(active.photoPending?.size||active.photoDrafts?.size)return;active.form='';render(active);}});
   document.addEventListener('portal:data-invalidated',()=>{recent.clear();});
   document.addEventListener('portal:route-changed',()=>{if(active&&!routeMatches(active)){clearTimeout(pollTimer);active=null;}});
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')resume();else clearTimeout(pollTimer);});

@@ -1878,6 +1878,9 @@
             (isPdf ? " PDF file" : " photo") + ' ' + slot + '" />' +
         '</button>' +
         (isPdf ? '<small class="ep-calendar__photo-file">PDF · ' + escape(photo.fileName || "evidence.pdf") + '</small>' : "") +
+        '<small class="ep-calendar__photo-file">' + escape(photo.uploader || "Unknown uploader") +
+          (photo.uploadedAt ? ' · ' + escape(new Date(photo.uploadedAt).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})) : "") + '</small>' +
+        (photo.originalPurgedAt ? '<small class="ep-calendar__photo-file">Original purged · thumbnail retained</small>' : "") +
         (report.can_add_evidence
             ? '<div class="ep-calendar__photo-actions">' + photoSource(report.id, phase, slot, "Replace") +
               '<button type="button" class="ep-calendar__photo-remove" data-washing-photo-remove="' +

@@ -846,7 +846,17 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
             checklist_item_id, len(files)
         ) if submission_id else None)
         if saved is None: raise
-        return JSONResponse({"records": saved, "persisted": True, "duplicate": True}, status_code=200)
+        response = {"records": saved, "persisted": True, "duplicate": True}
+        if pm_tracking_activity:
+            response["pm_photo_count"] = int(db.scalar(select(func.count(SitePhoto.id)).where(
+                SitePhoto.link_type == "pm", SitePhoto.link_id == ref)) or 0)
+        if kind == "issue":
+            issue = db.scalar(select(Issue).where(Issue.ticket_no == ref))
+            response["issue_photo_count"] = int(db.scalar(select(func.count(SitePhoto.id)).where(
+                SitePhoto.link_type == "issue", SitePhoto.link_id == ref)) or 0) + (len([
+                    entry for entry in (issue.legacy_payload or {}).get("evidence", []) if isinstance(entry, dict)
+                ]) if issue else 0)
+        return JSONResponse(response, status_code=200)
     except Exception:
         db.rollback()
         storage.remove(uploaded)

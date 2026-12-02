@@ -137,7 +137,12 @@
   function loadThumbnail(image) {
     image.dataset.photoLoading = "true";
     fetchBlob(image.dataset.photoSrc).then(function (blob) {
-      image.src = global.URL.createObjectURL(blob);
+      if (!image.isConnected) return;
+      var url=global.URL.createObjectURL(blob);
+      var release=function(){global.URL.revokeObjectURL(url);};
+      image.addEventListener("load",release,{once:true});
+      image.addEventListener("error",release,{once:true});
+      image.src = url;
       image.dataset.photoLoaded = "true";
     }).catch(function () {
       image.alt = "Photo preview unavailable";
@@ -167,7 +172,9 @@
     var image = overlay.querySelector("img");
     var status = overlay.querySelector(".ep-photo-viewer__status");
     var objectUrl = "";
+    var closed = false;
     function close() {
+      closed = true;
       global.document.removeEventListener("keydown", onKey);
       if (objectUrl) global.URL.revokeObjectURL(objectUrl);
       overlay.remove();
@@ -183,7 +190,8 @@
       status.textContent = "The original PDF is no longer available.";
       return;
     }
-    fetchBlob(photo.originalUrl).then(function (blob) {
+    fetchBlob(photo.originalPurgedAt ? photo.thumbnailUrl : photo.originalUrl).then(function (blob) {
+      if (closed) return;
       objectUrl = global.URL.createObjectURL(blob);
       if (isPdf) {
         var documentPreview = overlay.querySelector(".ep-photo-viewer__document");

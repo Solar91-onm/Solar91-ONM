@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import String, cast, func, or_, select
+from sqlalchemy import String, case, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.models import Issue, Plant, User
@@ -13,6 +13,19 @@ OPEN_ISSUE_STATUSES = (
 )
 
 
+# Presentation-only triage. No SLA, severity or assignment mutation.
+def triage_rank():
+    equipment = func.lower(func.trim(func.coalesce(Issue.vertical, "")))
+    return case(
+        (or_(func.lower(func.trim(Issue.severity)).in_(("critical", "high")),
+             equipment.in_(("grid side tripping and voltage issue", "grid", "gss", "gss visit", "transmission line", "vcb", "idt transformer", "transformer", "ht panel", "switchyard"))), 1),
+        (or_(equipment.in_(("inverter", "accb", "accb panel", "acdb", "aux tx", "aux. tx", "aux transformer", "aux. transformer", "auxiliary transformer", "auxiliary tx", "aux. transformer + acdb")), equipment.like("4 pole%")), 2),
+        (equipment.in_(("solar pv module", "solar pv modules", "pv module", "pv modules", "module", "modules", "string", "strings", "la", "lightning arrester", "earth pit", "earthing", "dcdb", "scb", "mms", "mms and modules tightness")), 3),
+        (equipment.in_(("module cleaning", "modules cleaning", "module washing", "washing", "water pipeline", "water pipe line", "water pump", "vegetation")), 4),
+        else_=5,
+    )
+
+
 class IssueRepository:
     def __init__(self, db: Session):
         self.db = db
@@ -20,7 +33,7 @@ class IssueRepository:
     def list(
         self, *, plant_id=None, status=None, severity=None, assignee=None, vertical=None,
         site_code=None, project_number=None, occurred_from=None, occurred_to=None,
-        q=None, allowed_plant_ids=None, assigned_user: User | None = None, owner_id=None, offset=0, limit=50, include_deleted=False, deleted_only=False,
+        q=None, allowed_plant_ids=None, assigned_user: User | None = None, owner_id=None, offset=0, limit=50, include_deleted=False, deleted_only=False, triage_order=False, triage_priority=None,
     ):
         stmt = select(Issue)
         if deleted_only:
@@ -61,7 +74,10 @@ class IssueRepository:
             like = f"%{q.lower()}%"
             stmt = stmt.where(or_(func.lower(Issue.ticket_no).like(like), func.lower(Issue.description).like(like), func.lower(func.coalesce(Issue.vertical, " ")).like(like)))
         # id breaks ties so offset paging ("Load more") never repeats or skips issues created in the same instant.
-        return list(self.db.scalars(stmt.order_by(Issue.created_at.desc(), Issue.id.desc()).offset(offset).limit(limit)))
+        if triage_priority is not None:
+            stmt = stmt.where(triage_rank() == triage_priority)
+        ordering = [triage_rank()] if triage_order else []
+        return list(self.db.scalars(stmt.order_by(*ordering, Issue.created_at.desc(), Issue.id.desc()).offset(offset).limit(limit)))
 
     def status_counts(
         self, *, plant_id=None, site_code=None, occurred_from=None, occurred_to=None,

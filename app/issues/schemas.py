@@ -262,6 +262,9 @@ class IssueOut(BaseModel):
     reopen_count: int
     deleted_at: datetime | None = None
     deletion_reason: str | None = None
+    triage_priority: int | None = None
+    action_count: int | None = None
+    latest_action: dict[str, Any] | None = None
 
     @field_validator("severity", mode="before")
     @classmethod

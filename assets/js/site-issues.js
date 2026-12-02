@@ -14,6 +14,25 @@
   // Categories and their sub-problems come from /api/categories (Settings -> Categories).
   // Empty until that list is filled; nothing here is hard-coded any more.
   var CATEGORIES = [];
+  // Display-only equipment triage. Stored Critical always takes precedence.
+  var TRIAGE = ["P1 · Critical / grid", "P2 · Power conversion", "P3 · DC generation / protection", "P4 · Cleaning / water / vegetation", "P5 · Site support / review"];
+  function triage(issue) {
+    if(Number.isInteger(issue.triagePriority)&&issue.triagePriority>=1&&issue.triagePriority<=5)return issue.triagePriority;
+    var equipment = String(issue.equipment || "").trim().toLowerCase();
+    if (String(issue.severity || "").toLowerCase() === "critical" || /^(grid side tripping and voltage issue|grid|gss( visit)?|transmission line|vcb|idt transformer|transformer|ht panel|switchyard)$/.test(equipment)) return 1;
+    if (/^(inverter|accb( panel)?|acdb|4 pole.*|aux(iliary)?[. ]*(tx|transformer)|aux\. transformer \+ acdb)$/.test(equipment)) return 2;
+    if (/^(solar pv modules?|pv modules?|modules?|string(s)?|la|lightning arrester|earth pit|earthing|dcdb|scb|mms|mms and modules tightness)$/.test(equipment)) return 3;
+    if (/^(modules? cleaning|module washing|washing|water pipe ?line|water pump|vegetation)$/.test(equipment)) return 4;
+    return 5;
+  }
+  function deadlineState(issue) {
+    if (statusGroup(issue.status) === "Solved") return "Finished";
+    if (!issue.dueAt || !Number.isFinite(Date.parse(issue.dueAt))) return "No deadline";
+    return Date.parse(issue.dueAt) < Date.now() ? "Overdue" : "Within deadline";
+  }
+  function selectOptions(values, selected, label) {
+    return '<option value="">'+escape(label)+'</option>'+values.map(function(value){return '<option value="'+escape(value)+'"'+(String(selected)===String(value)?' selected':'')+'>'+escape(value)+'</option>';}).join('');
+  }
   var categoriesPromise = null;
   var searchTimer = null;
 
@@ -143,6 +162,9 @@
     // tickets stay out of the default view but remain reachable through the status filter.
     statusFilter: "Active",
     equipmentFilter: "",
+    priorityFilter: "",
+    deadlineFilter: "",
+    ownerFilter: "",
     sort: "recent",
     columnSort: { key: "", dir: "asc" },
     issueDateStart: "",
@@ -216,6 +238,7 @@
     // Photos for the ticket on screen, read from /api/photos (thumbnails only; the original
     // is fetched by the viewer on an explicit click). Keyed by ticket number.
     issuePhotos: {},
+    photoReadErrors: {},
     photoBusy: {},
     photoError: "",
     selectedIssuePlantCode: "",
@@ -341,6 +364,9 @@
       photoCount: Number(issue.photo_count || 0),
       notes: "",
       severity: issue.severity,
+      triagePriority: issue.triage_priority,
+      latestAction: issue.latest_action || null,
+      actionCount: issue.action_count == null ? null : Number(issue.action_count),
       closure: issue.closure || {},
       live: true
     };
@@ -365,6 +391,9 @@
             (state.issueDateStart && issue.occurredAt < state.issueDateStart) ||
             (state.issueDateEnd && issue.occurredAt > state.issueDateEnd))) return false;
       if (state.plantFilter && issue.plantCode !== state.plantFilter) return false;
+      if (state.priorityFilter && String(triage(issue)) !== state.priorityFilter) return false;
+      if (state.deadlineFilter && deadlineState(issue) !== state.deadlineFilter) return false;
+      if (state.ownerFilter && (issue.assignee || "Unassigned") !== state.ownerFilter) return false;
       if (state.equipmentFilter &&
           String(issue.equipment || "").toLowerCase() !== state.equipmentFilter.toLowerCase()) return false;
       if (state.canEdit && Object.keys(state.columnFilters).some(function (key) {
@@ -408,6 +437,7 @@
   function serverTotals(context) {
     if (!state.statusCounts || !state.liveMode) return null;
     if (state.search.trim() || state.plantFilter || state.equipmentFilter) return null;
+    if (state.priorityFilter || state.deadlineFilter || state.ownerFilter || state.selectedIssuePlantCode) return null;
     var narrowedByColumn = Object.keys(state.columnFilters).some(function (key) {
       return String(state.columnFilters[key] || "").trim();
     });
@@ -540,6 +570,10 @@
             plantOptions() + '</select></label>') +
         '<label class="ep-issues__select"><span class="ep-issues__sr-only">Sort issues</span><select data-issue-filter="sort">' +
           '<option value="recent">Recently reported</option><option value="oldest">Oldest first</option></select></label>' +
+        '<label class="ep-issues__select"><span class="ep-issues__sr-only">Triage priority</span><select data-issue-filter="priority"><option value="">All priorities</option>'+TRIAGE.map(function(label,i){return '<option value="'+(i+1)+'"'+(state.priorityFilter===String(i+1)?' selected':'')+'>'+escape(label)+'</option>';}).join('')+'</select></label>'+
+        '<label class="ep-issues__select"><span class="ep-issues__sr-only">Equipment</span><select data-issue-filter="equipment">'+selectOptions(Array.from(new Set(state.rows.map(function(i){return i.equipment;}).filter(Boolean))).sort(),state.equipmentFilter,"All equipment")+'</select></label>'+
+        '<label class="ep-issues__select"><span class="ep-issues__sr-only">Deadline</span><select data-issue-filter="deadline">'+selectOptions(["Overdue","Within deadline","No deadline","Finished"],state.deadlineFilter,"All deadlines")+'</select></label>'+
+        '<label class="ep-issues__select"><span class="ep-issues__sr-only">Assignee</span><select data-issue-filter="owner">'+selectOptions(Array.from(new Set(state.rows.map(function(i){return i.assignee||"Unassigned";}))).sort(),state.ownerFilter,"All assignees")+'</select></label>'+
       '</div><div class="ep-issues__status-filters" aria-label="Filter by issue status">' +
         '<button type="button" data-issue-status="Active" class="' + (state.statusFilter === "Active" ? "is-active" : "") + '">' +
           'Open + in progress <b>' + chipCount("Active") + '</b></button>' +
@@ -567,7 +601,7 @@
     { key: "assignee", label: "Assigned to", sort: function (i) { return i.assignee; } },
     { key: "status", label: "Status",
       sort: function (i) { return ["Unhealthy", "In Progress", "Solved"].indexOf(statusGroup(i.status)); } },
-    { key: "current", label: "Current" },
+    { key: "current", label: "Action log" },
     { key: "id", label: "Issue ID", sort: function (i) { return i.id; } },
     { key: "action", label: "Action" }
   ];
@@ -712,24 +746,11 @@
         '<button type="button" class="ep-issues__button" data-issue-action="clear">Clear filters</button></div>';
     }
     var headers = COLUMNS.map(function (c) { return c.label; });
-    var groups = [], groupsByCode = Object.create(null);
-    rows.forEach(function (issue) {
-      var code = issue.plantCode || "";
-      var group = groupsByCode[code];
-      if (!group) {
-        group = groupsByCode[code] = { siteCode: code, plantName: issue.plantName || code, issues: [] };
-        groups.push(group);
-      }
-      group.issues.push(issue);
-    });
-    return '<div class="ep-issues__table-wrap"><table class="ep-issues__table"><thead><tr>' +
-      COLUMNS.map(issueColumnHeader).join("") +
-      '</tr></thead><tbody>' + groups.filter(function (group) {
-        return !state.selectedIssuePlantCode || group.siteCode === state.selectedIssuePlantCode;
-      }).map(function (group) {
-        return group.issues.map(function (issue) {
-          return renderIssueRow(issue, headers);
-        }).join("");
+    var visible = rows.filter(function(issue){return !state.selectedIssuePlantCode || issue.plantCode===state.selectedIssuePlantCode;});
+    return '<p class="ep-issues__triage-note">Equipment triage · P1 first across the selected date range; equipment, assignee and deadline filters apply to loaded tickets. Stored severity and deadlines are unchanged. P5 includes unmapped equipment requiring review.</p><div class="ep-issues__table-wrap"><table class="ep-issues__table"><thead><tr>' +
+      COLUMNS.map(issueColumnHeader).join("") + '</tr></thead><tbody>' + TRIAGE.map(function(label,index){
+        var group=visible.filter(function(issue){return triage(issue)===index+1;});
+        return group.map(function(issue,i){return renderIssueRow(issue,headers,i===0?label+' · '+group.length:'');}).join("");
       }).join("") + '</tbody></table></div>';
   }
 
@@ -737,16 +758,16 @@
     return issue.sourceTask ? '<span class="ep-issues__pm-source">From Preventive Maintenance</span>' : '';
   }
 
-  function renderIssueRow(issue, labels) {
+  function renderIssueRow(issue, labels, groupLabel) {
     var selectedPlant = state.selectedIssuePlantCode === issue.plantCode;
-    return '<tr class="ep-issues__row">' +
+    return '<tr class="ep-issues__row' + (groupLabel ? ' ep-issues__triage-start' : '') + '" data-triage="'+triage(issue)+'">' +
           '<td data-label="' + labels[0] + '"><button type="button" class="ep-issues__plant-code-filter' +
             (selectedPlant ? ' is-selected' : '') + '" data-issue-plant-toggle="' + escape(issue.plantCode) +
             '" aria-pressed="' + String(selectedPlant) + '" aria-label="' +
             (selectedPlant ? "Show issues for all plants" : "Show only issues for " + escape(issue.plantName)) +
             '"><strong>' + escape(issue.plantCode) + '</strong><small>' + escape(issue.plantName) +
             '</small></button></td>' +
-          '<td data-label="' + labels[1] + '"><strong>' + escape(issue.equipment) + '</strong>' + pmSourceBadge(issue) + '</td>' +
+          '<td data-label="' + labels[1] + '"><strong>' + escape(issue.equipment) + '</strong><small class="ep-issues__triage-label">' + escape(groupLabel || TRIAGE[triage(issue)-1]) + '</small>' + pmSourceBadge(issue) + '</td>' +
           '<td data-label="' + labels[2] + '">' + (issue.subpart
             ? escape(issue.subpart)
             : '<span class="ep-issues__unassigned">Not recorded</span>') + '</td>' +
@@ -768,7 +789,8 @@
           '<td data-label="' + labels[8] + '"><span class="ep-issues__status ep-issues__status--' +
             statusTone(issue.status) + '"><i></i>' + escape(issue.status) + '</span></td>' +
           '<td data-label="' + labels[9] + '"><button type="button" class="ep-issues__button ep-issues__button--small ep-issues__current-action" data-issue-actions="' +
-            escape(issue.id) + '" aria-label="View actions for ' + escape(issue.id) + '">View actions</button></td>' +
+            escape(issue.id) + '" aria-label="View actions for ' + escape(issue.id) + '">View actions'+(issue.actionCount!==null&&issue.actionCount!==undefined?' ('+issue.actionCount+')':'')+'</button>' +
+            (issue.latestAction ? '<small class="ep-issues__latest-action"><b>'+escape(issue.latestAction.day_status||"Action recorded")+'</b><span>'+escape(formatIssueDate(issue.latestAction.work_date||String(issue.latestAction.at||"").slice(0,10)))+'</span>'+ (issue.latestAction.next_expected_on?'<span>Next due: '+escape(formatIssueDate(issue.latestAction.next_expected_on))+'</span>':'')+'</small>' : '')+'</td>'  +
           '<td data-label="' + labels[10] + '"><button type="button" class="ep-issues__ticket-link" data-issue-open="' +
             escape(issue.id) + '">' + escape(issue.id) + '</button></td>' +
           '<td data-label="' + labels[11] + '">' + (!canEditIssue(issue)
@@ -1016,7 +1038,7 @@
                     ? '<span class="ep-issues__action-tag">for ' + escape(formatIssueDate(entry.work_date)) + '</span>' : '') +
                 '</div>' +
                 (entry.note ? '<p>' + escape(entry.note) + '</p>' : '') +
-                (entry.next_step ? '<small>Next: ' + escape(entry.next_step) + '</small>' : '') + '</li>';
+                (entry.next_step ? '<small>Next: ' + escape(entry.next_step) + '</small>' : '') + (entry.next_expected_on ? '<small>Next due: '+escape(formatIssueDate(entry.next_expected_on))+'</small>' : '') + '</li>';
             }).join("") + '</ol>'
           : '<p class="ep-issues__action-empty">No action recorded yet.</p>';
     var adder = mayAdd
@@ -1038,6 +1060,7 @@
               '<input name="actionHours" type="number" min="0" max="24" step="0.5" value="' +
               escape(draft.hours || "") + '"' + (state.actionSaving ? ' disabled' : '') + ' /></label>' +
           '</div>' +
+          '<div class="ep-issues__wizard-fields"><label class="ep-issues__wizard-field">Next step (optional)<textarea name="actionNextStep" maxlength="1000" rows="2"'+(state.actionSaving?' disabled':'')+'>'+escape(draft.nextStep||"")+'</textarea></label><label class="ep-issues__wizard-field">Next expected date (optional)<input type="date" name="actionNextDate" value="'+escape(draft.nextDate||"")+'"'+(state.actionSaving?' disabled':'')+'></label></div>'+
           (STEPS_BEFORE_ACTION[issue.status]
             ? '<small>Recording the first action starts this ticket, moving it to In Progress.</small>' : '') +
           (state.actionError ? '<p class="ep-issues__wizard-error" role="alert">' + escape(state.actionError) + '</p>' : '') +
@@ -1052,7 +1075,8 @@
             : 'Only the ticket’s Assignee or an O&M Head can record actions.') + '</p>';
     return '<fieldset class="ep-issues__wizard-field ep-issues__action-log">' +
       '<legend>Action log' + (entries.length ? ' · ' + entries.length : '') + '</legend>' +
-      '<small>Every action is stamped with who recorded it and when, and stays on the ticket.</small>' +
+      '<div class="ep-issues__action-summary"><b>Ticket status: '+escape(issue.status)+'</b><span>'+escape(issue.assignee||"Unassigned")+'</span>'+ (entries.length?' <span>Latest work: '+escape(entries[0].day_status||"Recorded")+'</span>':'')+'</div>' +
+      '<small>Every action is stamped with who recorded it and when, and stays on the ticket. Work status is separate from the ticket status.</small>' +
       list + adder + '</fieldset>';
   }
 
@@ -1696,10 +1720,12 @@
       state.editDraft = null;
       state.wizardStep = 1;
       state.plantFilter = "";
+      state.priorityFilter = ""; state.deadlineFilter = ""; state.ownerFilter = "";
       state.search = "";
       state.columnFilters = {};
       state.statusFilter = "Active";
       state.issuePhotos = {};
+      state.photoReadErrors = {};
       state.photoBusy = {};
       state.photoError = "";
       state.submitNotice = "";
@@ -1863,14 +1889,14 @@
               ? " · Occurred " + escape(state.issueDateStart || "any date") +
                 " to " + escape(state.issueDateEnd || "any date")
               : "") +
-            (state.liveMode && state.hasMore ? " · newest " + state.rows.length + " loaded" : "") + '</span></div>' +
+            (state.liveMode && state.hasMore ? " · " + state.rows.length + " loaded" : "") + '</span></div>' +
           renderTable(rows) +
           (state.liveMode && state.hasMore
-            ? '<div class="ep-issues__more"><span>Showing the ' + state.rows.length + ' newest issues' +
+            ? '<div class="ep-issues__more"><span>Showing the ' + state.rows.length + ' highest-priority issues' +
               (context.plantCode ? " for this plant" : "") + ' matching the date range. Other filters apply to loaded issues.</span>' +
               (state.moreError ? '<span class="ep-issues__more-error" role="alert">' + escape(state.moreError) + '</span>' : "") +
               '<button type="button" class="ep-issues__button" data-issue-action="more"' + (state.loadingMore ? " disabled" : "") + '>' +
-              (state.loadingMore ? "Loading…" : "Load older issues") + '</button></div>'
+              (state.loadingMore ? "Loading…" : "Load more issues") + '</button></div>'
             : "") +
           '</section>';
     }
@@ -1973,6 +1999,9 @@
       if (!active || active.host !== host || state.actionsRequestId !== requestId) return;
       var history = Array.isArray(rows) ? rows : (rows && rows.activity) || [];
       state.actions = history.filter(function (row) { return row.action === "issue.progress"; }).reverse();
+      issue.actionCount=state.actions.length; issue.latestAction=state.actions[0]||null;
+      var mapped=state.rows.find(function(r){return r.dbId===issue.dbId;});
+      if(mapped){mapped.actionCount=issue.actionCount;mapped.latestAction=issue.latestAction;}
       // The same read serves the conversation, so opening a ticket still costs one request.
       state.updates = history.filter(function (row) { return row.action === "issue.message"; }).reverse();
     }).catch(function (error) {
@@ -2004,9 +2033,10 @@
   }
 
   function issuesUrl(offset) {
-    var url = "/api/issues?limit=" + state.pageSize + "&offset=" + offset +
+    var url = "/api/issues?limit=" + state.pageSize + "&offset=" + offset + "&action_summary=true&triage_order=true" +
       (state.scope ? "&site_code=" + encodeURIComponent(state.scope) : "");
     if (state.isAssignee && state.issueOwnerView === "mine") url += "&mine=true";
+    if (state.priorityFilter) url += "&triage_priority="+encodeURIComponent(state.priorityFilter);
     if (state.issueDateStart) {
       url += "&occurred_from=" + encodeURIComponent(state.issueDateStart + "T00:00:00Z");
     }
@@ -2135,6 +2165,13 @@
       // (The unit-config Retry used to be handled here, in the *input* handler, where `action`
       // does not exist: every keystroke in the register threw, so the search box and the custom
       // date range below never ran. It is a button, so it now lives in the click handler.)
+      if (event.target.closest(".ep-issues__action-log") && /^action(Note|Date|Status|Hours|NextStep|NextDate)$/.test(event.target.name || "")) {
+        var ticket=state.rows.find(function(row){return row.id===state.modalId;});
+        if(ticket){var keys={actionNote:"note",actionDate:"date",actionStatus:"dayStatus",actionHours:"hours",actionNextStep:"nextStep",actionNextDate:"nextDate"};
+          if(!state.actionDraft||state.actionDraft.id!==ticket.dbId)state.actionDraft={id:ticket.dbId};
+          state.actionDraft[keys[event.target.name]]=event.target.value;
+        }
+      }
       if (event.target.matches("[data-issue-update-message]")) {
         state.updateMessage = event.target.value;
         // The Send button is enabled in place. Re-rendering the drawer on every keystroke is
@@ -2356,6 +2393,10 @@
       var filter = event.target.dataset.issueFilter;
       if (filter === "plant") state.plantFilter = event.target.value;
       else if (filter === "sort") state.sort = event.target.value;
+      else if (filter === "priority") {state.priorityFilter = event.target.value;load();return;}
+      else if (filter === "equipment") state.equipmentFilter = event.target.value;
+      else if (filter === "deadline") state.deadlineFilter = event.target.value;
+      else if (filter === "owner") state.ownerFilter = event.target.value;
       else return;
       renderView();
     });
@@ -2400,6 +2441,8 @@
         renderWizardView();
         return;
       }
+      var photoRetry=event.target.closest("[data-issue-photo-retry]");
+      if(photoRetry){var ticket=photoRetry.dataset.issuePhotoRetry;delete state.photoReadErrors[ticket];loadIssuePhotos(ticket);renderView();return;}
       var compactToggle = event.target.closest("[data-compact-cell-toggle]");
       if (compactToggle) {
         var cell = compactToggle.closest("[data-compact-cell]");
@@ -2698,6 +2741,8 @@
       } else if (action === "clear") {
         state.search = "";
         state.plantFilter = "";
+        state.priorityFilter = ""; state.deadlineFilter = ""; state.ownerFilter = "";
+        state.selectedIssuePlantCode = "";
         state.equipmentFilter = "";
         state.columnFilters = {};
         state.statusFilter = "Active";
@@ -2713,7 +2758,7 @@
         load();
         return;
       } else if (action === "close") {
-        if (state.submitting) return;
+        if (state.submitting || state.actionSaving) return;
         var wasCreating = state.modalMode === "create";
         // Closing the wizard is a deliberate abandon, unlike a session expiring under it.
         if (wasCreating) {
@@ -3011,7 +3056,10 @@
       files: files
     }).then(function (result) {
       state.photoBusy[issue.id] = false;
-      state.issuePhotos[issue.id] = (result && result.records) || [];
+      if (!result || result.persisted !== true) throw new Error("Photo upload was not confirmed by the server.");
+      var merged=new Map((state.issuePhotos[issue.id]||[]).map(function(p){return [p.id,p];}));
+      (result.records||[]).forEach(function(p){merged.set(p.id,p);});
+      state.issuePhotos[issue.id]=Array.from(merged.values());
       // photo_count is kept by the server across linked photos and legacy evidence alike.
       // Take its number, and never guess one from this submission: a retry answers with the
       // photos of that submission only, which is not the ticket's total.
@@ -3049,7 +3097,7 @@
     state.submitNotice = "Retrying the photo upload…";
     renderView();
     uploadIssuePhotos(issue, pending.files, pending.submissionId).then(function (result) {
-      if (result) state.submitNotice = "Photos uploaded for " + issue.id + ".";
+      if (result) {state.submitNotice = "Photos uploaded for " + issue.id + ".";delete state.issuePhotos[issue.id];delete state.photoReadErrors[issue.id];loadIssuePhotos(issue.id);}
       renderView();
     });
   }
@@ -3062,9 +3110,10 @@
 
   /** The ticket's photos, thumbnails only. Loaded once per ticket opened. */
   function loadIssuePhotos(ticket) {
-    if (!ticket || state.issuePhotos[ticket] || state.photoBusy[ticket]) return;
+    if (!ticket || state.issuePhotos[ticket] || state.photoBusy[ticket] || state.photoReadErrors[ticket]) return;
     if (!state.liveMode) return;
     state.photoBusy[ticket] = true;
+    delete state.photoReadErrors[ticket];
     global.Solar91PortalAPI.request(
       "/api/photos?link=issue&link_id=" + encodeURIComponent(ticket) + "&window=all&meta=false&limit=" + MAX_ISSUE_PHOTOS
     ).then(function (result) {
@@ -3073,8 +3122,7 @@
       renderView();
     }).catch(function (error) {
       state.photoBusy[ticket] = false;
-      state.issuePhotos[ticket] = [];
-      state.photoError = error.message || "The ticket's photos could not be loaded.";
+      state.photoReadErrors[ticket] = error.message || "The ticket's photos could not be loaded.";
       renderView();
     });
   }
@@ -3131,9 +3179,11 @@
   function renderIssuePhotos(issue) {
     var photos = state.issuePhotos[issue.id];
     var busy = state.photoBusy[issue.id];
-    var canChange = canEditIssue(issue) && state.liveMode;
+    var canChange = canEditIssue(issue) && state.liveMode && !state.photoReadErrors[issue.id] && !busy;
     var body;
-    if (busy && !photos) {
+    if (state.photoReadErrors[issue.id]) {
+      body = '<p role="alert" class="ep-issues__photo-error">'+escape(state.photoReadErrors[issue.id])+' <button type="button" data-issue-photo-retry="'+escape(issue.id)+'">Retry photos</button></p>';
+    } else if (busy && !photos) {
       body = '<p class="ep-issues__photo-status" role="status">Loading photos…</p>';
     } else if (photos && photos.length) {
       body = (busy ? '<p class="ep-issues__photo-status" role="status">Uploading photos…</p>' : "") +
@@ -3144,7 +3194,7 @@
             '<img data-photo-src="' + escape(photo.thumbnailUrl) + '" loading="lazy" width="' +
               Math.max(1, Number(photo.width) || 480) + '" height="' +
               Math.max(1, Number(photo.height) || 360) + '" alt="Evidence photo" />' +
-          '</button>' +
+          '</button><figcaption><small>'+escape(photo.uploader||"Unknown")+' · '+escape(formatActionStamp(photo.uploadedAt))+'</small>'+ (photo.originalPurgedAt?'<small>Original purged · thumbnail retained</small>':'')+'</figcaption>' +
           (canChange
             ? '<button type="button" class="ep-issues__photo-remove" data-issue-photo-remove="' +
               escape(photo.id) + '" aria-label="Remove this photo">Remove</button>'
@@ -3350,7 +3400,12 @@
     var dayStatus = String((drawer.querySelector('[name="actionStatus"]') || {}).value || "Worked");
     var hours = String((drawer.querySelector('[name="actionHours"]') || {}).value || "").trim();
     // Keep what was typed, so a failure never loses it.
-    state.actionDraft = { id: issue.dbId, note: note, date: workDate, dayStatus: dayStatus, hours: hours };
+    var nextStep=String((drawer.querySelector('[name="actionNextStep"]')||{}).value||"").trim();
+    var nextDate=String((drawer.querySelector('[name="actionNextDate"]')||{}).value||"");
+    state.actionDraft = { id: issue.dbId, note: note, date: workDate, dayStatus: dayStatus, hours: hours, nextStep:nextStep, nextDate:nextDate };
+    if ((hours!=="" && (!Number.isFinite(Number(hours)) || Number(hours)<0 || Number(hours)>24)) || (nextDate && workDate && nextDate<workDate)) {
+      state.actionError="Hours must be between 0 and 24; next expected date must not precede the work date.";renderDrawerOnly();return;
+    }
     if (!note) {
       state.actionError = "Write what was done before recording the action.";
       renderDrawerOnly();
@@ -3368,7 +3423,8 @@
     steps.push(function () {
       return api.request(base + "/progress", { method: "POST", body: {
         note: note, work_date: workDate || null, day_status: dayStatus,
-        hours: hours === "" ? null : Number(hours)
+        hours: hours === "" ? null : Number(hours),
+        ...(nextStep ? {next_step:nextStep} : {}), ...(nextDate ? {next_expected_on:nextDate} : {})
       } });
     });
     state.actionSaving = true;
