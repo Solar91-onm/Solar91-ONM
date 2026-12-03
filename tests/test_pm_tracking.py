@@ -145,6 +145,7 @@ def test_head_can_approve_returned_activity_as_is_with_audited_reason(client,db,
     db.commit()
 
     engineer(client,db,plant,"returned-approval-engineer@example.com")
+    assert not state(client)["INV-01"]["can_approve_returned"]
     denied=act(client,row,"approve_returned","The earlier decision was wrong")
     assert denied.status_code==409
 
