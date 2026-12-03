@@ -108,6 +108,32 @@ def test_approval_sequence_override_and_scopes(client,db,monkeypatch):
     assert db.scalar(select(AuditLog).where(AuditLog.action=='PM tracking: grant')) is not None
 
 
+def test_approved_grant_advances_past_older_returned_activity(client,db,monkeypatch):
+    plant, _, rows=setup_rows(db,monkeypatch)
+    later=PMTrackingActivity(plant_id=plant.id,equipment="Inverter",equipment_id="INV-05",
+        scheduled_on=date(2026,11,7))
+    rows[0].status="Returned"
+    db.add(later);db.commit()
+
+    login_user(client,db,role="O&M Head",email="advance-head@example.com")
+    assert act(client,rows[1],"grant","Allow this activity to proceed").status_code==200
+    engineer(client,db,plant,"advance-engineer@example.com")
+    seed_pm_photos(db,rows[1])
+    assert submit(client,rows[1]).status_code==200
+    assert state(client)["INV-03"]["label"]=="Locked"
+
+    login_user(client,db,role="O&M Head",email="advance-reviewer@example.com")
+    assert act(client,rows[1],"approve").status_code==200
+    after=state(client)
+    assert after["INV-01"]["status"]=="Returned"
+    assert after["INV-03"]["can_submit"] and after["INV-04"]["can_submit"]
+    assert after["INV-05"]["label"]=="Locked"
+    daily=client.get(BASE,params={"month":MONTH,"date":"2026-11-05","site_code":"ABH01"})
+    assert daily.status_code==200,daily.text
+    daily_by_id={activity["equipment_id"]:activity for activity in daily.json()["activities"]}
+    assert daily_by_id["INV-03"]["can_submit"] and daily_by_id["INV-04"]["can_submit"]
+
+
 @pytest.mark.parametrize("role", ["Assignee", "O&M Head"])
 def test_assignee_and_head_submissions_are_auto_approved_and_unlock_next_activity(client,db,monkeypatch,role):
     _, _, rows=setup_rows(db,monkeypatch)

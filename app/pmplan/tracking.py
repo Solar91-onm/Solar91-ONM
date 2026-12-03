@@ -14,7 +14,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, FiniteFloat
 from sqlalchemy import Date, DateTime, ForeignKey, JSON, String, Text, UniqueConstraint, select, func, or_, case
-from sqlalchemy.orm import Mapped, Session, mapped_column, load_only
+from sqlalchemy.orm import Mapped, Session, aliased, mapped_column, load_only
 
 from app.core.database import Base, get_db
 from app.core.models import AuditLog, Plant, PlantResponsibility, PMCyclePlan, SitePhoto, User, TimestampMixin, uuid_pk
@@ -146,11 +146,35 @@ def _role_scope(db: Session, user: User):
 
 
 def _blocker(row: PMTrackingActivity, first_open: PMTrackingActivity | None):
-    # Same-date activities can proceed together. A granted override applies to one row only.
+    # Same-date activities can proceed together. A one-time grant bypasses its own row.
     if (row.status in {"Scheduled", "Returned"} and first_open is not None
             and first_open.scheduled_on < row.scheduled_on and row.permission != "Granted"):
         return first_open
     return None
+
+
+def _first_open_by_plant(rows: list[PMTrackingActivity]) -> dict[uuid.UUID, PMTrackingActivity]:
+    grouped = {}
+    for row in rows:
+        grouped.setdefault(row.plant_id, []).append(row)
+    first_open = {}
+    for plant_id, plant_rows in grouped.items():
+        approved_grants = [
+            row.scheduled_on for row in plant_rows
+            if row.status == "Approved" and row.permission == "Granted"
+        ]
+        checkpoint = max(approved_grants, default=None)
+        candidates = [
+            row for row in plant_rows
+            if row.status != "Approved"
+            and not (checkpoint and row.status == "Returned" and row.scheduled_on < checkpoint)
+        ]
+        if candidates:
+            first_open[plant_id] = min(
+                candidates,
+                key=lambda row: (row.scheduled_on, row.equipment, row.equipment_id, str(row.id)),
+            )
+    return first_open
 
 
 def _iso(value):
@@ -444,22 +468,37 @@ def tracking_month(db: Annotated[Session, Depends(get_db)], user: Annotated[User
             assigned_categories.add((pid, equipment))
             old = metrics.get(pid, (0, 0, 0))
             metrics[pid] = (old[0]+total, old[1]+late, old[2]+started)
+        grant_activity = aliased(a)
+        grant_month_filter = (
+            grant_activity.plant_id.in_(ids),
+            grant_activity.scheduled_on.between(first, last),
+            grant_activity.scheduled_on <= scheduled_date,
+            grant_activity.status == "Approved",
+            grant_activity.permission == "Granted",
+        )
+        grant_checkpoint = select(
+            grant_activity.plant_id,
+            func.max(grant_activity.scheduled_on).label("checkpoint_on"),
+        ).where(*grant_month_filter).group_by(grant_activity.plant_id).subquery()
         ranked = select(a.id, func.row_number().over(partition_by=a.plant_id,
             order_by=(a.scheduled_on, a.equipment, a.equipment_id, a.id)).label("rn")
-            ).where(*month_filter, a.status != "Approved", a.scheduled_on < scheduled_date).subquery()
+            ).outerjoin(grant_checkpoint, grant_checkpoint.c.plant_id == a.plant_id).where(
+                *month_filter, a.status != "Approved", a.scheduled_on < scheduled_date,
+                or_(grant_checkpoint.c.checkpoint_on.is_(None),
+                    a.status != "Returned", a.scheduled_on >= grant_checkpoint.c.checkpoint_on)
+            ).subquery()
         for row in db.scalars(select(a).join(ranked, ranked.c.id == a.id).where(ranked.c.rn == 1)
                 .options(load_only(a.id, a.plant_id, a.scheduled_on, a.equipment_id))):
             first_open[row.plant_id] = row
         rows = _rows(db, ids, scheduled_date, scheduled_date, summary=summary)
     else:
         rows = _rows(db, ids, first, last, summary=summary)
+        first_open = _first_open_by_plant(rows)
         for row in rows:
             assigned_categories.add((row.plant_id, row.equipment))
             total, late, started = metrics.get(row.plant_id, (0, 0, 0))
             metrics[row.plant_id] = (total + 1, late + int(row.scheduled_on < today and row.status != "Approved"),
                 started + int(row.status in {"Approved", "Pending approval", "Returned"}))
-            if row.status != "Approved":
-                first_open.setdefault(row.plant_id, row)
     configured.update(metrics)
     # An authorized page can nudge the background scheduler, never block on it.
     # Only managed plants with no assignments in this month need the hint.
@@ -578,10 +617,7 @@ def bulk_grant_options(db: Annotated[Session, Depends(get_db)],
                    for plant_id, site_code, name in plants}
     plant_ids = list(plant_names)
     rows = _rows(db, plant_ids, first, last, summary=True)
-    first_open = {}
-    for row in rows:
-        if row.status != "Approved":
-            first_open.setdefault(row.plant_id, row)
+    first_open = _first_open_by_plant(rows)
     activities = []
     for row in rows:
         blocker = _blocker(row, first_open.get(row.plant_id))
@@ -638,10 +674,7 @@ def bulk_grant(payload: BulkGrantRequest, db: Annotated[Session, Depends(get_db)
 
     first, last = _bounds(next(iter(months)))
     sequence_rows = _rows(db, plant_ids, first, last)
-    first_open = {}
-    for row in sequence_rows:
-        if row.status != "Approved":
-            first_open.setdefault(row.plant_id, row)
+    first_open = _first_open_by_plant(sequence_rows)
     today = business_today()
     for row in rows:
         blocker = _blocker(row, first_open.get(row.plant_id))
@@ -690,7 +723,7 @@ def tracking_action(activity_id: uuid.UUID, payload: TrackingAction,
     if row is None or row.equipment not in CHECKLISTS:
         raise HTTPException(404, "Checklist activity not available")
     first, last = _bounds(row.scheduled_on.strftime("%Y-%m"))
-    first_open = next((r for r in _rows(db, [target_plant], first, last) if r.status != "Approved"), None)
+    first_open = _first_open_by_plant(_rows(db, [target_plant], first, last)).get(target_plant)
     today = business_today()
     caps = _out(row, _blocker(row, first_open), user, today)
     before = _snapshot(row)
