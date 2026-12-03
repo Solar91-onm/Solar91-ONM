@@ -436,7 +436,9 @@
       stopCamera();
       cameraDialog.querySelector("[data-camera-video]").hidden = true;
       cameraDialog.querySelector("[data-camera-status]").textContent =
-        "Photo limit reached. Confirm and upload, or cancel to keep these photos pending.";
+        (cameraState.maxFiles === 1
+          ? "Photo captured. Confirm to save it to this slot."
+          : "Photo limit reached. Confirm and upload, or cancel to keep these photos pending.");
       updateCameraView();
       return;
     }
@@ -602,7 +604,9 @@
     if (cameraState.files.length >= cameraState.maxFiles && cameraState.retakeIndex === null) {
       dialog.querySelector("[data-camera-video]").hidden = true;
       dialog.querySelector("[data-camera-status]").textContent =
-        "Photo limit reached. Confirm and upload, or remove a photo to capture another.";
+        (cameraState.maxFiles === 1
+        ? "Photo captured. Confirm to save it, or remove it to retake."
+        : "Photo limit reached. Confirm and upload, or remove a photo to capture another.");
       updateCameraView();
     } else {
       startLiveCamera();

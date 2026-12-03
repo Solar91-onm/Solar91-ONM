@@ -1,0 +1,137 @@
+/* Full-screen photo viewer.
+ *
+ * photo-evidence.js builds .ep-photo-viewer with a backdrop and a role="dialog"
+ * card and appends it to <body>. Nothing styled it, so it laid out as an
+ * ordinary block at the foot of the page: the photo appeared below the content
+ * instead of over it. These rules make it the overlay the markup already
+ * describes. */
+
+.ep-photo-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;                     /* over the PM modal (s91pm-modal) */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(12px, 3vw, 32px);
+  padding-top: calc(clamp(12px, 3vw, 32px) + env(safe-area-inset-top));
+  padding-bottom: calc(clamp(12px, 3vw, 32px) + env(safe-area-inset-bottom));
+  overscroll-behavior: contain;
+}
+
+.ep-photo-viewer__backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(9, 24, 15, 0.82);
+  backdrop-filter: blur(2px);
+  border: 0;
+  cursor: zoom-out;
+}
+
+.ep-photo-viewer__dialog {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: min(1100px, 100%);
+  max-height: 100%;
+  padding: 14px;
+  border-radius: 16px;
+  background: var(--ep-bg-page, #F2F6F0);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45);
+  overflow: auto;
+}
+
+.ep-photo-viewer__dialog img {
+  display: block;
+  max-width: 100%;
+  /* leave room for the caption and the close button */
+  max-height: calc(100vh - 190px);
+  height: auto;
+  width: auto;
+  margin: 0 auto;
+  border-radius: 10px;
+  background: #0d1a12;
+  object-fit: contain;
+}
+
+.ep-photo-viewer__close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 44px;                       /* touch target */
+  height: 44px;
+  display: grid;
+  place-items: center;
+  font-size: 26px;
+  line-height: 1;
+  color: #fff;
+  background: rgba(9, 24, 15, 0.72);
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.ep-photo-viewer__close:hover { background: rgba(9, 24, 15, 0.9); }
+.ep-photo-viewer__close:focus-visible {
+  outline: 3px solid var(--ep-accent-ring, rgba(0, 151, 16, 0.28));
+  outline-offset: 2px;
+}
+
+.ep-photo-viewer__status,
+.ep-photo-viewer__caption,
+.ep-photo-viewer__notice {
+  margin: 0;
+  padding-right: 52px;               /* clear of the close button */
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ep-ink, #13231A);
+}
+
+.ep-photo-viewer__caption {
+  font-weight: 600;
+  color: var(--ep-accent-strong, #007A0D);
+  word-break: break-word;
+}
+
+.ep-photo-viewer__notice {
+  color: #8A5A00;
+  background: #FFF6E5;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.ep-photo-viewer__document {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  padding: 18px;
+}
+
+.ep-photo-viewer__download {
+  display: inline-block;
+  padding: 11px 18px;
+  min-height: 44px;
+  border-radius: 10px;
+  background: var(--ep-accent, #009710);
+  color: #fff;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+/* On a phone the picture should get nearly the whole screen. */
+@media (max-width: 760px) {
+  .ep-photo-viewer { padding: 8px; }
+  .ep-photo-viewer__dialog {
+    width: 100%;
+    padding: 10px;
+    border-radius: 12px;
+  }
+  .ep-photo-viewer__dialog img { max-height: calc(100dvh - 210px); }
+  .ep-photo-viewer__status,
+  .ep-photo-viewer__caption,
+  .ep-photo-viewer__notice { font-size: 14px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ep-photo-viewer__backdrop { backdrop-filter: none; }
+}
