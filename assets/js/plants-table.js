@@ -517,7 +517,9 @@
         detailSection + '" aria-label="' + fmt.escape(DETAIL_SECTION_LABELS[detailSection]) + '"></section>';
     }
 
-    container.innerHTML = '<div class="ep-pt' + (merged ? " ep-pt--merged" : "") + '">' +
+    container.innerHTML = '<div class="ep-pt' +
+      (single ? " ep-pt--single" : "") +
+      (merged ? " ep-pt--merged" : "") + '">' +
       pageHeader + card + "</div>";
 
     wire(container);

@@ -330,3 +330,48 @@
   table.ep-responsive-cards > tbody > tr > [colspan]::before { content: none; }
   table.ep-responsive-cards :is(button, select, input:not([type=checkbox]), textarea) { max-width: 100%; }
 }
+
+@media (max-width: 760px) {
+  .ep-tab-view[data-tab-view="plant-details"] .ep-pt--single .ep-responsive-table-wrap,
+  .ep-tab-view[data-tab-view="plant-details"] .ep-pt--single .ep-pt__scroll {
+    width: 100%;
+    min-width: 0;
+  }
+  .ep-tab-view[data-tab-view="plant-details"] .ep-pt--single table.ep-responsive-cards {
+    width: 100%;
+    min-width: 0 !important;
+  }
+  .ep-tab-view[data-tab-view="plant-details"] .ep-pt--single table.ep-responsive-cards > tbody > tr {
+    display: grid;
+    width: 100%;
+  }
+  .ep-tab-view[data-tab-view="plant-details"] .ep-pt--single table.ep-responsive-cards > tbody > tr > :is(td, th) {
+    grid-template-columns: minmax(84px, 30%) minmax(0, 1fr);
+    gap: 10px;
+    width: 100% !important;
+    min-width: 0;
+  }
+  .ep-tab-view[data-tab-view="plant-details"] .ep-pt--single table.ep-responsive-cards > tbody > tr > :is(td, th) > * {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .ep-tab-view[data-tab-view="movable-assets"] .ep-ma__table--single {
+    width: 100% !important;
+    min-width: 0 !important;
+    table-layout: fixed;
+  }
+  .ep-tab-view[data-tab-view="movable-assets"] .ep-ma__table--single .ep-ma__col-code { width: 62%; }
+  .ep-tab-view[data-tab-view="movable-assets"] .ep-ma__table--single .ep-ma__col-part { width: 38%; }
+  .ep-tab-view[data-tab-view="movable-assets"] .ep-ma__table--single thead th {
+    padding: 8px 7px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .ep-tab-view[data-tab-view="movable-assets"] .ep-ma__table--single .ep-ma__part {
+    -webkit-line-clamp: unset;
+    line-clamp: unset;
+    overflow-wrap: anywhere;
+  }
+}

@@ -215,6 +215,70 @@ def test_mobile_tables_render_every_field_as_labeled_cards_without_sideways_scro
             browser.close()
 
 
+def test_mobile_own_plant_views_keep_details_readable_and_assets_compact():
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        executable = Path(playwright.chromium.executable_path)
+        if not executable.is_file():
+            pytest.skip("Chromium unavailable: run python -m playwright install chromium")
+        browser = playwright.chromium.launch(executable_path=str(executable), args=["--no-sandbox"])
+        try:
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.set_content("""
+              <main class="ep-main">
+                <section class="ep-tab-view is-visible" data-tab-view="plant-details">
+                  <div class="ep-pt ep-pt--single">
+                    <div class="ep-pt__table-wrap"><div class="ep-pt__scroll">
+                      <table class="ep-pt__table">
+                        <thead><tr><th>Plant</th><th>Site Engineer</th></tr></thead>
+                        <tbody><tr><td>Banasthali 01 · BST01</td><td>Pranjal Dave</td></tr></tbody>
+                      </table>
+                    </div></div>
+                  </div>
+                </section>
+                <section class="ep-tab-view is-visible" data-tab-view="movable-assets">
+                  <div class="ep-pt__scroll ep-ma__scroll">
+                    <table class="ep-pt__table ep-ma__table ep-ma__table--single">
+                      <colgroup><col class="ep-ma__col-code"><col class="ep-ma__col-part"></colgroup>
+                      <thead><tr><th>Part</th><th>Fire extinguisher</th></tr></thead>
+                      <tbody><tr><td>ABH01ABHANERIEDIT</td><td class="num mono">1</td></tr></tbody>
+                    </table>
+                  </div>
+                </section>
+              </main>
+            """)
+            for name in ("tokens.css", "layout.css", "components.css", "plant-details.css", "mobile-density.css"):
+                page.add_style_tag(path=str(PORTAL_ASSETS / "css" / name))
+            page.add_script_tag(path=str(PORTAL_ASSETS / "js" / "responsive-tables.js"))
+            page.wait_for_function(
+                "document.querySelector('[data-tab-view=\\\"plant-details\\\"] td')?.dataset.label === 'Plant'"
+            )
+
+            for width in (320, 360, 390, 430, 760):
+                page.set_viewport_size({"width": width, "height": 844})
+                assert page.evaluate(
+                    "document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"
+                ), f"plant views scroll horizontally at {width}px"
+                assert page.locator(
+                    '[data-tab-view="plant-details"] tbody td'
+                ).first.evaluate("""(cell) => {
+                    const columns = getComputedStyle(cell).gridTemplateColumns.split(' ');
+                    return columns.length === 2 && parseFloat(columns[1]) > parseFloat(columns[0]);
+                }"""), f"plant details value is squeezed at {width}px"
+                assets = page.locator('[data-tab-view="movable-assets"] table')
+                assert "ep-responsive-cards" not in assets.get_attribute("class").split()
+                assert assets.evaluate(
+                    "(table) => table.getBoundingClientRect().width <= table.parentElement.clientWidth + 1"
+                ), f"single-plant Movable Assets exceeds its panel at {width}px"
+            page.set_viewport_size({"width": 1280, "height": 900})
+            assert page.locator('[data-tab-view="plant-details"] table').evaluate(
+                "(table) => getComputedStyle(table).display === 'table'"
+            ), "desktop plant table layout changed"
+        finally:
+            browser.close()
+
+
 def test_security_register_supports_multiple_contacts_and_edit_overlay():
     security = (PORTAL_ASSETS / "js" / "security.js").read_text(encoding="utf-8")
     styles = (PORTAL_ASSETS / "css" / "security.css").read_text(encoding="utf-8")

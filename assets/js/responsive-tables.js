@@ -13,7 +13,8 @@
   }
 
   function applyLabels(table) {
-    if (!table.closest(".ep-main") || !table.tHead || !table.tBodies.length) return;
+    if (!table.closest(".ep-main") || table.classList.contains("ep-ma__table--single") ||
+        !table.tHead || !table.tBodies.length) return;
     var headerRow = table.tHead.rows[0];
     if (!headerRow) return;
     var labels = [];
