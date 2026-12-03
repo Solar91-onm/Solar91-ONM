@@ -152,7 +152,7 @@ def test_mobile_guidance_and_optional_readings_are_lazy_and_submit(chromium,widt
         form.locator('[name=note0]').fill('Needs rectification')
         optional_after=form.locator('[data-item-id="id1"][data-phase="after"][data-slot="1"][data-pmx-photo-btn]')
         assert optional_after.is_disabled()
-        assert optional_after.get_attribute('title') == 'After photos are optional; capture only after rectification.'
+        assert optional_after.get_attribute('title') == 'Capture After photos only after rectification.'
         form.locator('[name=result1]').select_option('OK')
         first=form.locator('[data-pmx-guide="0"]');first.locator('summary').click()
         first.get_by_text('Surface and vent cleanliness').wait_for()
@@ -167,5 +167,72 @@ def test_mobile_guidance_and_optional_readings_are_lazy_and_submit(chromium,widt
         page.get_by_text('PM recorded and approved.').wait_for()
         assert page.evaluate('saved[0].checks[0].measurements')==[{'value':0,'unit':'V','context':'L1'}]
         assert page.evaluate('saved[0].checks[1].measurements')==[]
+        assert not errors,errors
+    finally:page.close()
+
+
+def test_returned_engineer_can_resubmit_after_all_required_checkpoint_photos(chromium):
+    page=chromium.new_page(viewport={'width':900,'height':900})
+    page.set_default_timeout(5000)
+    try:
+        errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+        page.set_content('<main id="host"></main>')
+        for css in ('tokens.css','pm-tracking.css'):
+            page.add_style_tag(path=str(ROOT/'assets/css'/css))
+        page.evaluate('''() => {
+          window.Solar91PortalFormat={escape:v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')};
+          window.Solar91PortalNav={getState:()=>({activeView:'plant-sub',selectedPlant:'P1',selectedSubPage:'pm',pmCalendarOpen:true})};
+          const checklist=[
+            {id:'id1',task:'Check inverter cleanliness',result:'OK',note:''},
+            {id:'id2',task:'Check cooling fan',result:'Not OK',note:'Fan noise recorded'}
+          ];
+          const activity={id:'a1',plant_id:'p1',equipment:'Inverter',equipment_id:'INV 1',date:'2026-12-01',
+            status:'Returned',label:'Returned',can_submit:true,photo_count:5,permission:'None',
+            checklist,checks:checklist.map(c=>c.task),checklistItemIds:['id1','id2'],
+            inspected_on:'2026-12-01',photo_slots:[
+              ...['before','after'].flatMap(phase=>[1,2].map(slot=>({item_id:'id1',phase,slot,photo_id:`id1-${phase}-${slot}`}))),
+              {item_id:'id2',phase:'before',slot:1,photo_id:'id2-before-1'}
+            ]};
+          window.body={month:'2026-12',today:'2026-12-03',role:'Site Engineer',
+            plants:[{id:'p1',site_code:'P1',name:'Test plant',configured:true}],
+            activities:[activity],templates:{},legacy:[],categories:['Inverter'],covered:['Inverter']};
+          window.saved=[];window.uploads=[];
+          window.Solar91PortalAPI={request:(url,opt)=>{
+            if(opt?.method==='POST'&&url.endsWith('/action')){
+              saved.push(opt.body);activity.status='Pending approval';activity.label='Pending approval';activity.can_submit=false;
+              return Promise.resolve({status:'Pending approval',corrective_issues:[]});
+            }
+            return Promise.resolve(window.body);
+          }};
+          window.Solar91PhotoEvidence={
+            watch:()=>{},submissionId:()=>`photo-${uploads.length+1}`,
+            capture:async()=>({files:['mock-image'],confirmed:true}),
+            upload:async request=>{
+              uploads.push(request);
+              activity.photo_count++;
+              return {persisted:true,pm_photo_count:activity.photo_count,records:[{id:`uploaded-${uploads.length}`}]};
+            }
+          };
+          window.Solar91PortalToast={success:()=>{},error:()=>{},info:()=>{}};
+        }''')
+        page.add_script_tag(path=str(ROOT/'assets/js/pm-tracking.js'))
+        page.evaluate("Solar91PMTracking.show(document.getElementById('host'),{siteCode:'P1',calendar:true,initialMonth:'2026-12',eventId:'a1'})")
+        page.get_by_role('button',name='Record PM').click()
+        form=page.locator('[data-pmx-submit-form]')
+        submit_button=form.get_by_role('button',name='Submit for approval')
+        assert submit_button.is_disabled()
+        progress=form.locator('[data-pmx-photo-progress]')
+        assert '5/6' in progress.inner_text()
+
+        missing=form.locator('[data-item-id="id2"][data-phase="before"][data-slot="2"][data-pmx-photo-btn]')
+        missing.click()
+        page.wait_for_function('uploads.length===1')
+        page.wait_for_function("document.querySelector('[data-pmx-photo-progress]').textContent.includes('6/6')")
+        assert submit_button.is_enabled()
+        form.get_by_role('button',name='Submit for approval').click()
+        page.wait_for_function('saved.length===1')
+        page.get_by_text('Checklist submitted for O&M Head approval.').wait_for()
+        assert page.evaluate("saved[0].action")=='submit'
+        assert len(page.evaluate("saved[0].checks"))==2
         assert not errors,errors
     finally:page.close()

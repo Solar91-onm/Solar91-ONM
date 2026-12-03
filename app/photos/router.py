@@ -1262,7 +1262,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                 SitePhoto.slot.in_((1, 2, 3)),
             )))
         if checklist_item_id:
-            # Three Before and three After photos are allowed per checkpoint.
+            # The configured slot limit applies to each Before and After checkpoint set.
             attached_to_item = db.scalar(select(func.count(SitePhoto.id)).where(
                 SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
                 SitePhoto.checklist_item_id == checklist_item_id

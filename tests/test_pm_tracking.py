@@ -270,6 +270,32 @@ def test_returned_legacy_checklist_keeps_original_task_version(client,db,monkeyp
     assert state(client)[row.equipment_id]['checklist'][0]['task']=='Original monthly task'
 
 
+def test_returned_checklist_can_resubmit_after_all_required_photos_are_present(client, db, monkeypatch):
+    plant, _, rows = setup_rows(db, monkeypatch)
+    row = rows[0]
+    row.status = "Returned"
+    row.checklist = [
+        {"id": _checklist_item_id(row.id, task), "task": task, "result": "OK", "note": ""}
+        for task in CHECKLISTS[row.equipment]
+    ]
+    db.commit()
+    engineer(client, db, plant, "pm-resubmit@example.com")
+
+    checks = [{"result": "OK", "item_id": _checklist_item_id(row.id, task)}
+              for task in CHECKLISTS[row.equipment]]
+    missing_photos = submit(client, row, checks)
+    assert missing_photos.status_code == 422
+    assert f"{PM_CHECKPOINT_SLOTS} Before photos" in missing_photos.json()["detail"]
+    db.refresh(row)
+    assert row.status == "Returned"
+
+    seed_pm_photos(db, row)
+    resubmitted = submit(client, row, checks)
+    assert resubmitted.status_code == 200, resubmitted.text
+    db.refresh(row)
+    assert row.status == "Pending approval"
+
+
 def test_pm_submission_requires_before_photo_for_every_checkpoint(client, db, monkeypatch):
     monkeypatch.setattr("app.pmplan.tracking.business_today", lambda: date(2026, 11, 25))
     plant = Plant(site_code="PHOTO01", plant_name="PM Photo Plant", status="active")

@@ -171,6 +171,8 @@
 .s91pm-seg-green{background:#16834b}.s91pm-seg-amber{background:#b77913}.s91pm-seg-red{background:#c73528}.s91pm-seg-orange{background:#dd7a16}.s91pm-seg-blue{background:#397ac3}
 .s91pm-cell .s91pm-segment-label{display:block;font-size:.65rem;line-height:1.25;margin-top:4px;overflow-wrap:anywhere}
 .s91pm-check-progress{display:grid;gap:5px;padding:10px;border:1px solid var(--ep-border,#e6e8e7);border-radius:8px;background:var(--ep-bg,#fff);position:sticky;top:0;z-index:2}
+.s91pm-photo-progress{margin:0;padding:8px 10px;border-radius:7px;background:#fff2dd;color:#69470a;font-size:var(--ep-fs-sm);line-height:1.45}
+.s91pm-photo-progress.is-complete{background:#eaf5ea;color:#075c17}
 .s91pm-check-progress progress{width:100%;height:8px;accent-color:#16834b}
 .s91pm [data-pmx-check]{border-inline-start:3px solid #b5bfc4}
 .s91pm [data-pmx-check][data-result="OK"]{border-inline-start-color:#16834b}
