@@ -615,7 +615,6 @@ def set_washing_photo_policy(db: Session, user: User, plant_id: UUID, required: 
 
 
 def _photos_required(report: WashingDailyReport, total_tables: int, required: bool = False) -> bool:
-    # Retain the established extra-cleaning and older backfill exemptions. Reviewed records remain frozen.
     return bool(required and report.job_status == "Done" and not getattr(report, "is_extra", False)
                 and getattr(report, "review_status", "Pending") == "Pending" and not _is_backfilled(report))
 
@@ -624,7 +623,7 @@ def _missing_photo_kinds(report: WashingDailyReport, total_tables: int, required
     if not _photos_required(report, total_tables, required):
         return []
     slots = {(str(entry.get("kind", "")).lower(), str(entry.get("slot", ""))) for entry in (report.evidence or []) if isinstance(entry, dict) and entry.get("photo_id")}
-    return [f"{kind} {slot}" for kind in ("before", "after") for slot in (1, 2) if (kind, str(slot)) not in slots]
+    return [f"{kind} {slot}" for kind in ("before", "after") for slot in (1, 2, 3, 4) if (kind, str(slot)) not in slots]
 
 
 def _post_cycle_ids(rows, total_tables: int) -> set:

@@ -6,7 +6,7 @@ Apply these files over the original uploaded Solar91-ONM repository. Do not appl
 - PM: checkpoint-linked before/after photographs mandatory for new submissions; existing three-photo floor retained. Existing approved records unchanged. Retake support before submission; legacy unlinked evidence remains separate.
 - All-plants PM: simplified matrix and detailed activity drill-down.
 - Dashboard: clear view and date/plant context for supported drill-downs. Full tile-by-tile browser validation remains pending.
-- Cleaning: optional evidence by default; O&M Head can select a configured plant in Photo requirements and enable 2 before + 2 after slots. Enforcement on confirmation of eligible pending Done reports; existing extra-cleaning and older backfill exemptions remain. Existing confirmed records are not reopened. Private report gallery remains available.
+- Cleaning: photos remain optional by default. When an O&M Head enables the per-plant photo policy, pending recent completed reports require 4 Before + 4 After photos; existing backfill and extra-cleaning exemptions remain. The daily gallery and viewer show each photo's stage and cleaning date. Existing confirmed records are not reopened. Apply migration 061 after the existing photo migrations. Private report gallery remains available.
 - Existing camera and photo authorization retained. No new database migration: plant photo setting uses existing washing configuration JSON. Verify storage consumption for mandatory PM evidence, physical camera access, and live Supabase before production.
 
 ## Verification

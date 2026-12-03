@@ -230,9 +230,20 @@ def test_mobile_own_plant_views_keep_details_readable_and_assets_compact():
                 <section class="ep-tab-view is-visible" data-tab-view="plant-details">
                   <div class="ep-pt ep-pt--single">
                     <div class="ep-pt__table-wrap"><div class="ep-pt__scroll">
-                      <table class="ep-pt__table">
-                        <thead><tr><th>Plant</th><th>Site Engineer</th></tr></thead>
-                        <tbody><tr><td>Banasthali 01 · BST01</td><td>Pranjal Dave</td></tr></tbody>
+                      <table class="ep-pt__table ep-responsive-cards">
+                        <thead><tr><th>Plant</th><th>SPV</th><th>AC (KW)</th><th>DC (KWP)</th>
+                          <th>District</th><th>Discom</th><th>Site Engineer</th><th>Supervisor</th>
+                          <th>COD</th><th>Location</th><th>Map</th><th>CCTV</th>
+                          <th>Last Activity</th><th>Edit</th></tr></thead>
+                        <tbody><tr>
+                          <td data-label="Plant" class="ep-pt__codecell"><span class="ep-pt__code">BST01</span><span class="ep-pt__name">Banasthali 01</span></td>
+                          <td data-label="SPV">1</td><td data-label="AC (KW)">100</td><td data-label="DC (KWP)">120</td>
+                          <td data-label="District">Jaipur</td><td data-label="Discom">JVVNL</td><td data-label="Site Engineer">Pranjal Dave</td>
+                          <td data-label="Supervisor">Supervisor</td><td data-label="COD">01-01-25</td>
+                          <td data-label="Location">Near the highway and solar station, Jaipur, Rajasthan</td>
+                          <td data-label="Map">Open map</td><td data-label="CCTV">View</td>
+                          <td data-label="Last Activity">12/12/25</td><td data-label="Edit">—</td>
+                        </tr></tbody>
                       </table>
                     </div></div>
                   </div>
@@ -266,6 +277,16 @@ def test_mobile_own_plant_views_keep_details_readable_and_assets_compact():
                     const columns = getComputedStyle(cell).gridTemplateColumns.split(' ');
                     return columns.length === 2 && parseFloat(columns[1]) > parseFloat(columns[0]);
                 }"""), f"plant details value is squeezed at {width}px"
+                assert page.locator(
+                    '[data-tab-view="plant-details"] .ep-pt__code'
+                ).evaluate("""(value) => {
+                    const rect = value.getBoundingClientRect();
+                    return rect.width >= 150 && value.scrollWidth <= value.clientWidth + 1;
+                }"""), f"plant name/code is squeezed at {width}px"
+                assert page.locator(
+                    '[data-tab-view="plant-details"] thead'
+                ).evaluate("(head) => head.getBoundingClientRect().height <= 1"), \
+                    f"single-plant column headings waste vertical space at {width}px"
                 assets = page.locator('[data-tab-view="movable-assets"] table')
                 assert "ep-responsive-cards" not in assets.get_attribute("class").split()
                 assert assets.evaluate(
@@ -1738,7 +1759,7 @@ def test_module_cleaning_photo_slot_reads_are_bounded_and_update_only_the_open_d
     loader = calendar[start:end]
     model = (ROOT / "app" / "core" / "models.py").read_text(encoding="utf-8")
     migration = (ROOT / "database" / "migrations" / "043_site_photo_link_lookup.sql").read_text(encoding="utf-8")
-    assert "&phase_slots=true&window=all&limit=4&meta=false" in loader
+    assert "&phase_slots=true&window=all&limit=8&meta=false" in loader
     assert loader.count("updateRecordPhotoContent(host, state, reportId)") >= 3
     assert "renderView(" not in loader
     assert "Solar91PhotoEvidence.watch(container)" in calendar
@@ -2407,9 +2428,11 @@ def test_plant_washing_range_sheet_and_health_issue_wizard_are_wired():
     assert "ep-calendar__record-modal" in calendar_styles
     assert "function renderDraftRecordPhotos(state, row)" in calendar
     assert 'data-record-draft-photo data-date="' in calendar
-    # The disclosure now names how many of the four before/after slots are filled, so the
+    # The disclosure now names how many of the eight before/after slots are filled, so the
     # engineer can see what is still missing without opening it.
-    assert "'/4 selected</summary>'" in calendar
+    assert "'/8 selected</summary>'" in calendar
+    assert "'/8 captured' : '')" in calendar
+    assert 'reportDate: report && report.report_date' in calendar
     assert "<summary>Photos · " in calendar
     # Before/after evidence is a live photo: one button straight to the camera, rendered by the
     # shared control in photo-evidence.js, so no accept list or capture attribute is written here.

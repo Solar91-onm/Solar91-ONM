@@ -599,18 +599,24 @@ def tracking_action(activity_id: uuid.UUID, payload: TrackingAction,
                 raise HTTPException(409, "Checklist changed; reopen the activity before submitting")
         # Preserve the historical item identity and any stored metadata on return.
         previous = {c["task"]: c for c in (row.checklist or []) if isinstance(c, dict) and c.get("task")}
-        evidence = set(db.execute(select(SitePhoto.checklist_item_id, SitePhoto.phase).where(
+        evidence = set(db.execute(select(SitePhoto.checklist_item_id, SitePhoto.phase, SitePhoto.slot).where(
             SitePhoto.link_type == "pm", SitePhoto.link_id == str(row.id), SitePhoto.plant_id == row.plant_id,
             SitePhoto.category == "pm", SitePhoto.checklist_item_id.is_not(None),
-            or_((SitePhoto.phase == "before") & (SitePhoto.slot == 1), (SitePhoto.phase == "after") & (SitePhoto.slot == 2))
+            SitePhoto.phase.in_(("before", "after")), SitePhoto.slot.in_((1, 2, 3))
         )).all())
-        missing_before = []
+        missing_before, missing_after = [], []
         for i, (task, check) in enumerate(zip(expected, payload.checks), 1):
             item_id = _checklist_item_id(row.id, task)
-            if (item_id, "before") not in evidence:
+            if check.result == "N/A":
+                continue
+            if any((item_id, "before", slot) not in evidence for slot in (1, 2, 3)):
                 missing_before.append(str(i))
+            if check.result == "OK" and any((item_id, "after", slot) not in evidence for slot in (1, 2, 3)):
+                missing_after.append(str(i))
         if missing_before:
-            raise HTTPException(422, "Capture Before evidence for checkpoint(s): " + ", ".join(missing_before))
+            raise HTTPException(422, "Capture all 3 Before photos for checkpoint(s): " + ", ".join(missing_before))
+        if missing_after:
+            raise HTTPException(422, "Capture all 3 After photos for OK checkpoint(s): " + ", ".join(missing_after))
         row.checklist = [
             {**previous.get(task, {}), "id": _checklist_item_id(row.id, task), "task": task,
              "result": c.result, "note": c.note.strip(),

@@ -45,7 +45,7 @@ def test_site_engineer_can_open_and_submit_missing_current_day_from_date_drawer(
                   throw new Error('Unexpected request: '+url);
                 }
               };
-              window.Solar91PhotoEvidence={watch:()=>{},sourceControl:()=>'<span></span>'};
+              window.Solar91PhotoEvidence={watch:()=>{},sourceControl:({label,attrs})=>'<span '+attrs+'>'+label+'</span>'};
             }""",
             {"today": today, "month": month},
         )
@@ -64,6 +64,15 @@ def test_site_engineer_can_open_and_submit_missing_current_day_from_date_drawer(
         page.get_by_role("button", name="Record this date").click()
         row = page.locator(f'[data-record-date="{today}"]')
         row.locator("[data-record-list]").fill("1")
+        photos = page.locator(f'[data-record-draft-photos="{today}"]')
+        photos.locator("summary").click()
+        assert "0/8 selected" in photos.locator("summary").inner_text()
+        assert photos.locator('[data-record-draft-photo][data-phase="before"]').count() == 4
+        assert photos.locator('[data-record-draft-photo][data-phase="after"]').count() == 4
+        photo_date = today[8:10] + "/" + today[5:7] + "/" + today[:4]
+        tags = photos.locator(".ep-calendar__photo-tag").all_inner_texts()
+        assert tags.count("Before · " + photo_date) == 4
+        assert tags.count("After · " + photo_date) == 4
         page.locator('[data-calendar-action="save-record"]').click()
         page.wait_for_timeout(250)
         assert page.evaluate("window.submitted && window.submitted.entries.length===1"), (

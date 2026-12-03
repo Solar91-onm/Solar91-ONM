@@ -111,7 +111,7 @@
   .s91pm-modal-foot { padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
   .s91pm-modal-head { padding-top: calc(10px + env(safe-area-inset-top)); }
   .s91pm-modal-x, .s91pm-photo-slot, .s91pm-modal button, .ep-calendar__photo-add, .ep-calendar__photo-replace, .ep-calendar__photo-remove, .ep-issues__photo-add, .ep-issues__photo-remove { min-height: 44px; }
-  .s91pm-check-photos { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 6px; }
+  .s91pm-check-photos { grid-template-columns: minmax(0,1fr); gap: 8px; }
   .ep-calendar__photo-slot, .ep-calendar__photo-row, .ep-issues__wizard-field { min-width: 0; overflow-wrap: anywhere; }
   .ep-issues__wizard-field input[type=file] { max-width: 100%; }
 }
@@ -225,6 +225,7 @@
 .ep-camera-capture__photo div { display: flex; gap: 4px; margin-top: 3px; }
 .ep-camera-capture__photo button { flex: 1; min-height: 36px; padding: 3px 5px; border: 1px solid var(--ep-border); border-radius: 6px; background: var(--ep-bg); color: var(--ep-text); font: inherit; font-size: var(--ep-fs-xs); }
 .ep-camera-capture__count { margin: 8px 0; color: var(--ep-text-muted); font-size: var(--ep-fs-sm); }
+.ep-camera-capture__review-hint { margin: 4px 0 8px; padding: 8px 10px; border-left: 3px solid var(--ep-accent); border-radius: 4px; background: var(--ep-accent-soft); color: var(--ep-text); font-size: var(--ep-fs-sm); }
 .ep-camera-capture__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .ep-camera-capture__actions button { min-height: 44px; padding: 8px 12px; border: 1px solid var(--ep-border); border-radius: 8px; background: var(--ep-bg); color: var(--ep-text); font: inherit; cursor: pointer; }
 .ep-camera-capture__actions [data-camera-capture], .ep-camera-capture__actions [data-camera-confirm] { border-color: var(--ep-accent); background: var(--ep-accent); color: #fff; font-weight: 650; }
@@ -341,12 +342,23 @@
     width: 100%;
     min-width: 0 !important;
   }
+  .ep-tab-view[data-tab-view="plant-details"] .ep-pt--single table.ep-responsive-cards > thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
   .ep-tab-view[data-tab-view="plant-details"] .ep-pt--single table.ep-responsive-cards > tbody > tr {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     width: 100%;
   }
   .ep-tab-view[data-tab-view="plant-details"] .ep-pt--single table.ep-responsive-cards > tbody > tr > :is(td, th) {
-    grid-template-columns: minmax(84px, 30%) minmax(0, 1fr);
+    grid-template-columns: minmax(76px, 28%) minmax(0, 1fr);
     gap: 10px;
     width: 100% !important;
     min-width: 0;

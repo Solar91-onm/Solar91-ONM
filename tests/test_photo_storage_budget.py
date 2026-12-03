@@ -334,42 +334,41 @@ def test_replacing_a_slot_keeps_one_photo_and_removes_the_objects_it_replaced(cl
     assert len(StorageStub.objects) == 2
 
 
-def test_both_slots_of_a_phase_can_be_filled_and_a_third_is_refused(client, db):
-    head = login_user(client, db, role="O&M Head", name="Two Head", email="two-head@example.com")
-    plant = _plant(db, "BUD06", "Two Slot Plant")
+def test_four_slots_per_phase_can_be_filled_and_a_fifth_is_refused(client, db):
+    head = login_user(client, db, role="O&M Head", name="Four Slot Head", email="four-slot-head@example.com")
+    plant = _plant(db, "BUD06", "Four Slot Plant")
     report = _washing_day(db, plant, reported_by=head.display_name)
 
-    for slot in (1, 2):
+    for slot in (1, 2, 3, 4):
         response = _post(client, plant, category="washing", link_type="washing",
                          link_id=str(report.id), phase="before", slot=slot)
         assert response.status_code == 201, response.text
-    assert db.query(SitePhoto).count() == 2
+    assert db.query(SitePhoto).count() == 4
 
-    # Only 1 and 2 exist. A third slot is refused, and says which are taken.
-    third = _post(client, plant, category="washing", link_type="washing",
-                  link_id=str(report.id), phase="before", slot=3)
-    assert third.status_code == 409
-    assert "1, 2" in third.json()["detail"]
+    fifth = _post(client, plant, category="washing", link_type="washing",
+                  link_id=str(report.id), phase="before", slot=5)
+    assert fifth.status_code == 409
+    assert "1, 2, 3, 4" in fifth.json()["detail"]
 
     # The evidence endpoint, which picks the slot itself, reports both as in use.
     full = client.post(f"{WASH}/daily-reports/{report.id}/evidence",
                        files=[("files", ("b.jpg", io.BytesIO(_photo_bytes()), "image/jpeg"))],
                        data={"kind": "before"})
-    assert full.status_code == 409 and "slots are in use" in full.json()["detail"]
+    assert full.status_code == 409 and "All four" in full.json()["detail"]
 
 
-def test_before_and_after_are_separate_pairs(client, db):
+def test_before_and_after_each_have_four_separate_slots(client, db):
     head = login_user(client, db, role="O&M Head", name="Pair Head", email="pair-head@example.com")
     plant = _plant(db, "BUD07", "Pair Plant")
     report = _washing_day(db, plant, reported_by=head.display_name)
 
     for phase in ("before", "after"):
-        for slot in (1, 2):
+        for slot in (1, 2, 3, 4):
             assert _post(client, plant, category="washing", link_type="washing",
                          link_id=str(report.id), phase=phase, slot=slot).status_code == 201
-    assert db.query(SitePhoto).count() == 4
+    assert db.query(SitePhoto).count() == 8
     assert {(p.phase, p.slot) for p in db.query(SitePhoto)} == {
-        ("before", 1), ("before", 2), ("after", 1), ("after", 2)}
+        (phase, slot) for phase in ("before", "after") for slot in (1, 2, 3, 4)}
 
 
 def test_a_phase_or_slot_outside_module_cleaning_is_refused(client, db):

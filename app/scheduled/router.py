@@ -762,9 +762,9 @@ def upload_washing_evidence(
             SitePhoto.link_type == "washing", SitePhoto.link_id == str(report.id),
             SitePhoto.phase == phase, SitePhoto.slot.is_not(None)
         )))
-        slot = next((candidate for candidate in (1, 2) if candidate not in occupied), None)
+        slot = next((candidate for candidate in (1, 2, 3, 4) if candidate not in occupied), None)
         if slot is None:
-            raise HTTPException(409, f"Both {phase} photo slots are in use; choose a slot to replace")
+            raise HTTPException(409, f"All four {phase} photo slots are in use; choose a slot to replace")
     result = create_photos(
         db, user, plant_id=report.plant_id,
         category="washing" if phase else "other", description="",

@@ -28,17 +28,24 @@ def submit(client, row, checks=None):
         "checks":checks if checks is not None else [{"result":"OK"} for _ in CHECKLISTS[row.equipment]]})
 
 
-def seed_pm_photos(db, row, tasks=None):
+def seed_pm_photos(db, row, tasks=None, after_tasks=None):
     task_names = tasks or (
         [item["task"] for item in row.checklist if isinstance(item, dict) and item.get("task")]
         if row.checklist else CHECKLISTS[row.equipment]
     )
+    after_names = task_names if after_tasks is None else after_tasks
     db.add_all([
         SitePhoto(plant_id=row.plant_id, uploader_name="Test Engineer", category="pm",
-                  link_type="pm", link_id=str(row.id), storage_path=f"pm/{row.id}/{index}.webp",
-                  file_name=f"{index}.webp", content_type="image/webp", size_bytes=100,
-                  phase="before", slot=1, checklist_item_id=_checklist_item_id(row.id, task))
-        for index, task in enumerate(task_names)
+                  link_type="pm", link_id=str(row.id), storage_path=f"pm/{row.id}/{index}-{phase}-{slot}.webp",
+                  file_name=f"{index}-{phase}-{slot}.webp", content_type="image/webp", size_bytes=100,
+                  phase=phase, slot=slot, checklist_item_id=_checklist_item_id(row.id, task))
+        for index, task in enumerate(task_names) for phase in ("before",) for slot in (1, 2, 3)
+    ] + [
+        SitePhoto(plant_id=row.plant_id, uploader_name="Test Engineer", category="pm",
+                  link_type="pm", link_id=str(row.id), storage_path=f"pm/{row.id}/{index}-after-{slot}.webp",
+                  file_name=f"{index}-after-{slot}.webp", content_type="image/webp", size_bytes=100,
+                  phase="after", slot=slot, checklist_item_id=_checklist_item_id(row.id, task))
+        for index, task in enumerate(after_names) for slot in (1, 2, 3)
     ])
     db.commit()
 
@@ -270,9 +277,55 @@ def test_pm_submission_requires_before_photo_for_every_checkpoint(client, db, mo
 
     response = submit(client, row)
     assert response.status_code == 422
-    assert "Before evidence for checkpoint" in response.json()["detail"]
+    assert "3 Before photos" in response.json()["detail"]
     db.refresh(row)
     assert row.status == "Scheduled"
+
+
+def test_pm_submission_requires_three_phase_photos_for_ok_but_not_for_na(client, db, monkeypatch):
+    monkeypatch.setattr("app.pmplan.tracking.business_today", lambda: date(2026, 11, 25))
+    plant = Plant(site_code="PHOTO03", plant_name="PM Photo Sets", status="active")
+    db.add(plant); db.flush()
+    row = PMTrackingActivity(plant_id=plant.id, equipment="Inverter",
+                             equipment_id="INV-03", scheduled_on=date(2026, 11, 1))
+    db.add(row); db.commit()
+    engineer(client, db, plant, "pm-photo-sets@example.com")
+    task = CHECKLISTS["Inverter"][0]
+    item_id = _checklist_item_id(row.id, task)
+    checks = [
+        {"result": "OK"} if index == 0 else {"result": "N/A", "note": "Not applicable"}
+        for index, _ in enumerate(CHECKLISTS["Inverter"])
+    ]
+
+    db.add(SitePhoto(plant_id=plant.id, uploader_name="Test Engineer", category="pm",
+                     link_type="pm", link_id=str(row.id), storage_path="pm/before-1.webp",
+                     file_name="before-1.webp", content_type="image/webp", size_bytes=100,
+                     phase="before", slot=1, checklist_item_id=item_id))
+    db.commit()
+    response = submit(client, row, checks)
+    assert response.status_code == 422 and "3 Before photos" in response.json()["detail"]
+
+    db.add_all([
+        SitePhoto(plant_id=plant.id, uploader_name="Test Engineer", category="pm",
+                  link_type="pm", link_id=str(row.id), storage_path=f"pm/before-{slot}.webp",
+                  file_name=f"before-{slot}.webp", content_type="image/webp", size_bytes=100,
+                  phase="before", slot=slot, checklist_item_id=item_id)
+        for slot in (2, 3)
+    ])
+    db.commit()
+    response = submit(client, row, checks)
+    assert response.status_code == 422 and "3 After photos" in response.json()["detail"]
+
+    db.add_all([
+        SitePhoto(plant_id=plant.id, uploader_name="Test Engineer", category="pm",
+                  link_type="pm", link_id=str(row.id), storage_path=f"pm/after-{slot}.webp",
+                  file_name=f"after-{slot}.webp", content_type="image/webp", size_bytes=100,
+                  phase="after", slot=slot, checklist_item_id=item_id)
+        for slot in (1, 2, 3)
+    ])
+    db.commit()
+    response = submit(client, row, checks)
+    assert response.status_code == 200, response.text
 
 
 def test_pm_submission_allows_after_photos_to_be_captured_after_rectification(client, db, monkeypatch):
@@ -283,7 +336,7 @@ def test_pm_submission_allows_after_photos_to_be_captured_after_rectification(cl
                              equipment_id="INV-02", scheduled_on=date(2026, 11, 1))
     db.add(row); db.commit()
     engineer(client, db, plant, "pm-after@example.com")
-    seed_pm_photos(db, row)
+    seed_pm_photos(db, row, after_tasks=CHECKLISTS["Inverter"][1:])
 
     response = submit(client, row, [
         {"result": "Not OK", "note": "Loose termination"}

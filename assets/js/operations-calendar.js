@@ -40,6 +40,11 @@
     return pad2(parts[2]) + "-" + pad2(parts[1]) + "-" + parts[0].slice(-2);
   }
 
+  function photoDateLabel(key) {
+    var match = String(key || "").slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return match ? match[3] + "/" + match[2] + "/" + match[1] : "Date unavailable";
+  }
+
   /** The Sunday of the week holding `date` (the grid's first column), as YYYY-MM-DD. */
   function weekStartOf(date) {
     var start = new Date(date.getFullYear(), date.getMonth(), date.getDate() - date.getDay());
@@ -1893,6 +1898,8 @@
             Math.max(1, Number(photo.height) || 360) + '" alt="' + escape(phase) +
             (isPdf ? " PDF file" : " photo") + ' ' + slot + '" />' +
         '</button>' +
+        '<small class="ep-calendar__photo-tag">' + (phase === "before" ? "Before" : "After") +
+          ' · ' + escape(photoDateLabel(report.report_date)) + '</small>' +
         (isPdf ? '<small class="ep-calendar__photo-file">PDF · ' + escape(photo.fileName || "evidence.pdf") + '</small>' : "") +
         '<small class="ep-calendar__photo-file">Captured · ' + escape(photo.uploader || "Unknown uploader") +
           (photo.uploadedAt ? ' · ' + escape(new Date(photo.uploadedAt).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})) : "") + '</small>' +
@@ -1930,15 +1937,17 @@
     var draftId = "draft:" + row.date;
     var opened = state.recordPhotoOpenId === draftId;
     return '<details class="ep-calendar__record-photos" data-record-draft-photos="' + escape(row.date) + '"' +
-      (opened ? " open" : "") + '><summary>Photos · ' + ["before","after"].reduce(function(n,phase){return n+[1,2].filter(function(slot){return !!state.recordPendingPhotos[recordPhotoKey(draftId,phase,slot)];}).length;},0) + '/4 selected</summary>' +
+      (opened ? " open" : "") + '><summary>Photos · ' + ["before","after"].reduce(function(n,phase){return n+[1,2,3,4].filter(function(slot){return !!state.recordPendingPhotos[recordPhotoKey(draftId,phase,slot)];}).length;},0) + '/8 selected</summary>' +
       '<div class="ep-calendar__photo-rows">' +
         ["before", "after"].map(function (phase) {
           return '<div class="ep-calendar__photo-row"><strong>' +
             (phase === "before" ? "Before" : "After") + '</strong><div>' +
-            [1, 2].map(function (slot) {
+            [1, 2, 3, 4].map(function (slot) {
               var key = recordPhotoKey(draftId, phase, slot);
               var file = state.recordPendingPhotos[key];
               return '<div class="ep-calendar__photo-slot">' +
+                '<small class="ep-calendar__photo-tag">' + (phase === "before" ? "Before" : "After") +
+                  ' · ' + escape(photoDateLabel(row.date)) + '</small>' +
                 (file
                   ? '<span class="ep-calendar__photo-chosen" title="' + escape(file.name) + '">' +
                     (/^image\//.test(file.type || "")
@@ -1977,8 +1986,9 @@
                 ["before", "after"].map(function (phase) {
                   return '<div class="ep-calendar__photo-row"><strong>' +
                     (phase === "before" ? "Before" : "After") + '</strong><div>' +
-                    renderRecordPhotoSlot(state, report, phase, 1) +
-                    renderRecordPhotoSlot(state, report, phase, 2) +
+                    [1, 2, 3, 4].map(function (slot) {
+                      return renderRecordPhotoSlot(state, report, phase, slot);
+                    }).join("") +
                     '</div></div>';
                 }).join("") +
               '</div>'
@@ -1988,7 +1998,7 @@
   function renderRecordPhotos(state, report) {
     var opened = state.recordPhotoOpenId === report.id;
     return '<details class="ep-calendar__record-photos" data-record-photos="' + escape(report.id) + '"' +
-      (opened ? " open" : "") + '><summary>Photo gallery' + (state.recordPhotosLoaded[report.id] ? ' · ' + (state.recordPhotos[report.id] || []).filter(function(p){return p.phase && p.slot;}).length + '/4 captured' : '') + '</summary>' +
+      (opened ? " open" : "") + '><summary>Photo gallery' + (state.recordPhotosLoaded[report.id] ? ' · ' + (state.recordPhotos[report.id] || []).filter(function(p){return p.phase && p.slot;}).length + '/8 captured' : '') + '</summary>' +
       '<div data-record-photo-content="' + escape(report.id) + '">' +
         renderRecordPhotoContent(state, report) +
       '</div>' +
@@ -2023,10 +2033,18 @@
     updateRecordPhotoContent(host, state, reportId);
     global.Solar91PortalAPI.request(
       "/api/photos?link=washing&link_id=" + encodeURIComponent(reportId) +
-      "&phase_slots=true&window=all&limit=4&meta=false"
+      "&phase_slots=true&window=all&limit=8&meta=false"
     ).then(function (result) {
       if (!active || active.host !== host || active.state !== state) return;
-      state.recordPhotos[reportId] = result.items || [];
+      var report = (state.washingReports || []).find(function (item) {
+        return String(item.id) === reportId;
+      });
+      state.recordPhotos[reportId] = (result.items || []).map(function (photo) {
+        return Object.assign({}, photo, {
+          linkType: "washing",
+          reportDate: report && report.report_date
+        });
+      });
       state.recordPhotosLoaded[reportId] = true;
       state.recordPhotoLoading[reportId] = false;
       updateRecordPhotoContent(host, state, reportId);
@@ -2079,7 +2097,10 @@
       state.recordPhotos[reportId] = (state.recordPhotos[reportId] || []).filter(function (item) {
         return !(item.phase === phase && Number(item.slot) === slot);
       });
-      if (photo) state.recordPhotos[reportId].push(photo);
+      if (photo) state.recordPhotos[reportId].push(Object.assign({}, photo, {
+        linkType: "washing",
+        reportDate: report.report_date
+      }));
       state.recordPhotosLoaded[reportId] = true;
       state.recordPhotoBusy[key] = false;
       delete state.recordPendingPhotos[key];
@@ -3328,7 +3349,7 @@
           var uploads = [];
           reports.forEach(function (report) {
             ["before", "after"].forEach(function (phase) {
-              [1, 2].forEach(function (slot) {
+              [1, 2, 3, 4].forEach(function (slot) {
                 var draftKey = recordPhotoKey("draft:" + report.report_date, phase, slot);
                 var file = state.recordPendingPhotos[draftKey];
                 if (!file) return;
@@ -3523,6 +3544,18 @@
       } else if (event.target.matches("[data-record-list], [data-record-remarks]") &&
                  active.state.recordOpen) {
         syncRecordRangeInputs(host, active.state);
+        var enteredRow = event.target.closest("[data-record-date]");
+        if (event.target.matches("[data-record-list]") && enteredRow) {
+          var enteredDate = enteredRow.dataset.recordDate;
+          var draftRow = recordRows(active.state).find(function (item) {
+            return item.date === enteredDate && !item.report;
+          });
+          if (draftRow && rowEntered(draftRow) &&
+              !enteredRow.querySelector("[data-record-draft-photos]")) {
+            refreshKeepingFocus(host, active.state, active.context,
+              '[data-record-date="' + enteredDate + '"] [data-record-list]');
+          }
+        }
       } else if (event.target.matches("[data-extra-list], [data-extra-remarks], [data-extra-date]") &&
                  active.state.extraOpen) {
         refreshExtraPreview(host, active.state);

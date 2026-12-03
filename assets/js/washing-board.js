@@ -821,7 +821,7 @@
     return '<details class="ep-wb__photo-policy"' + (selected ? ' open' : '') + '><summary>Photo requirements</summary>' +
       '<div class="ep-wb__filters"><label><span>Plant</span><select data-wb-photo-policy-plant><option value="">Choose plant</option>' + plants.map(function(row) {
         return '<option value="' + escape(row.plant_id) + '"' + (selected === row ? ' selected' : '') + '>' + escape(row.plant || row.site_code) + '</option>';
-      }).join('') + '</select></label>' + (selected ? '<label><span>Cleaning photos</span><select data-wb-photo-policy-mode' + (st.photoPolicySaving ? ' disabled' : '') + '><option value="optional"' + (!selected.photo_required ? ' selected' : '') + '>Optional</option><option value="required"' + (selected.photo_required ? ' selected' : '') + '>Required (2 before + 2 after)</option></select></label><button type="button" data-wb-photo-policy-save' + (st.photoPolicySaving ? ' disabled' : '') + '>Save</button>' : '') + '</div>' + (st.photoPolicyMessage ? '<p role="status">' + escape(st.photoPolicyMessage) + '</p>' : '') + '</details>';
+      }).join('') + '</select></label>' + (selected ? '<label><span>Cleaning photos</span><select data-wb-photo-policy-mode' + (st.photoPolicySaving ? ' disabled' : '') + '><option value="optional"' + (!selected.photo_required ? ' selected' : '') + '>Optional</option><option value="required"' + (selected.photo_required ? ' selected' : '') + '>Required (4 before + 4 after)</option></select></label><button type="button" data-wb-photo-policy-save' + (st.photoPolicySaving ? ' disabled' : '') + '>Save</button>' : '') + '</div>' + (st.photoPolicyMessage ? '<p role="status">' + escape(st.photoPolicyMessage) + '</p>' : '') + '</details>';
   }
 
   function render(container) {

@@ -369,6 +369,35 @@ def test_gallery_returns_issue_washing_and_pm_evidence_with_each_record_referenc
     assert by_source["pm"]["recordStatus"] == "Approved"
 
 
+def test_pm_photo_gallery_tags_equipment_checkpoint_phase_and_activity_date(client, db):
+    login_user(client, db, role="O&M Head", name="PM Gallery Head", email="pm-tags@example.com")
+    plant = _plant(db, "MCG-PMTAG")
+    activity = _pm_activity(db, plant, equipment_id="INV 10")
+    activity.scheduled_on = date(2026, 12, 1)
+    activity.checklist = [{
+        "id": "checkpoint-1", "task": "Check inverter cleanliness", "result": "OK", "note": ""
+    }]
+    photo = _linked_photo(db, plant, link_type="pm", link_id=activity.id, name="pm-after.jpg")
+    photo.checklist_item_id = "checkpoint-1"
+    photo.phase = "after"
+    photo.slot = 1
+    db.commit()
+
+    item = client.get("/api/photos/gallery", params={"source": "pm"}).json()["items"][0]
+    assert item["pmEquipment"] == "Inverter"
+    assert item["pmEquipmentId"] == "INV 10"
+    assert item["checkpoint"] == "Check inverter cleanliness"
+    assert item["phase"] == "after"
+    assert item["pmDate"] == "2026-12-01"
+    assert item["pmDateLabel"] == "Scheduled date"
+
+    activity.inspected_on = date(2026, 12, 2)
+    db.commit()
+    item = client.get("/api/photos/gallery", params={"source": "pm"}).json()["items"][0]
+    assert item["pmDate"] == "2026-12-02"
+    assert item["pmDateLabel"] == "Inspection date"
+
+
 def test_all_linked_evidence_carries_a_deletion_date(client, db):
     login_user(client, db, role="O&M Head", name="Retention Head", email="retention-gallery@example.com")
     plant = _plant(db, "MCG-KEEP")

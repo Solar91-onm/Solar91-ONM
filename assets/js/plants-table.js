@@ -311,22 +311,22 @@
     var codeInner = '<span class="ep-pt__code">' + fmt.escape(p.siteCode) + "</span>" +
       '<span class="ep-pt__name">' + fmt.escape(p.displayName || p.plantName) + "</span>";
     var codeCell = mode.kind === "single"
-      ? '<td class="ep-pt__codecell">' + codeInner + "</td>"
-      : '<td class="ep-pt__codecell"><button type="button" class="ep-plantlink" data-open-plant="' +
+      ? '<td class="ep-pt__codecell" data-label="Plant">' + codeInner + "</td>"
+      : '<td class="ep-pt__codecell" data-label="Plant"><button type="button" class="ep-plantlink" data-open-plant="' +
         fmt.escape(p.siteCode) + '" title="Open ' + fmt.escape(p.displayName || p.plantName) +
         ' in the Plants tab">' + codeInner + "</button></td>";
-    var locationCell = '<td><div class="ep-pt__loccell ep-compact-cell" data-compact-cell>' +
+    var locationCell = '<td data-label="Location"><div class="ep-pt__loccell ep-compact-cell" data-compact-cell>' +
       '<div class="ep-compact-cell__content is-collapsed" data-compact-content>' +
         (p.address ? fmt.escape(p.address) : dash("No address recorded")) +
       '</div><button type="button" class="ep-compact-cell__toggle" data-compact-cell-toggle ' +
         'aria-expanded="false" hidden>More</button>' +
       "</div></td>";
-    var mapCell = "<td>" + (p.mapsUrl
+    var mapCell = '<td data-label="Map">' + (p.mapsUrl
         ? '<a class="ep-pt__loc" href="' + fmt.escape(p.mapsUrl) + '" target="_blank" rel="noopener" aria-label="Open map for ' +
             fmt.escape(p.displayName || p.plantName) + '" title="Open plant coordinates in Maps">Open map</a>'
         : dash("Plant coordinates not provided")) + "</td>";
     var cameraUrl = cctvUrl(p);
-    var cctvCell = "<td>" + (cameraUrl
+    var cctvCell = '<td data-label="CCTV">' + (cameraUrl
         ? '<a class="ep-pt__loc" href="' + fmt.escape(cameraUrl) + '" target="_blank" rel="noopener" aria-label="Open CCTV feed for ' +
             fmt.escape(p.displayName || p.plantName) + '" title="Open CCTV feed">View</a>'
         : '<span class="ep-pt__cctv-placeholder">Add link</span>') + "</td>";
@@ -336,19 +336,19 @@
     return "" +
       "<tr>" +
         codeCell +
-        '<td class="num"><span class="ep-pt__spv">' + fmt.escape(spvNumber(p)) + "</span></td>" +
-        '<td class="num mono">' + numText(p.acCapacityKw) + "</td>" +
-        '<td class="num mono">' + numText(p.dcCapacityKw) + "</td>" +
-        "<td>" + (p.district ? fmt.escape(p.district) : dash()) + "</td>" +
-        "<td>" + (p.discom ? fmt.escape(p.discom) : dash()) + "</td>" +
-        "<td>" + engineerCell(p) + "</td>" +
-        "<td>" + (p.supervisor ? fmt.escape(p.supervisor) : dash("No supervisor assigned")) + "</td>" +
-        '<td class="num mono">' + fmt.escape(formatCOD(p.commissionedOn)) + "</td>" +
+        '<td class="num" data-label="SPV"><span class="ep-pt__spv">' + fmt.escape(spvNumber(p)) + "</span></td>" +
+        '<td class="num mono" data-label="AC (KW)">' + numText(p.acCapacityKw) + "</td>" +
+        '<td class="num mono" data-label="DC (KWP)">' + numText(p.dcCapacityKw) + "</td>" +
+        '<td data-label="District">' + (p.district ? fmt.escape(p.district) : dash()) + "</td>" +
+        '<td data-label="Discom">' + (p.discom ? fmt.escape(p.discom) : dash()) + "</td>" +
+        '<td data-label="Site Engineer">' + engineerCell(p) + "</td>" +
+        '<td data-label="Supervisor">' + (p.supervisor ? fmt.escape(p.supervisor) : dash("No supervisor assigned")) + "</td>" +
+        '<td class="num mono" data-label="COD">' + fmt.escape(formatCOD(p.commissionedOn)) + "</td>" +
         locationCell +
         mapCell +
         cctvCell +
-        '<td class="mono">' + fmt.escape(lastActivity(entry.profile)) + "</td>" +
-        '<td class="num">' + editCell + "</td>" +
+        '<td class="mono" data-label="Last Activity">' + fmt.escape(lastActivity(entry.profile)) + "</td>" +
+        '<td class="num" data-label="Edit">' + editCell + "</td>" +
       "</tr>";
   }
 
@@ -463,7 +463,7 @@
     var table = '<div class="ep-pt__table-wrap">' +
       '<div class="ep-pt__scroll" data-pt-scroll tabindex="0" role="region" aria-label="' +
         (single ? "Plant details" : "Plant details table; scroll vertically to see more plants") + '">' +
-        '<table class="ep-pt__table">' +
+        '<table class="ep-pt__table' + (single ? " ep-responsive-cards" : "") + '">' +
         "<thead><tr>" +
           (single
             ? COLUMNS.map(function (c) {

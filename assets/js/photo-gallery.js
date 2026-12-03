@@ -75,7 +75,10 @@
   /** Short local day label; the API sends ISO strings. */
   function dayLabel(iso) {
     if (!iso) return "—";
-    var parsed = new Date(iso);
+    var match = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    var parsed = match
+      ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+      : new Date(iso);
     if (isNaN(parsed.getTime())) return String(iso).slice(0, 10);
     return parsed.toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric" });
   }
@@ -229,10 +232,22 @@
 
   function tileHTML(item) {
     var retention = retentionLabel(item);
-    // The record line reads the same whichever source the photo came from: the record's own
-    // date, then its reference (cycle number, ticket number or equipment id).
-    var recordLine = [item.reportDate ? dayLabel(item.reportDate) : "", item.recordRef || ""]
-      .filter(Boolean).join(" · ") || "Record unavailable";
+    var recordLine = item.linkType === "pm"
+      ? [
+        (item.pmDateLabel || "PM date") + ": " + (item.pmDate ? dayLabel(item.pmDate) : "Unavailable"),
+        "Equipment: " + [item.pmEquipment, item.pmEquipmentId || item.recordRef].filter(Boolean).join(" · "),
+        "Checkpoint: " + (item.checkpoint || "Not linked")
+      ].join(" · ")
+      : item.linkType === "washing"
+        ? [
+          "Cleaning date: " + (item.reportDate ? dayLabel(item.reportDate) : "Unavailable"),
+          item.recordRef || ""
+        ].filter(Boolean).join(" · ")
+        : [item.reportDate ? dayLabel(item.reportDate) : "", item.recordRef || ""]
+        .filter(Boolean).join(" · ") || "Record unavailable";
+    var reportClass = "ep-gallery__report" +
+      (item.linkType === "pm" ? " ep-gallery__report--pm" :
+        item.linkType === "washing" ? " ep-gallery__report--washing" : "");
     return '' +
       '<figure class="ep-gallery__tile" data-gallery-tile="' + escape(item.id) + '">' +
         '<button type="button" class="ep-gallery__thumb" data-gallery-open="' + escape(item.id) + '" ' +
@@ -246,7 +261,7 @@
           '<span class="ep-gallery__plant">' + escape(item.plantCode || "—") + '</span>' +
           '<span class="ep-gallery__plant-name">' + escape(item.plant || "") + '</span>' +
           '<span class="ep-gallery__source">' + escape(item.sourceLabel || "Evidence") + '</span>' +
-          '<span class="ep-gallery__report">' + escape(recordLine) + '</span>' +
+          '<span class="' + reportClass + '">' + escape(recordLine) + '</span>' +
           '<span class="ep-gallery__status ' + statusClass(item.recordStatus) + '">' +
             escape(item.recordStatus || "—") + '</span>' +
           '<span class="ep-gallery__uploader">' + escape(item.uploader || "Unknown") + '</span>' +

@@ -129,16 +129,16 @@ def test_mobile_guidance_and_optional_readings_are_lazy_and_submit(chromium,widt
         page.get_by_role('button',name='Record PM').click()
         assert page.evaluate("calls.filter(x=>x.includes('/guidance/')).length")==0
         form=page.locator('[data-pmx-submit-form]')
-        assert form.get_by_text('0 photos saved · 0/2 Before photos captured', exact=True).is_visible()
+        assert form.get_by_text('0 photos saved · 0/2 complete Before sets · 0/2 complete After sets', exact=True).is_visible()
         submit_button=form.get_by_role('button',name='Record and approve PM')
         assert submit_button.is_disabled()
-        assert form.get_by_text('Capture a Before photo for every checkpoint.').is_visible()
+        assert form.get_by_text('Complete the required photos for each checkpoint before submitting.').is_visible()
         form.get_by_role('button',name='Cancel').click()
         page.evaluate("""() => {
-          window.body.activities[0].photo_count=2;
+          window.body.activities[0].photo_count=9;
           window.body.activities[0].photo_slots=[
-            {item_id:'id1',phase:'before',slot:1,photo_id:'photo1'},
-            {item_id:'id2',phase:'before',slot:1,photo_id:'photo2'}
+            ...['id1','id2'].flatMap(item_id=>[1,2,3].map(slot=>({item_id,phase:'before',slot,photo_id:item_id+'-before-'+slot}))),
+            ...[1,2,3].map(slot=>({item_id:'id2',phase:'after',slot,photo_id:'id2-after-'+slot}))
           ];
           Solar91PMTracking.show(document.getElementById('host'),{
             siteCode:'P1',calendar:true,initialMonth:'2026-12',eventId:'a1'
@@ -146,11 +146,13 @@ def test_mobile_guidance_and_optional_readings_are_lazy_and_submit(chromium,widt
         }""")
         page.get_by_role('button',name='Record PM').click()
         form=page.locator('[data-pmx-submit-form]')
-        form.get_by_text('2 photos saved · 2/2 Before photos captured · Ready to submit', exact=True).wait_for()
+        form.get_by_text('9 photos saved · 2/2 complete Before sets · 1/2 complete After sets · Ready to submit', exact=True).wait_for()
         assert form.locator('[name=result0]').count()==1
         form.locator('[name=result0]').select_option('Not OK')
         form.locator('[name=note0]').fill('Needs rectification')
-        assert form.get_by_role('button',name='After after rectification').is_disabled()
+        optional_after=form.locator('[data-item-id="id1"][data-phase="after"][data-slot="1"][data-pmx-photo-btn]')
+        assert optional_after.is_disabled()
+        assert optional_after.get_attribute('title') == 'After photos are optional; capture only after rectification.'
         form.locator('[name=result1]').select_option('OK')
         first=form.locator('[data-pmx-guide="0"]');first.locator('summary').click()
         first.get_by_text('Surface and vent cleanliness').wait_for()

@@ -41,7 +41,7 @@ LINK_TYPES = {"issue", "pm", "washing", "inventory"}
 EXTENSIONS = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
 MAX_FILES = 10
 MAX_ISSUE_PHOTOS = 4   # one ticket's evidence; the Raise issue form offers the same four
-MAX_CHECKPOINT_PHOTOS = 2   # per PM checklist checkpoint; storage arithmetic in AGENTS.md
+MAX_CHECKPOINT_PHOTOS = 6   # three Before and three After photos per PM checklist checkpoint
 MAX_SIZE = 15 * 1024 * 1024
 MAX_WASHING_PDF_SIZE = 10 * 1024 * 1024
 PHOTO_STORAGE_FULL = "Photo storage is full — contact an administrator."
@@ -51,8 +51,7 @@ class PMCheckpointPhotoLink(BaseModel):
     activity_id: uuid.UUID
     checklist_item_id: str = Field(min_length=1, max_length=80)
     # Optional so existing callers keep working; the portal always sends it, so an assigned
-    # photograph reads as Before or After wherever it is shown. before -> slot 1, after -> 2,
-    # the same convention newly captured checkpoint photos use.
+    # photograph reads as Before or After wherever it is shown.
     phase: Literal["before", "after"] | None = None
 
 
@@ -564,6 +563,7 @@ def photo_gallery(
                     (entry.get("task") for entry in (activity.checklist or [])
                      if isinstance(entry, dict) and entry.get("id") == photo.checklist_item_id),
                     None)
+            pm_date = (activity.inspected_on or activity.scheduled_on) if activity else None
             item.update({
                 "checkpoint": checkpoint,
                 "recordRef": activity.equipment_id if activity else "Activity unavailable",
@@ -573,6 +573,10 @@ def photo_gallery(
                 "pmEquipmentId": activity.equipment_id if activity else None,
                 "pmStatus": activity.status if activity else None,
                 "reportDate": activity.scheduled_on.isoformat() if activity else None,
+                "pmDate": pm_date.isoformat() if pm_date else None,
+                "pmDateLabel": (
+                    "Inspection date" if activity and activity.inspected_on else "Scheduled date"
+                ) if activity else "PM date unavailable",
             })
         items.append(item)
 
@@ -867,12 +871,12 @@ def link_pm_photo_to_checkpoint(photo_id: uuid.UUID, payload: PMCheckpointPhotoL
         raise HTTPException(422, "Choose a checkpoint from this PM activity's recorded checklist")
     if photo.checklist_item_id in valid_items:
         raise HTTPException(409, "This photograph is already linked to a valid checklist point")
-    slot = {"before": 1, "after": 2}.get(payload.phase or "")
+    slot = {"before": 1, "after": 1}.get(payload.phase or "")
     if slot is not None:
         taken = db.scalar(select(SitePhoto.id).where(
             SitePhoto.link_type == "pm", SitePhoto.link_id == str(activity.id),
             SitePhoto.checklist_item_id == payload.checklist_item_id,
-            SitePhoto.slot == slot, SitePhoto.id != photo.id,
+            SitePhoto.phase == payload.phase, SitePhoto.slot == slot, SitePhoto.id != photo.id,
         ))
         if taken is not None:
             raise HTTPException(409, f"This checkpoint already has a {payload.phase} photograph")
@@ -1072,13 +1076,13 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
         if phase is not None or slot is not None:
             if category != "washing" or phase not in {"before", "after"} or slot is None:
                 raise HTTPException(422, "Module cleaning photos require category, phase and slot")
-            if slot not in {1, 2}:
+            if slot not in {1, 2, 3, 4}:
                 occupied = sorted(db.scalars(select(SitePhoto.slot).where(
                     SitePhoto.link_type == "washing", SitePhoto.link_id == ref,
                     SitePhoto.phase == phase, SitePhoto.slot.is_not(None)
                 )))
                 used = ", ".join(str(value) for value in occupied) or "none"
-                raise HTTPException(409, f"Only slots 1 and 2 are available for {phase}; occupied slots: {used}")
+                raise HTTPException(409, f"Only slots 1 to 4 are available for {phase}; occupied slots: {used}")
             if len(files) != 1:
                 raise HTTPException(409, f"Upload one photo at a time to {phase} slot {slot}")
             washing_report = _check_washing_photo_write(db, user, ref)
@@ -1116,7 +1120,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
             )) or 0
         return JSONResponse(duplicate, status_code=200)
     if kind == "pm" and checklist_item_id:
-        if category != "pm" or (phase, slot) not in {("before", 1), ("after", 2)} or len(files) != 1:
+        if category != "pm" or phase not in {"before", "after"} or slot not in {1, 2, 3} or len(files) != 1:
             raise HTTPException(422, "Choose one Before or After PM checkpoint photo")
     elif pm_tracking_activity and (phase is not None or slot is not None or category != "pm"):
         raise HTTPException(422, "PM activity evidence must be uploaded without checkpoint slots")
@@ -1136,6 +1140,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                 f"A ticket can carry {MAX_ISSUE_PHOTOS} photos; {attached} are already attached",
             )
     pm_activity_snapshot = None
+    pm_before_photo_ids = None
     if pm_tracking_activity:
         from app.pmplan.tracking import (CHECKLISTS,
             _checks_for, _checklist_item_id, _bounds, _blocker)
@@ -1151,7 +1156,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                 _PMActivity.scheduled_on.between(first, last), _PMActivity.status != "Approved")
                 .order_by(_PMActivity.scheduled_on, _PMActivity.id).limit(1))
             rectification = (activity_row.status in {"Pending approval", "Approved"}
-                             and phase == "after" and slot == 2 and checklist_item_id
+                             and phase == "after" and slot in {1, 2, 3} and checklist_item_id
                              and any(c.get("id") == checklist_item_id and c.get("result") == "Not OK"
                                      for c in (activity_row.checklist or [])))
             if not rectification and (activity_row.status not in {"Scheduled", "Returned"} or activity_row.scheduled_on > business_today()
@@ -1161,15 +1166,14 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                 item_ids = {_checklist_item_id(activity_row.id, task) for task in _checks_for(activity_row)}
                 if checklist_item_id not in item_ids:
                     raise HTTPException(422, "Checklist item not found on this activity — refresh and try again")
-                if rectification and not db.scalar(select(SitePhoto.id).where(
-                        SitePhoto.link_type == "pm", SitePhoto.link_id == ref, SitePhoto.plant_id == plant.id,
-                        SitePhoto.checklist_item_id == checklist_item_id, SitePhoto.phase == "before", SitePhoto.slot == 1).limit(1)):
-                    raise HTTPException(422, "Rectification requires existing Before evidence for this checkpoint")
-                if phase == "after" and not db.scalar(select(SitePhoto.id).where(
-                        SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
-                        SitePhoto.checklist_item_id == checklist_item_id,
-                        SitePhoto.phase == "before", SitePhoto.slot == 1).limit(1)):
-                    raise HTTPException(409, "Capture Before first")
+                before_slots = set(db.scalars(select(SitePhoto.slot).where(
+                    SitePhoto.link_type == "pm", SitePhoto.link_id == ref, SitePhoto.plant_id == plant.id,
+                    SitePhoto.checklist_item_id == checklist_item_id, SitePhoto.phase == "before",
+                    SitePhoto.slot.in_((1, 2, 3)))))
+                if rectification and before_slots != {1, 2, 3}:
+                    raise HTTPException(422, "Rectification requires all 3 Before photos for this checkpoint")
+                if phase == "after" and before_slots != {1, 2, 3}:
+                    raise HTTPException(409, "Capture all 3 Before photos first")
                 occupied = db.scalar(select(SitePhoto.id).where(
                     SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
                     SitePhoto.checklist_item_id == checklist_item_id,
@@ -1187,8 +1191,14 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
         validate_pm_activity(activity_row)
         ref = str(activity_row.id)
         pm_activity_snapshot = (activity_row.id, activity_row.scheduled_on)
+        if checklist_item_id and phase == "after":
+            pm_before_photo_ids = set(db.scalars(select(SitePhoto.id).where(
+                SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
+                SitePhoto.checklist_item_id == checklist_item_id, SitePhoto.phase == "before",
+                SitePhoto.slot.in_((1, 2, 3)),
+            )))
         if checklist_item_id:
-            # One Before and one After photo are allowed per checkpoint.
+            # Three Before and three After photos are allowed per checkpoint.
             attached_to_item = db.scalar(select(func.count(SitePhoto.id)).where(
                 SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
                 SitePhoto.checklist_item_id == checklist_item_id
@@ -1208,7 +1218,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
         mime = (file.content_type or "").lower()
         size = _upload_size(file)
         if mime == "application/pdf":
-            if category != "washing" or phase not in {"before", "after"} or slot not in {1, 2}:
+            if category != "washing" or phase not in {"before", "after"} or slot not in {1, 2, 3, 4}:
                 raise HTTPException(415, "PDF files are only allowed in module cleaning Before/After slots")
             if size > MAX_WASHING_PDF_SIZE:
                 raise HTTPException(413, "Each module cleaning PDF must be 10 MB or smaller")
@@ -1316,6 +1326,19 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
             if current is None or current.scheduled_on != pm_activity_snapshot[1]:
                 raise HTTPException(409, "PM activity changed during upload; refresh and retry")
             validate_pm_activity(current)
+            if pm_before_photo_ids is not None:
+                current_before_ids = set(db.scalars(select(SitePhoto.id).where(
+                    SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
+                    SitePhoto.checklist_item_id == checklist_item_id, SitePhoto.phase == "before",
+                    SitePhoto.slot.in_((1, 2, 3)),
+                )))
+                if current_before_ids != pm_before_photo_ids:
+                    raise HTTPException(409, "Before photos changed during upload; refresh and retry")
+            if checklist_item_id and not replace_photo_id and db.scalar(select(SitePhoto.id).where(
+                    SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
+                    SitePhoto.checklist_item_id == checklist_item_id,
+                    SitePhoto.phase == phase, SitePhoto.slot == slot).limit(1)):
+                raise HTTPException(409, "This PM checkpoint photo slot is already occupied")
             if replace_photo_id:
                 old_photo = db.get(SitePhoto, replace_photo_id)
                 if (old_photo is None or old_photo.plant_id != plant.id or old_photo.link_type != "pm"
@@ -1328,7 +1351,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                     after_photos = list(db.scalars(select(SitePhoto).where(
                         SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
                         SitePhoto.checklist_item_id == checklist_item_id,
-                        SitePhoto.phase == "after", SitePhoto.slot == 2,
+                        SitePhoto.phase == "after",
                     ).with_for_update()))
                     for after_photo in after_photos:
                         old_paths.extend(path for path in (
@@ -1461,6 +1484,12 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
             db, user, submission_id, plant, kind, ref, category, phase, slot,
             checklist_item_id, len(files)
         ) if submission_id else None)
+        if saved is None and kind == "pm" and checklist_item_id and phase and slot:
+            if db.scalar(select(SitePhoto.id).where(
+                    SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
+                    SitePhoto.checklist_item_id == checklist_item_id,
+                    SitePhoto.phase == phase, SitePhoto.slot == slot).limit(1)):
+                raise HTTPException(409, "This PM checkpoint photo slot is already occupied")
         if saved is None: raise
         response = {"records": saved, "persisted": True, "duplicate": True}
         if pm_tracking_activity:

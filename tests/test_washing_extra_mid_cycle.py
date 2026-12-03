@@ -159,7 +159,7 @@ def test_the_om_team_records_extra_cleaning_during_a_running_cycle(client, db):
     row = extra.json()["reports"][0]
     assert row["is_extra"] is True and row["cycle_no"] == 1
     assert row["cycle_completed"] is False
-    assert row["photos_required"] is False, "extra cleaning must not be blocked from confirmation"
+    assert row["photos_required"] is False, "extra cleaning retains its photo exemption"
     month = client.get(f"{BASE}/plants/{plant.id}/cycles", params={"month": d1.strftime("%Y-%m")}).json()
     assert month["cycles"][0]["confirmed"] == 2, "the cycle still needs its other 2 tables"
     assert month["cycles"][0]["state"] == "In progress"

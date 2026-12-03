@@ -9,6 +9,11 @@
     });
   }
 
+  function photoDateLabel(value) {
+    var match = String(value || "").slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return match ? match[3] + "/" + match[2] + "/" + match[1] : String(value || "");
+  }
+
   function scaled(file) {
     if (file.type === "application/pdf") return Promise.resolve({ blob: file, name: file.name });
     function encode(image, close) {
@@ -177,8 +182,27 @@
     var captionParts = [];
     if (photo.phase === "before" || photo.phase === "after") {
       captionParts.push(photo.phase === "before" ? "Before" : "After");
+    } else if (photo.linkType === "pm") {
+      captionParts.push("General evidence");
+    } else if (photo.linkType === "washing") {
+      captionParts.push("Module Cleaning");
     }
-    if (photo.checkpoint) captionParts.push(photo.checkpoint);
+    if (photo.linkType === "pm" || photo.pmEquipment || photo.pmDate) {
+      var equipment = [photo.pmEquipment, photo.pmEquipmentId].filter(Boolean).join(" · ") ||
+        photo.recordRef || "Unavailable";
+      captionParts.push("Equipment: " + equipment);
+      captionParts.push("Checkpoint: " + (photo.checkpoint || "Not linked"));
+      var pmDate = photo.pmDate || photo.reportDate;
+      if (pmDate) {
+        captionParts.push((photo.pmDateLabel || "PM date") + ": " +
+          (photoDateLabel(pmDate) || pmDate));
+      }
+    } else if (photo.checkpoint) {
+      captionParts.push(photo.checkpoint);
+    }
+    if (photo.linkType === "washing" && photo.reportDate) {
+      captionParts.push("Cleaning date: " + photoDateLabel(photo.reportDate));
+    }
     if (captionParts.length) {
       caption.textContent = captionParts.join(" · ");
       caption.hidden = false;
@@ -323,6 +347,7 @@
     cameraDialog.querySelector("[data-camera-count]").textContent =
       cameraState.files.length + (cameraState.files.length === 1 ? " accepted photo" : " accepted photos") +
       (cameraState.minFiles > 1 ? " · minimum " + cameraState.minFiles : "");
+    cameraDialog.querySelector("[data-camera-review]").hidden = cameraState.files.length === 0;
     var preview = cameraDialog.querySelector("[data-camera-current]");
     if (cameraState.currentFile) {
       var previewUrl = global.URL.createObjectURL(cameraState.currentFile);
@@ -431,6 +456,7 @@
       '<img class="ep-camera-capture__current" data-camera-current alt="Captured photo preview" hidden />' +
       '<div class="ep-camera-capture__photos" data-camera-photos></div>' +
       '<p class="ep-camera-capture__count" data-camera-count>0 accepted photos</p>' +
+      '<p class="ep-camera-capture__review-hint" data-camera-review hidden>Review each capture. Tap Remove to discard it before upload.</p>' +
       '<footer class="ep-camera-capture__actions">' +
       '<button type="button" data-camera-capture>Capture Photo</button>' +
       '<button type="button" data-camera-retake-current hidden>RETAKE PHOTO</button>' +

@@ -214,21 +214,22 @@
   const raiseLabel=n=>n?`Raise ${n} site issue${n===1?'':'s'}`:'Choose findings to raise';
   function gallery(a){return `<details class="s91pm-gallery" data-pmx-gallery="${e(a.id)}"><summary>View PM Photos (${Number(a.photo_count)||0})</summary><div data-pmx-gallery-content><p>Open to load saved evidence.</p></div></details>`;}
   function checkpointName(a,id){const item=(a?.checklist||[]).find(c=>c.id===id);if(item?.task)return item.task;const index=a?.checklistItemIds?.indexOf(id);return index>=0?a.checks?.[index]||'Historical checkpoint':'Historical checkpoint';}
-  function withCheckpoint(photo,a){const checkpoint=photo?.checklistItemId?checkpointName(a,photo.checklistItemId):null;return checkpoint?Object.assign({},photo,{checkpoint}):photo;}
+  function withCheckpoint(photo,a){if(!a)return photo;const checkpoint=photo?.checklistItemId?checkpointName(a,photo.checklistItemId):'Not linked';return Object.assign({},photo,{checkpoint,pmEquipment:a.equipment,pmEquipmentId:a.equipment_id,pmDate:a.inspected_on||a.date,pmDateLabel:a.inspected_on?'Inspection date':'Scheduled date'});}
+  function photoContext(a,checkpoint){return `<small>Equipment: ${e(a?.equipment||'Unavailable')} · ${e(a?.equipment_id||'Unavailable')}</small><small>Checkpoint: ${e(checkpoint||'Not linked')}</small><small>${a?.inspected_on?'Inspection date':'Scheduled date'}: ${dlabel(a?.inspected_on||a?.date)}</small>`;}
   function galleryRender(node,a){const g=node._pmGallery;const body=node.querySelector('[data-pmx-gallery-content]');if(!g||!body)return;
     const groups=new Map();for(const p of g.items){const key=p.checklistItemId||'';if(!groups.has(key))groups.set(key,[]);groups.get(key).push(p);}
-    const cards=(items,checkpoint)=>`<div class="s91pm-gallery-grid">${items.map(p=>`<figure><button type="button" data-pmx-gallery-photo="${e(p.id)}" aria-label="Open ${e(p.phase||'PM')} photo"><img data-photo-src="${e(p.thumbnailUrl)}" width="${Math.max(1,Number(p.width)||480)}" height="${Math.max(1,Number(p.height)||360)}" alt="${e(p.phase||'PM')} evidence" loading="lazy"></button><figcaption><b>${e(p.phase==='before'?'Before':p.phase==='after'?'After':'General evidence')}</b>${checkpoint?`<small>${e(checkpoint)}</small>`:''}<small>${e(a.equipment_id)}</small><small>${e(p.uploader||'Unknown')} · ${e(p.uploadedAt?new Date(p.uploadedAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}):'')}</small>${p.originalPurgedAt?'<small>Original purged · thumbnail retained</small>':''}</figcaption></figure>`).join('')}</div>`;
+    const cards=(items,checkpoint)=>`<div class="s91pm-gallery-grid">${items.map(p=>`<figure><button type="button" data-pmx-gallery-photo="${e(p.id)}" aria-label="Open ${e(p.phase||'PM')} photo"><img data-photo-src="${e(p.thumbnailUrl)}" width="${Math.max(1,Number(p.width)||480)}" height="${Math.max(1,Number(p.height)||360)}" alt="${e(p.phase||'PM')} evidence" loading="lazy"></button><figcaption><b>${e(p.phase==='before'?'Before':p.phase==='after'?'After':'General evidence')}</b>${photoContext(a,checkpoint)}<small>Uploaded: ${e(p.uploader||'Unknown')} · ${e(p.uploadedAt?new Date(p.uploadedAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}):'')}</small>${p.originalPurgedAt?'<small>Original purged · thumbnail retained</small>':''}</figcaption></figure>`).join('')}</div>`;
     const sections=[];if(groups.has(''))sections.push(`<h4>General PM Evidence</h4>${cards(groups.get(''))}`);
     for(const [key,items] of groups){if(!key)continue;const title=checkpointName(a,key);sections.push(`<h4>${e(title)}</h4>${cards(items.slice().sort((x,y)=>(x.slot||0)-(y.slot||0)),title)}`);}
     body.innerHTML=sections.join('')+(g.loading?'<p role="status">Loading photos…</p>':g.error?`<p role="alert">${e(g.error)} <button type="button" data-pmx-gallery-retry>Retry</button></p>`:!g.items.length?'<p>No photographs have been uploaded for this PM activity.</p>':g.cursor?'<button type="button" class="s91pm-btn" data-pmx-gallery-more>Load more photos</button>':'');
     global.Solar91PhotoEvidence?.watch(body);
   }
   async function loadGallery(node,a,reset=false){if(!node.isConnected)return;let g=node._pmGallery;if(reset||!g)g=node._pmGallery={items:[],cursor:null,loading:false,error:''};if(g.loading)return;g.loading=true;g.error='';galleryRender(node,a);try{const result=await api().request('/api/photos?link=pm&link_id='+encodeURIComponent(a.id)+'&window=all&meta=false&limit=24'+(g.cursor?'&cursor='+encodeURIComponent(g.cursor):''));if(node._pmGallery!==g||!node.isConnected)return;const seen=new Set(g.items.map(p=>p.id));g.items.push(...(result.items||[]).filter(p=>!seen.has(p.id)));g.cursor=result.has_more?result.next_cursor:null;}catch(err){g.error=err?.message||'Photos could not be loaded.';}finally{g.loading=false;if(node._pmGallery===g&&node.isConnected)galleryRender(node,a);}}
-  function recordedPhotoCards(items,checkpoint){return `<div class="s91pm-inline-photos">${items.map(p=>`<figure><button type="button" data-pmx-recorded-photo="${e(p.id)}" aria-label="Open ${e(p.phase||'Photo')} evidence"><img data-photo-src="${e(p.thumbnailUrl)}" alt="${e(p.phase||'Photo')} evidence" loading="lazy"></button><figcaption><b>${e(p.phase==='before'?'Before':p.phase==='after'?'After':'Photo')}</b>${checkpoint?`<small>${e(checkpoint)}</small>`:''}<small>${e(p.uploader||'Unknown')}${p.uploadedAt?' · '+e(dlabel(p.uploadedAt)):''}</small>${p.originalPurgedAt?'<small>Thumbnail retained</small>':''}</figcaption></figure>`).join('')}</div>`;}
+  function recordedPhotoCards(items,checkpoint,a){return `<div class="s91pm-inline-photos">${items.map(p=>`<figure><button type="button" data-pmx-recorded-photo="${e(p.id)}" aria-label="Open ${e(p.phase||'General evidence')} photo"><img data-photo-src="${e(p.thumbnailUrl)}" alt="${e(p.phase||'General evidence')} photo" loading="lazy"></button><figcaption><b>${e(p.phase==='before'?'Before':p.phase==='after'?'After':'General evidence')}</b>${photoContext(a,checkpoint)}<small>Uploaded: ${e(p.uploader||'Unknown')}${p.uploadedAt?' · '+e(dlabel(p.uploadedAt)):''}</small>${p.originalPurgedAt?'<small>Thumbnail retained</small>':''}</figcaption></figure>`).join('')}</div>`;}
   function recordedUnassignedPhotoCards(items,a,allowAssign){
-    if(!allowAssign)return recordedPhotoCards(items);
+    if(!allowAssign)return recordedPhotoCards(items,null,a);
     const choices=(a.checklist||[]).map((c,i)=>{const id=c.id||a.checklistItemIds?.[i]||'';return id?`<option value="${e(id)}">${i+1}. ${e(c.task)}</option>`:'';}).join('');
-    return `<div class="s91pm-inline-photos s91pm-unassigned-photos">${items.map(p=>`<figure><button type="button" data-pmx-recorded-photo="${e(p.id)}" aria-label="Open unassigned PM photo"><img data-photo-src="${e(p.thumbnailUrl)}" alt="Unassigned PM evidence" loading="lazy"></button><figcaption><b>Unassigned photo</b><small>${e(p.uploader||'Unknown')}${p.uploadedAt?' · '+e(dlabel(p.uploadedAt)):''}</small>${p.description?`<small>${e(p.description)}</small>`:''}<label class="s91pm-photo-link-label">Assign to checkpoint<select data-pmx-assign-checkpoint><option value="">Choose checkpoint…</option>${choices}</select></label><label class="s91pm-photo-link-label">Stage<select data-pmx-assign-phase><option value="">No stage</option><option value="before">Before</option><option value="after">After</option></select></label><button type="button" class="s91pm-btn s91pm-outline" data-pmx-assign-photo="${e(p.id)}" disabled>Assign photo</button></figcaption></figure>`).join('')}</div>`;
+    return `<div class="s91pm-inline-photos s91pm-unassigned-photos">${items.map(p=>`<figure><button type="button" data-pmx-recorded-photo="${e(p.id)}" aria-label="Open unassigned PM photo"><img data-photo-src="${e(p.thumbnailUrl)}" alt="Unassigned PM evidence" loading="lazy"></button><figcaption><b>${e(p.phase==='before'?'Before':p.phase==='after'?'After':'General evidence')} · Unassigned checkpoint</b>${photoContext(a,null)}<small>Uploaded: ${e(p.uploader||'Unknown')}${p.uploadedAt?' · '+e(dlabel(p.uploadedAt)):''}</small>${p.description?`<small>${e(p.description)}</small>`:''}<label class="s91pm-photo-link-label">Assign to checkpoint<select data-pmx-assign-checkpoint><option value="">Choose checkpoint…</option>${choices}</select></label><label class="s91pm-photo-link-label">Stage<select data-pmx-assign-phase><option value="">No stage</option><option value="before">Before</option><option value="after">After</option></select></label><button type="button" class="s91pm-btn s91pm-outline" data-pmx-assign-photo="${e(p.id)}" disabled>Assign photo</button></figcaption></figure>`).join('')}</div>`;
   }
   function renderRecordedPhotos(node){
     const items=node._photos||[],activity=node._activity||{},stage=node._stageFilter||'all';
@@ -240,7 +241,7 @@
       const photos=visible.filter(p=>p.checklistItemId===id);
       const target=point.querySelector('[data-pmx-point-photos]')||point;
       target.innerHTML=photos.length
-        ?recordedPhotoCards(photos.slice().sort((a,b)=>(a.slot||0)-(b.slot||0)),title)
+        ?recordedPhotoCards(photos.slice().sort((a,b)=>(a.slot||0)-(b.slot||0)),title,activity)
         :node._cursor?`<small class="s91pm-no-point-photo">Load more photos to find ${e(stage==='all'?'evidence':stage+' evidence')} for ${e(title)}</small>`
           :`<small class="s91pm-no-point-photo">No ${e(stage==='all'?'checkpoint photo':stage+' photo')} recorded for ${e(title)}</small>`;
     }
@@ -284,7 +285,7 @@
     if(a.checklist?.some(c=>c.result))h+=recordedChecklistSummary(a)+`${a.remarks?`<p><b>Remarks:</b> ${e(a.remarks)}</p>`:''}`;
     else h+=`<h3>Monthly checklist · ${a.checks.length} checks</h3><ol class="s91pm-check-preview">${a.checks.map(c=>`<li>${e(c)}</li>`).join('')}</ol>`;
     h+=(a.checklist?.some(c=>c.result)?"":gallery(a))+raiseSection(a,raised);
-    if(a.can_capture_rectification){const faults=(a.checklist||[]).filter(c=>c.result==='Not OK'&&(a.photo_slots||[]).some(p=>p.item_id===c.id&&Number(p.slot)===1));if(faults.length)h+=`<form data-pmx-rectification><h3>Rectification evidence</h3><p>Capture After when corrective work is finished. This does not change the approved inspection result.</p>${faults.map(c=>{const saved=(a.photo_slots||[]).some(p=>p.item_id===c.id&&Number(p.slot)===2);return `<div class="s91pm-note"><b>${e(c.task)}</b><button type="button" class="s91pm-btn" data-pmx-photo-btn ${saved?'data-pmx-retake':''} data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(c.id)}" data-phase="after" data-slot="2">${saved?'Replace After photo':'Capture After photo'}</button></div>`;}).join('')}</form>`;}
+    if(a.can_capture_rectification){const faults=(a.checklist||[]).filter(c=>c.result==='Not OK'&&phaseComplete(a,c.id,'before'));if(faults.length)h+=`<form data-pmx-rectification><h3>Rectification evidence</h3><p>After photos are optional. Capture them only after rectification; they do not change the inspection result.</p>${faults.map(c=>`<div class="s91pm-note"><b>${e(c.task)}</b><div class="s91pm-check-photos">${[1,2,3].map(slot=>{const photo=pointSlot(a,c.id,'after',slot);return `<div class="s91pm-photo-slot"><small>${photo?'Captured':'Optional'}</small><button type="button" class="s91pm-btn" data-pmx-photo-btn data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(c.id)}" data-phase="after" data-slot="${slot}">${photo?`View After photo ${slot}`:`Capture After photo ${slot}`}</button>${photo?.photo_id?`<button type="button" class="s91pm-btn s91pm-outline" data-pmx-retake data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(c.id)}" data-phase="after" data-slot="${slot}">Retake After ${slot}</button>`:''}</div>`;}).join('')}</div></div>`).join('')}</form>`;}
     if(a.equipment.startsWith('4 Pole'))h+='<p class="s91pm-foot">Four Pole, shared ACDB panel checks and Auxiliary Transformer. Each section must be reviewed.</p>';
     if(a.can_submit)h+=btn("Record PM","record","",true);
     else if(a.source==='tracking'&&a.checks?.length)h+=btn("Open checklist (preview)","record","",false,"s91pm-outline");
@@ -319,64 +320,98 @@
   function photoEvidencePanel(s,a,preview){
     const saved=Number(a.photo_count)||0,draft=s.photoDrafts?.get(a.id)||[];
     const retry=s.photoPending?.get(a.id),shown=saved;
-    const ready=requiredBeforeComplete(a),pending=!!retry;
-    const beforeCount=a.checklistItemIds?.filter(id=>pointSlot(a,id,1)).length||0;
-    const status=`${saved} photos saved · ${beforeCount}/${a.checks.length} Before photos captured${ready?" · Ready to submit":""}${pending?" — Upload incomplete":""}`;
+    const ready=requiredPhotosComplete(a),pending=!!retry;
+    const beforeCount=a.checklistItemIds?.filter(id=>phaseComplete(a,id,'before')).length||0;
+    const afterCount=a.checklistItemIds?.filter(id=>phaseComplete(a,id,'after')).length||0;
+    const status=`${saved} photos saved · ${beforeCount}/${a.checks.length} complete Before sets · ${afterCount}/${a.checks.length} complete After sets${ready?" · Ready to submit":""}${pending?" — Upload incomplete":""}`;
     const buttonText=s.photoUploading?"Uploading photos…":pending?"Retry photo upload":draft.length?"Continue photo capture":ready?"Take more photos":"Take Photo";
     return `<section class="s91pm-photo-evidence" data-pmx-photo-panel aria-label="PM photo evidence">
-      <div><strong data-pmx-photo-count>${e(status)}</strong><p>${ready?"Every checkpoint has a Before photo. Capture After after rectification.":draft.length?"Accepted photos are pending upload. Use the camera to finish or remove them.":""}</p></div>
+      <div><strong data-pmx-photo-count>${e(status)}</strong><p>${draft.length?"Accepted photos are pending upload. Review them and remove any unwanted photo before confirming the upload.":"OK requires 3 Before and 3 After photos; Not OK requires 3 Before photos; N/A requires an explanation."}</p></div>
 
       <button type="button" class="s91pm-btn s91pm-outline" data-pmx-photo-btn data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}"${preview||s.photoBusy?" disabled":""}>${buttonText}</button>
-      ${ready?"":'<p class="s91pm-photo-validation" role="alert">Capture a Before photo for every checkpoint.</p>'}
+      ${ready?"":'<p class="s91pm-photo-validation" role="alert">Complete the required photos for each checkpoint before submitting.</p>'}
     </section>`;
   }
   function refreshPhotoEvidence(form,a,s){
     const panel=form?.querySelector("[data-pmx-photo-panel]");
-    if(!panel){if(form?.matches('[data-pmx-rectification]'))form.querySelectorAll('[data-pmx-photo-btn]').forEach(b=>{const exists=pointSlot(a,b.dataset.itemId,2),pending=s.photoPending?.get(a.id);b.disabled=!!s.photoBusy||!!(pending&&pending.itemId!==b.dataset.itemId);b.textContent=pending&&pending.itemId===b.dataset.itemId?'Retry After upload':exists?'Replace After photo':'Capture After photo';});return;}
+    if(!panel){if(form?.matches('[data-pmx-rectification]'))form.querySelectorAll('[data-pmx-photo-btn]').forEach(b=>{const exists=pointSlot(a,b.dataset.itemId,b.dataset.phase,b.dataset.slot),pending=s.photoPending?.get(a.id);b.disabled=!!s.photoBusy||!!(pending&&pending.itemId!==b.dataset.itemId);b.textContent=pending&&pending.itemId===b.dataset.itemId?'Retry After upload':exists?'View After photo '+b.dataset.slot:'Capture After photo '+b.dataset.slot;});return;}
     const saved=Number(a.photo_count)||0,draft=s.photoDrafts?.get(a.id)||[];
     const retry=s.photoPending?.get(a.id);
-    const ready=requiredBeforeComplete(a),pending=!!retry;
-    const beforeCount=a.checklistItemIds?.filter(id=>pointSlot(a,id,1)).length||0;
+    const ready=requiredPhotosComplete(a,form),pending=!!retry;
+    const beforeCount=a.checklistItemIds?.filter(id=>phaseComplete(a,id,'before')).length||0;
+    const afterCount=a.checklistItemIds?.filter(id=>phaseComplete(a,id,'after')).length||0;
     panel.querySelector("[data-pmx-photo-count]").textContent=ready
-      ?`${saved} photos saved · ${beforeCount}/${a.checks.length} Before photos captured · Ready to submit`:
-        `${saved} photos saved · ${beforeCount}/${a.checks.length} Before photos captured${pending?" — Upload incomplete":""}`;
+      ?`${saved} photos saved · ${beforeCount}/${a.checks.length} complete Before sets · ${afterCount}/${a.checks.length} complete After sets · Ready to submit`:
+        `${saved} photos saved · ${beforeCount}/${a.checks.length} complete Before sets · ${afterCount}/${a.checks.length} complete After sets${pending?" — Upload incomplete":""}`;
     const button=panel.querySelector("[data-pmx-photo-btn]");
     button.textContent=s.photoUploading?"Uploading photos…":pending?"Retry photo upload":draft.length?"Continue photo capture":ready?"Take more photos":"Take Photo";
     button.disabled=!!s.photoBusy;
     form.querySelectorAll('[data-pmx-photo-btn][data-item-id]').forEach(b=>{
-      const photo=pointSlot(a,b.dataset.itemId,b.dataset.slot),before=pointSlot(a,b.dataset.itemId,1);
+      const photo=pointSlot(a,b.dataset.itemId,b.dataset.phase,b.dataset.slot);
       const retryHere=pending&&retry.itemId===b.dataset.itemId&&Number(retry.slot)===Number(b.dataset.slot);
-      const waitingForBefore=b.dataset.phase==='after'&&!before&&!photo;
+      const waitingForBefore=b.dataset.phase==='after'&&!phaseComplete(a,b.dataset.itemId,'before')&&!photo;
       const notOkAfter=form.matches('[data-pmx-submit-form]')&&b.dataset.phase==='after'&&
         b.closest('[data-pmx-check]')?.querySelector('select')?.value==='Not OK';
       b.disabled=!!s.photoBusy||(pending&&!retryHere)||(waitingForBefore&&!photo)||(notOkAfter&&!photo);
-      b.title=notOkAfter&&!photo?'Capture After after rectification.':
-        waitingForBefore&&!photo?'Capture the Before photo first':'';
-      b.textContent=notOkAfter&&!photo?'After after rectification':
-        waitingForBefore&&!photo?'Capture Before first':(retryHere?'Retry':photo?'View':'Capture')+' '+b.dataset.phase+' photo';
+      b.title=notOkAfter&&!photo?'After photos are optional; capture only after rectification.':
+        waitingForBefore&&!photo?'Capture all 3 Before photos first':'';
+      b.textContent=notOkAfter&&!photo?'Optional after rectification':
+        waitingForBefore&&!photo?'Before photos first':(retryHere?'Retry':photo?'View':'Capture')+' '+b.dataset.phase+' photo '+b.dataset.slot;
       const wrap=b.closest('.s91pm-photo-slot');
       if(wrap){
-        wrap.querySelector('[data-pmx-slot-state]').textContent=retryHere?(s.photoUploading?'Uploading':'Failed'):photo?'Captured':'Not captured';
+        const group=wrap.closest('details');
+        if(photo&&b.dataset.phase==='before'&&group)group.open=true;
+        wrap.querySelector('[data-pmx-slot-state]').textContent='Photo '+b.dataset.slot+' · '+(retryHere?(s.photoUploading?'Uploading':'Failed'):photo?'Captured':'Not captured');
         let retake=wrap.querySelector('[data-pmx-retake]');
         if(photo?.photo_id&&!retake){
           retake=b.cloneNode(true);retake.removeAttribute('data-pmx-photo-btn');
-          retake.setAttribute('data-pmx-retake','');retake.textContent='Retake '+b.dataset.phase;wrap.append(retake);
+          retake.setAttribute('data-pmx-retake','');retake.textContent='Retake '+b.dataset.phase+' '+b.dataset.slot;wrap.append(retake);
         }
-        if(retake)retake.disabled=!!s.photoBusy||!!pending||(b.dataset.phase==='after'&&!before)||notOkAfter;
-        const group=wrap.closest('details'),label=group?.querySelector('[data-pmx-point-count]');
-        if(label)label.textContent=[1,2].filter(n=>pointSlot(a,b.dataset.itemId,n)).length+'/2 captured';
+        if(retake)retake.disabled=!!s.photoBusy||!!pending||(b.dataset.phase==='after'&&!phaseComplete(a,b.dataset.itemId,'before'))||notOkAfter;
+        const phaseCountLabel=wrap.closest('[data-pmx-photo-phase]')?.querySelector('[data-pmx-phase-count]');
+        if(phaseCountLabel)phaseCountLabel.textContent=phaseCount(a,b.dataset.itemId,b.dataset.phase)+'/3';
       }
     });
     const note=panel.querySelector("div p");
-    note.textContent=ready&&!s.photoUploading?"Every checkpoint has a Before photo. Capture After after rectification.":s.photoUploading?"Uploading photos…":pending?"Photo upload failed. Retry without recapturing.":draft.length?"Accepted photos are pending upload. Use the camera to finish or remove them.":"";
+    note.textContent=s.photoUploading?"Uploading photos…":pending?"Photo upload failed. Retry without recapturing.":draft.length?"Review pending photos and remove any unwanted photo before confirming the upload.":"OK requires 3 Before and 3 After photos; Not OK requires 3 Before photos; N/A requires an explanation.";
     const validation=panel.querySelector(".s91pm-photo-validation");
     if(validation)validation.hidden=ready;
     const submit=form.querySelector('[type="submit"]');
     if(submit)submit.disabled=!ready||!!s.photoBusy||!!pending||draft.length>0;
+    form.querySelectorAll('[data-pmx-point]').forEach(group=>{
+      const id=group.dataset.pmxPoint,label=group.querySelector('[data-pmx-point-count]');
+      if(label)label.textContent=`${phaseCount(a,id,'before')}/3 Before · ${phaseCount(a,id,'after')}/3 After`;
+    });
   }
-  function pointSlot(a,id,slot){return (a.photo_slots||[]).find(p=>p.item_id===id&&Number(p.slot)===Number(slot));}
-  function requiredBeforeComplete(a){return !!a.checklistItemIds?.length&&a.checklistItemIds.every(id=>pointSlot(a,id,1));}
-  function checkpointButtons(a,i,preview){const id=a.checklistItemIds?.[i];if(!id)return '';if(preview)return `<div class="s91pm-point-evidence" data-pmx-point="${e(id)}"></div>`;const saved=[1,2].filter(n=>pointSlot(a,id,n)).length;return `<details class="s91pm-point-controls" ${a.checklist?.find(c=>c.id===id)?.result==='Not OK'?'open':''}><summary>Checkpoint photos <span data-pmx-point-count>${saved}/2 captured</span></summary><div class="s91pm-check-photos">${['before','after'].map((phase,index)=>{const slot=index+1,photo=pointSlot(a,id,slot),waits=phase==='after'&&!pointSlot(a,id,1)&&!photo,notOkAfter=phase==='after'&&a.checklist?.find(c=>c.id===id)?.result==='Not OK'&&!photo;return `<div class="s91pm-photo-slot"><small data-pmx-slot-state>${photo?'Captured':'Not captured'}</small><button type="button" class="s91pm-btn s91pm-outline" data-pmx-photo-btn data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}"${waits||notOkAfter?' disabled title="'+(notOkAfter?'Capture After after rectification.':'Capture the Before photo first')+'"':''}>${notOkAfter?'After after rectification':waits?'Capture Before first':`${photo?'View':'Capture'} ${phase} photo`}</button>${photo?.photo_id?`<button type="button" class="s91pm-btn s91pm-outline" data-pmx-retake data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}"${phase==='after'&&!pointSlot(a,id,1)?' disabled title="Capture the Before photo first"':''}>Retake ${phase}</button>`:''}</div>`;}).join('')}</div></details>`;}
+  function pointSlot(a,id,phase,slot){return (a.photo_slots||[]).find(p=>p.item_id===id&&p.phase===phase&&Number(p.slot)===Number(slot));}
+  function phaseCount(a,id,phase){return [1,2,3].filter(slot=>pointSlot(a,id,phase,slot)).length;}
+  function phaseComplete(a,id,phase){return phaseCount(a,id,phase)===3;}
+  function requiredPhotosComplete(a,form){
+    return !!a.checklistItemIds?.length&&a.checklistItemIds.every((id,index)=>{
+      const selected=form?.querySelector(`[name="result${index}"]`)?.value;
+      const result=selected||a.checklist?.find(c=>c.id===id)?.result||'';
+      if(result==='N/A')return true;
+      return phaseComplete(a,id,'before')&&(result!=='OK'||phaseComplete(a,id,'after'));
+    });
+  }
+  function checkpointButtons(a,i,preview){
+    const id=a.checklistItemIds?.[i];
+    if(!id)return '';
+    if(preview)return `<div class="s91pm-point-evidence" data-pmx-point="${e(id)}"></div>`;
+    const hasBefore=phaseCount(a,id,'before')>0;
+    const savedResult=a.checklist?.find(c=>c.id===id)?.result;
+    const phases=['before','after'].map(phase=>{
+      const required=phase==='before'?'OK / Not OK':'OK';
+      const photos=[1,2,3].map(slot=>{
+        const photo=pointSlot(a,id,phase,slot);
+        const waits=phase==='after'&&!phaseComplete(a,id,'before')&&!photo;
+        const notOkAfter=phase==='after'&&savedResult==='Not OK'&&!photo;
+        return `<div class="s91pm-photo-slot"><small data-pmx-slot-state>Photo ${slot} · ${photo?'Captured':'Not captured'}</small><button type="button" class="s91pm-btn s91pm-outline" data-pmx-photo-btn data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}"${waits||notOkAfter?' disabled title="'+(notOkAfter?'After photos are optional; capture only after rectification.':'Capture all 3 Before photos first')+'"':''}>${waits?'Before photos first':notOkAfter?'Optional after rectification':`${photo?'View':'Capture'} ${phase} photo ${slot}`}</button>${photo?.photo_id?`<button type="button" class="s91pm-btn s91pm-outline" data-pmx-retake data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}"${phase==='after'&&!phaseComplete(a,id,'before')?' disabled title="Capture all 3 Before photos first"':''}>Retake ${phase} ${slot}</button>`:''}</div>`;
+      }).join('');
+      return `<div class="s91pm-photo-phase" data-pmx-photo-phase><strong>${phase==='before'?'Before':'After'} photos · <span data-pmx-phase-count>${phaseCount(a,id,phase)}/3</span> · required for ${required}</strong><div class="s91pm-photo-grid">${photos}</div></div>`;
+    }).join('');
+    return `<details class="s91pm-point-controls" data-pmx-point="${e(id)}" ${hasBefore||savedResult==='Not OK'?'open':''}><summary>Checkpoint photos <span data-pmx-point-count>${phaseCount(a,id,'before')}/3 Before · ${phaseCount(a,id,'after')}/3 After</span></summary><div class="s91pm-check-photos">${phases}</div></details>`;
+  }
   function updateChecklistProgress(form,a,s){const fields=[...form.querySelectorAll('[data-pmx-check]')],counts={OK:0,'Not OK':0,'N/A':0};let answered=0;for(const f of fields){const result=f.querySelector('select'),note=f.querySelector('textarea'),value=result.value;const needs=value==='Not OK'||value==='N/A';note.required=needs;note.placeholder=value==='Not OK'?'Describe the actual abnormality (required)':value==='N/A'?'Explain why not applicable (required)':'Observation (optional)';const previous=f.dataset.result;f.dataset.result=value||'pending';if(previous!==value&&value==='Not OK'){const photos=f.querySelector('.s91pm-point-controls');if(photos)photos.open=true;}if(Object.prototype.hasOwnProperty.call(counts,value)&&(!needs||note.value.trim())){counts[value]++;answered++;}}const bar=form.querySelector('[data-pmx-check-progress]');if(bar){bar.querySelector('strong').textContent=`${answered} / ${fields.length} checkpoints completed`;bar.querySelector('progress').max=fields.length||1;bar.querySelector('progress').value=answered;bar.querySelector('small').textContent=`OK ${counts.OK} · Not OK ${counts['Not OK']} · N/A ${counts['N/A']} · Remaining ${fields.length-answered}`;}if(a&&s)refreshPhotoEvidence(form,a,s);}
   function checkForm(s,a) {
     let section="";
@@ -385,7 +420,7 @@
     const submitLabel=autoApproval?"Record and approve PM":"Submit for approval";
     const checks=a.checks.map((c,i)=>{const prev=a.checklist?.find(x=>x.task===c)||{};const parts=c.split(" — ");const group=parts.length>1?parts[0]:"";const label=group?parts.slice(1).join(" — "):c;const heading=group&&group!==section?`<h3 class="s91pm-check-group">${e(group)}</h3>`:"";section=group;return `${heading}<fieldset data-pmx-check data-result="${e(prev.result||'pending')}"><legend>${i+1}. ${e(label)}</legend><select name="result${i}" required aria-label="Result ${i+1}">${option("","Select result",prev.result||"")}${['OK','Not OK','N/A'].map(x=>option(x,x,prev.result||"")).join('')}</select><textarea rows="2" maxlength="2000" name="note${i}" placeholder="Observation / N/A justification (required unless OK)" aria-label="Observation ${i+1}">${e(prev.note||'')}</textarea>${inspectionExtras(a,c,i,prev)}${checkpointButtons(a,i,preview)}</fieldset>`;}).join('');
     const photosUnfinished=s.photoBusy||s.photoPending?.has(a.id)||s.photoDrafts?.get(a.id)?.length;
-    return `<form class="s91pm-modal-form" data-pmx-submit-form${preview?' data-pmx-preview':' data-draft="pm-checklist:'+e(a.id)+'"'}><div class="s91pm-modal-body">${preview?`<div class="s91pm-callout"><b>Preview only — nothing is saved</b><p>This checklist is not open to you for recording${a.date>s.data.today?' until '+dlabel(a.date):''}. You can read and walk through it; no entry is created and no approval is requested.</p></div>`:''}<div class="s91pm-note"><b>Safety and applicability</b><p>Use approved OEM limits, authorised personnel and applicable isolation/permit-to-work procedures. Mark N/A only for genuinely absent or inapplicable components, with justification. Leave incomplete or deferred work unsubmitted. Not OK results are sent to the plant's PM Assignee, who reviews this record and raises the site issues; OK and N/A raise none.</p></div><div class="s91pm-check-progress" data-pmx-check-progress role="status"><strong>0 / ${a.checks.length} checkpoints completed</strong><progress max="${a.checks.length||1}" value="0"></progress><small></small></div>${preview?"":photoEvidencePanel(s,a,preview)+gallery(a)}<label>Inspection date<input name="inspected_on" type="date" min="${e(a.date)}" max="${e(s.data.today)}" value="${e(a.inspected_on||s.data.today)}" required></label>${preview?`<section class="s91pm-results" data-pmx-recorded-photos="${e(a.id)}"><div data-pmx-photo-status role="status">Loading saved photographs…</div>${checks}<section data-pmx-general-evidence></section></section>`:checks}<label>General remarks<textarea name="reason" maxlength="4000" rows="3">${e(a.remarks||'')}</textarea></label></div><footer class="s91pm-modal-foot"><div class="s91pm-wrap">${preview?"":`<button class="s91pm-btn s91pm-primary" type="submit"${preview?' disabled title="Preview only: this activity is not open to you for recording"':!requiredBeforeComplete(a)||photosUnfinished?' disabled title="Capture a Before photo for every checkpoint before submitting"':''}>${submitLabel}</button>`}${btn(preview?"Close preview":"Cancel","cancel-record")}</div><p class="s91pm-foot">${preview?'Preview only: the entry is not stored and no approval is requested.':autoApproval?'This record is approved on submission. Your identity and submission time are captured automatically. Photos upload separately; wait for confirmation before submitting.':'Site Engineer submissions await O&M Head approval. Your identity and submission time are captured automatically. Photos upload separately; wait for confirmation before submitting.'}</p></footer></form>`;
+    return `<form class="s91pm-modal-form" data-pmx-submit-form${preview?' data-pmx-preview':' data-draft="pm-checklist:'+e(a.id)+'"'}><div class="s91pm-modal-body">${preview?`<div class="s91pm-callout"><b>Preview only — nothing is saved</b><p>This checklist is not open to you for recording${a.date>s.data.today?' until '+dlabel(a.date):''}. You can read and walk through it; no entry is created and no approval is requested.</p></div>`:''}<div class="s91pm-note"><b>Safety and applicability</b><p>Use approved OEM limits, authorised personnel and applicable isolation/permit-to-work procedures. Mark N/A only for genuinely absent or inapplicable components, with justification. Leave incomplete or deferred work unsubmitted. Not OK results are sent to the plant's PM Assignee, who reviews this record and raises the site issues; OK and N/A raise none.</p></div><div class="s91pm-check-progress" data-pmx-check-progress role="status"><strong>0 / ${a.checks.length} checkpoints completed</strong><progress max="${a.checks.length||1}" value="0"></progress><small></small></div>${preview?"":photoEvidencePanel(s,a,preview)+gallery(a)}<label>Inspection date<input name="inspected_on" type="date" min="${e(a.date)}" max="${e(s.data.today)}" value="${e(a.inspected_on||s.data.today)}" required></label>${preview?`<section class="s91pm-results" data-pmx-recorded-photos="${e(a.id)}"><div data-pmx-photo-status role="status">Loading saved photographs…</div>${checks}<section data-pmx-general-evidence></section></section>`:checks}<label>General remarks<textarea name="reason" maxlength="4000" rows="3">${e(a.remarks||'')}</textarea></label></div><footer class="s91pm-modal-foot"><div class="s91pm-wrap">${preview?"":`<button class="s91pm-btn s91pm-primary" type="submit"${preview?' disabled title="Preview only: this activity is not open to you for recording"':!requiredPhotosComplete(a)||photosUnfinished?' disabled title="Capture the required Before and After photos before submitting"':''}>${submitLabel}</button>`}${btn(preview?"Close preview":"Cancel","cancel-record")}</div><p class="s91pm-foot">${preview?'Preview only: the entry is not stored and no approval is requested.':autoApproval?'This record is approved on submission. Your identity and submission time are captured automatically. Photos upload separately; wait for confirmation before submitting.':'Site Engineer submissions await O&M Head approval. Your identity and submission time are captured automatically. Photos upload separately; wait for confirmation before submitting.'}</p></footer></form>`;
   }
   /**
    * The checklist as an overlay box, not a column that grows down the page. One per page, over
@@ -491,7 +526,7 @@
         const {activityId,plantId,itemId,phase,slot}=photoBtn.dataset;
         const form=photoBtn.closest('form'),a=s.activities.find(x=>x.id===activityId);
         if(!form||!a||s.saving||s.photoBusy)return;
-        const existing=itemId&&pointSlot(a,itemId,slot), retake=photoBtn.hasAttribute('data-pmx-retake');
+        const existing=itemId&&pointSlot(a,itemId,phase,slot), retake=photoBtn.hasAttribute('data-pmx-retake');
         if(existing&&!retake&&!s.photoPending?.has(activityId)){if(existing.photo_id){api().request('/api/photos/'+encodeURIComponent(existing.photo_id)).then(p=>global.Solar91PhotoEvidence?.open(withCheckpoint(p,a))).catch(err=>global.Solar91PortalToast?.error('Photo unavailable',err.message));}else{global.Solar91PortalToast?.info('Saved photo','Open saved evidence to view the photo.');}return;}
         if(retake&&(!existing?.photo_id||!global.confirm('Replace this saved checkpoint photo?')))return;
         s.photoPending=s.photoPending||new Map();
@@ -512,8 +547,8 @@
               a.photo_slots=a.photo_slots.filter(p=>{
                 if(p.item_id!==pending.itemId)return true;
                 if(p.photo_id&&(cleared.has(String(p.photo_id))||String(p.photo_id)===String(pending.replacePhotoId)))return false;
-                if(Number(p.slot)===pending.slot)return false;
-                return !(pending.phase==='before'&&(p.phase==='after'||Number(p.slot)===2));
+                if(p.phase===pending.phase&&Number(p.slot)===pending.slot)return false;
+                return !(pending.phase==='before'&&p.phase==='after');
               });
               a.photo_slots.push({item_id:pending.itemId,phase:pending.phase,slot:pending.slot,photo_id:result.records?.[0]?.id});
             }
@@ -614,7 +649,7 @@
       const submit=form.matches('[data-pmx-submit-form]');
       if(submit&&(s.photoBusy||s.photoPending?.size)){global.Solar91PortalToast?.error('Photo upload incomplete','Wait for the upload or retry before submitting.');return;}
       if(submit&&s.photoDrafts?.get(a.id)?.length){global.Solar91PortalToast?.error('PM photos not uploaded','Continue photo capture to confirm and upload, or remove pending photos before submitting.');return;}
-      if(submit&&!requiredBeforeComplete(a)){global.Solar91PortalToast?.error('PM photos required','Capture a Before photo for every checkpoint.');return;}
+      if(submit&&!requiredPhotosComplete(a,form)){global.Solar91PortalToast?.error('PM photos required','OK needs 3 Before and 3 After photos; Not OK needs 3 Before; N/A needs an explanation.');return;}
       if(submit&&!a.can_submit){
         // The checklist was opened to be read, not recorded. Nothing is sent; the server would
         // refuse it in any case, and a refusal must never look like a saved entry.
@@ -638,8 +673,9 @@
           const item_id=a.checklistItemIds?.[i];
           return {result:fd.get('result'+i),note:String(fd.get('note'+i)||''),...(item_id?{item_id}:{}),measurements};
         });
-        const missing=payload.checks.map((c,i)=>!(a.photo_slots||[]).some(p=>p.item_id===c.item_id&&Number(p.slot)===1)?i+1:null).filter(Boolean);
-        if(missing.length){global.Solar91PortalToast?.error('Checkpoint evidence required','Before: '+missing.join(', '));return;}
+        const missingBefore=[],missingAfter=[];
+        payload.checks.forEach((c,i)=>{if(c.result==='N/A')return;const id=c.item_id;if(!phaseComplete(a,id,'before'))missingBefore.push(i+1);if(c.result==='OK'&&!phaseComplete(a,id,'after'))missingAfter.push(i+1);});
+        if(missingBefore.length||missingAfter.length){global.Solar91PortalToast?.error('Checkpoint evidence required',[missingBefore.length?'Before: '+missingBefore.join(', '):'',missingAfter.length?'After: '+missingAfter.join(', '):''].filter(Boolean).join(' · '));return;}
         if(invalidReading){global.Solar91PortalToast?.error('Incomplete measurement','Enter both a numeric value and unit, or clear the optional reading.');return;}
       }
       const errNode=document.createElement('p');errNode.className='s91pm-form-error';errNode.setAttribute('role','alert');form.querySelector('.s91pm-form-error')?.remove();

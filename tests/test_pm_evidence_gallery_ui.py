@@ -13,10 +13,13 @@ def test_pm_evidence_gallery_and_progress(chromium):
         page.evaluate('''() => {
           window.Solar91PortalFormat={escape:v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')};
           window.Solar91PortalNav={getState:()=>({activeView:'plant-sub',selectedPlant:'P1',selectedSubPage:'pm',pmCalendarOpen:true})};
-          const a={id:'a1',plant_id:'p1',equipment:'Inverter',equipment_id:'INV 1',date:'2026-12-01',status:'Scheduled',label:'Due today',can_submit:true,photo_count:2,photo_slots:[{item_id:'id1',phase:'before',slot:1,photo_id:'existing'}],checklist:[],checklistItemIds:['id1','id2'],permission:'None'};
+          const a={id:'a1',plant_id:'p1',equipment:'Inverter',equipment_id:'INV 1',date:'2026-12-01',status:'Scheduled',label:'Due today',can_submit:true,photo_count:6,photo_slots:[
+            ...[1,2,3].map(slot=>({item_id:'id1',phase:'before',slot,photo_id:'before-'+slot})),
+            ...[1,2,3].map(slot=>({item_id:'id1',phase:'after',slot,photo_id:'after-'+slot}))
+          ],checklist:[],checklistItemIds:['id1','id2'],permission:'None'};
           const body={month:'2026-12',today:'2026-12-01',role:'Assignee',plants:[{id:'p1',site_code:'P1',name:'Test plant',configured:true}],activities:[a],templates:{Inverter:['Check cleanliness','Check fan']},legacy:[],categories:['Inverter'],covered:['Inverter']};
           window.reads=[];window.Solar91PortalAPI={request:async url=>{if(url.startsWith('/api/photos?')){reads.push(url);return {items:[{id:'p1',thumbnailUrl:'/private/1',uploader:'Engineer'},{id:'p2',thumbnailUrl:'/private/2',checklistItemId:'id1',phase:'before',slot:1}],has_more:false};}return body;}};
-          window.uploadCount=0;window.Solar91PhotoEvidence={watch:()=>{},open:p=>{window.opened=p.id;},capture:async()=>({files:['mock'],confirmed:true}),submissionId:()=> 'submission',upload:async o=>{window.sent=o;window.uploadCount++;return {persisted:true,pm_photo_count:2+window.uploadCount,records:[{id:'photo-'+window.uploadCount}]};}};
+          window.uploadCount=0;window.Solar91PhotoEvidence={watch:()=>{},open:p=>{window.opened=p.id;},capture:async()=>({files:['mock'],confirmed:true}),submissionId:()=> 'submission',upload:async o=>{window.sent=o;window.uploadCount++;return {persisted:true,pm_photo_count:6+window.uploadCount,records:[{id:'photo-'+window.uploadCount}]};}};
         }''')
         page.add_script_tag(path=str(ROOT/'assets/js/pm-tracking.js'))
         page.evaluate("Solar91PMTracking.show(document.getElementById('host'),{siteCode:'P1',calendar:true,initialMonth:'2026-12',eventId:'a1'})")
@@ -37,18 +40,56 @@ def test_pm_evidence_gallery_and_progress(chromium):
         assert form.locator('[name=note1]').get_attribute('required') is not None
         form.locator('[name=note1]').fill('Fan abnormality')
         assert progress.inner_text() == '2 / 2 checkpoints completed'
-        after_button=form.locator('[data-item-id="id2"][data-phase="after"]')
+        after_button=form.locator('[data-item-id="id2"][data-phase="after"][data-slot="1"]')
         assert after_button.is_disabled()
-        assert after_button.get_attribute('title') == 'Capture After after rectification.'
-        form.locator('[data-item-id="id2"][data-phase="before"]').click()
+        assert after_button.get_attribute('title') == 'After photos are optional; capture only after rectification.'
+        form.locator('[data-item-id="id2"][data-phase="before"][data-slot="1"]').click()
         page.wait_for_function("window.sent && window.sent.phase==='before'")
         assert after_button.is_disabled()
         assert page.evaluate('sent.checklistItemId') == 'id2'
         assert page.evaluate('sent.phase') == 'before'
         assert page.evaluate('sent.slot') == 1
-        form.get_by_text('3 photos saved · 2/2 Before photos captured · Ready to submit',exact=True).wait_for()
+        for slot in (2,3):
+            form.locator(f'[data-item-id="id2"][data-phase="before"][data-slot="{slot}"]').click()
+            page.wait_for_function(f"window.uploadCount === {slot}")
+        form.get_by_text('9 photos saved · 2/2 complete Before sets · 1/2 complete After sets · Ready to submit',exact=True).wait_for()
         assert form.locator('button[type=submit]').is_enabled()
         assert form.locator('[name=note1]').input_value() == 'Fan abnormality'
+    finally:
+        page.close()
+
+
+def test_saved_before_opens_checkpoint_controls_and_after_photo_is_viewable(chromium):
+    page = chromium.new_page(viewport={'width': 390, 'height': 844})
+    page.set_default_timeout(5000)
+    try:
+        page.set_content('<main id="host"></main>')
+        page.evaluate('''() => {
+          window.Solar91PortalFormat={escape:v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')};
+          window.Solar91PortalNav={getState:()=>({activeView:'plant-sub',selectedPlant:'P1',selectedSubPage:'pm',pmCalendarOpen:true})};
+          const a={id:'a1',plant_id:'p1',equipment:'Inverter',equipment_id:'INV 1',date:'2026-12-01',status:'Scheduled',label:'Due today',can_submit:true,photo_count:3,photo_slots:[1,2,3].map(slot=>({item_id:'id1',phase:'before',slot,photo_id:'before-'+slot})),checklist:[],checklistItemIds:['id1','id2'],permission:'None'};
+          const body={month:'2026-12',today:'2026-12-01',role:'Assignee',plants:[{id:'p1',site_code:'P1',name:'Test plant',configured:true}],activities:[a],templates:{Inverter:['Check cleanliness','Check fan']},legacy:[],categories:['Inverter'],covered:['Inverter']};
+          window.Solar91PortalAPI={request:async url=>{
+            if(url.startsWith('/api/photos/photo-'))return {id:'photo-1',phase:'after',checklistItemId:'id1',thumbnailUrl:'/private/after'};
+            return body;
+          }};
+          window.Solar91PhotoEvidence={watch:()=>{},open:p=>{window.opened=p;},capture:async()=>({files:['mock'],confirmed:true}),submissionId:()=> 'submission',upload:async o=>{window.sent=o;return {persisted:true,pm_photo_count:4,records:[{id:'photo-1'}]};}};
+        }''')
+        page.add_script_tag(path=str(ROOT/'assets/js/pm-tracking.js'))
+        page.evaluate("Solar91PMTracking.show(document.getElementById('host'),{siteCode:'P1',calendar:true,initialMonth:'2026-12',eventId:'a1'})")
+        page.get_by_role('button',name='Record PM').click()
+        checkpoint=page.locator('[data-pmx-check] [data-pmx-point-count]').first.locator('xpath=..')
+        assert checkpoint.locator('xpath=..').evaluate('(el)=>el.open') is True
+        after=page.locator('[data-item-id="id1"][data-phase="after"][data-slot="1"][data-pmx-photo-btn]')
+        assert after.is_visible() and after.is_enabled()
+        after.click()
+        page.wait_for_function("window.sent && window.sent.phase==='after'")
+        assert page.evaluate("sent.checklistItemId") == 'id1'
+        assert page.evaluate("sent.slot") == 1
+        page.wait_for_function("document.querySelector('[data-item-id=\"id1\"][data-phase=\"after\"][data-slot=\"1\"]')?.textContent.includes('View after photo 1')")
+        after.click()
+        page.wait_for_function("window.opened && window.opened.phase==='after'")
+        assert page.evaluate("opened.checkpoint") == 'Check cleanliness'
     finally:
         page.close()
 
@@ -95,6 +136,16 @@ def test_recorded_checklist_opens_overlay_and_legacy_photos_can_be_assigned(chro
         dialog.locator('[data-pmx-point="id1"] [data-pmx-recorded-photo="linked-2"]').click()
         assert page.evaluate('opened.phase') == 'after'
         assert page.evaluate('opened.checkpoint') == 'Check inverter cleanliness'
+        assert page.evaluate('opened.pmEquipment') == 'Inverter'
+        assert page.evaluate('opened.pmEquipmentId') == 'INV 1'
+        assert page.evaluate('opened.pmDate') == '2026-12-01'
+        assert page.evaluate('opened.pmDateLabel') == 'Inspection date'
+        after_card = dialog.locator('[data-pmx-point="id1"] [data-pmx-recorded-photo="linked-2"]').locator('xpath=ancestor::figure')
+        after_caption = after_card.locator('figcaption').inner_text()
+        assert 'After' in after_caption
+        assert 'Equipment: Inverter · INV 1' in after_caption
+        assert 'Checkpoint: Check inverter cleanliness' in after_caption
+        assert 'Inspection date:' in after_caption
         dialog.locator('[data-pmx-recorded-stage]').select_option('before')
         assert dialog.locator('[data-pmx-point="id1"] [data-pmx-recorded-photo]').count()==1
         dialog.locator('[data-pmx-recorded-stage]').select_option('all')
@@ -141,7 +192,7 @@ def test_pm_assignee_can_see_legacy_photo_checkpoint_assignment_controls(chromiu
         page.close()
 
 
-def test_photo_viewer_shows_pm_stage_and_checkpoint_safely(chromium):
+def test_photo_viewer_shows_pm_stage_context_and_date_safely(chromium):
     page = chromium.new_page()
     try:
         page.set_content('<main></main>')
@@ -152,11 +203,33 @@ def test_photo_viewer_shows_pm_stage_and_checkpoint_safely(chromium):
         page.add_script_tag(path=str(ROOT/'assets/js/photo-evidence.js'))
         page.evaluate("""() => Solar91PhotoEvidence.open({
           phase:'after',checkpoint:'Check AC termination <script>',originalUrl:'/private/photo',
-          thumbnailUrl:'/private/thumb',contentType:'image/webp',width:1,height:1
+          linkType:'pm',pmEquipment:'Inverter',pmEquipmentId:'INV 1',pmDate:'2026-12-01',
+          pmDateLabel:'Inspection date',thumbnailUrl:'/private/thumb',contentType:'image/webp',width:1,height:1
         })""")
         caption=page.locator('[data-photo-caption]')
         assert caption.is_visible()
-        assert caption.inner_text() == 'After · Check AC termination <script>'
+        assert caption.inner_text() == 'After · Equipment: Inverter · INV 1 · Checkpoint: Check AC termination <script> · Inspection date: 01/12/2026'
         assert page.locator('[data-photo-caption] script').count() == 0
+    finally:
+        page.close()
+
+
+def test_photo_viewer_shows_module_cleaning_stage_and_date(chromium):
+    page = chromium.new_page()
+    try:
+        page.set_content('<main></main>')
+        page.evaluate('''() => {
+          window.clerkToken=()=>Promise.resolve('token');
+          window.fetch=()=>Promise.resolve(new Response(new Blob(['image']),{status:200}));
+        }''')
+        page.add_script_tag(path=str(ROOT/'assets/js/photo-evidence.js'))
+        page.evaluate("""() => Solar91PhotoEvidence.open({
+          linkType:'washing',phase:'before',reportDate:'2026-12-03',
+          originalUrl:'/private/photo',thumbnailUrl:'/private/thumb',
+          contentType:'image/webp',width:1,height:1
+        })""")
+        caption=page.locator('[data-photo-caption]')
+        assert caption.is_visible()
+        assert caption.inner_text() == 'Before · Cleaning date: 03/12/2026'
     finally:
         page.close()

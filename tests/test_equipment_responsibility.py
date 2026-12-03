@@ -343,18 +343,18 @@ def test_pm_notifications_reach_the_equipment_owner_across_plants(client, db, mo
     db.commit()
     db.refresh(row)
     _engineer(db, client, south, email="pm-eqr-engineer@example.com")
-    # A PM record cannot be submitted until every checkpoint has its Before photo, so save
-    # that evidence first: this test is about where the notification goes, not the photo rule.
+    # This test is about notification routing, so seed the required evidence first.
     from app.core.models import SitePhoto
     from app.pmplan.tracking import _checklist_item_id
     db.add_all([
         SitePhoto(plant_id=row.plant_id, uploader_name="Test Engineer", category="pm",
                   link_type="pm", link_id=str(row.id),
                   checklist_item_id=_checklist_item_id(row.id, task),
-                  storage_path=f"pm/{row.id}/{index}-before.webp",
-                  file_name=f"{index}-before.webp", content_type="image/webp",
-                  size_bytes=100, phase="before", slot=1)
+                  storage_path=f"pm/{row.id}/{index}-{phase}-{slot}.webp",
+                  file_name=f"{index}-{phase}-{slot}.webp", content_type="image/webp",
+                  size_bytes=100, phase=phase, slot=slot)
         for index, task in enumerate(CHECKLISTS["IDT Transformer"])
+        for phase in ("before", "after") for slot in (1, 2, 3)
     ])
     db.commit()
     submitted = client.post(f"/api/pm-plan/tracking/{row.id}/action", json={

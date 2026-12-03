@@ -55,8 +55,9 @@ def test_engineer_sheet_saves_every_day_pending_with_one_notification(client, db
     assert [r["report_date"] for r in body["reports"]] == [d1.isoformat(), d2.isoformat(), d3.isoformat()]
     assert {r["review_status"] for r in body["reports"]} == {"Pending"}
     assert all(r["reported_by_id"] == str(engineer.id) for r in body["reports"])
-    # back-filled days (entered 3+ days later) do not need photos to be confirmed, and are flagged as such
-    assert all(r["backfilled"] and not r["photos_required"] for r in body["reports"])
+    # Back-filled and not-done rows do not require photos.
+    assert all(r["backfilled"] for r in body["reports"])
+    assert all(not r["photos_required"] for r in body["reports"])
 
     rows = db.query(Notification).filter_by(event_type="washing_daily_report").all()[before:]
     recipients = [n.user_id for n in rows]
@@ -268,11 +269,11 @@ def test_same_day_next_cycle_requires_the_next_cycle_not_to_have_started_later(c
     assert "already started" in rollover.json()["detail"]
 
 
-def _upload_all_four_slots(client, report_id):
-    """Fill before 1-2 and after 1-2, which is what a photo-policy plant needs to confirm."""
+def _upload_all_eight_slots(client, report_id):
+    """Fill all four Before and four After slots for a daily cleaning report."""
     png = tiny_png_bytes()
     for kind in ("before", "after"):
-        for index in (1, 2):
+        for index in (1, 2, 3, 4):
             response = client.post(
                 f"{BASE}/daily-reports/{report_id}/evidence",
                 files=[("files", (f"{kind}-{index}.png", png, "image/png"))],
@@ -285,7 +286,7 @@ def test_bulk_confirm_checks_reviewer_photos_and_completes_the_cycle(client, db,
     _stub_washing_storage(monkeypatch)
     plant = _plant(db)
     head, assignee = _setup_cycle_users(client, db, plant)
-    # Before/after photos are required only on plants whose photo policy is switched on.
+    # The legacy plant setting remains readable, but no longer controls required evidence.
     conftest._CURRENT_USER = head
     assert client.put(f"{BASE}/plants/{plant.id}/photo-policy",
                       json={"required": True}).status_code == 200
@@ -310,6 +311,10 @@ def test_bulk_confirm_checks_reviewer_photos_and_completes_the_cycle(client, db,
     assert blocked.status_code == 409 and "photos" in blocked.json()["detail"]
     assert db.query(WashingDailyReport).filter_by(plant_id=plant.id, review_status="Confirmed").count() == 0
 
+    # Backfilled reports remain exempt; the recent report needs all eight slots.
+    conftest._CURRENT_USER = engineer
+    _upload_all_eight_slots(client, today["id"])
+    conftest._CURRENT_USER = head
     before = db.query(Notification).filter_by(event_type="washing_cycle_completed").count()
     done = confirm(ids)
     assert done.status_code == 200, done.text
@@ -319,23 +324,17 @@ def test_bulk_confirm_checks_reviewer_photos_and_completes_the_cycle(client, db,
     engineer_notes = db.query(Notification).filter_by(user_id=engineer.id, event_type="washing_report_reviewed").all()
     assert len(engineer_notes) == 1 and "2 days" in engineer_notes[0].title
     assert confirm(ids).status_code == 409  # already reviewed
-
-    # today's day still needs its photos, then a single confirm works as before. With the
-    # policy on, all four slots (before 1-2, after 1-2) must be filled, not just one of each.
-    conftest._CURRENT_USER = engineer
-    _upload_all_four_slots(client, today["id"])
-    conftest._CURRENT_USER = head
     assert confirm([today["id"]]).status_code == 200
 
 
-def test_single_review_also_skips_photos_for_backfilled_days(client, db):
+def test_single_review_keeps_backfill_exemption_and_requires_eight_recent_photos(client, db, monkeypatch):
+    _stub_washing_storage(monkeypatch)
     plant = _plant(db)
-    _head, assignee = _setup_cycle_users(client, db, plant)
-    # The photo rule only applies where the plant's photo policy is switched on.
-    conftest._CURRENT_USER = _head
+    head, assignee = _setup_cycle_users(client, db, plant)
+    conftest._CURRENT_USER = head
     assert client.put(f"{BASE}/plants/{plant.id}/photo-policy",
                       json={"required": True}).status_code == 200
-    _engineer(client, db, plant)
+    engineer = _engineer(client, db, plant)
     recent = client.post(f"{BASE}/daily-reports", json={"plant_id": str(plant.id), "job_status": "Done", "tables_cleaned": 1,
                                                        "report_date": (business_today() - timedelta(days=2)).isoformat()}).json()
     backfilled = client.post(f"{BASE}/daily-reports", json={"plant_id": str(plant.id), "job_status": "Done", "tables_cleaned": 1,
@@ -343,6 +342,10 @@ def test_single_review_also_skips_photos_for_backfilled_days(client, db):
     conftest._CURRENT_USER = assignee
     assert client.post(f"{BASE}/daily-reports/{recent['id']}/review", json={"decision": "Confirm"}).status_code == 409
     assert client.post(f"{BASE}/daily-reports/{backfilled['id']}/review", json={"decision": "Confirm"}).status_code == 200
+    conftest._CURRENT_USER = engineer
+    _upload_all_eight_slots(client, recent["id"])
+    conftest._CURRENT_USER = assignee
+    assert client.post(f"{BASE}/daily-reports/{recent['id']}/review", json={"decision": "Confirm"}).status_code == 200
 
 
 def test_sheet_saves_a_zero_day_as_not_done_with_remarks(client, db):

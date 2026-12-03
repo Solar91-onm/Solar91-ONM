@@ -18,12 +18,7 @@ from tests.test_site_issue_responsibility_dialog import chromium  # noqa: F401  
 
 
 def submit(client, row, checks=None):
-    """Submit a checklist, first saving the Before evidence every checkpoint requires.
-
-    These tests are about how confirmed findings become tickets, not about the evidence rule,
-    so they satisfy it the way the portal does: one Before photo per checkpoint. Seeding is
-    idempotent, because several tests submit the same activity more than once.
-    """
+    """Seed required checkpoint evidence; these tests focus on corrective issue routing."""
     from app.core.database import SessionLocal
     from app.core.models import SitePhoto
     from app.pmplan.tracking import _checklist_item_id, _checks_for
@@ -31,19 +26,25 @@ def submit(client, row, checks=None):
     with SessionLocal() as session:
         stored = session.get(PMTrackingActivity, row.id)
         if stored is not None:
-            saved = set(session.scalars(select(SitePhoto.checklist_item_id).where(
+            evidence = set(session.execute(select(
+                SitePhoto.checklist_item_id, SitePhoto.phase, SitePhoto.slot).where(
                 SitePhoto.link_type == "pm", SitePhoto.link_id == str(stored.id),
-                SitePhoto.phase == "before", SitePhoto.slot == 1)))
+                SitePhoto.phase.in_(("before", "after")), SitePhoto.slot.in_((1, 2, 3)))).all())
+            results = checks if checks is not None else [{"result": "OK"} for _ in _checks_for(stored)]
             for index, task in enumerate(_checks_for(stored)):
                 item_id = _checklist_item_id(stored.id, task)
-                if item_id in saved:
-                    continue
-                session.add(SitePhoto(
-                    plant_id=stored.plant_id, uploader_name="Test Engineer", category="pm",
-                    link_type="pm", link_id=str(stored.id), checklist_item_id=item_id,
-                    storage_path=f"pm/{stored.id}/{index}-before.webp",
-                    file_name=f"{index}-before.webp", content_type="image/webp",
-                    size_bytes=100, phase="before", slot=1))
+                result = results[index].get("result", "OK")
+                phases = ("before", "after") if result == "OK" else ("before",) if result == "Not OK" else ()
+                for phase in phases:
+                    for slot in (1, 2, 3):
+                        if (item_id, phase, slot) in evidence:
+                            continue
+                        session.add(SitePhoto(
+                            plant_id=stored.plant_id, uploader_name="Test Engineer", category="pm",
+                            link_type="pm", link_id=str(stored.id), checklist_item_id=item_id,
+                            storage_path=f"pm/{stored.id}/{index}-{phase}-{slot}.webp",
+                            file_name=f"{index}-{phase}-{slot}.webp", content_type="image/webp",
+                            size_bytes=100, phase=phase, slot=slot))
             session.commit()
     return _submit_checklist(client, row, checks)
 

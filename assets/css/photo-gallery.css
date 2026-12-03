@@ -260,6 +260,14 @@
   color: var(--ep-text);
 }
 
+.ep-gallery__meta > .ep-gallery__report--pm,
+.ep-gallery__meta > .ep-gallery__report--washing {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
+}
+
 /* Which workflow the photo came from: Site Issue, Module Cleaning or PM. */
 .ep-gallery__source {
   justify-self: start;

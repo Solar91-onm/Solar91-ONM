@@ -741,7 +741,7 @@ def _washing_month_with_photos(db, days):
                 "phase": phase, "kind": phase, "slot": slot,
                 "at": "2026-01-01T00:00:00+00:00", "by": "Washer",
                 "name": f"{phase}-{slot}.webp", "size": 1234,
-            } for phase in ("before", "after") for slot in (1, 2)],
+            } for phase in ("before", "after") for slot in (1, 2, 3, 4)],
         ))
     db.commit()
     return plant
@@ -760,8 +760,8 @@ def test_the_module_cleaning_month_view_reads_every_days_photos_without_a_query_
     body = response.json()
     reports = [row for row in body["reports"] if row["plant_id"] == str(plant.id)]
     assert len(reports) >= 20, "the month view must return the days themselves"
-    # Every returned day carries its four photo slots, read with the row and not per row.
-    assert all(len(row["evidence"]) == 4 for row in reports)
+    # Every returned day carries all eight photo slots, read with the row and not per row.
+    assert all(len(row["evidence"]) == 8 for row in reports)
     assert all(entry["url"].endswith("?size=thumb") for row in reports for entry in row["evidence"])
     # A per-day query would put this in the hundreds; the whole month is a fixed handful.
     assert statements <= 40, f"module-cleaning month view issued {statements} statements for {len(reports)} days"
