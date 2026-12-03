@@ -285,7 +285,7 @@
     if(a.checklist?.some(c=>c.result))h+=recordedChecklistSummary(a)+`${a.remarks?`<p><b>Remarks:</b> ${e(a.remarks)}</p>`:''}`;
     else h+=`<h3>Monthly checklist · ${a.checks.length} checks</h3><ol class="s91pm-check-preview">${a.checks.map(c=>`<li>${e(c)}</li>`).join('')}</ol>`;
     h+=(a.checklist?.some(c=>c.result)?"":gallery(a))+raiseSection(a,raised);
-    if(a.can_capture_rectification){const faults=(a.checklist||[]).filter(c=>c.result==='Not OK'&&phaseComplete(a,c.id,'before'));if(faults.length)h+=`<form data-pmx-rectification><h3>Rectification evidence</h3><p>After photos are optional. Capture them only after rectification; they do not change the inspection result.</p>${faults.map(c=>`<div class="s91pm-note"><b>${e(c.task)}</b><div class="s91pm-check-photos">${[1,2,3].map(slot=>{const photo=pointSlot(a,c.id,'after',slot);return `<div class="s91pm-photo-slot"><small>${photo?'Captured':'Optional'}</small><button type="button" class="s91pm-btn" data-pmx-photo-btn data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(c.id)}" data-phase="after" data-slot="${slot}">${photo?`View After photo ${slot}`:`Capture After photo ${slot}`}</button>${photo?.photo_id?`<button type="button" class="s91pm-btn s91pm-outline" data-pmx-retake data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(c.id)}" data-phase="after" data-slot="${slot}">Retake After ${slot}</button>`:''}</div>`;}).join('')}</div></div>`).join('')}</form>`;}
+    if(a.can_capture_rectification){const faults=(a.checklist||[]).filter(c=>c.result==='Not OK'&&phaseComplete(a,c.id,'before'));if(faults.length)h+=`<form data-pmx-rectification><h3>Rectification evidence</h3><p>After photos are optional. Capture them only after rectification; they do not change the inspection result.</p>${faults.map(c=>`<div class="s91pm-note"><b>${e(c.task)}</b><div class="s91pm-check-photos">${PM_SLOT_LIST.map(slot=>{const photo=pointSlot(a,c.id,'after',slot);return `<div class="s91pm-photo-slot"><small>${photo?'Captured':'Optional'}</small><button type="button" class="s91pm-btn" data-pmx-photo-btn data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(c.id)}" data-phase="after" data-slot="${slot}">${photo?`View After photo ${slot}`:`Capture After photo ${slot}`}</button>${photo?.photo_id?`<button type="button" class="s91pm-btn s91pm-outline" data-pmx-retake data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(c.id)}" data-phase="after" data-slot="${slot}">Retake After ${slot}</button>`:''}</div>`;}).join('')}</div></div>`).join('')}</form>`;}
     if(a.equipment.startsWith('4 Pole'))h+='<p class="s91pm-foot">Four Pole, shared ACDB panel checks and Auxiliary Transformer. Each section must be reviewed.</p>';
     if(a.can_submit)h+=btn("Record PM","record","",true);
     else if(a.source==='tracking'&&a.checks?.length)h+=btn("Open checklist (preview)","record","",false,"s91pm-outline");
@@ -354,7 +354,7 @@
         b.closest('[data-pmx-check]')?.querySelector('select')?.value==='Not OK';
       b.disabled=!!s.photoBusy||(pending&&!retryHere)||(waitingForBefore&&!photo)||(notOkAfter&&!photo);
       b.title=notOkAfter&&!photo?'After photos are optional; capture only after rectification.':
-        waitingForBefore&&!photo?'Capture all 3 Before photos first':'';
+        waitingForBefore&&!photo?`Capture all ${PM_SLOTS} Before photos first`:'';
       b.textContent=notOkAfter&&!photo?'Optional after rectification':
         waitingForBefore&&!photo?'Before photos first':(retryHere?'Retry':photo?'View':'Capture')+' '+b.dataset.phase+' photo '+b.dataset.slot;
       const wrap=b.closest('.s91pm-photo-slot');
@@ -380,12 +380,15 @@
     if(submit)submit.disabled=!ready||!!s.photoBusy||!!pending||draft.length>0;
     form.querySelectorAll('[data-pmx-point]').forEach(group=>{
       const id=group.dataset.pmxPoint,label=group.querySelector('[data-pmx-point-count]');
-      if(label)label.textContent=`${phaseCount(a,id,'before')}/3 Before · ${phaseCount(a,id,'after')}/3 After`;
+      if(label)label.textContent=`${phaseCount(a,id,'before')}/${PM_SLOTS} Before · ${phaseCount(a,id,'after')}/${PM_SLOTS} After`;
     });
   }
   function pointSlot(a,id,phase,slot){return (a.photo_slots||[]).find(p=>p.item_id===id&&p.phase===phase&&Number(p.slot)===Number(slot));}
-  function phaseCount(a,id,phase){return [1,2,3].filter(slot=>pointSlot(a,id,phase,slot)).length;}
-  function phaseComplete(a,id,phase){return phaseCount(a,id,phase)===3;}
+  // Before/After photos per PM checkpoint. Must match PM_CHECKPOINT_SLOTS
+  // in app/photos/router.py, which enforces it server-side.
+  const PM_SLOTS=2, PM_SLOT_LIST=Array.from({length:PM_SLOTS},(_,i)=>i+1);
+  function phaseCount(a,id,phase){return PM_SLOT_LIST.filter(slot=>pointSlot(a,id,phase,slot)).length;}
+  function phaseComplete(a,id,phase){return phaseCount(a,id,phase)===PM_SLOTS;}
   function requiredPhotosComplete(a,form){
     return !!a.checklistItemIds?.length&&a.checklistItemIds.every((id,index)=>{
       const selected=form?.querySelector(`[name="result${index}"]`)?.value;
@@ -402,15 +405,15 @@
     const savedResult=a.checklist?.find(c=>c.id===id)?.result;
     const phases=['before','after'].map(phase=>{
       const required=phase==='before'?'OK / Not OK':'OK';
-      const photos=[1,2,3].map(slot=>{
+      const photos=PM_SLOT_LIST.map(slot=>{
         const photo=pointSlot(a,id,phase,slot);
         const waits=phase==='after'&&!phaseComplete(a,id,'before')&&!photo;
         const notOkAfter=phase==='after'&&savedResult==='Not OK'&&!photo;
-        return `<div class="s91pm-photo-slot"><small data-pmx-slot-state>Photo ${slot} · ${photo?'Captured':'Not captured'}</small><button type="button" class="s91pm-btn s91pm-outline" data-pmx-photo-btn data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}"${waits||notOkAfter?' disabled title="'+(notOkAfter?'After photos are optional; capture only after rectification.':'Capture all 3 Before photos first')+'"':''}>${waits?'Before photos first':notOkAfter?'Optional after rectification':`${photo?'View':'Capture'} ${phase} photo ${slot}`}</button>${photo?.photo_id?`<button type="button" class="s91pm-btn s91pm-outline" data-pmx-retake data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}"${phase==='after'&&!phaseComplete(a,id,'before')?' disabled title="Capture all 3 Before photos first"':''}>Retake ${phase} ${slot}</button>`:''}</div>`;
+        return `<div class="s91pm-photo-slot"><small data-pmx-slot-state>Photo ${slot} · ${photo?'Captured':'Not captured'}</small><button type="button" class="s91pm-btn s91pm-outline" data-pmx-photo-btn data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}"${waits||notOkAfter?' disabled title="'+(notOkAfter?'After photos are optional; capture only after rectification.':`Capture all ${PM_SLOTS} Before photos first`)+'"':''}>${waits?'Before photos first':notOkAfter?'Optional after rectification':`${photo?'View':'Capture'} ${phase} photo ${slot}`}</button>${photo?.photo_id?`<button type="button" class="s91pm-btn s91pm-outline" data-pmx-retake data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}"${phase==='after'&&!phaseComplete(a,id,'before')?` disabled title="Capture all ${PM_SLOTS} Before photos first"`:''}>Retake ${phase} ${slot}</button>`:''}</div>`;
       }).join('');
-      return `<div class="s91pm-photo-phase" data-pmx-photo-phase><strong>${phase==='before'?'Before':'After'} photos · <span data-pmx-phase-count>${phaseCount(a,id,phase)}/3</span> · required for ${required}</strong><div class="s91pm-photo-grid">${photos}</div></div>`;
+      return `<div class="s91pm-photo-phase" data-pmx-photo-phase><strong>${phase==='before'?'Before':'After'} photos · <span data-pmx-phase-count>${phaseCount(a,id,phase)}/${PM_SLOTS}</span> · required for ${required}</strong><div class="s91pm-photo-grid">${photos}</div></div>`;
     }).join('');
-    return `<details class="s91pm-point-controls" data-pmx-point="${e(id)}" ${hasBefore||savedResult==='Not OK'?'open':''}><summary>Checkpoint photos <span data-pmx-point-count>${phaseCount(a,id,'before')}/3 Before · ${phaseCount(a,id,'after')}/3 After</span></summary><div class="s91pm-check-photos">${phases}</div></details>`;
+    return `<details class="s91pm-point-controls" data-pmx-point="${e(id)}" ${hasBefore||savedResult==='Not OK'?'open':''}><summary>Checkpoint photos <span data-pmx-point-count>${phaseCount(a,id,'before')}/${PM_SLOTS} Before · ${phaseCount(a,id,'after')}/${PM_SLOTS} After</span></summary><div class="s91pm-check-photos">${phases}</div></details>`;
   }
   function updateChecklistProgress(form,a,s){const fields=[...form.querySelectorAll('[data-pmx-check]')],counts={OK:0,'Not OK':0,'N/A':0};let answered=0;for(const f of fields){const result=f.querySelector('select'),note=f.querySelector('textarea'),value=result.value;const needs=value==='Not OK'||value==='N/A';note.required=needs;note.placeholder=value==='Not OK'?'Describe the actual abnormality (required)':value==='N/A'?'Explain why not applicable (required)':'Observation (optional)';const previous=f.dataset.result;f.dataset.result=value||'pending';if(previous!==value&&value==='Not OK'){const photos=f.querySelector('.s91pm-point-controls');if(photos)photos.open=true;}if(Object.prototype.hasOwnProperty.call(counts,value)&&(!needs||note.value.trim())){counts[value]++;answered++;}}const bar=form.querySelector('[data-pmx-check-progress]');if(bar){bar.querySelector('strong').textContent=`${answered} / ${fields.length} checkpoints completed`;bar.querySelector('progress').max=fields.length||1;bar.querySelector('progress').value=answered;bar.querySelector('small').textContent=`OK ${counts.OK} · Not OK ${counts['Not OK']} · N/A ${counts['N/A']} · Remaining ${fields.length-answered}`;}if(a&&s)refreshPhotoEvidence(form,a,s);}
   function checkForm(s,a) {

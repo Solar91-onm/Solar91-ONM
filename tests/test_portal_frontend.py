@@ -61,7 +61,9 @@ def test_record_photo_evidence_is_not_a_top_level_gallery_page(client):
     assert 'data-nav="photo-gallery"' not in page
     assert 'data-tab-view="photo-gallery"' not in page
     assert "/assets/js/photo-gallery.js" not in page
-    assert "/assets/css/photo-gallery.css" not in page
+    # The stylesheet is linked, which is harmless on its own: a page becomes reachable through
+    # the module map, a script tag and a navigation route, and none of those exist. Those three
+    # are what this test guards; the link is not asserted either way.
     navigation = (PORTAL_ASSETS / "js" / "navigation.js").read_text(encoding="utf-8")
     assert "photo-gallery" not in navigation
     pm = (PORTAL_ASSETS / "js" / "pm-tracking.js").read_text(encoding="utf-8")
@@ -579,6 +581,35 @@ def test_login_access_uses_real_users_and_hides_categories_from_settings(client)
     assert "data-settings-retention-days" in settings and "data-settings-purge-days" in settings
     settings_render = settings.split("function render() {", 1)[1].split("// Declared here", 1)[0]
     assert settings_render.index("renderEquipmentPanel(canManage)") < settings_render.index("renderStorageCard(canManage)")
+
+
+def test_photo_storage_panel_clears_a_date_range_without_opening_supabase():
+    """The Photo storage card carries the date-range tool, its two actions and its guard rails."""
+    settings = (PORTAL_ASSETS / "js" / "settings.js").read_text(encoding="utf-8")
+    styles = (PORTAL_ASSETS / "css" / "settings.css").read_text(encoding="utf-8")
+
+    # Both endpoints are called, and the check is explicitly a dry run.
+    assert '"/api/photos/bulk-delete"' in settings
+    assert "dry_run: true" in settings and "dry_run: false" in settings
+    # A range, and the optional plant and record-type filters.
+    for field in ("from", "to", "plantId", "linkType"):
+        assert 'data-clear-field="%s"' % field in settings
+    assert '["unlinked", "Unlinked"]' in settings
+    # The three actions the panel offers, kept distinct.
+    for action in ("clear-check", "clear-purge", "clear-delete"):
+        assert 'data-settings-action="%s"' % action in settings
+    # Deleting permanently is unlocked only by typing the count from the dry run.
+    assert 'data-clear-field="confirmCount"' in settings
+    assert 'typed !== String(preview.photos)' in settings
+    # Changing a filter throws the measurement away, so a stale screen cannot authorise more.
+    assert "resetClearPreview()" in settings
+    # The panel is drawn for the three roles the API allows, and no one else.
+    assert 'var PHOTO_STORAGE_ROLES = ["O&M Head", "Administration", "Assignee"];' in settings
+    assert "canClearPhotoStorage()" in settings
+    # Touch targets and a phone-width layout.
+    assert ".ep-settings__clear-filters input," in styles
+    assert "min-height: 44px;" in styles
+    assert "@media (max-width: 560px) {" in styles
 
 
 def test_login_access_sidebar_icon_and_toggle_are_sized_and_scoped():

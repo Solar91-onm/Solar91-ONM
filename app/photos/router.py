@@ -284,7 +284,9 @@ def _admin(user: User) -> None:
 @router.get("/storage-usage")
 def storage_usage(db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(get_current_user)],
                   refresh: bool = False):
-    _admin(user)
+    # Read-only bucket total. Allowed for everyone who can clear photo storage, so the panel's
+    # headline figure loads for an Assignee too; Site Engineers and Supervisors stay out.
+    _photo_storage_admin(user)
     release_connection(db)
     settings = get_settings()
     if not settings.storage_configured:
@@ -312,11 +314,41 @@ class RetentionWindow(BaseModel):
 
 
 class RetentionPurge(BaseModel):
-    """An optional age for this one sweep, and a dry run to show what it would remove."""
+    """An optional age for this one sweep, and a dry run to show what it would remove.
+
+    ``older_than_days`` is what the standing retention sweep uses and is unchanged.
+    ``from_date``/``to_date`` select one inclusive calendar range instead; sending both an age
+    and a range is refused rather than guessed at.
+    """
     older_than_days: int | None = Field(default=None, ge=1, le=365)
     dry_run: bool = False
     category: str | None = None
     plant_id: uuid.UUID | None = None
+    from_date: date | None = None
+    to_date: date | None = None
+    link_type: Literal["pm", "issue", "washing", "inventory", "unlinked"] | None = None
+
+
+class PhotoBulkDelete(BaseModel):
+    """A date range of photos to remove entirely. Measures unless ``dry_run`` is set to false."""
+    from_date: date
+    to_date: date
+    plant_id: uuid.UUID | None = None
+    category: str | None = None
+    link_type: Literal["pm", "issue", "washing", "inventory", "unlinked"] | None = None
+    dry_run: bool = True
+
+
+# Who may measure and clear photo storage. O&M Head and Administration as before, plus the
+# Assignee, who carries portfolio-wide operational responsibility and keeps the bucket under
+# control between visits. Deliberately a separate helper: _admin() guards unrelated endpoints
+# (and the retention *window*), and widening it would hand those to the Assignee too.
+PHOTO_STORAGE_ROLES = {"O&M Head", "Administration", "Assignee"}
+
+
+def _photo_storage_admin(user: User) -> None:
+    if not user.is_active or user.role not in PHOTO_STORAGE_ROLES:
+        raise HTTPException(403, "Photo storage management is not available for this account")
 
 
 @router.get("/retention")
@@ -346,14 +378,41 @@ def set_photo_retention(payload: RetentionWindow, db: Annotated[Session, Depends
 @router.post("/retention/purge", dependencies=[Depends(require_csrf)])
 def manual_retention_purge(db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(get_current_user)],
                            payload: RetentionPurge | None = None):
-    _admin(user)
+    """Free space: delete full-size originals, keep thumbnails and the photo records."""
+    _photo_storage_admin(user)
     from app.photos.retention import purge_photo_originals
 
     request = payload or RetentionPurge()
     try:
         return purge_photo_originals(db, dry_run=request.dry_run, older_than_days=request.older_than_days,
                                      category=request.category, plant_id=request.plant_id,
+                                     from_date=request.from_date, to_date=request.to_date,
+                                     link_type=request.link_type,
                                      override_scope=bool({"category", "plant_id"} & request.model_fields_set))
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+
+
+@router.post("/bulk-delete", dependencies=[Depends(require_csrf)])
+def bulk_delete_photos_endpoint(payload: PhotoBulkDelete,
+                                db: Annotated[Session, Depends(get_db)],
+                                user: Annotated[User, Depends(get_current_user)]):
+    """Permanently remove every photo captured in a date range: objects, thumbnails and rows.
+
+    Unlike a purge, nothing survives this — the photographs disappear from the records they are
+    attached to. ``dry_run`` defaults to true, so a call that omits it reports what it would
+    remove and deletes nothing; the panel shows that figure before it asks for confirmation.
+    One call is capped, and ``truncated`` says another is needed.
+    """
+    _photo_storage_admin(user)
+    from app.photos.retention import bulk_delete_photos
+
+    try:
+        return bulk_delete_photos(
+            db, from_date=payload.from_date, to_date=payload.to_date,
+            plant_id=payload.plant_id, category=payload.category,
+            link_type=payload.link_type, dry_run=payload.dry_run, actor=user,
+        )
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
 
@@ -361,6 +420,11 @@ def manual_retention_purge(db: Annotated[Session, Depends(get_db)], user: Annota
 # The portfolio-wide Photo Gallery is intentionally narrower than record-level evidence access.
 # Site Engineers and Supervisors may still capture and view evidence inside the records they are
 # authorised to work on, but cannot open this gallery.
+# How many Before and After photos a single PM checkpoint takes. Change this one
+# number to change the rule; the slot checks below all derive from it.
+PM_CHECKPOINT_SLOTS = 2
+PM_SLOT_SET = frozenset(range(1, PM_CHECKPOINT_SLOTS + 1))
+
 PHOTO_GALLERY_ROLES = {"O&M Head", "Assignee", "Administration"}
 # Inventory, safety and other unlinked evidence is outside this operational expiry workflow.
 GALLERY_LINK_TYPES = PHOTO_EVIDENCE_LINK_TYPES
@@ -1120,7 +1184,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
             )) or 0
         return JSONResponse(duplicate, status_code=200)
     if kind == "pm" and checklist_item_id:
-        if category != "pm" or phase not in {"before", "after"} or slot not in {1, 2, 3} or len(files) != 1:
+        if category != "pm" or phase not in {"before", "after"} or slot not in PM_SLOT_SET or len(files) != 1:
             raise HTTPException(422, "Choose one Before or After PM checkpoint photo")
     elif pm_tracking_activity and (phase is not None or slot is not None or category != "pm"):
         raise HTTPException(422, "PM activity evidence must be uploaded without checkpoint slots")
@@ -1156,7 +1220,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                 _PMActivity.scheduled_on.between(first, last), _PMActivity.status != "Approved")
                 .order_by(_PMActivity.scheduled_on, _PMActivity.id).limit(1))
             rectification = (activity_row.status in {"Pending approval", "Approved"}
-                             and phase == "after" and slot in {1, 2, 3} and checklist_item_id
+                             and phase == "after" and slot in PM_SLOT_SET and checklist_item_id
                              and any(c.get("id") == checklist_item_id and c.get("result") == "Not OK"
                                      for c in (activity_row.checklist or [])))
             if not rectification and (activity_row.status not in {"Scheduled", "Returned"} or activity_row.scheduled_on > business_today()
@@ -1169,11 +1233,11 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                 before_slots = set(db.scalars(select(SitePhoto.slot).where(
                     SitePhoto.link_type == "pm", SitePhoto.link_id == ref, SitePhoto.plant_id == plant.id,
                     SitePhoto.checklist_item_id == checklist_item_id, SitePhoto.phase == "before",
-                    SitePhoto.slot.in_((1, 2, 3)))))
-                if rectification and before_slots != {1, 2, 3}:
-                    raise HTTPException(422, "Rectification requires all 3 Before photos for this checkpoint")
-                if phase == "after" and before_slots != {1, 2, 3}:
-                    raise HTTPException(409, "Capture all 3 Before photos first")
+                    SitePhoto.slot.in_(tuple(sorted(PM_SLOT_SET))))))
+                if rectification and before_slots != set(PM_SLOT_SET):
+                    raise HTTPException(422, f"Rectification requires all {PM_CHECKPOINT_SLOTS} Before photos for this checkpoint")
+                if phase == "after" and before_slots != set(PM_SLOT_SET):
+                    raise HTTPException(409, f"Capture all {PM_CHECKPOINT_SLOTS} Before photos first")
                 occupied = db.scalar(select(SitePhoto.id).where(
                     SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
                     SitePhoto.checklist_item_id == checklist_item_id,

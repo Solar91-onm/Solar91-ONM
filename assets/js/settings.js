@@ -27,6 +27,29 @@
   // originals are ever deleted: thumbnails and the photo records stay, so every gallery keeps
   // its evidence.
   var retention = { loaded: false, saving: false, days: null, settings: null, purgeDays: null, preview: null, category: "", plantId: "", automatic: false, purgeCategory: "", purgePlantId: "" };
+  // "Clear photos by date": the panel an O&M Head opens instead of Supabase. `preview` is the
+  // dry run just measured; every filter change clears it, so a stale screen can never authorise
+  // a deletion bigger than the one the person was shown.
+  var clearPanel = {
+    from: "", to: "", plantId: "", linkType: "",
+    plants: [], plantsLoaded: false, plantsLoading: false,
+    checking: false, running: "",
+    preview: null,        // POST /bulk-delete dry run — what "Delete permanently" would remove
+    purgePreview: null,   // POST /retention/purge dry run — what "Free up space" would reclaim
+    purgeNote: "",        // why a purge is unavailable for this range, when it is
+    confirmCount: "",     // the typed count that unlocks "Delete permanently"
+    error: "", message: "", result: null
+  };
+  // Who may measure and clear photo storage. Mirrors PHOTO_STORAGE_ROLES in app/photos/router.py;
+  // the API enforces it, this only decides whether to draw the controls.
+  var PHOTO_STORAGE_ROLES = ["O&M Head", "Administration", "Assignee"];
+
+  function canClearPhotoStorage() {
+    var portal = api();
+    // currentUser() is absent until the session has loaded; absence means "not yet", not "no".
+    var user = portal && typeof portal.currentUser === "function" ? portal.currentUser() : null;
+    return !!user && PHOTO_STORAGE_ROLES.indexOf(user.role) !== -1;
+  }
   // Equipment responsibility: who answers for one equipment category on every plant.
   // The matrix below and a person's own dialog write the same rows through the same API.
   var equipment = {
@@ -37,7 +60,8 @@
   };
   var plantTeams = {
     loaded: false, loading: false, saving: "", error: "", message: "",
-    plants: [], supervisors: [], siteEngineers: [], openPlantId: ""
+    plants: [], supervisors: [], siteEngineers: [], openPlantId: "",
+    search: "", coverage: "all"
   };
 
   function escape(value) {
@@ -67,10 +91,14 @@
       }).join("") + "</div>";
   }
 
-  function renderPlantTeamRow(plant) {
-    var selectedEngineers = (plant.site_engineers || []).map(function (person) {
+  function selectedPlantEngineerIds(plant) {
+    return (plant.site_engineers || []).map(function (person) {
       return String(person.id);
     });
+  }
+
+  function renderPlantTeamRow(plant, hidden) {
+    var selectedEngineers = selectedPlantEngineerIds(plant);
     var engineerOptionsList = plantTeams.siteEngineers.slice();
     (plant.site_engineers || []).forEach(function (person) {
       if (!person.active && !engineerOptionsList.some(function (candidate) {
@@ -97,7 +125,7 @@
         escape((person.name || "Unnamed") + suffix) + "</option>";
     }).join("");
     var saving = plantTeams.saving === plant.id;
-    return '<details class="ep-settings__plant-team"' +
+    return '<details class="ep-settings__plant-team"' + (hidden ? " hidden" : "") +
       (plantTeams.openPlantId === plant.id ? " open" : "") + ' data-plant-team="' +
       escape(plant.id) + '">' +
       "<summary><strong>" + escape(plant.site_code) + " · " + escape(plant.plant_name) +
@@ -117,19 +145,38 @@
 
   function renderPlantTeams(canAssign) {
     if (!canAssign) return "";
+    var plants = filteredPlants();
+    var visiblePlantIds = {};
+    plants.forEach(function (plant) { visiblePlantIds[String(plant.id)] = true; });
+    // Keep non-matches mounted so in-place filters can restore rows without closing forms.
     var content = !plantTeams.loaded && plantTeams.loading
       ? '<p class="ep-settings__empty" role="status">Loading plant assignments…</p>'
       : plantTeams.plants.length
-        ? plantTeams.plants.map(renderPlantTeamRow).join("")
+        ? plantTeams.plants.map(function (plant) {
+          return renderPlantTeamRow(plant, !visiblePlantIds[String(plant.id)]);
+        }).join("") + '<p class="ep-settings__empty" data-plant-team-empty' +
+          (plants.length ? " hidden" : "") + '>No plants match this search.</p>'
         : '<p class="ep-settings__empty">No plants are available to assign.</p>';
     return '<section class="ep-settings__panel ep-settings__plant-teams" aria-labelledby="settings-plant-teams-title">' +
       '<div class="ep-settings__panel-intro"><div class="ep-settings__team-title"><div class="ep-settings__team-copy">' +
       '<h2 id="settings-plant-teams-title">Plant team assignments</h2>' +
       '<p>Assign one active Supervisor and multiple Site Engineers to each plant. Supervisor access is read-only and limited to assigned plants.</p>' +
-      "</div><button type=\"button\" class=\"ep-settings__button\" data-settings-action=\"refresh-plant-teams\"" +
-      (plantTeams.loading ? " disabled" : "") + ">Refresh</button></div></div>" +
+      "</div></div></div>" +
       (plantTeams.message ? '<p class="ep-settings__message" role="status">' + escape(plantTeams.message) + "</p>" : "") +
       (plantTeams.error ? '<p class="ep-settings__form-error" role="alert">' + escape(plantTeams.error) + "</p>" : "") +
+      '<div class="ep-settings__toolbar">' +
+      '<label class="ep-settings__sr-only" for="settings-plant-team-search">Search plant code or name</label>' +
+      '<input id="settings-plant-team-search" type="search" placeholder="Search plant code or name" value="' +
+      escape(plantTeams.search) + '" data-settings-filter="plant-team-search" />' +
+      '<label class="ep-settings__sr-only" for="settings-plant-team-coverage">Filter plants by Site Engineer coverage</label>' +
+      '<select id="settings-plant-team-coverage" data-settings-filter="plant-team-coverage">' +
+      '<option value="all"' + (plantTeams.coverage === "all" ? " selected" : "") + '>All plants</option>' +
+      '<option value="unassigned"' + (plantTeams.coverage === "unassigned" ? " selected" : "") + '>No Site Engineer</option>' +
+      '<option value="assigned"' + (plantTeams.coverage === "assigned" ? " selected" : "") + '>Has Site Engineers</option></select>' +
+      '<button type="button" class="ep-settings__button" data-settings-action="refresh-plant-teams"' +
+      (plantTeams.loading ? " disabled" : "") + ">Refresh</button></div>" +
+      '<p class="ep-settings__result-count" role="status" data-plant-team-result-count>' +
+      resultCount(plants.length, plantTeams.plants.length) + "</p>" +
       '<div class="ep-settings__plant-team-list">' + content + "</div></section>";
   }
 
@@ -159,6 +206,33 @@
       return [person.name, person.email, person.role, plantScope(person)]
         .join(" ").toLowerCase().indexOf(term) !== -1;
     });
+  }
+
+  function filteredPlants() {
+    var term = plantTeams.search.trim().toLowerCase();
+    return plantTeams.plants.filter(function (plant) {
+      if (plantTeams.coverage === "unassigned" && selectedPlantEngineerIds(plant).length) return false;
+      if (plantTeams.coverage === "assigned" && !selectedPlantEngineerIds(plant).length) return false;
+      if (!term) return true;
+      return [plant.site_code, plant.plant_name].join(" ").toLowerCase().indexOf(term) !== -1;
+    });
+  }
+
+  function resultCount(shown, total) {
+    return "Showing " + shown + " of " + total;
+  }
+
+  function updatePlantTeamVisibility() {
+    var plants = filteredPlants();
+    var visible = {};
+    plants.forEach(function (plant) { visible[String(plant.id)] = true; });
+    Array.prototype.forEach.call(activeHost.querySelectorAll("[data-plant-team]"), function (row) {
+      row.hidden = !visible[row.getAttribute("data-plant-team")];
+    });
+    var empty = activeHost.querySelector("[data-plant-team-empty]");
+    if (empty) empty.hidden = plants.length !== 0;
+    var count = activeHost.querySelector("[data-plant-team-result-count]");
+    if (count) count.textContent = resultCount(plants.length, plantTeams.plants.length);
   }
 
   function renderRow(person) {
@@ -213,7 +287,10 @@
   }
 
   function renderStorageCard(canManage) {
-    if (!canManage) return "";
+    // The retention window belongs to the O&M Head; clearing photos is also the Assignee's and
+    // Administration's job, so the section is drawn for them with the window controls left out.
+    var canClear = canClearPhotoStorage();
+    if (!canManage && !canClear) return "";
     var usage = storageUsage;
     var capacity = usage ? Number(usage.capacity_bytes) : 1000000000;
     var used = usage ? Number(usage.used_bytes) : 0;
@@ -227,8 +304,10 @@
         '<p>Private Supabase Storage usage. Thumbnails and photo records are retained after originals are purged.</p></div>' +
         '<div><button type="button" class="ep-settings__button" data-settings-action="refresh-storage"' +
           (storageLoading ? " disabled" : "") + '>Refresh</button>' +
-          '<button type="button" class="ep-settings__button" data-settings-action="purge-originals"' +
-          (storageLoading ? " disabled" : "") + '>Preview saved policy</button></div></header>' +
+          (canManage
+            ? '<button type="button" class="ep-settings__button" data-settings-action="purge-originals"' +
+              (storageLoading ? " disabled" : "") + '>Preview saved policy</button>'
+            : "") + '</div></header>' +
       (storageLoading && !usage
         ? '<p class="ep-settings__storage-status" role="status">Reading bucket usage…</p>'
         : storageError
@@ -243,10 +322,15 @@
                 '<i class="is-block" style="left:' + blockPercent + '%" aria-hidden="true"></i>' +
               '</div><div class="ep-settings__storage-legend"><strong>' + formatBytes(used) +
                 ' / 1 GB used</strong><span>Warn ' + formatBytes(warn) + '</span><span>Block ' +
-                formatBytes(block) + '</span></div>'
+                formatBytes(block) + '</span></div>' +
+              // The same figure in one glance, large enough to read from the field.
+              '<p class="ep-settings__storage-headline"><strong>' + formatBytes(used) + '</strong>' +
+                '<span>of ' + formatBytes(capacity) + ' used · ' +
+                formatBytes(Math.max(0, capacity - used)) + ' free</span></p>'
             : '<p class="ep-settings__storage-status" role="status">Storage usage is not available yet.</p>') +
       (storageMessage ? '<p class="ep-settings__storage-status" role="status">' + escape(storageMessage) + '</p>' : "") +
-      renderRetention() +
+      (canManage ? renderRetention() : "") +
+      (canClear ? renderClearPanel() : "") +
       '</section>';
   }
 
@@ -321,6 +405,136 @@
       "</div>";
   }
 
+  // The record types a photo can belong to, as an operator names them.
+  var CLEAR_RECORD_TYPES = [["", "All record types"], ["pm", "Preventive maintenance"],
+    ["washing", "Module cleaning"], ["issue", "Site issue"], ["inventory", "Inventory"],
+    ["unlinked", "Unlinked"]];
+  var CLEAR_TYPE_LABELS = {pm: "Preventive maintenance", washing: "Module cleaning",
+    issue: "Site issue", inventory: "Inventory", unlinked: "Unlinked"};
+
+  function clearRangeChosen() {
+    return !!(clearPanel.from && clearPanel.to);
+  }
+
+  /** The dry-run summary, in the words the person needs: how many, how big, how spread out. */
+  function clearSummaryLine(preview) {
+    var plants = (preview.by_plant || []).length;
+    return preview.photos.toLocaleString("en-IN") + " photo" + (preview.photos === 1 ? "" : "s") +
+      " · " + formatBytes(preview.bytes) + " · across " + plants + " plant" + (plants === 1 ? "" : "s");
+  }
+
+  function clearPlantBreakdown(preview) {
+    var rows = preview.by_plant || [];
+    if (!rows.length) return "";
+    return '<ul class="ep-settings__clear-breakdown">' + rows.map(function (row) {
+      return '<li><span>' + escape(row.site_code) + ' — ' + escape(row.plant_name) + '</span>' +
+        '<strong>' + row.photos.toLocaleString("en-IN") + ' · ' + formatBytes(row.bytes) + '</strong></li>';
+    }).join("") + "</ul>";
+  }
+
+  /**
+   * "Clear photos by date" — pick a range, see exactly what it holds, then choose how much of it
+   * to lose. The two actions are deliberately not interchangeable: one frees bytes, the other
+   * destroys evidence, and only the second asks the person to type the count back.
+   */
+  function renderClearPanel() {
+    var preview = clearPanel.preview;
+    var purge = clearPanel.purgePreview;
+    var ready = clearRangeChosen();
+    var busy = clearPanel.checking || !!clearPanel.running;
+    var typed = String(clearPanel.confirmCount || "").replace(/[\s,]/g, "");
+    var confirmed = !!preview && preview.photos > 0 && typed === String(preview.photos);
+    var plantOptions = [["", "All plants"]].concat(clearPanel.plants.map(function (p) {
+      return [p.id, (p.code ? p.code + " — " : "") + p.name];
+    }));
+    function options(items, selected) {
+      return items.map(function (item) {
+        return '<option value="' + escape(item[0]) + '"' +
+          (item[0] === selected ? " selected" : "") + ">" + escape(item[1]) + "</option>";
+      }).join("");
+    }
+    return '<div class="ep-settings__clear" data-settings-clear>' +
+      '<h3>Clear photos by date</h3>' +
+      '<p class="ep-settings__clear-intro">Choose a date range to see how many photos it holds and ' +
+        'how much space they take. Nothing is removed until you choose one of the two actions below.</p>' +
+      '<div class="ep-settings__clear-filters">' +
+        '<label for="settings-clear-from">From<input id="settings-clear-from" type="date" ' +
+          'value="' + escape(clearPanel.from) + '" data-clear-field="from" /></label>' +
+        '<label for="settings-clear-to">To<input id="settings-clear-to" type="date" ' +
+          'value="' + escape(clearPanel.to) + '" data-clear-field="to" /></label>' +
+        '<label for="settings-clear-plant">Plant<select id="settings-clear-plant" data-clear-field="plantId">' +
+          options(plantOptions, clearPanel.plantId) + '</select></label>' +
+        '<label for="settings-clear-type">Record type<select id="settings-clear-type" data-clear-field="linkType">' +
+          options(CLEAR_RECORD_TYPES, clearPanel.linkType) + '</select></label>' +
+      '</div>' +
+      '<div class="ep-settings__clear-actions">' +
+        '<button type="button" class="ep-settings__button ep-settings__button--primary" ' +
+          'data-settings-action="clear-check"' + (!ready || busy ? " disabled" : "") + '>' +
+          (clearPanel.checking ? "Checking…" : "Check") + '</button>' +
+        (ready ? "" : '<span class="ep-settings__clear-hint">Choose a from and a to date first.</span>') +
+      '</div>' +
+      (clearPanel.error ? '<p class="ep-settings__storage-error" role="alert">' + escape(clearPanel.error) + '</p>' : "") +
+      (clearPanel.message ? '<p class="ep-settings__clear-done" role="status">' + escape(clearPanel.message) + '</p>' : "") +
+      (preview
+        ? '<div class="ep-settings__clear-result" role="status">' +
+            '<p class="ep-settings__clear-headline">' + escape(clearSummaryLine(preview)) + '</p>' +
+            (preview.photos
+              ? '<p class="ep-settings__clear-range">Captured ' + escape(preview.from_date) + ' to ' +
+                  escape(preview.to_date) + ' (both days included)' +
+                  (clearPanel.linkType ? ' · ' + escape(CLEAR_TYPE_LABELS[clearPanel.linkType] || "") : "") + '.' +
+                  (clearPanel.linkType ? "" : ' Site issue and module cleaning photos are left out ' +
+                    'unless you choose that record type.') +
+                  (preview.truncated ? ' This is the most one run handles — run it again afterwards ' +
+                    'to clear the rest.' : "") + '</p>' +
+                clearPlantBreakdown(preview)
+              : '<p class="ep-settings__clear-range">Nothing in this range matches those filters.</p>') +
+          '</div>' +
+          (preview.photos ? renderClearChoices(preview, purge, confirmed, typed, busy) : "")
+        : "") +
+      '</div>';
+  }
+
+  /** The two actions, described by what survives them. */
+  function renderClearChoices(preview, purge, confirmed, typed, busy) {
+    var purgeCount = purge ? Number(purge.photos || 0) : null;
+    return '<div class="ep-settings__clear-choices">' +
+      '<div class="ep-settings__clear-choice">' +
+        '<h4>Free up space</h4>' +
+        '<p>Deletes the full-size original and keeps the thumbnail. The photo, its record and its ' +
+          'audit trail all survive — only full resolution is lost.</p>' +
+        (clearPanel.purgeNote
+          ? '<p class="ep-settings__clear-hint">' + escape(clearPanel.purgeNote) + '</p>'
+          : purgeCount
+            ? '<p class="ep-settings__clear-hint">' + purgeCount.toLocaleString("en-IN") +
+              ' original' + (purgeCount === 1 ? "" : "s") + ' · ' + formatBytes(purge.bytes_reclaimed) +
+              ' would be reclaimed.</p>'
+            : '<p class="ep-settings__clear-hint">No full-size originals are left to reclaim in this range.</p>') +
+        '<button type="button" class="ep-settings__button" data-settings-action="clear-purge"' +
+          (!purgeCount || busy ? " disabled" : "") + '>' +
+          (clearPanel.running === "purge" ? "Freeing space…" : "Free up space") + '</button>' +
+      '</div>' +
+      '<div class="ep-settings__clear-choice is-destructive">' +
+        '<h4>Delete permanently</h4>' +
+        '<p>Removes the photos entirely. They will disappear from the records they are attached to ' +
+          'and cannot be recovered. Every deletion is recorded in the audit log.</p>' +
+        '<label class="ep-settings__clear-confirm" for="settings-clear-confirm">' +
+          'Type <strong>' + preview.photos + '</strong> to confirm' +
+          '<input id="settings-clear-confirm" type="text" inputmode="numeric" autocomplete="off" ' +
+            'value="' + escape(clearPanel.confirmCount) + '" data-clear-field="confirmCount" ' +
+            'aria-describedby="settings-clear-confirm-help" /></label>' +
+        '<p id="settings-clear-confirm-help" class="ep-settings__clear-hint">' +
+          (typed && !confirmed ? "That does not match " + preview.photos + " yet."
+            : "The count comes from the check you just ran.") + '</p>' +
+        '<button type="button" class="ep-settings__remove" data-settings-action="clear-delete"' +
+          (!confirmed || busy ? " disabled" : "") + '>' +
+          (clearPanel.running === "delete"
+            ? "Deleting…"
+            : "Delete " + preview.photos.toLocaleString("en-IN") + " photo" +
+              (preview.photos === 1 ? "" : "s") + " permanently") + '</button>' +
+      '</div>' +
+    '</div>';
+  }
+
   function render() {
     if (!activeHost) return;
     var canManage = api().can("users.manage");
@@ -342,6 +556,7 @@
           '<button type="button" class="ep-settings__button" data-settings-action="refresh">Refresh</button>' +
           '<button type="button" class="ep-settings__button ep-settings__button--primary" data-settings-action="invite">+ Invite person</button>' +
         '</div>' +
+        '<p class="ep-settings__result-count" role="status">' + resultCount(list.length, users.length) + '</p>' +
         (statusMessage ? '<p class="ep-settings__message" role="status">' + escape(statusMessage) + '</p>' : "") +
         (loading
           ? '<p class="ep-settings__empty" role="status">Loading real user accounts…</p>'
@@ -448,7 +663,8 @@
 
   // Declared here, not inside loadUsers: renderPage and the toolbar's own buttons call it.
   function loadStorageUsage(refresh) {
-    if (!api().can("users.manage")) return Promise.resolve();
+    // Everyone who can clear photo storage needs the figure, not just the O&M Head.
+    if (!canClearPhotoStorage()) return Promise.resolve();
     storageLoading = true;
     storageError = "";
     render();
@@ -581,6 +797,153 @@
         }
         render();
       });
+  }
+
+  // ── Clear photos by date ────────────────────────────────────────────────────
+
+  /** The plants this person may see. /api/photos/plants is already plant-scoped by the API. */
+  function loadClearPlants() {
+    if (clearPanel.plantsLoaded || clearPanel.plantsLoading || !canClearPhotoStorage()) {
+      return Promise.resolve();
+    }
+    clearPanel.plantsLoading = true;
+    return api().request("/api/photos/plants").then(function (rows) {
+      clearPanel.plants = Array.isArray(rows) ? rows : [];
+      clearPanel.plantsLoaded = true;
+    }).catch(function () {
+      // Not fatal: the range still works, the plant filter just stays on "All plants".
+      clearPanel.plants = [];
+      clearPanel.plantsLoaded = true;
+    }).finally(function () {
+      clearPanel.plantsLoading = false;
+      render();
+    });
+  }
+
+  /** Any filter change invalidates the measurement that a deletion would have been authorised by. */
+  function resetClearPreview() {
+    clearPanel.preview = null;
+    clearPanel.purgePreview = null;
+    clearPanel.purgeNote = "";
+    clearPanel.confirmCount = "";
+    clearPanel.error = "";
+    clearPanel.message = "";
+    clearPanel.result = null;
+  }
+
+  function clearFilterBody(extra) {
+    var body = {from_date: clearPanel.from, to_date: clearPanel.to};
+    if (clearPanel.plantId) body.plant_id = clearPanel.plantId;
+    if (clearPanel.linkType) body.link_type = clearPanel.linkType;
+    return Object.assign(body, extra || {});
+  }
+
+  /**
+   * Measure the range. Two dry runs, because the two actions genuinely cover different photos:
+   * a purge only has work to do where a full-size original still exists.
+   */
+  function checkClearRange() {
+    if (!clearRangeChosen() || clearPanel.checking) return;
+    if (clearPanel.from > clearPanel.to) {
+      clearPanel.error = "The from date must not be after the to date.";
+      render();
+      return;
+    }
+    resetClearPreview();
+    clearPanel.checking = true;
+    render();
+    var bulk = api().request("/api/photos/bulk-delete", {
+      method: "POST", body: clearFilterBody({dry_run: true})
+    });
+    var purge = api().request("/api/photos/retention/purge", {
+      method: "POST", body: clearFilterBody({dry_run: true})
+    }).catch(function (error) {
+      // A recent range is refused by the purge (it never touches today's uploads) while a
+      // permanent delete still applies. Keep the reason visible instead of failing the check.
+      clearPanel.purgeNote = error.message || "Freeing space is not available for this range.";
+      return null;
+    });
+    Promise.all([bulk, purge]).then(function (results) {
+      clearPanel.preview = results[0];
+      clearPanel.purgePreview = results[1];
+    }).catch(function (error) {
+      clearPanel.error = error.message || "The range could not be checked.";
+    }).finally(function () {
+      clearPanel.checking = false;
+      render();
+    });
+  }
+
+  /** Free up space: originals go, thumbnails and records stay. */
+  function runClearPurge() {
+    var purge = clearPanel.purgePreview;
+    if (!purge || !purge.photos || clearPanel.running) return;
+    if (!global.confirm("Delete " + purge.photos + " full-size original(s) captured between " +
+        clearPanel.from + " and " + clearPanel.to + "? Thumbnails, records and audit history are " +
+        "kept, and this cannot be undone.")) return;
+    clearPanel.running = "purge";
+    clearPanel.error = "";
+    clearPanel.message = "";
+    render();
+    api().request("/api/photos/retention/purge", {
+      method: "POST", body: clearFilterBody({dry_run: false})
+    }).then(function (result) {
+      clearPanel.message = "Freed " + formatBytes(result.bytes_reclaimed) + " by deleting " +
+        Number(result.photos || 0).toLocaleString("en-IN") + " original(s). Thumbnails and records kept." +
+        (result.more_remaining ? " More remain: check and run it again." : "");
+      if (global.Solar91PortalToast) {
+        global.Solar91PortalToast.success("Space freed", formatBytes(result.bytes_reclaimed) + " reclaimed");
+      }
+      clearPanel.preview = null;
+      clearPanel.purgePreview = null;
+      clearPanel.confirmCount = "";
+      return loadStorageUsage(true);
+    }).catch(function (error) {
+      clearPanel.error = error.message || "Freeing space failed.";
+      if (global.Solar91PortalToast) global.Solar91PortalToast.error("Space not freed", clearPanel.error);
+    }).finally(function () {
+      clearPanel.running = "";
+      render();
+    });
+  }
+
+  /**
+   * Delete permanently. Guarded by the typed count from the dry run, so the screen the person
+   * confirmed against is the screen that authorises the deletion.
+   */
+  function runClearDelete() {
+    var preview = clearPanel.preview;
+    if (!preview || !preview.photos || clearPanel.running) return;
+    var typed = String(clearPanel.confirmCount || "").replace(/[\s,]/g, "");
+    if (typed !== String(preview.photos)) return;
+    if (!global.confirm("Permanently delete " + preview.photos + " photo(s) captured between " +
+        clearPanel.from + " and " + clearPanel.to + "? They will disappear from the records they " +
+        "are attached to and cannot be recovered.")) return;
+    clearPanel.running = "delete";
+    clearPanel.error = "";
+    clearPanel.message = "";
+    render();
+    api().request("/api/photos/bulk-delete", {
+      method: "POST", body: clearFilterBody({dry_run: false})
+    }).then(function (result) {
+      clearPanel.result = result;
+      clearPanel.message = "Deleted " + Number(result.photos || 0).toLocaleString("en-IN") +
+        " photo(s) permanently · " + formatBytes(result.bytes) + " reclaimed." +
+        (result.truncated ? " More remain in this range: check and run it again." : "");
+      if (global.Solar91PortalToast) {
+        global.Solar91PortalToast.success("Photos deleted", formatBytes(result.bytes) + " reclaimed");
+      }
+      clearPanel.preview = null;
+      clearPanel.purgePreview = null;
+      clearPanel.confirmCount = "";
+      return loadStorageUsage(true);
+    }).catch(function (error) {
+      clearPanel.error = error.message || "The photos were not deleted.";
+      if (global.Solar91PortalToast) global.Solar91PortalToast.error("Photos not deleted", clearPanel.error);
+    }).finally(function () {
+      clearPanel.running = "";
+      render();
+    });
   }
 
   function loadUsers() {
@@ -1049,6 +1412,7 @@
           (equipment.historyOpen ? "Hide change history" : "Change history") + "</button>" +
         '<button type="button" class="ep-settings__button" data-settings-action="toggle-issue-routing" aria-haspopup="dialog">Manage site issue plant exceptions and default</button>' +
       "</div>" +
+      '<p class="ep-settings__result-count" role="status">' + resultCount(rows.length, equipment.categories.length) + '</p>' +
       (equipment.message ? '<p class="ep-settings__message" role="status">' + escape(equipment.message) + "</p>" : "") +
       (equipment.error ? '<p class="ep-settings__form-error" role="alert">' + escape(equipment.error) + "</p>" : "") +
       (equipment.loading && !equipment.loaded
@@ -1323,12 +1687,30 @@
     if (wiredHost === host) return;
     wiredHost = host;
     host.addEventListener("input", function (event) {
+      // Typing the photo count that unlocks "Delete permanently": re-render so the button and
+      // its help text react as it is typed, then put the caret back where it was.
+      if (event.target.dataset.clearField === "confirmCount") {
+        var caret = event.target.selectionStart;
+        clearPanel.confirmCount = event.target.value;
+        render();
+        var confirmBox = host.querySelector('[data-clear-field="confirmCount"]');
+        if (confirmBox) {
+          confirmBox.focus();
+          try { confirmBox.setSelectionRange(caret, caret); } catch (_) {}
+        }
+        return;
+      }
       if (event.target.dataset.settingsFilter === "equipment-search") {
         var where = event.target.selectionStart;
         equipment.search = event.target.value;
         render();
         var box = host.querySelector('[data-settings-filter="equipment-search"]');
         if (box) { box.focus(); try { box.setSelectionRange(where, where); } catch (_) {} }
+        return;
+      }
+      if (event.target.dataset.settingsFilter === "plant-team-search") {
+        plantTeams.search = event.target.value;
+        updatePlantTeamVisibility();
         return;
       }
       var routingSearch = event.target.getAttribute("data-routing-search");
@@ -1395,9 +1777,24 @@
         render();
         return;
       }
+      var clearField = event.target.dataset.clearField;
+      // The typed confirmation is handled on "input" so the button unlocks as it is typed;
+      // here only the filters matter, and changing any of them invalidates the measurement
+      // a deletion would have been authorised by.
+      if (clearField && clearField !== "confirmCount") {
+        clearPanel[clearField] = event.target.value;
+        resetClearPreview();
+        render();
+        var again = host.querySelector('[data-clear-field="' + clearField + '"]');
+        if (again && again !== event.target) again.focus();
+        return;
+      }
       if (event.target.dataset.settingsFilter === "role") {
         filters.role = event.target.value;
         render();
+      } else if (event.target.dataset.settingsFilter === "plant-team-coverage") {
+        plantTeams.coverage = event.target.value;
+        updatePlantTeamVisibility();
       } else if (event.target.matches("[data-settings-role]")) {
         updatePlantField(event.target.form);
       }
@@ -1458,6 +1855,12 @@
         previewPurge(host);
       } else if (action === "purge-older") {
         purgeOlderThan();
+      } else if (action === "clear-check") {
+        checkClearRange();
+      } else if (action === "clear-purge") {
+        runClearPurge();
+      } else if (action === "clear-delete") {
+        runClearDelete();
       } else if (action === "purge-originals") {
         if (!retention.settings || storageLoading) return;
         retention.purgeDays = retention.settings.days;
@@ -1692,6 +2095,7 @@
     loadUsers();
     loadStorageUsage(false);
     loadRetention();
+    loadClearPlants();
     loadEquipment(true);
     loadPlantTeams(false);
   }

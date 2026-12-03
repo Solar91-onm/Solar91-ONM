@@ -1,0 +1,161 @@
+/* Mobile polish for the site engineer's view.
+ *
+ * Everything here is inside @media (max-width: 760px), so the desktop portal is
+ * untouched. It loads last, after mobile-density.css, and only corrects what is
+ * still hard to use on a handset:
+ *
+ *   - text that is still hard-coded at 7-11px and so escapes the token scale
+ *   - cards and rows that sit too tight to read at arm's length in daylight
+ *   - tap targets under 44px
+ *   - thumbnails too small to tell one photo from another
+ *
+ * The aim is calm, not decorative: fewer competing lines, more air, bigger type.
+ */
+
+@media (max-width: 760px) {
+
+  /* ---- 1. nothing below 12px, wherever it was hard-coded ---------------- */
+  .s91pm-compact-cell small,
+  .s91pm-quiet-cell,
+  .s91pm-compact-attention small,
+  .s91pm-inline-photos figcaption,
+  .s91pm-inline-photos figcaption small,
+  .ep-issues__action-summary small,
+  .ep-issues__table th { font-size: 12.5px; line-height: 1.4; }
+
+  .s91pm-compact-legend,
+  .s91pm-no-point-photo,
+  .s91pm-results .s91pm-recorded-photo-status,
+  .ep-issues__active-filters,
+  .ep-issues__filter-hint,
+  .ep-issues__action-summary,
+  .ep-alert-label { font-size: 13px; line-height: 1.4; }
+
+  .s91pm-compact-cell strong { font-size: 15px; }
+
+  /* ---- 2. room to breathe ---------------------------------------------- */
+  .s91pm-modal-body,
+  .s91pm-recorded-body { padding: 14px 13px; }
+
+  .s91pm-check-photos { gap: 10px; }
+
+  .s91pm-point-controls {
+    margin: 10px 0;
+    border-radius: 10px;
+    border: 1px solid var(--ep-border, #DDE7DF);
+    background: #fff;
+    overflow: hidden;
+  }
+  .s91pm-point-controls > summary {
+    padding: 12px 13px;
+    min-height: 48px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-weight: 650;
+    background: var(--ep-accent-soft, #E6F4E7);
+  }
+  /* keep "Checkpoint photos" on one line and the count beside it */
+  .s91pm-point-controls > summary { white-space: nowrap; }
+  .s91pm-point-controls > summary [data-pmx-point-count] {
+    font-variant-numeric: tabular-nums;
+    color: var(--ep-accent-strong, #007A0D);
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .s91pm-point-controls .s91pm-check-photos { padding: 12px 13px; }
+
+  /* a checkpoint is a unit of work: give each one its own card */
+  .s91pm-modal-form [data-pmx-check] {
+    padding: 13px;
+    margin-bottom: 12px;
+    border: 1px solid var(--ep-border, #DDE7DF);
+    border-radius: 12px;
+    background: #fff;
+  }
+  .s91pm-modal-form [data-pmx-check][data-result="Not OK"] {
+    border-color: #E6B4AE;
+    background: #FFF7F6;
+  }
+  .s91pm-modal-form [data-pmx-check][data-result="OK"] {
+    border-color: #C7E3CD;
+  }
+  /* the question on its own line, the answer full width under it - at arm's
+     length a dropdown tucked beside the text is easy to miss entirely */
+  .s91pm-modal-form [data-pmx-check] > label {
+    display: grid;
+    gap: 7px;
+    margin-bottom: 10px;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+  .s91pm-modal-form [data-pmx-check] :is(select, textarea, input) {
+    width: 100%;
+    max-width: 100%;
+    min-height: 44px;
+  }
+  .s91pm-modal-form [data-pmx-check] textarea {
+    min-height: 68px;
+    resize: vertical;
+    font-family: inherit;
+  }
+
+  /* ---- 3. thumbnails you can actually tell apart ------------------------ */
+  .s91pm-inline-photos {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .s91pm-inline-photos button { border-radius: 10px; }
+  .s91pm-inline-photos img { aspect-ratio: 3 / 4; }
+  .s91pm-inline-photos figcaption { padding: 6px 2px; gap: 3px; }
+  .s91pm-gallery-grid { gap: 10px; }
+
+  /* ---- 4. every control reachable with a thumb -------------------------- */
+  .s91pm-btn,
+  .s91pm-modal-x,
+  .ep-issues__applied-chip,
+  .s91pm-check-photos button,
+  .s91pm-filter-toggle {
+    min-height: 44px;
+    padding-inline: 14px;
+  }
+  .s91pm-modal-x { min-width: 44px; }
+  .s91pm-modal-foot { gap: 10px; padding: 12px 13px calc(12px + env(safe-area-inset-bottom)); }
+  .s91pm-modal-foot .s91pm-btn { flex: 1 1 auto; }
+
+  /* ---- 5. progress and status read at a glance -------------------------- */
+  .s91pm-check-progress {
+    padding: 12px 13px;
+    border-radius: 12px;
+    background: var(--ep-accent-soft, #E6F4E7);
+    border: 0;
+  }
+  .s91pm-check-progress strong { font-size: 15px; }
+  .s91pm-check-progress small { font-size: 12.5px; color: var(--ep-text-muted, #53645A); }
+  .s91pm-check-progress progress { width: 100%; height: 8px; margin: 7px 0 4px; }
+
+  /* ---- 6. quieter chrome: fewer lines competing for attention ----------- */
+  .s91pm-subtable thead { display: none; }
+  .s91pm-note,
+  .s91pm-callout { padding: 12px 13px; border-radius: 12px; line-height: 1.45; }
+  .s91pm-foot { line-height: 1.45; padding-top: 4px; }
+
+  /* long equipment ids and plant names must wrap, never clip the layout */
+  .s91pm-modal-head h2,
+  .s91pm-recorded-meta,
+  .ep-issues__action-summary { overflow-wrap: anywhere; }
+}
+
+/* A very small phone still has to work; only the spacing tightens. */
+@media (max-width: 560px) {
+  .s91pm-modal-body,
+  .s91pm-recorded-body { padding: 12px 10px; }
+  .s91pm-point-controls .s91pm-check-photos { padding: 10px; }
+  .s91pm-modal-form [data-pmx-check] { padding: 11px; }
+  .s91pm-inline-photos { gap: 8px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .s91pm-point-controls { transition: none; }
+}
