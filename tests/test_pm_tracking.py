@@ -134,6 +134,40 @@ def test_approved_grant_advances_past_older_returned_activity(client,db,monkeypa
     assert daily_by_id["INV-03"]["can_submit"] and daily_by_id["INV-04"]["can_submit"]
 
 
+def test_head_can_approve_returned_activity_as_is_with_audited_reason(client,db,monkeypatch):
+    plant, _, rows=setup_rows(db,monkeypatch)
+    row=rows[0]
+    original_checklist=[{"task":"Inspection recorded","result":"OK","note":""}]
+    row.status="Returned"
+    row.checklist=original_checklist
+    row.inspected_on=date(2026,11,1)
+    row.review_note="Returned in error"
+    db.commit()
+
+    engineer(client,db,plant,"returned-approval-engineer@example.com")
+    denied=act(client,row,"approve_returned","The earlier decision was wrong")
+    assert denied.status_code==409
+
+    head=login_user(client,db,role="O&M Head",email="returned-approval-head@example.com")
+    assert state(client)["INV-01"]["can_approve_returned"]
+    missing_reason=act(client,row,"approve_returned")
+    assert missing_reason.status_code==422
+    approval=act(client,row,"approve_returned","Reviewed the original submission; approve as-is")
+    assert approval.status_code==200,approval.text
+
+    db.refresh(row)
+    assert row.status=="Approved"
+    assert row.checklist==original_checklist
+    assert row.inspected_on==date(2026,11,1)
+    assert row.reviewed_by==head.id
+    assert row.review_note=="Reviewed the original submission; approve as-is"
+    audit=db.scalar(select(AuditLog).where(
+        AuditLog.action=="PM tracking: approve_returned",AuditLog.entity_id==str(row.id)))
+    assert audit.before_state["status"]=="Returned"
+    assert audit.before_state["review_note"]=="Returned in error"
+    assert audit.after_state["status"]=="Approved"
+
+
 @pytest.mark.parametrize("role", ["Assignee", "O&M Head"])
 def test_assignee_and_head_submissions_are_auto_approved_and_unlock_next_activity(client,db,monkeypatch,role):
     _, _, rows=setup_rows(db,monkeypatch)

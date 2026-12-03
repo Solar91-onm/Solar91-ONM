@@ -238,6 +238,49 @@ def test_returned_engineer_can_resubmit_after_all_required_checkpoint_photos(chr
     finally:page.close()
 
 
+def test_head_can_approve_returned_activity_as_is_from_calendar(chromium):
+    page=chromium.new_page(viewport={'width':900,'height':900})
+    page.set_default_timeout(5000)
+    try:
+        errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
+        page.set_content('<main id="host"></main>')
+        for css in ('tokens.css','pm-tracking.css'):
+            page.add_style_tag(path=str(ROOT/'assets/css'/css))
+        page.evaluate('''() => {
+          window.Solar91PortalFormat={escape:v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')};
+          window.Solar91PortalNav={getState:()=>({activeView:'plant-sub',selectedPlant:'P1',selectedSubPage:'pm',pmCalendarOpen:true})};
+          const activity={id:'a1',plant_id:'p1',equipment:'Inverter',equipment_id:'INV 1',date:'2026-12-01',
+            status:'Returned',label:'Returned',permission:'None',can_submit:false,can_review:false,
+            can_approve_returned:true,checks:['Inspect inverter'],checklist:[{id:'item1',task:'Inspect inverter',result:'OK',note:''}],
+            checklistItemIds:['item1'],review_note:'Returned in error',submitted_name:'Engineer',
+            inspected_on:'2026-12-01'};
+          window.body={month:'2026-12',today:'2026-12-03',role:'O&M Head',
+            plants:[{id:'p1',site_code:'P1',name:'Test plant',configured:true}],
+            activities:[activity],templates:{},legacy:[],categories:['Inverter'],covered:['Inverter']};
+          window.saved=[];window.Solar91PortalToast={success:()=>{},error:()=>{},info:()=>{}};
+          window.Solar91PortalAPI={request:(url,opt)=>{
+            if(opt?.method==='POST'&&url.endsWith('/action')){
+              saved.push(opt.body);activity.status='Approved';activity.label='Approved';activity.can_approve_returned=false;
+              return Promise.resolve({status:'Approved'});
+            }
+            return Promise.resolve(window.body);
+          }};
+        }''')
+        page.add_script_tag(path=str(ROOT/'assets/js/pm-tracking.js'))
+        page.evaluate("Solar91PMTracking.show(document.getElementById('host'),{siteCode:'P1',calendar:true,initialMonth:'2026-12',eventId:'a1'})")
+        form=page.locator('[data-pmx-action-form]')
+        form.wait_for()
+        assert form.locator('textarea[name="reason"]').get_attribute('required') is not None
+        form.locator('textarea[name="reason"]').fill('Reviewed the original submission; approve as-is')
+        form.get_by_role('button',name='Approve returned activity as-is').click()
+        page.wait_for_function('saved.length===1')
+        assert page.evaluate('saved[0]')=={
+          'action':'approve_returned','reason':'Reviewed the original submission; approve as-is'}
+        page.get_by_text('Returned PM approved as-is. The original submission and return history are preserved.').wait_for()
+        assert not errors,errors
+    finally:page.close()
+
+
 def test_head_bulk_unlock_is_inside_manage_schedule_and_uses_its_own_month(chromium):
     page=chromium.new_page(viewport={'width':1000,'height':900})
     page.set_default_timeout(5000)

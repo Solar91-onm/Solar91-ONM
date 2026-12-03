@@ -118,7 +118,7 @@ class CheckResult(BaseModel):
 
 
 class TrackingAction(BaseModel):
-    action: Literal["submit", "approve", "return", "request", "grant", "deny"]
+    action: Literal["submit", "approve", "approve_returned", "return", "request", "grant", "deny"]
     reason: str = Field(default="", max_length=4000)
     inspected_on: date | None = None
     checks: list[CheckResult] = Field(default_factory=list, max_length=64)
@@ -250,7 +250,8 @@ def _out(row, blocker, user, today, summary=False, raised=None, pm_owner_id=None
             ),
             "can_deny": user.role in {"O&M Head", "Assignee"} and bool(blocker)
                         and row.permission == "Requested",
-            "can_review": user.role == "O&M Head" and status == "Pending approval"}
+            "can_review": user.role == "O&M Head" and status == "Pending approval",
+            "can_approve_returned": user.role == "O&M Head" and status == "Returned"}
 
 
 def _rows(db, plant_ids, first, last, summary=False):
@@ -729,11 +730,12 @@ def tracking_action(activity_id: uuid.UUID, payload: TrackingAction,
     before = _snapshot(row)
     action, reason = payload.action, payload.reason.strip()
     now = datetime.now(timezone.utc)
-    required = {"submit": "can_submit", "approve": "can_review", "return": "can_review",
+    required = {"submit": "can_submit", "approve": "can_review", "approve_returned": "can_approve_returned",
+                "return": "can_review",
                 "request": "can_request", "grant": "can_grant", "deny": "can_deny"}
     if not caps[required[action]]:
         raise HTTPException(409, "Action not permitted for your role or current activity state. Refresh the page.")
-    if action in {"return", "request", "grant", "deny"} and not reason:
+    if action in {"approve_returned", "return", "request", "grant", "deny"} and not reason:
         raise HTTPException(422, "A reason is required")
     corrective_issues = []
     if action == "submit":
@@ -799,8 +801,8 @@ def tracking_action(activity_id: uuid.UUID, payload: TrackingAction,
             row.status = "Pending approval"
         # Not OK items no longer become site issues here: the plant's PM Assignee is notified
         # and raises the ones they confirm from the record (POST /{id}/raise-issues).
-    elif action in {"approve", "return"}:
-        row.status = "Approved" if action == "approve" else "Returned"
+    elif action in {"approve", "approve_returned", "return"}:
+        row.status = "Approved" if action in {"approve", "approve_returned"} else "Returned"
         row.reviewed_by, row.reviewed_name, row.reviewed_at, row.review_note = user.id, user.display_name, now, reason
     elif action == "request":
         row.permission, row.permission_reason = "Requested", reason
@@ -817,7 +819,9 @@ def tracking_action(activity_id: uuid.UUID, payload: TrackingAction,
             "equipment_id": row.equipment_id, "scheduled_on": _iso(row.scheduled_on),
             "corrective_issues": corrective_issues}))
     db.commit()
-    notification_action = "approve" if action == "submit" and row.status == "Approved" else action
+    notification_action = "approve" if (
+        action == "approve_returned" or (action == "submit" and row.status == "Approved")
+    ) else action
     _notify_action(db, row, plant, notification_action, user)
     return {"id": str(row.id), "status": row.status, "permission": row.permission, "corrective_issues": corrective_issues}
 
