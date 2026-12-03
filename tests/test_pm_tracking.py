@@ -145,6 +145,50 @@ def test_unassigned_marker_and_future_activity(client,db,monkeypatch):
     assert len(CHECKLISTS['4 Pole + ACDB + Aux. TX'])==54
 
 
+def test_head_bulk_grant_is_atomic_and_scoped_to_selected_activities(client,db,monkeypatch):
+    _, other, rows=setup_rows(db,monkeypatch)
+    other_target=PMTrackingActivity(plant_id=other.id,equipment="ACCB",equipment_id="ACCB-02",
+        scheduled_on=date(2026,11,3))
+    db.add(other_target);db.commit()
+    ids=[rows[1].id,rows[2].id,other_target.id]
+
+    login_user(client,db,role="Site Engineer",email="bulk-engineer@example.com")
+    assert client.post(f"{BASE}/bulk-grant",json={"activity_ids":[str(ids[0])],"reason":"Testing"}).status_code==403
+    assert client.get(f"{BASE}/bulk-grant-options",params={"month":MONTH}).status_code==403
+    login_user(client,db,role="Assignee",email="bulk-assignee@example.com")
+    assert client.post(f"{BASE}/bulk-grant",json={"activity_ids":[str(ids[0])],"reason":"Testing"}).status_code==403
+    assert client.get(f"{BASE}/bulk-grant-options",params={"month":MONTH}).status_code==403
+
+    login_user(client,db,role="O&M Head",email="bulk-head@example.com")
+    options=client.get(f"{BASE}/bulk-grant-options",params={"month":MONTH})
+    assert options.status_code==200,options.text
+    option_ids={activity["id"] for activity in options.json()["activities"]}
+    assert {str(rows[1].id),str(rows[2].id),str(rows[3].id),str(other_target.id)}.issubset(option_ids)
+    assert str(rows[0].id) not in option_ids
+    rejected=client.post(f"{BASE}/bulk-grant",json={
+        "activity_ids":[str(rows[1].id),str(rows[0].id)],"reason":"Testing"})
+    assert rejected.status_code==409
+    db.refresh(rows[1])
+    assert rows[1].permission=="None"
+
+    response=client.post(f"{BASE}/bulk-grant",json={
+        "activity_ids":[str(activity_id) for activity_id in ids],
+        "reason":"Allow selected units to proceed during testing"})
+    assert response.status_code==200,response.text
+    assert response.json()["count"]==3
+    all_activities=client.get(BASE,params={"month":MONTH}).json()["activities"]
+    by_id={activity["id"]:activity for activity in all_activities}
+    assert all(by_id[str(activity_id)]["permission"]=="Granted" for activity_id in ids)
+    assert by_id[str(rows[0].id)]["status"]=="Scheduled"
+    assert by_id[str(rows[0].id)]["permission"]=="None"
+    assert by_id[str(rows[1].id)]["date"]=="2026-11-03"
+    assert by_id[str(rows[3].id)]["blocker"]["id"]==str(rows[0].id)
+    assert by_id[str(other_target.id)]["status"]=="Scheduled"
+    assert db.scalar(select(AuditLog).where(
+        AuditLog.action=="PM tracking: grant",
+        AuditLog.entity_id==str(other_target.id))) is not None
+
+
 def test_portfolio_summary_omits_details_without_changing_status(client,db,monkeypatch):
     plant, _, rows = setup_rows(db,monkeypatch)
     engineer(client,db,plant)

@@ -277,7 +277,7 @@
   function detail(s,a) {
     let h=`<div class="s91pm-detail-head"><small class="s91pm-eyebrow">${a.source==='tracking'?'ASSIGNED ACTIVITY':'EXISTING RECORD'}</small><h2>${e(a.equipment_id)}</h2><p>${e(a.equipment)} · ${dlabel(a.date)}</p><div class="s91pm-wrap">${statusBadges(a)}</div></div>`;
     if(a.source!=="tracking")return h+`<p>${a.source==='plan'?(a.label==='Not assigned'?'This plan marker needs an explicit assignment before a checklist can be recorded.':'No Monthly checklist is available for this equipment. Existing workflow retained.'):'Existing PM work order. Its original workflow and history are unchanged.'}</p><p><b>Reference:</b> ${e(a.reference||'—')}</p><p><b>Stored status:</b> ${e(a.raw?.status||'—')}</p>${a.raw?.assignee?`<p><b>Assignee:</b> ${e(a.raw.assignee)}</p>`:''}${a.raw?.completedOn?`<p><b>Completed on:</b> ${dlabel(a.raw.completedOn)}</p>`:''}`;
-    if(a.blocker) h+=`<div class="s91pm-callout"><b>Earlier activity is unfinished</b><p>${e(a.blocker.equipment_id)} · ${dlabel(a.blocker.date)}. Approval or specific permission is required before recording this activity.</p></div>`;
+    if(a.blocker) h+=`<div class="s91pm-callout"><b>Earlier activity is unfinished</b><p>${e(a.blocker.equipment_id)} · ${dlabel(a.blocker.date)}. ${s.data?.role==='O&M Head'?'Use Manage PM schedule to authorize selected activities without changing their dates or approving the earlier activity.':'Approval or specific permission is required before recording this activity.'}</p></div>`;
     if(a.permission_reason)h+=`<div class="s91pm-note"><b>Permission ${e(a.permission.toLowerCase())}</b><p>${e(a.permission_reason)}</p><small>${e(a.requested_name||'')} · ${dlabel(a.requested_at)}</small>${a.authorisation_note?`<p>${e(a.authorisation_note)}</p><small>${e(a.authorised_name||'')} · ${dlabel(a.authorised_at)}</small>`:''}</div>`;
     if(a.review_note)h+=`<div class="s91pm-note"><b>Review note</b><p>${e(a.review_note)}</p><small>${e(a.reviewed_name||'')} · ${dlabel(a.reviewed_at)}</small></div>`;
     if(a.equipment==='GSS visit')h+='<div class="s91pm-note"><b>GSS side only</b><p>Record authorised inspections or verified utility-maintenance records. Do not operate utility-owned equipment without authorisation.</p></div>';
@@ -289,7 +289,7 @@
     if(a.equipment.startsWith('4 Pole'))h+='<p class="s91pm-foot">Four Pole, shared ACDB panel checks and Auxiliary Transformer. Each section must be reviewed.</p>';
     if(a.can_submit)h+=btn("Record PM","record","",true);
     else if(a.source==='tracking'&&a.checks?.length)h+=btn("Open checklist (preview)","record","",false,"s91pm-outline");
-    if(a.can_request||a.can_grant||a.can_review){h+=`<form data-pmx-action-form><label>${a.can_request?'Reason for permission':a.can_grant?'Authorisation / denial reason':'Review note (required if returning)'}<textarea name="reason" rows="3" maxlength="4000" ${a.can_review?'':'required'} placeholder="Enter reason"></textarea></label><div class="s91pm-wrap">${a.can_request?`<button class="s91pm-btn s91pm-primary" name="action" value="request">Request permission</button>`:a.can_grant?`<button class="s91pm-btn s91pm-primary" name="action" value="grant">Grant permission</button><button class="s91pm-btn" name="action" value="deny">Deny</button>`:`<button class="s91pm-btn s91pm-primary" name="action" value="approve">Approve PM</button><button class="s91pm-btn s91pm-danger" name="action" value="return">Return for correction</button>`}</div></form>`;}
+    if(a.can_request||a.can_grant&&a.permission==='Requested'||a.can_review){h+=`<form data-pmx-action-form><label>${a.can_request?'Reason for permission':a.can_grant?'Authorisation / denial reason':'Review note (required if returning)'}<textarea name="reason" rows="3" maxlength="4000" ${a.can_review?'':'required'} placeholder="Enter reason"></textarea></label><div class="s91pm-wrap">${a.can_request?`<button class="s91pm-btn s91pm-primary" name="action" value="request">Request permission</button>`:a.can_grant?`<button class="s91pm-btn s91pm-primary" name="action" value="grant">Grant permission</button><button class="s91pm-btn" name="action" value="deny">Deny</button>`:`<button class="s91pm-btn s91pm-primary" name="action" value="approve">Approve PM</button><button class="s91pm-btn s91pm-danger" name="action" value="return">Return for correction</button>`}</div></form>`;}
     if(a.status==='Approved')h+=`<div class="s91pm-note"><b>Approved by ${e(a.reviewed_name||'O&M Head')}</b><p>${dlabel(a.reviewed_at)}</p></div>`;
     if(a.status==='Pending approval'&&!a.can_review)h+='<p class="s91pm-foot">Awaiting O&M Head approval. This activity has not yet been counted as completed.</p>';
     return h;
@@ -470,11 +470,24 @@
     if(active!==s||!routeMatches(s)||!canManageSchedule(s)||s.editorOpen)return;s.editorOpen=true;
     const d=document.createElement('dialog');d.className='s91pm-editor';d.setAttribute('aria-labelledby','pm-editor-title');
     document.body.append(d);const base='/api/pm-plan/schedules';let model=null,scope='future',draft={},preview=null,working=false,code='',period=s.month,seq=0,plantOptions=[];
+    const bulkEnabled=s.data?.role==='O&M Head';let bulkRows=[],bulkPlants=[],bulkLoaded=false,bulkLoading=false,bulkError='',bulkMessage='',bulkOpen=false,bulkSearch='',bulkReason='',bulkPeriod=s.month,bulkSelected=new Set(),bulkSeq=0;
     const key=x=>x.equipment+'|'+(x.inverter_no||'');const label=x=>x.inverter_no?'Inverter '+x.inverter_no:x.equipment;
     const dirty=()=>Object.keys(draft).length>0;
     function close(){if(working)return;if(dirty()&&!global.confirm('Discard unsaved schedule changes?'))return;d.close();}
     d.addEventListener('cancel',ev=>{ev.preventDefault();close();});d.addEventListener('close',()=>{s.editorOpen=false;seq++;d.remove();if(active===s)planPoll(s);});
-    function draw(message=''){
+    function renderBulk(){
+      const byId=new Map(bulkPlants.map(plant=>[plant.id,plant]));
+      const candidates=bulkRows.filter(activity=>activity.blocker&&['Scheduled','Returned'].includes(activity.status)&&activity.permission!=='Granted');
+      const query=bulkSearch.trim().toLowerCase();
+      const shown=candidates.filter(activity=>{
+        const plant=byId.get(activity.plant_id);
+        const text=[plant?.name,plant?.site_code,activity.equipment,activity.equipment_id,activity.date,
+          activity.blocker?.equipment_id,activity.blocker?.date].join(' ').toLowerCase();
+        return !query||text.includes(query);
+      });
+      return `<details class="s91pm-editor-bulk" data-ed-bulk-panel ${bulkOpen?'open':''}><summary>Unlock multiple blocked activities</summary><p>O&amp;M Head one-time authorization for checked activities only. Dates and earlier activity statuses stay unchanged.</p><label>Activity month<input type="month" data-ed-bulk-period value="${e(bulkPeriod)}" ${working?'disabled':''}></label>${bulkError?`<p role="alert" class="s91pm-editor-message">${e(bulkError)} <button type="button" data-ed="bulk-retry">Refresh activities</button></p>`:''}${bulkMessage?`<p role="status" class="s91pm-editor-message">${e(bulkMessage)}</p>`:''}${bulkLoading?'<p role="status">Loading blocked activities…</p>':bulkLoaded?`<label>Search plant, code or equipment<input type="search" data-ed-bulk-search value="${e(bulkSearch)}" placeholder="Plant name, code or equipment"></label><p data-ed-bulk-count role="status">${shown.length} shown · ${candidates.length} eligible activities · ${bulkSelected.size} selected</p><div class="s91pm-editor-bulk-list">${shown.map(activity=>{const plant=byId.get(activity.plant_id),plantLabel=plant?`${plant.name} · ${plant.site_code}`:activity.plant_id;const searchText=[plantLabel,activity.equipment,activity.equipment_id,activity.date,activity.blocker.equipment_id,activity.blocker.date].join(' ').toLowerCase();return `<label class="s91pm-editor-bulk-row" data-ed-bulk-row data-search="${e(searchText)}"><input type="checkbox" data-ed-bulk-check value="${e(activity.id)}" ${bulkSelected.has(activity.id)?'checked':''} ${working?'disabled':''}><span><b>${e(plantLabel)} · ${e(activity.equipment_id)} · ${dlabel(activity.date)}</b><small>${e(activity.equipment)} · blocked by ${e(activity.blocker.equipment_id)} · ${dlabel(activity.blocker.date)}</small></span></label>`;}).join('')}</div><p class="s91pm-foot" data-ed-bulk-empty ${shown.length?'hidden':''}>No blocked activities match this search.</p><label>Reason for this batch<textarea data-ed-bulk-reason rows="3" maxlength="4000" placeholder="Why are these selected activities being authorized?">${e(bulkReason)}</textarea></label><p class="s91pm-foot" data-ed-bulk-limit hidden>Select no more than 200 activities per batch.</p><p class="s91pm-foot">Each authorization applies only to its selected activity.</p><button type="button" class="s91pm-primary" data-ed="bulk-grant" ${working||!bulkSelected.size||bulkSelected.size>200||!bulkReason.trim()?'disabled':''}>Authorize ${bulkSelected.size} selected activities</button><button type="button" data-ed="bulk-retry" ${working?'disabled':''}>Refresh activities</button>`:'<button type="button" data-ed="bulk-retry">Load blocked activities</button>'}</details>`;
+    }
+    function drawSchedule(message=''){
       if(!d.isConnected)return;
       const monthDays=new Date(Date.UTC(+period.slice(0,4),+period.slice(5,7),0)).getUTCDate();
       const original=x=>scope==='future'?x.rule_day:x.day;const value=x=>Object.hasOwn(draft,key(x))?draft[key(x)]:original(x);
@@ -483,8 +496,92 @@
       const offset=(new Date(period+'-01T00:00:00Z').getUTCDay()+6)%7;
       d.innerHTML=`<div class="s91pm-editor-head"><div><h2 id="pm-editor-title">PM schedule editor</h2><p>Assign exact maintenance days. Save one batch.</p></div><button type="button" data-ed="close" aria-label="Close schedule editor" ${working?'disabled':''}>×</button></div><div class="s91pm-editor-body"><div class="s91pm-editor-controls"><label>Plant<select data-ed="plant" ${working?'disabled':''}><option value="">Select a plant</option>${plantOptions.map(p=>option(p.site_code,p.name+' · '+p.site_code,code)).join('')}</select></label><label>Period<input type="month" min="2026-12" value="${e(period)}" data-ed="period" ${working?'disabled':''}></label>${model?.exists?`<label>Apply scope<select data-ed="scope" ${working?'disabled':''}>${option('future','From now on',scope)}${option('month','This month only',scope)}</select></label>`:''}</div>${message?`<p role="status" class="s91pm-editor-message">${e(message)}</p>`:''}${model?`<p><strong>${e(model.name)}</strong> · ${model.inverter_count} configured inverters · ${model.exists?'Edit recurring schedule':'Create recurring schedule'}</p>${scope==='future'&&model.exists&&period!==model.effective_month?`<p>Recurring changes start ${e(model.effective_month)}. Select that period or use this month only.</p>`:''}<div class="s91pm-editor-layout"><div class="s91pm-editor-items">${items.map((x,i)=>`<label>${e(label(x))}${x.protected?' <small>Protected this month</small>':''}<select aria-label="${e(label(x))} day" data-ed-item="${i}" ${working||(scope==='month'&&x.protected)?'disabled':''}>${option('','Not scheduled',String(value(x)??''))}${Array.from({length:31},(_,j)=>option(String(j+1),'Day '+(j+1),String(value(x)??''))).join('')}</select></label>`).join('')}</div><div><div class="s91pm-editor-grid">${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(t=>`<b>${t}</b>`).join('')}${'<div></div>'.repeat(offset)}${days.map(day=>`<div class="s91pm-editor-day"><b>${day}</b>${items.filter(x=>value(x)!=null&&Math.min(value(x),monthDays)===day).map(x=>`<span title="${e(label(x))}">${e(x.inverter_no?'INV '+x.inverter_no:short[x.equipment]||x.equipment)}</span>`).join('')}</div>`).join('')}</div><p>Days beyond month end are clamped to the last day. Multiple inverters may share a day.</p></div></div>`:''}${preview?`<section class="s91pm-editor-preview"><h3>Confirm batch</h3><p>Generated months considered: ${e(preview.months.join(', ')||'None yet')}. ${preview.changes.length} activity changes · ${preview.rule_changes.length} rule changes · ${preview.refused.length} protected/conflicting items skipped.</p><p>Months with activity changes: ${e([...new Set(preview.changes.map(x=>x.month))].join(', ')||'None')}.</p><details><summary>Review proposed changes</summary>${preview.rule_changes.map(x=>`<div>${e(x.equipment)}: day ${e(x.from_day??'—')} → ${e(x.to_day??'remove')}</div>`).join('')}${preview.changes.map(x=>`<div>${e(x.month+' · '+x.equipment+' · '+(x.from||'New')+' → '+(x.to||'Remove'))}</div>`).join('')}${preview.refused.map(x=>`<div>${e(x.month+' · '+x.equipment+' · '+x.reason)}</div>`).join('')}</details></section>`:''}</div><footer class="s91pm-editor-foot"><span>${changes} unsaved assignments</span><button type="button" data-ed="close" ${working?'disabled':''}>Cancel</button><button type="button" data-ed="preview" ${working||!model||!changes?'disabled':''}>Preview changes</button>${preview?`<button type="button" class="s91pm-primary" data-ed="save" ${working?'disabled':''}>Confirm &amp; save</button>`:''}</footer>`;
     }
+    function draw(message=''){
+      drawSchedule(message);
+      if(bulkEnabled){
+        const panel=document.createElement('section');
+        panel.className='s91pm-editor-bulk-wrap';
+        panel.innerHTML=renderBulk();
+        d.querySelector('.s91pm-editor-body')?.append(panel);
+      }
+    }
+    async function readBulk(){
+      const token=++bulkSeq;bulkLoading=true;bulkError='';bulkLoaded=false;bulkSelected.clear();draw();
+      try{
+        const result=await api().request('/api/pm-plan/tracking/bulk-grant-options?month='+encodeURIComponent(bulkPeriod));
+        if(token!==bulkSeq||!d.isConnected)return;
+        if(!Array.isArray(result.activities)||!Array.isArray(result.plants))throw new Error('The blocked activity list could not be read. Refresh and retry.');
+        bulkRows=result.activities;bulkPlants=result.plants;bulkLoaded=true;
+      }catch(err){
+        if(token===bulkSeq)bulkError=err?.message||'The blocked activity list could not be loaded.';
+      }finally{
+        if(token===bulkSeq){bulkLoading=false;draw();}
+      }
+    }
+    function syncBulkControls(){
+      const count=d.querySelector('[data-ed-bulk-count]');
+      if(count){
+        const visible=[...d.querySelectorAll('[data-ed-bulk-row]')].filter(row=>!row.hidden).length;
+        const eligible=bulkRows.filter(activity=>activity.blocker&&['Scheduled','Returned'].includes(activity.status)&&activity.permission!=='Granted').length;
+        count.textContent=`${visible} shown · ${eligible} eligible activities · ${bulkSelected.size} selected`;
+      }
+      const limit=d.querySelector('[data-ed-bulk-limit]');
+      if(limit)limit.hidden=bulkSelected.size<=200;
+      const button=d.querySelector('[data-ed="bulk-grant"]');
+      if(button){button.disabled=working||!bulkSelected.size||bulkSelected.size>200||!bulkReason.trim();button.textContent=`Authorize ${bulkSelected.size} selected activities`;}
+    }
+    function filterBulkRows(){
+      const query=bulkSearch.trim().toLowerCase();let visible=0;
+      d.querySelectorAll('[data-ed-bulk-row]').forEach(row=>{
+        const matches=!query||row.dataset.search.includes(query);
+        row.hidden=!matches;if(matches)visible+=1;
+      });
+      const empty=d.querySelector('[data-ed-bulk-empty]');
+      if(empty)empty.hidden=visible!==0;
+      syncBulkControls();
+    }
     async function read(){const token=++seq;model=null;draft={};preview=null;working=true;draw('Loading schedule…');try{if(code){const result=await api().request(base+'/'+encodeURIComponent(code)+'?month='+encodeURIComponent(period));if(token!==seq)return;model=result;scope='future';} }catch(err){if(token===seq){working=false;draw(err.message);return;}}if(token===seq){working=false;draw();}}
     function payload(){return {month:period,mode:model.exists?'edit':'create',scope,changes:model.items.filter(x=>Object.hasOwn(draft,key(x))&&draft[key(x)]!==(scope==='future'?x.rule_day:x.day)).map(x=>({equipment:x.equipment,inverter_no:x.inverter_no,day:draft[key(x)]}))};}
+    d.addEventListener('toggle',ev=>{if(!bulkEnabled||!ev.target.matches?.('[data-ed-bulk-panel]'))return;bulkOpen=ev.target.open;if(bulkOpen&&!bulkLoaded&&!bulkLoading)readBulk();},true);
+    d.addEventListener('input',ev=>{
+      if(ev.target.matches('[data-ed-bulk-search]')){bulkSearch=ev.target.value;filterBulkRows();return;}
+      if(ev.target.matches('[data-ed-bulk-reason]')){bulkReason=ev.target.value;syncBulkControls();}
+    });
+    d.addEventListener('change',ev=>{
+      const el=ev.target;
+      if(el.matches('[data-ed-bulk-check]')){
+        if(working)return;
+        if(el.checked)bulkSelected.add(el.value);else bulkSelected.delete(el.value);
+        syncBulkControls();return;
+      }
+      if(bulkEnabled&&el.matches('[data-ed-bulk-period]')){
+        if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(el.value)){bulkError='Choose a valid activity month.';draw();return;}
+        bulkPeriod=el.value;bulkMessage='';readBulk();
+      }
+    });
+    d.addEventListener('click',async ev=>{
+      const action=ev.target.closest('[data-ed]')?.dataset.ed;
+      if(action==='bulk-retry'){if(!working&&!bulkLoading)await readBulk();return;}
+      if(action!=='bulk-grant')return;
+      if(working)return;
+      const activityIds=Array.from(bulkSelected),reason=bulkReason.trim();
+      if(!activityIds.length||activityIds.length>200||!reason)return;
+      working=true;bulkError='';bulkMessage='';draw();
+      try{
+        const result=await api().request('/api/pm-plan/tracking/bulk-grant',{method:'POST',
+          body:{activity_ids:activityIds,reason}});
+        working=false;bulkSelected.clear();bulkReason='';
+        bulkMessage=`Authorized ${result.count} selected activities. Their dates and earlier activity statuses were not changed.`;
+        recent.clear();
+        if(global.Solar91PortalData?.invalidate)global.Solar91PortalData.invalidate(true);
+        else document.dispatchEvent(new CustomEvent('portal:data-invalidated'));
+        if(active===s&&routeMatches(s)){s.notice=bulkMessage;load(s);}
+        await readBulk();
+      }catch(err){
+        working=false;bulkError=err?.message||'The selected activities could not be authorized.';
+        draw();
+      }
+    });
     d.addEventListener('change',ev=>{const el=ev.target;if(working)return;const a=el.dataset.ed;if(a==='plant'||a==='period'||a==='scope'){if(a!=='scope'&&dirty()&&!global.confirm('Discard unsaved assignments to change this selection?')){draw();return;}if(a==='plant'){code=el.value;read();}else if(a==='period'){if(el.value&&el.value>='2026-12'){period=el.value;read();}else draw('Choose December 2026 or later.');}else{scope=el.value;preview=null;draw();}return;}if(el.dataset.edItem!==undefined&&model){const x=model.items[Number(el.dataset.edItem)];const val=el.value?Number(el.value):null;const original=scope==='future'?x.rule_day:x.day;if(val===original)delete draft[key(x)];else draft[key(x)]=val;preview=null;const idx=el.dataset.edItem;draw();d.querySelector('[data-ed-item="'+idx+'"]')?.focus();}});
     d.addEventListener('click',async ev=>{const a=ev.target.closest('[data-ed]')?.dataset.ed;if(a==='close'){close();return;}if(!['preview','save'].includes(a)||working||!model)return;working=true;draw(a==='save'?'Saving atomically…':'Validating schedule…');try{const body=payload();if(a==='save')body.token=preview.token;const result=await api().request(base+'/'+encodeURIComponent(code)+'/'+a,{method:'POST',body});working=false;if(a==='preview'){preview=result;draw();}else{draft={};preview=null;recent.clear();if(global.Solar91PortalData?.invalidate)global.Solar91PortalData.invalidate(true);else document.dispatchEvent(new CustomEvent('portal:data-invalidated'));d.close();if(active===s&&routeMatches(s)){s.notice=`Schedule saved: ${result.changes.length} activities changed; ${result.refused.length} skipped.`;load(s);}}}catch(err){working=false;preview=null;draw(err.message||'Request failed. Preview again before retrying.');}});
     d.showModal();working=true;draw('Loading available plants…');try{plantOptions=await api().request(base);if(!d.isConnected)return;if(period<'2026-12')period='2026-12';await read();}catch(err){working=false;draw(err.message||'Could not load plants.');}

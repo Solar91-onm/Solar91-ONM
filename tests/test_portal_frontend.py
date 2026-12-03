@@ -402,6 +402,10 @@ def test_raise_issue_keeps_the_register_mounted_and_loads_assignees_on_demand():
 
     assert '"/api/issues/assignees"' not in load_live
     assert 'if (state.wizardStep === 3 && direction === "next" && !state.isAssignee)' in issues
+    assert 'data-plant-search aria-label="Search plants by name or code"' in issues
+    assert 'plantLabel(plant) + " " + plant.displayCode' in issues
+    assert "option.hidden = !matches;" in issues
+    assert 'state.draft.plantSearch = event.target.value;' in issues
     # Equipment responsibility takes priority over the reporting Assignee.
     step_three = issues[issues.index("function renderWizardStepThree"):]
     step_three = step_three[:step_three.index("function ", len("function renderWizardStepThree"))]

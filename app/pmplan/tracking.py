@@ -124,6 +124,11 @@ class TrackingAction(BaseModel):
     checks: list[CheckResult] = Field(default_factory=list, max_length=64)
 
 
+class BulkGrantRequest(BaseModel):
+    activity_ids: list[uuid.UUID] = Field(min_length=1, max_length=200)
+    reason: str = Field(min_length=1, max_length=4000)
+
+
 def _bounds(month: str) -> tuple[date, date]:
     try:
         if len(month) != 7 or month[4] != "-":
@@ -215,7 +220,12 @@ def _out(row, blocker, user, today, summary=False, raised=None, pm_owner_id=None
             "can_submit": user.role in {"Site Engineer", "Assignee", "O&M Head"} and not blocker and status in {"Scheduled", "Returned"}
                           and row.scheduled_on <= today and row.equipment in CHECKLISTS,
             "can_request": user.role == "Site Engineer" and bool(blocker) and row.permission in {"None", "Denied"},
-            "can_grant": user.role in {"O&M Head", "Assignee"} and bool(blocker) and row.permission == "Requested",
+            "can_grant": user.role in {"O&M Head", "Assignee"} and bool(blocker) and (
+                row.permission == "Requested"
+                or user.role == "O&M Head" and row.permission in {"None", "Denied"}
+            ),
+            "can_deny": user.role in {"O&M Head", "Assignee"} and bool(blocker)
+                        and row.permission == "Requested",
             "can_review": user.role == "O&M Head" and status == "Pending approval"}
 
 
@@ -550,6 +560,117 @@ def checklist_guidance(equipment: str, user: Annotated[User, Depends(get_current
     return {"version": TEMPLATE_VERSION, "equipment": equipment, "items": guidance_for(equipment)}
 
 
+@router.get("/bulk-grant-options")
+def bulk_grant_options(db: Annotated[Session, Depends(get_db)],
+                      user: Annotated[User, Depends(get_current_user)],
+                      month: str = Query(...)):
+    if user.role != "O&M Head":
+        raise HTTPException(403, "Only an O&M Head can view activities eligible for batch authorization")
+    scope = _role_scope(db, user)
+    first, last = _bounds(month)
+    plant_query = select(Plant.id, Plant.site_code, Plant.plant_name).where(
+        or_(Plant.status.is_(None), func.lower(Plant.status) != "inactive")
+    ).order_by(Plant.plant_name, Plant.site_code)
+    if scope is not None:
+        plant_query = plant_query.where(Plant.id.in_(scope))
+    plants = db.execute(plant_query).all()
+    plant_names = {plant_id: {"id": str(plant_id), "site_code": site_code, "name": name}
+                   for plant_id, site_code, name in plants}
+    plant_ids = list(plant_names)
+    rows = _rows(db, plant_ids, first, last, summary=True)
+    first_open = {}
+    for row in rows:
+        if row.status != "Approved":
+            first_open.setdefault(row.plant_id, row)
+    activities = []
+    for row in rows:
+        blocker = _blocker(row, first_open.get(row.plant_id))
+        if (row.equipment in CHECKLISTS and row.status in {"Scheduled", "Returned"}
+                and row.permission in {"None", "Denied", "Requested"} and blocker):
+            activities.append({
+                "id": str(row.id), "plant_id": str(row.plant_id), "equipment": row.equipment,
+                "equipment_id": row.equipment_id, "date": _iso(row.scheduled_on),
+                "status": row.status, "permission": row.permission,
+                "blocker": {"id": str(blocker.id), "equipment_id": blocker.equipment_id,
+                            "date": _iso(blocker.scheduled_on)},
+            })
+    return {"month": month, "plants": list(plant_names.values()), "activities": activities}
+
+
+@router.post("/bulk-grant", dependencies=[Depends(require_csrf)])
+def bulk_grant(payload: BulkGrantRequest, db: Annotated[Session, Depends(get_db)],
+               user: Annotated[User, Depends(get_current_user)]):
+    if user.role != "O&M Head":
+        raise HTTPException(403, "Only an O&M Head can authorize multiple PM activities")
+    scope = _role_scope(db, user)
+    if len(set(payload.activity_ids)) != len(payload.activity_ids):
+        raise HTTPException(422, "Each PM activity can be selected only once")
+    reason = payload.reason.strip()
+    if not reason:
+        raise HTTPException(422, "A reason is required")
+
+    targets = db.execute(select(PMTrackingActivity.id, PMTrackingActivity.plant_id)
+        .where(PMTrackingActivity.id.in_(payload.activity_ids))).all()
+    if len(targets) != len(payload.activity_ids):
+        raise HTTPException(404, "One or more PM activities are no longer available")
+    plant_ids = sorted({plant_id for _, plant_id in targets}, key=str)
+    if scope is not None and not set(plant_ids).issubset(scope):
+        raise HTTPException(404, "One or more PM activities are not available in your scope")
+
+    plants = list(db.scalars(select(Plant).where(Plant.id.in_(plant_ids))
+        .order_by(Plant.id).with_for_update()))
+    plants_by_id = {plant.id: plant for plant in plants}
+    if len(plants_by_id) != len(plant_ids) or any(
+        (plant.status or "").casefold() == "inactive" for plant in plants
+    ):
+        raise HTTPException(404, "One or more plants are no longer available")
+
+    rows = list(db.scalars(select(PMTrackingActivity).where(
+        PMTrackingActivity.id.in_(payload.activity_ids)
+    ).order_by(PMTrackingActivity.plant_id, PMTrackingActivity.scheduled_on,
+        PMTrackingActivity.equipment, PMTrackingActivity.equipment_id, PMTrackingActivity.id)
+        .with_for_update().execution_options(populate_existing=True)))
+    if len(rows) != len(payload.activity_ids):
+        raise HTTPException(404, "One or more PM activities are no longer available")
+    months = {row.scheduled_on.strftime("%Y-%m") for row in rows}
+    if len(months) != 1:
+        raise HTTPException(422, "Select PM activities from one month at a time")
+
+    first, last = _bounds(next(iter(months)))
+    sequence_rows = _rows(db, plant_ids, first, last)
+    first_open = {}
+    for row in sequence_rows:
+        if row.status != "Approved":
+            first_open.setdefault(row.plant_id, row)
+    today = business_today()
+    for row in rows:
+        blocker = _blocker(row, first_open.get(row.plant_id))
+        caps = _out(row, blocker, user, today)
+        if row.equipment not in CHECKLISTS or not caps["can_grant"]:
+            raise HTTPException(409, f"{row.equipment_id} is no longer a blocked activity eligible for authorization. Refresh and retry.")
+
+    now = datetime.now(timezone.utc)
+    for row in rows:
+        before = _snapshot(row)
+        row.permission = "Granted"
+        row.authorised_by, row.authorised_name = user.id, user.display_name
+        row.authorised_at, row.authorisation_note, row.updated_at = now, reason, now
+        db.add(AuditLog(user_id=user.id, actor_name=user.display_name, action="PM tracking: grant",
+            module="Preventive Maintenance", entity_type="pm_tracking_activity", entity_id=str(row.id),
+            before_state=before, after_state=_snapshot(row), metadata_json={
+                "plant_id": str(row.plant_id), "equipment_id": row.equipment_id,
+                "scheduled_on": _iso(row.scheduled_on), "bulk_grant": True,
+            }))
+    db.commit()
+    for row in rows:
+        _notify_action(db, row, plants_by_id[row.plant_id], "grant", user)
+    return {"count": len(rows), "granted": [
+        {"id": str(row.id), "plant_id": str(row.plant_id), "equipment": row.equipment,
+         "equipment_id": row.equipment_id, "date": _iso(row.scheduled_on)}
+        for row in rows
+    ]}
+
+
 @router.post("/{activity_id}/action", dependencies=[Depends(require_csrf)])
 def tracking_action(activity_id: uuid.UUID, payload: TrackingAction,
                     db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(get_current_user)]):
@@ -576,7 +697,7 @@ def tracking_action(activity_id: uuid.UUID, payload: TrackingAction,
     action, reason = payload.action, payload.reason.strip()
     now = datetime.now(timezone.utc)
     required = {"submit": "can_submit", "approve": "can_review", "return": "can_review",
-                "request": "can_request", "grant": "can_grant", "deny": "can_grant"}
+                "request": "can_request", "grant": "can_grant", "deny": "can_deny"}
     if not caps[required[action]]:
         raise HTTPException(409, "Action not permitted for your role or current activity state. Refresh the page.")
     if action in {"return", "request", "grant", "deny"} and not reason:

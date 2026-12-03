@@ -1358,6 +1358,7 @@
   function createDraft(context) {
     return {
       plantCode: context.plantCode || state.plantFilter || "",
+      plantSearch: "",
       equipment: "",
       subpart: "",
       serialNo: "",
@@ -1406,12 +1407,18 @@
       return '<input type="hidden" name="plantCode" value="' + escape(context.plantCode) + '" />' +
         '<div class="ep-issues__readonly">' + escape(draftPlantName() || context.plantCode) + '</div>';
     }
-    return '<select name="plantCode" required><option value="">Select plant</option>' +
-      state.plants.map(function (plant) {
+    var query = (draft.plantSearch || "").trim().toLowerCase();
+    var options = state.plants.filter(function (plant) {
+      return !query || (plantLabel(plant) + " " + plant.displayCode).toLowerCase().indexOf(query) !== -1;
+    });
+    return '<input type="search" name="plantSearch" data-plant-search aria-label="Search plants by name or code" ' +
+      'placeholder="Type plant name or code" value="' + escape(draft.plantSearch || "") + '" autocomplete="off" />' +
+      '<select name="plantCode" required><option value="">Select plant</option>' +
+      options.map(function (plant) {
         return '<option value="' + escape(plant.siteCode) + '"' +
           (draft.plantCode === plant.siteCode ? " selected" : "") + ">" +
           escape(plantLabel(plant)) + " · " + escape(plant.displayCode) + "</option>";
-      }).join("") + "</select>";
+      }).join("") + '</select><small data-plant-search-empty role="status" hidden>No plants match this search.</small>';
   }
 
   function renderEquipmentOptions(selected) {
@@ -2189,6 +2196,29 @@
         state.closeError = "";
       }
       if (!active || active.host !== host) return;
+      if (event.target.matches("[data-plant-search]") && state.modalMode === "create" && state.draft) {
+        var plantSearchForm = event.target.closest("[data-issue-wizard]");
+        var plantSelect = plantSearchForm && plantSearchForm.elements.plantCode;
+        var plantQuery = event.target.value.trim().toLowerCase();
+        state.draft.plantSearch = event.target.value;
+        if (plantSelect) {
+          plantSelect.value = "";
+          state.draft.plantCode = "";
+          var visiblePlants = 0;
+          Array.prototype.forEach.call(plantSelect.options, function (option) {
+            if (!option.value) {
+              option.hidden = !!plantQuery;
+              return;
+            }
+            var matches = option.textContent.toLowerCase().indexOf(plantQuery) !== -1;
+            option.hidden = !matches;
+            if (matches) visiblePlants += 1;
+          });
+          var noPlants = plantSearchForm.querySelector("[data-plant-search-empty]");
+          if (noPlants) noPlants.hidden = visiblePlants !== 0;
+        }
+        return;
+      }
       var editForm = event.target.closest("[data-issue-edit-form]");
       if (editForm) {
         syncIssueEditDraft(editForm);
@@ -2357,6 +2387,7 @@
       if (event.target.name === "plantCode" && state.modalMode === "create" && state.draft) {
         var plantWizard = host.querySelector("[data-issue-wizard]");
         if (plantWizard) syncWizardDraft(plantWizard);
+        state.draft.plantSearch = "";
         state.draft.selectedUnits = [];
         state.draft.serialNo = "";
         state.draft.unitCount = "";
@@ -2372,9 +2403,6 @@
           requestUnitConfigForDraft(state.draft.plantCode, state.draft.equipment);
         }
         renderWizardView();
-        if (state.wizardStep === 3 && direction === "next" && !state.isAssignee) {
-          loadAssigneesForDrawer(host);
-        }
         return;
       }
       if (event.target.name === "equipment" && state.modalMode === "create" && state.draft) {
@@ -2573,6 +2601,9 @@
             return;
           }
           state.wizardStep = Math.min(3, state.wizardStep + 1);
+          if (state.wizardStep === 3 && direction === "next" && !state.isAssignee) {
+            loadAssigneesForDrawer(host);
+          }
         }
         renderWizardView();
         return;
@@ -2935,7 +2966,7 @@
   function syncWizardDraft(form) {
     if (!state.draft || !form) return;
     var values = new FormData(form);
-    ["plantCode", "equipment", "subpart", "serialNo", "supplierMaker", "unitCount",
+    ["plantCode", "plantSearch", "equipment", "subpart", "serialNo", "supplierMaker", "unitCount",
       "occurredAt", "dueAt", "problem", "assignee"].forEach(function (name) {
       if (values.has(name)) state.draft[name] = String(values.get(name) || "");
     });

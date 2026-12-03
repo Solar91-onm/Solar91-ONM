@@ -236,3 +236,58 @@ def test_returned_engineer_can_resubmit_after_all_required_checkpoint_photos(chr
         assert len(page.evaluate("saved[0].checks"))==2
         assert not errors,errors
     finally:page.close()
+
+
+def test_head_bulk_unlock_is_inside_manage_schedule_and_uses_its_own_month(chromium):
+    page=chromium.new_page(viewport={'width':1000,'height':900})
+    page.set_default_timeout(5000)
+    try:
+        errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
+        page.set_content('<main id="host"></main>')
+        for css in ('tokens.css','pm-tracking.css'):
+            page.add_style_tag(path=str(ROOT/'assets/css'/css))
+        page.evaluate('''() => {
+          window.Solar91PortalFormat={escape:v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')};
+          window.Solar91PortalNav={getState:()=>({activeView:'view-sub',selectedViewPage:'pm',pmCalendarOpen:false})};
+          window.confirm=()=>true;
+          window.calls=[];
+          window.body={month:'2026-11',today:'2026-11-25',role:'O&M Head',categories:['Inverter'],covered:['Inverter'],
+            plants:[{id:'p1',site_code:'P1',name:'Plant One',configured:true,compliance:'behind',pm_assignee:'Test Assignee'},
+              {id:'p2',site_code:'P2',name:'Plant Two',configured:true,compliance:'behind',pm_assignee:'Test Assignee'}],
+            activities:[],legacy:[]};
+          window.blocked=[
+            {id:'a2',plant_id:'p1',equipment:'Inverter',equipment_id:'INV 2',date:'2026-11-03',
+              status:'Scheduled',permission:'None',blocker:{id:'a1',equipment_id:'INV 1',date:'2026-11-01'}},
+            {id:'b2',plant_id:'p2',equipment:'ACCB',equipment_id:'ACCB 2',date:'2026-11-03',
+              status:'Returned',permission:'Denied',blocker:{id:'b1',equipment_id:'ACCB 1',date:'2026-11-01'}}
+          ];
+          window.Solar91PortalAPI={request:(url,opt)=>{
+            calls.push({url,opt:opt||{}});
+            if(url==='/api/pm-plan/schedules')return Promise.resolve([{site_code:'P1',name:'Plant One'},{site_code:'P2',name:'Plant Two'}]);
+            if(url.includes('/bulk-grant-options'))return Promise.resolve({month:'2026-11',
+              plants:[{id:'p1',site_code:'P1',name:'Plant One'},{id:'p2',site_code:'P2',name:'Plant Two'}],activities:blocked});
+            if(url.endsWith('/bulk-grant')&&opt?.method==='POST')return Promise.resolve({count:2,granted:[{id:'a2'},{id:'b2'}]});
+            if(url.includes('/tracking'))return Promise.resolve(body);
+            return Promise.resolve({});
+          }};
+        }''')
+        page.add_script_tag(path=str(ROOT/'assets/js/pm-tracking.js'))
+        page.evaluate("Solar91PMTracking.show(document.getElementById('host'),{initialMonth:'2026-11'})")
+        page.get_by_role('button',name='Manage PM schedule').click()
+        dialog=page.locator('dialog.s91pm-editor')
+        dialog.wait_for()
+        assert page.locator('#host [data-pmx="schedule-editor"]').count()==1
+        assert page.locator('#host [data-ed="bulk-grant"]').count()==0
+        dialog.locator('[data-ed-bulk-panel] summary').click()
+        page.wait_for_function("calls.some(call=>call.url.includes('/bulk-grant-options'))")
+        assert dialog.locator('[data-ed-bulk-period]').input_value()=='2026-11'
+        assert dialog.locator('[data-ed-bulk-row]').count()==2
+        dialog.locator('[data-ed-bulk-check][value="a2"]').check()
+        dialog.locator('[data-ed-bulk-check][value="b2"]').check()
+        dialog.locator('[data-ed-bulk-reason]').fill('Testing authorization')
+        dialog.get_by_role('button',name='Authorize 2 selected activities').click()
+        page.wait_for_function("calls.some(call=>call.url.endsWith('/bulk-grant')&&call.opt.method==='POST')")
+        request=page.evaluate("calls.find(call=>call.url.endsWith('/bulk-grant')).opt.body")
+        assert request=={'activity_ids':['a2','b2'],'reason':'Testing authorization'}
+        assert not errors,errors
+    finally:page.close()
