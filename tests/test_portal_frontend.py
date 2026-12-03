@@ -515,8 +515,8 @@ def test_inverter_issue_description_and_refresh_are_wired():
     assert '{ key: "issuedesc", label: "Issue description"' in inverter_health
     assert '"Issue description", typeConfig.type === "string" ? "Working %" : "Running %", "Open tickets"' in inverter_health
     assert 'return ticket.equipment_running === false;' in inverter_health
-    assert 'title="${fmt.escape(full)}"' in inverter_health
-    assert ">No issues</span>" in inverter_health
+    assert 'class="ep-ih__plant-table"' not in inverter_health
+    assert 'Per-plant health' not in inverter_health
     assert "refreshInverterHealth()" in overview
     assert "overview.refreshInverterHealth()" in issues
 
@@ -1227,8 +1227,9 @@ def test_health_issue_register_uses_column_menus_without_duplicate_filter_dropdo
     # The Tracking column was removed from the register; Action Log, Issue ID and Action remain.
     assert '"current", "id", "action"' in issues
     assert '{ key: "tracking"' not in issues
-    assert 'values["Deadline: " + value] = true' in issues
-    assert 'deadlineState(issue).toLowerCase() !== term.slice("deadline: ".length)' in issues
+    columns = issues[issues.index("var COLUMNS = ["):issues.index("  function issueColumnValue")]
+    assert "Est. completion" not in columns
+    assert '{ key: "etc"' not in columns
     assert 'data-issue-filter="search"' in issues
     assert 'data-issue-filter="sort"' in issues
     # The status chips were removed: the register always opens on Open + In Progress.
@@ -1262,7 +1263,7 @@ def test_details_and_health_header_filters_are_limited_to_head_and_assignee():
     assert 'FILTERABLE_COLUMNS.some(function (key)' in plants
     # Column menus now cover every register column, not only the original seven.
     assert "var FILTERABLE_ISSUE_COLUMNS = [" in issues
-    for _column in ("plant", "equipment", "subpart", "problem", "maker", "occurred", "etc",
+    for _column in ("plant", "equipment", "subpart", "problem", "maker", "occurred",
                     "assignee", "status", "tracking", "current", "id", "action"):
         assert '"%s"' % _column in issues
     # The issue register's column menus are offered to every role and now filter on the exact
@@ -1651,19 +1652,21 @@ def test_site_issue_register_places_id_before_action_and_labels_description():
     order = re.findall(r'\{ key: "([a-zA-Z]+)"', columns)
     assert order == [
         "plant", "equipment", "subpart", "problem", "maker", "occurred",
-        "etc", "assignee", "status", "current", "id", "action"
+        "assignee", "status", "current", "id", "action"
     ], order
     assert '{ key: "problem", label: "Issue Description"' in columns
     assert '{ key: "occurred", label: "Occurred on"' in columns
-    assert '{ key: "etc", label: "Est. completion"' in columns
+    assert "Est. completion" not in columns
     assert 'subpart: issue.subpart' in issues
     assert "var FILTERABLE_ISSUE_COLUMNS = [" in issues
-    assert '"occurred", "etc",' in issues and '"id", "action"' in issues
+    filterable = issues[issues.index("var FILTERABLE_ISSUE_COLUMNS = ["):]
+    filterable = filterable[:filterable.index("\n  ];")]
+    assert '"etc"' not in filterable and '"occurred"' in filterable
+    assert '"id", "action"' in filterable
     # Both read stored fields: occurred_at and etc_at, already mapped onto the row.
     assert "occurredAt: String(issue.occurred_at" in issues
     assert "dueAt: issue.etc_at" in issues
-    # A ticket with no ETC says so rather than showing an empty cell.
-    assert 'if (!value) return \'<span class="ep-issues__unassigned">Not set</span>\';' in issues
+    assert "function etcCell(" not in issues
     assert 'state.statusFilter === "Active" ? "Open Issues:"' in issues
     # The count beside the heading is the database's total for the chosen status when the
     # server counted this exact scope, so it cannot disagree with the status chips or with
@@ -3533,10 +3536,10 @@ def test_inverter_health_shows_maker_and_capacity_after_the_unit_count():
     assert '{ key: "inverter", label: typeConfig.unitLabel, sort: (row) => (row.config && row.config.maker)' in block
     assert 'colspan="${PLANT_COLUMN_COUNT}"' in inverter_health
 
-    cells = inverter_health[inverter_health.index("const unitCell ="):]
-    cells = cells[:cells.index("\n      const settingsCell")]
-    assert cells.index("row.config.maker") < cells.index("row.config.capacity_kw") \
-        < cells.index("fmt.formatNumber(row.running)")
+    settings = inverter_health[inverter_health.index("const settingsRows ="):]
+    settings = settings[:settings.index("\n\n      host.innerHTML")]
+    assert "config && config.maker" in settings
+    assert "fmt.decimalText(config && config.capacity_kw)" in settings
 
     # One trailing-zero trimmer, shared with the BOM quantity cell -- not a second copy.
     assert "function decimalText(value)" in fmt and "decimalText: decimalText" in fmt
@@ -3564,49 +3567,18 @@ def test_inverter_health_shows_maker_and_capacity_after_the_unit_count():
     assert "data-ih-export-plants" in inverter_health
 
 
-def test_inverter_health_unfolds_the_down_inverters_of_a_plant():
-    """A plant row with open inverter tickets unfolds them: unit, sub-problem, description.
-
-    Only a plant that actually has one can be unfolded, Edit is offered to the roles that may
-    edit, and it reuses the Health register path rather than a second edit surface."""
+def test_inverter_health_removes_plant_table_and_separates_ticket_edit_column():
     inverter_health = (PORTAL_ASSETS / "js" / "inverter-health.js").read_text(encoding="utf-8")
-    styles = (PORTAL_ASSETS / "css" / "components.css").read_text(encoding="utf-8")
-
-    # Grouped once per render, not re-scanned once per plant row.
-    assert "function ticketsByPlant()" in inverter_health
-    assert "const openByPlant = ticketsByPlant();" in inverter_health
-    assert "const open = openByPlant.get(code) || [];" in inverter_health
-    assert "const isOpen = panelState.expanded.indexOf(code) !== -1;" in inverter_health
-    # No tickets, no unfold control -- the cell stays a plain count.
-    assert "const ticketCell = open.length" in inverter_health
-    assert "return main + (isOpen && open.length ? downRows(code, open) : \"\");" in inverter_health
-
-    block = inverter_health[inverter_health.index("function downRows"):]
-    block = block[:block.index("\n    }\n")]
-    assert "ticket.serial_no" in block and "ticket.subcategory" in block and "ticket.description" in block
-    # Edit only for the roles that may edit, and it is the existing Health-register button.
-    assert 'panelState.canEdit ? `<button type="button" class="ep-ih__button" data-ih-edit=' in block
-    assert 'colspan="${PLANT_COLUMN_COUNT}"' in block
-
-    # The unfold button sits inside the plant row, so it must be read before the row's own click.
-    handler = inverter_health[inverter_health.index('const unfold = event.target.closest("[data-ih-unfold]");'):]
-    assert handler.index("panelState.expanded.push(code)") \
-        < handler.index('const plant = event.target.closest("[data-ih-plant-row]");')
-    assert "panelState.expanded = [];" in inverter_health # reset when the drill-down reopens
-    assert ".ep-ih__down-list" in styles and ".ep-ih__unfold" in styles
-
-
-def test_inverter_counts_carry_traffic_lights_and_a_clean_plant_shows_no_red():
-    inverter_health = (PORTAL_ASSETS / "js" / "inverter-health.js").read_text(encoding="utf-8")
-    styles = (PORTAL_ASSETS / "css" / "components.css").read_text(encoding="utf-8")
-
-    # Running and total share one cell; the red light is emitted only when something IS down,
-    # so a lit red dot in that column always means a real outage.
-    assert '<b>${fmt.formatNumber(row.running)}</b><span>/ ${fmt.formatNumber(row.total)}</span>' in inverter_health
-    assert '${row.down ? `<span class="ep-hint-light ep-hint-light--red" aria-hidden="true"></span>` : ""}' in inverter_health
-    # It reuses the portal's existing traffic-light primitive rather than a second one.
-    assert ".ep-hint-light--green" in styles and ".ep-hint-light--red" in styles
-    assert ".ep-light--green" not in styles
+    rendered = inverter_health[inverter_health.index("host.innerHTML ="):]
+    rendered = rendered[:rendered.index("wireColumnFilters(host);")]
+    assert 'class="ep-ih__plant-table"' not in rendered
+    assert "Per-plant health" not in rendered
+    assert "data-ih-plant-row" not in rendered
+    ticket_rows = inverter_health[inverter_health.index("const ticketRows = filtered.map"):]
+    ticket_rows = ticket_rows[:ticket_rows.index("\n      const settingsCell")]
+    assert '<td><button type="button" class="ep-ih__ticket"' in ticket_rows
+    assert '${panelState.canEdit ? `<td><button type="button" class="ep-ih__button" data-ih-edit=' in ticket_rows
+    assert 'panelState.canEdit ? "<th>Edit</th>" : ""' in rendered
 
 
 def test_progress_bar_fill_is_block_level_so_every_bar_actually_paints():
@@ -3695,21 +3667,10 @@ def test_inverter_health_hero_band_fleet_composition_and_fitted_ticket_table():
     assert ".ep-ih__fleet-seg--1 { background: var(--ep-accent-strong); }" in styles
     assert ".ep-ih__fleet-seg--3 { background: color-mix(in srgb, var(--ep-accent) 55%, #FFFFFF); }" in styles
 
-    # The per-plant toolbar: search, the issues-only filter, and the export moved up into it.
-    assert "data-ih-plant-search" in inverter_health and "data-ih-only-issues" in inverter_health
-    assert "function filteredPlantRows(rows)" in inverter_health
-    # "Only plants with issues" is on by default and narrows the per-plant table to plants that
-    # have an active Breakdown ticket (equipment_running === false), not any open ticket. The
-    # count comes from the same down-ticket map the Open Tickets table uses, so the two agree.
-    assert "onlyIssues: true" in inverter_health
-    assert "panelState.onlyIssues && row.breakdownTickets === 0" in inverter_health
-    assert "breakdownTickets: (breakdownsByPlant.get(plant.siteCode) || []).length" in inverter_health
-    assert "const breakdownsByPlant = ticketsByPlant();" in inverter_health
-    assert "return ticket.equipment_running === false;" in inverter_health
-
-    # An unconfigured plant says so once, across the four cells that would repeat it.
-    assert '<td class="ep-ih__unset" colspan="4">Not configured</td>' in inverter_health
-    assert inverter_health.count("Not configured</td>") == 1
+    rendered = inverter_health[inverter_health.index("host.innerHTML ="):]
+    rendered = rendered[:rendered.index("wireColumnFilters(host);")]
+    assert "Per-plant health" not in rendered
+    assert 'class="ep-ih__plant-table"' not in rendered
 
     # The CSV still carries every field separately, whatever the screen merges. The "Total X"
     # label is now built per equipment type ("Total inverters" / "Total strings"), not literal.

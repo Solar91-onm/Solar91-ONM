@@ -1632,18 +1632,19 @@
 .ep-ih__tickets .ep-ih__th-filtered { padding: 5px 3px !important; }
 .ep-ih__tickets td > span:not(.ep-chip):not(.ep-ih__ticket-actions),
 .ep-ih__tickets td > .ep-plant-cell > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ep-ih__tickets th:nth-child(1), .ep-ih__tickets td:nth-child(1) { width: 13%; }
+.ep-ih__tickets th:nth-child(1), .ep-ih__tickets td:nth-child(1) { width: 12%; }
 .ep-ih__tickets th:nth-child(2), .ep-ih__tickets td:nth-child(2) { width: 9%; }
 .ep-ih__tickets th:nth-child(3), .ep-ih__tickets td:nth-child(3) { width: 5%; }
 .ep-ih__tickets th:nth-child(4), .ep-ih__tickets td:nth-child(4) { width: 10%; }
-.ep-ih__tickets th:nth-child(5), .ep-ih__tickets td:nth-child(5) { width: 16%; }
-.ep-ih__tickets th:nth-child(6), .ep-ih__tickets td:nth-child(6) { width: 8%; }
-.ep-ih__tickets th:nth-child(7), .ep-ih__tickets td:nth-child(7) { width: 11%; overflow: hidden; }
+.ep-ih__tickets th:nth-child(5), .ep-ih__tickets td:nth-child(5) { width: 15%; }
+.ep-ih__tickets th:nth-child(6), .ep-ih__tickets td:nth-child(6) { width: 7%; }
+.ep-ih__tickets th:nth-child(7), .ep-ih__tickets td:nth-child(7) { width: 10%; overflow: hidden; }
 .ep-ih__tickets td:nth-child(7) .ep-chip { max-width: 100%; }
 .ep-ih__tickets th:nth-child(8), .ep-ih__tickets td:nth-child(8) { width: 7%; }
 .ep-ih__tickets th:nth-child(9), .ep-ih__tickets td:nth-child(9) { width: 7%; }
 .ep-ih__tickets th:nth-child(10), .ep-ih__tickets td:nth-child(10) { width: 8%; }
-.ep-ih__tickets th:nth-child(11), .ep-ih__tickets td:nth-child(11) { width: 6%; }
+.ep-ih__tickets th:nth-child(11), .ep-ih__tickets td:nth-child(11) { width: 5%; }
+.ep-ih__tickets th:nth-child(12), .ep-ih__tickets td:nth-child(12) { width: 5%; }
 /* Running / Not running traffic light: the portal's own .ep-hint-light, spaced off the count.
    The red one is only emitted when something IS down, so an all-running plant shows a bare zero. */
 .ep-ih__plant-table .ep-hint-light { margin-right: 7px; vertical-align: middle; }

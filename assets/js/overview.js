@@ -1419,8 +1419,7 @@
     init,
     rerender: render,
     get isRendered() { return rendered; },
-    // Called by site-issues.js after a Breakdown ticket is saved, so the inverter tile and
-    // drill-down reflect the new ticket without a full page reload.
+    // Called by site-issues.js after an issue changes, so both health tiles and panels stay current.
     refreshInverterHealth() {
       inverters.loaded = false;
       return loadInverters(true).then(() => {

@@ -262,30 +262,18 @@ def test_health_register_has_no_duplicate_filter_row_and_column_menus_cover_all_
     page = open_register(chromium, prefill_all_dates=True)
     try:
         assert page.locator(".ep-issues__toolbar-grid").count() == 0
-        # Every table column that can be filtered exposes its own header menu instead.
-        assert page.locator("[data-issue-column-filter-toggle]").count() == 12
-        # Tracking was removed from the register, so it must not have a column menu either.
+        assert page.locator(".ep-issues__table th").count() == 11
+        assert page.locator(".ep-issues__table th").filter(has_text="Est. completion").count() == 0
+        assert page.locator(".ep-issues__row").first.locator("td").count() == 11
+        assert page.locator('.ep-issues__row td[data-label="Est. completion"]').count() == 0
+        # Every remaining filterable table column exposes its own header menu.
+        assert page.locator("[data-issue-column-filter-toggle]").count() == 11
+        assert page.locator('[data-issue-column-filter-toggle="etc"]').count() == 0
+        # Tracking is not a displayed register column, so it has no column menu either.
         assert page.locator('[data-issue-column-filter-toggle="tracking"]').count() == 0
         assert page.locator('[data-issue-column-filter-toggle="current"]').count() == 1
         assert page.locator('[data-issue-column-filter-toggle="id"]').count() == 1
         assert page.locator('[data-issue-column-filter-toggle="action"]').count() == 1
-
-        # Deadline-state choices live in the Est. completion header menu, not a duplicate toolbar.
-        page.locator('[data-issue-column-filter-toggle="etc"]').click()
-        deadline_option = page.locator(
-            '[data-issue-column-filter-option="etc"][data-issue-column-filter-value="Deadline: No deadline"]')
-        assert deadline_option.count() == 1
-        deadline_option.click()
-        # The applied-filters strip tracks it. All three stub rows have no deadline, so all
-        # three still match.
-        assert page.locator(".ep-issues__applied-chip").filter(
-            has_text="Deadline: No deadline").count() == 1
         assert page.locator(".ep-issues__row").count() == 3
-
-        # Clear all filters drops it and returns to the Open + In Progress default.
-        page.locator('[data-issue-action="clear"]').click()
-        assert page.locator(".ep-issues__applied-chip").count() == 0
-        assert page.locator(".ep-issues__row").count() == 3
-        assert 'Open Issues' in page.locator('.ep-issues__section-head h2').inner_text()
     finally:
         page.close()

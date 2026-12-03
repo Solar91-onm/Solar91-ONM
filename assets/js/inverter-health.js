@@ -476,9 +476,6 @@
       const totals = healthTotals();
       const plants = sortedPlantRows();
       const filtered = filteredTickets();
-      const scope = panelState.plantFilter
-        ? plants.find((row) => row.plant.siteCode === panelState.plantFilter)
-        : null;
       const hasCounts = !panelState.unitsRestricted && !panelState.unitsError;
       const severityCounts = { Critical: 0, High: 0, Medium: 0, Low: 0 };
       scopedTickets().forEach((ticket) => {
@@ -492,45 +489,6 @@
         : panelState.unitsError
           ? fmt.escape(panelState.unitsError)
           : !totals.total ? "No " + labelLower + " units are configured for the plants in this scope." : "";
-      const openByPlant = ticketsByPlant();
-      const plantTable = plants.map((row) => {
-        const isConfigured = !!row.config;
-        const code = row.plant.siteCode;
-        const open = openByPlant.get(code) || [];
-        const isOpen = panelState.expanded.indexOf(code) !== -1;
-        const ticketCell = open.length
-          ? `<button type="button" class="ep-ih__unfold${isOpen ? " is-open" : ""}" data-ih-unfold="${fmt.escape(code)}"
-              aria-expanded="${isOpen}" title="${isOpen ? "Hide" : "Show"} the open ${labelLower} tickets for this plant"
-              >${fmt.formatNumber(row.tickets)}<span aria-hidden="true">${isOpen ? "▾" : "▸"}</span></button>`
-          : fmt.formatNumber(row.tickets);
-        const descList = row.issueDesc || [];
-        const issueDescCell = descList.length === 0
-          ? `<td><span class="ep-text-faint ep-ih__issuedesc">No issues</span></td>`
-          : (() => {
-              const first = descList[0];
-              const more = descList.length > 1 ? ` <span class="ep-ih__issuedesc-more">+${descList.length - 1} more</span>` : "";
-              const full = descList.join("\n");
-              return `<td><span class="ep-ih__issuedesc" title="${fmt.escape(full)}">${fmt.escape(first)}${more}</span></td>`;
-            })();
-        const unitCell = typeConfig.type === "string"
-          ? `<td><span class="ep-ih__stack"><span class="ep-ih__stack-main">${fmt.formatNumber(row.total)} strings</span>
-              <span class="ep-ih__stack-sub">${row.derivedFromTableCount
-                ? "From Module Cleaning table count"
-                : fmt.escape((row.config && row.config.maker) || "Make not recorded")}</span></span></td>`
-          : `<td><span class="ep-ih__stack"><span class="ep-ih__stack-main">${factCell(row.config && row.config.maker)}</span>
-              <span class="ep-ih__stack-sub">${fmt.escape(fmt.decimalText(row.config && row.config.capacity_kw) || "—")} kW</span></span></td>`;
-        const configuredCells = `
-          ${unitCell}
-          <td class="num"><span class="ep-ih__ratio">${row.down ? `<span class="ep-hint-light ep-hint-light--red" aria-hidden="true"></span>` : ""}<b>${fmt.formatNumber(row.running)}</b><span>/ ${fmt.formatNumber(row.total)}</span></span></td>
-          ${issueDescCell}
-          <td class="num">${percentCell(row.percent)}</td>`;
-        const main = `<tr data-ih-plant-row="${fmt.escape(code)}" tabindex="0" role="button" aria-label="Filter tickets to ${fmt.escape(row.plant.displayName || row.plant.plantName)}">
-          <td><div class="ep-plant-cell"><span class="ep-plant-cell__name">${fmt.escape(row.plant.displayName || row.plant.plantName)}</span><span class="ep-plant-cell__code">${fmt.escape(row.plant.displayCode || row.plant.siteCode)}</span></div></td>
-          ${isConfigured ? configuredCells : `<td class="ep-ih__unset" colspan="4">Not configured</td>`}
-          <td class="num${row.tickets > 0 ? " ep-ih__tickets-open" : ""}">${ticketCell}</td>
-        </tr>`;
-        return main + (isOpen && open.length ? downRows(code, open) : "");
-      }).join("");
       const fleet = fleetMakes(totals);
       const fleetUnits = fleet.reduce((sum, item) => sum + item.units, 0);
       const fleetKw = fleet.reduce((sum, item) => sum + item.kw, 0);
@@ -564,8 +522,8 @@
           <td><span class="ep-chip ep-chip--grey">${fmt.escape(ticket.status || "—")}</span></td>
           <td>${fmt.escape(occurred)}</td><td>${fmt.escape(etc)}</td>
           <td>${fmt.escape(ticket.assignee_text || "—")}</td>
-          <td><span class="ep-ih__ticket-actions"><button type="button" class="ep-ih__ticket" data-ih-ticket="${fmt.escape(ticket.ticket_no || "")}" data-ih-site="${fmt.escape(code)}">${fmt.escape(ticket.ticket_no || "Open ticket")}</button>
-            ${panelState.canEdit ? `<button type="button" class="ep-ih__button" data-ih-edit="${fmt.escape(ticket.ticket_no || "")}" data-ih-site="${fmt.escape(code)}">Edit</button>` : ""}</span></td>
+          <td><button type="button" class="ep-ih__ticket" data-ih-ticket="${fmt.escape(ticket.ticket_no || "")}" data-ih-site="${fmt.escape(code)}">${fmt.escape(ticket.ticket_no || "Open ticket")}</button></td>
+          ${panelState.canEdit ? `<td><button type="button" class="ep-ih__button" data-ih-edit="${fmt.escape(ticket.ticket_no || "")}" data-ih-site="${fmt.escape(code)}" aria-label="Edit ticket ${fmt.escape(ticket.ticket_no || "")}">Edit</button></td>` : ""}
         </tr>`;
       }).join("");
       const settingsCell = (plant, config, attr, attrs, value, blank) => !config && !panelState.canEdit ? blank
@@ -636,26 +594,15 @@
           ${fleetBar ? `<section class="ep-panel ep-ih__fleet"><div class="ep-panel__head"><span class="ep-panel__title">Fleet composition</span>
             <span class="ep-panel__subtitle">${fmt.formatNumber(fleetUnits)} configured ${labelLower}s</span></div>
             <div class="ep-ih__fleet-body">${fleetBar}</div></section>` : ""}
-          <section class="ep-panel"><div class="ep-panel__head"><span class="ep-panel__title">Per-plant health</span></div>
-            <div class="ep-ih__toolbar">
-              <input type="search" placeholder="${typeConfig.type === "string" ? "Search plant, code or string count" : "Search plant, code or make"}" aria-label="Search plants" data-ih-plant-search value="${fmt.escape(panelState.plantSearch)}">
-              <label class="ep-ih__check"><input type="checkbox" data-ih-only-issues${panelState.onlyIssues ? " checked" : ""}> Only plants with issues</label>
-              <button type="button" class="ep-ih__button ep-ih__toolbar-end" data-ih-export-plants>Export CSV</button>
-            </div>
-            <div class="ep-table-wrap"><table class="ep-table ep-ih__plant-table"><thead><tr>${plantHeader()}</tr></thead>
-              <tbody>${plantTable || `<tr><td colspan="${PLANT_COLUMN_COUNT}"><div class="ep-ih__empty"><strong>No plants to show</strong><span>${
-                panelState.plantSearch || panelState.onlyIssues
-                  ? "No plant in this scope matches the filters above."
-                  : "No plants in this Dashboard scope."}</span></div></td></tr>`}</tbody></table></div></section>
-          <section class="ep-panel"><div class="ep-panel__head"><span class="ep-panel__title">Open ${labelLower} tickets${scope ? " · " + fmt.escape(scope.plant.displayName || scope.plant.plantName) : ""}</span>
+          <section class="ep-panel"><div class="ep-panel__head"><span class="ep-panel__title">Open ${labelLower} tickets</span>
             ${panelState.plantFilter ? `<button type="button" class="ep-ih__button" data-ih-clear-plant>All plants</button>` : ""}
             <button type="button" class="ep-ih__button" data-ih-export>Export CSV</button></div>
             <div class="ep-ih__toolbar"><input type="search" placeholder="Search tickets" aria-label="Search ${labelLower} tickets" data-ih-search value="${fmt.escape(panelState.search)}">
               <select aria-label="Filter by severity" data-ih-severity><option value="">All severities</option>${["Critical","High","Medium","Low"].map((item) => `<option${panelState.severity === item ? " selected" : ""}>${item}</option>`).join("")}</select>
               <select aria-label="Filter by status" data-ih-status><option value="">All statuses</option>${OPEN_STATUSES.map((item) => `<option${panelState.status === item ? " selected" : ""}>${item}</option>`).join("")}</select>
             </div>
-            <div class="ep-table-wrap"><table class="ep-table ep-ih__tickets"><thead><tr>${TICKET_COLUMNS.map((column) => columnHeader(column, "ticket")).join("")}</tr></thead>
-              <tbody>${ticketRows || `<tr><td colspan="11"><div class="ep-ih__empty">${panelState.ticketsError
+            <div class="ep-table-wrap"><table class="ep-table ep-ih__tickets"><thead><tr>${TICKET_COLUMNS.map((column) => columnHeader(column, "ticket")).join("")}${panelState.canEdit ? "<th>Edit</th>" : ""}</tr></thead>
+              <tbody>${ticketRows || `<tr><td colspan="${TICKET_COLUMNS.length + (panelState.canEdit ? 1 : 0)}"><div class="ep-ih__empty">${panelState.ticketsError
                 ? `<strong>Tickets unavailable</strong><span>Open ${labelLower} tickets could not be loaded.</span>`
                 : panelState.loading
                   ? `<strong>Loading open ${labelLower} tickets…</strong>`

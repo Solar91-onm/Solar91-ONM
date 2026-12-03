@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
     ("vertical", "type_key", "label"),
     [("Inverter", "inverter", "Inverter"), ("String", "string", "String")],
 )
-def test_default_plant_health_filter_shows_only_explicit_breakdowns(
+def test_health_panel_removes_per_plant_table_and_adds_ticket_edit_column(
     chromium, vertical, type_key, label
 ):
     page = chromium.new_page()
@@ -43,7 +43,7 @@ def test_default_plant_health_filter_shows_only_explicit_breakdowns(
               window.Solar91PortalAPI={
                 request:async url=>url.startsWith('/api/issues?')?tickets:
                   url.startsWith('/api/issues/equipment-summary')?{plants:[]}:{configs},
-                session:async()=>({user:{role:'Viewer'}})
+                session:async()=>({user:{role:'O&M Head'}})
               };
               window.Solar91EquipmentHealth=null;
               window.healthConfig={vertical,typeKey,label};
@@ -66,14 +66,12 @@ def test_default_plant_health_filter_shows_only_explicit_breakdowns(
               icon:'',historyKey:'test',mountAttr:'data-health',destination:'test',type:healthConfig.typeKey
             },healthContext).open()"""
         )
-        page.locator('[data-ih-plant-row="P2"]').wait_for()
-        assert page.locator('[data-ih-plant-row]').count() == 1
-        assert page.locator('[data-ih-plant-row="P1"]').count() == 0
-        assert page.locator('[data-ih-plant-row="P3"]').count() == 0
-        assert page.locator(".ep-ih__kpi").nth(1).locator("strong").inner_text() == "3"
-
-        page.locator("[data-ih-only-issues]").uncheck()
-        assert page.locator('[data-ih-plant-row]').count() == 3
+        assert page.locator('.ep-ih__plant-table').count() == 0
+        assert page.get_by_text('Per-plant health', exact=True).count() == 0
+        assert page.locator('.ep-ih__tickets tbody tr').count() == 3
+        assert page.locator('.ep-ih__tickets thead th').all_inner_texts()[-1] == 'Edit'
+        assert page.locator('.ep-ih__tickets tbody tr').first.locator('td').count() == 12
+        assert page.locator('.ep-ih__tickets tbody tr [data-ih-edit]').count() == 3
         assert page.locator(".ep-ih__kpi").nth(1).locator("strong").inner_text() == "3"
     finally:
         page.close()

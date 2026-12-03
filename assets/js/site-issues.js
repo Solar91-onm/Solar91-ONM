@@ -379,9 +379,6 @@
       if (Object.keys(state.columnFilters).some(function (key) {
         var term = String(state.columnFilters[key] || "").trim().toLowerCase();
         if (!term) return false;
-        if (key === "etc" && term.indexOf("deadline: ") === 0) {
-          return deadlineState(issue).toLowerCase() !== term.slice("deadline: ".length);
-        }
         return issueColumnValue(issue, key).toLowerCase() !== term;
       })) return false;
       if (!ignoreStatus && state.statusFilter !== "All" &&
@@ -560,11 +557,7 @@
     Object.keys(state.columnFilters).forEach(function (key) {
       var column = COLUMNS.find(function (c) { return c.key === key; });
       var value = state.columnFilters[key];
-      if (key === "etc" && String(value || "").indexOf("Deadline: ") === 0) {
-        add("column:" + key, "Deadline", String(value).slice("Deadline: ".length));
-      } else {
-        add("column:" + key, column ? column.label : key, value);
-      }
+      add("column:" + key, column ? column.label : key, value);
     });
     return '<div class="ep-issues__active-filters" aria-label="Applied filters"><strong>Applied filters (' + filters.length + ')</strong>' +
       filters.map(function (f) { return '<button type="button" class="ep-issues__applied-chip" data-issue-remove-filter="' + escape(f.key) + '" aria-label="Remove ' + escape(f.label) + '"><span>' + escape(f.label) + '</span><span aria-hidden="true">×</span></button>'; }).join("") +
@@ -606,7 +599,6 @@
     { key: "problem", label: "Issue Description", sort: function (i) { return i.problem; } },
     { key: "maker", label: "Maker / Supplier", sort: function (i) { return i.supplierMaker; } },
     { key: "occurred", label: "Occurred on", sort: function (i) { return i.occurredAt; } },
-    { key: "etc", label: "Est. completion", sort: function (i) { return i.dueAt; } },
     { key: "assignee", label: "Assigned to", sort: function (i) { return i.assignee; } },
     { key: "status", label: "Status",
       sort: function (i) { return ["Unhealthy", "In Progress", "Solved"].indexOf(statusGroup(i.status)); } },
@@ -617,7 +609,7 @@
 
   function issueColumnValue(issue, key) {
     var values = {
-      id: issue.id, occurred: (issue.occurredAt || "").slice(0,10), etc: (issue.dueAt || "").slice(0,10),
+      id: issue.id, occurred: (issue.occurredAt || "").slice(0,10),
       current: issue.actionCount ? "Has actions" : issue.actionCount === 0 ? "No actions" : "Unknown",
       action: canEditIssue(issue) ? "Editable" : "Update only",
       plant: issue.plantCode + " " + issue.plantName,
@@ -637,18 +629,11 @@
       var value = issueColumnValue(issue, key);
       if (value) values[value] = true;
     });
-    // Keep the deadline-state filter available from the Est. completion column menu,
-    // alongside exact dates, without adding another row of dropdowns above the table.
-    if (key === "etc") {
-      ["Overdue", "Due today", "Upcoming", "No deadline", "Finished"].forEach(function (value) {
-        values["Deadline: " + value] = true;
-      });
-    }
     return Object.keys(values).sort(function (a, b) { return a.localeCompare(b); });
   }
 
   var FILTERABLE_ISSUE_COLUMNS = [
-    "plant", "equipment", "subpart", "problem", "maker", "occurred", "etc",
+    "plant", "equipment", "subpart", "problem", "maker", "occurred",
     "assignee", "status", "tracking", "current", "id", "action"
   ];
 
@@ -756,13 +741,6 @@
     return escape(formatIssueDate(value)) + age;
   }
 
-  /** The ETC is stored as a timestamp; the register shows the date, with the time as its title. */
-  function etcCell(value) {
-    if (!value) return '<span class="ep-issues__unassigned">Not set</span>';
-    var text = String(value).replace("T", " ").replace("Z", "");
-    return '<span title="' + escape(text) + '">' + escape(formatIssueDate(text.slice(0, 10))) + "</span>";
-  }
-
   function renderTable(rows) {
     if (!rows.length) {
       return '<div class="ep-issues__empty"><strong>No issues found</strong>' +
@@ -832,17 +810,16 @@
             : '<span class="ep-issues__unassigned">Not recorded</span>') + '</td>' +
           '<td data-label="' + labels[5] + '" class="ep-issues__date">' +
             occurrenceDateCell(issue.occurredAt) + '</td>' +
-          '<td data-label="' + labels[6] + '" class="ep-issues__date">' + etcCell(issue.dueAt) + '</td>' +
-          '<td data-label="' + labels[7] + '">' + (issue.assignee
+          '<td data-label="' + labels[6] + '">' + (issue.assignee
             ? '<span class="ep-issues__assignee"><i>' + escape(issue.assignee.split(/\s+/).map(function (part) { return part[0]; }).join("").slice(0, 2)) +
               '</i>' + escape(issue.assignee) + '</span>'
             : '<span class="ep-issues__unassigned">Unassigned</span>') + '</td>' +
-          '<td data-label="' + labels[8] + '"><span class="ep-issues__status ep-issues__status--' +
+          '<td data-label="' + labels[7] + '"><span class="ep-issues__status ep-issues__status--' +
             statusTone(issue.status) + '"><i></i>' + escape(issue.status) + '</span></td>' +
-          '<td data-label="' + labels[9] + '" class="ep-issues__action-cell">' + actionCell(issue) + '</td>' +
-          '<td data-label="' + labels[10] + '"><button type="button" class="ep-issues__ticket-link" data-issue-open="' +
+          '<td data-label="' + labels[8] + '" class="ep-issues__action-cell">' + actionCell(issue) + '</td>' +
+          '<td data-label="' + labels[9] + '"><button type="button" class="ep-issues__ticket-link" data-issue-open="' +
             escape(issue.id) + '">' + escape(issue.id) + '</button></td>' +
-          '<td data-label="' + labels[11] + '">' + (!canEditIssue(issue)
+          '<td data-label="' + labels[10] + '">' + (!canEditIssue(issue)
             // Not editable by this role, but they can still report on it: the column opens the
             // ticket on its updates rather than saying "Saved" and offering nothing.
             ? '<button type="button" class="ep-issues__ticket-link" data-issue-update-open="' +
@@ -3424,6 +3401,9 @@
         state.submitNotice = saved.id + " updated.";
         renderView();
         invalidateOverviewData();
+        var overview = global.Solar91PortalOverview;
+        if (overview && overview.refreshInverterHealth) overview.refreshInverterHealth();
+        if (overview && overview.refreshStringHealth) overview.refreshStringHealth();
       })
       .catch(function (error) {
         state.submitting = false;
