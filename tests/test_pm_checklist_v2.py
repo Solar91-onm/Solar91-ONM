@@ -129,10 +129,10 @@ def test_mobile_guidance_and_optional_readings_are_lazy_and_submit(chromium,widt
         page.get_by_role('button',name='Record PM').click()
         assert page.evaluate("calls.filter(x=>x.includes('/guidance/')).length")==0
         form=page.locator('[data-pmx-submit-form]')
-        assert form.get_by_text('0 photos saved · 0/2 complete Before sets · 0/2 complete After sets', exact=True).is_visible()
+        assert form.locator('[data-pmx-photo-panel]').count()==0
+        assert form.locator('[data-pmx-check] [data-pmx-photo-btn]').count()>0
         submit_button=form.get_by_role('button',name='Record and approve PM')
         assert submit_button.is_disabled()
-        assert form.get_by_text('Complete the required photos for each checkpoint before submitting.').is_visible()
         form.get_by_role('button',name='Cancel').click()
         page.evaluate("""() => {
           window.body.activities[0].photo_count=9;
@@ -146,7 +146,7 @@ def test_mobile_guidance_and_optional_readings_are_lazy_and_submit(chromium,widt
         }""")
         page.get_by_role('button',name='Record PM').click()
         form=page.locator('[data-pmx-submit-form]')
-        form.get_by_text('9 photos saved · 2/2 complete Before sets · 1/2 complete After sets · Ready to submit', exact=True).wait_for()
+        assert form.locator('[data-pmx-photo-panel]').count()==0
         assert form.locator('[name=result0]').count()==1
         form.locator('[name=result0]').select_option('Not OK')
         form.locator('[name=note0]').fill('Needs rectification')

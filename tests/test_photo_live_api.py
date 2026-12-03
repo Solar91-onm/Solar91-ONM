@@ -9,7 +9,11 @@ from PIL import Image
 
 from app.core.models import InventoryItem, Issue, OMTask, Plant, SitePhoto, UserPlantAssignment, WashingDailyReport
 from app.storage import service as storage_mod
-from app.photos.router import _resolve_link
+from app.photos.router import PM_CHECKPOINT_SLOTS, _resolve_link
+
+# The PM checkpoint slot rule is one number in the application; these tests derive from it
+# rather than restating it, so changing the rule cannot silently leave them behind.
+PM_SLOTS = tuple(range(1, PM_CHECKPOINT_SLOTS + 1))
 from tests.conftest import login_user
 
 
@@ -355,16 +359,18 @@ def test_recurring_pm_camera_evidence_slots_and_retry(client, db):
     assert post().status_code == 409
     payload.update(phase='after', slot='1', submission_id=str(uuid.uuid4()))
     assert post().status_code == 409
-    payload.update(phase='before', slot='2', submission_id=str(uuid.uuid4()))
+    payload.update(phase='before', slot=str(PM_SLOTS[-1]), submission_id=str(uuid.uuid4()))
     assert post().status_code == 201
-    payload.update(slot='3', submission_id=str(uuid.uuid4()))
-    assert post().status_code == 201
-    for slot in (1, 2, 3):
+    # One slot past the rule has no place to go.
+    payload.update(slot=str(PM_CHECKPOINT_SLOTS + 1), submission_id=str(uuid.uuid4()))
+    assert post().status_code == 422
+    for slot in PM_SLOTS:
         payload.update(phase='after', slot=str(slot), submission_id=str(uuid.uuid4()))
         assert post().status_code == 201
-    assert db.query(SitePhoto).count() == 6
-    assert len(StorageStub.objects) == 12
-    payload.update(phase='before', slot='4', submission_id=str(uuid.uuid4()))
+    # A full checkpoint: one Before and one After set, each photo stored as original + thumbnail.
+    assert db.query(SitePhoto).count() == PM_CHECKPOINT_SLOTS * 2
+    assert len(StorageStub.objects) == PM_CHECKPOINT_SLOTS * 4
+    payload.update(phase='before', slot=str(PM_CHECKPOINT_SLOTS + 2), submission_id=str(uuid.uuid4()))
     assert post().status_code == 422
     payload.update(submission_id=str(uuid.uuid4()), checklist_item_id='invalid')
     assert post().status_code == 422
@@ -408,17 +414,17 @@ def test_pm_requires_three_before_photos_and_not_ok_after_is_optional(client, db
     endpoint=f'/api/pm-plan/tracking/{a.id}/action'
     assert submit(client,p,kind='pm',ref=str(a.id),category='pm',count=3).status_code==201
     r=client.post(endpoint,json=body)
-    assert r.status_code==422 and '3 Before photos' in r.text
+    assert r.status_code==422 and f'{PM_CHECKPOINT_SLOTS} Before photos' in r.text
     for task in CHECKLISTS['Inverter']:
         item = _checklist_item_id(a.id, task)
-        for slot in (1, 2, 3):
+        for slot in PM_SLOTS:
             payload={'plant_id':str(p.id),'category':'pm','link_type':'pm','link_id':str(a.id),'checklist_item_id':item,'phase':'before','slot':str(slot)}
             r=client.post('/api/photos',data=payload,files=[photo_file()]); assert r.status_code==201,r.text
     r=client.post(endpoint,json=body)
     assert r.status_code==200, r.text
     assert r.json()['status']=='Approved'
     item = _checklist_item_id(a.id, CHECKLISTS['Inverter'][0])
-    for slot in (1, 2, 3):
+    for slot in PM_SLOTS:
         payload={'plant_id':str(p.id),'category':'pm','link_type':'pm','link_id':str(a.id),'checklist_item_id':item,'phase':'after','slot':str(slot)}
         r=client.post('/api/photos',data=payload,files=[photo_file()])
         assert r.status_code==201, r.text
@@ -433,22 +439,24 @@ def test_pm_retake_before_clears_after_slot(client, db):
     db.add(a); db.commit()
     payload = {'plant_id':str(p.id),'category':'pm','link_type':'pm','link_id':str(a.id),'checklist_item_id':_checklist_item_id(a.id,CHECKLISTS['Inverter'][0]),'phase':'before','slot':'1'}
     before_ids=[]
-    for slot in (1, 2, 3):
+    for slot in PM_SLOTS:
         old = client.post('/api/photos', data={**payload,'slot':str(slot)}, files=[photo_file()])
         assert old.status_code == 201, old.text
         before_ids.append(old.json()['records'][0]['id'])
     after_ids=[]
-    for slot in (1, 2, 3):
+    for slot in PM_SLOTS:
         after = client.post('/api/photos', data={**payload,'phase':'after','slot':str(slot)}, files=[photo_file()])
         assert after.status_code == 201, after.text
         after_ids.append(after.json()['records'][0]['id'])
     old_id = before_ids[0]
     new = client.post('/api/photos', data={**payload,'replace_photo_id':old_id}, files=[photo_file()])
     assert new.status_code == 201, new.text
-    assert db.query(SitePhoto).count() == 3
+    # Retaking a Before photo clears that checkpoint's After set, leaving only the Before slots.
+    assert db.query(SitePhoto).count() == PM_CHECKPOINT_SLOTS
     assert new.json()['records'][0]['id'] != old_id
     assert set(new.json()['cleared_photo_ids']) == set(after_ids)
-    assert len(StorageStub.objects) == 6
+    # Only the Before set's objects remain: an original and a thumbnail for each.
+    assert len(StorageStub.objects) == PM_CHECKPOINT_SLOTS * 2
 
 
 def test_cleaning_confirmation_requires_eight_slots_when_photo_policy_applies():

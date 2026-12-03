@@ -2,7 +2,12 @@
 from pathlib import Path
 from tests.test_site_issue_responsibility_dialog import chromium
 
+from app.photos.router import PM_CHECKPOINT_SLOTS
+
 ROOT = Path(__file__).resolve().parents[1]
+# The checkpoint slot rule is one number in the application; this stub is built from it so a
+# change to the rule cannot leave the browser fixtures describing photos that cannot exist.
+PM_SLOTS = list(range(1, PM_CHECKPOINT_SLOTS + 1))
 
 
 def test_pm_evidence_gallery_and_progress(chromium):
@@ -10,17 +15,18 @@ def test_pm_evidence_gallery_and_progress(chromium):
     page.set_default_timeout(5000)
     try:
         page.set_content('<main id="host"></main>')
-        page.evaluate('''() => {
+        page.evaluate('''(slots) => {
+          const saved=slots.length*2;
           window.Solar91PortalFormat={escape:v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')};
           window.Solar91PortalNav={getState:()=>({activeView:'plant-sub',selectedPlant:'P1',selectedSubPage:'pm',pmCalendarOpen:true})};
-          const a={id:'a1',plant_id:'p1',equipment:'Inverter',equipment_id:'INV 1',date:'2026-12-01',status:'Scheduled',label:'Due today',can_submit:true,photo_count:6,photo_slots:[
-            ...[1,2,3].map(slot=>({item_id:'id1',phase:'before',slot,photo_id:'before-'+slot})),
-            ...[1,2,3].map(slot=>({item_id:'id1',phase:'after',slot,photo_id:'after-'+slot}))
+          const a={id:'a1',plant_id:'p1',equipment:'Inverter',equipment_id:'INV 1',date:'2026-12-01',status:'Scheduled',label:'Due today',can_submit:true,photo_count:saved,photo_slots:[
+            ...slots.map(slot=>({item_id:'id1',phase:'before',slot,photo_id:'before-'+slot})),
+            ...slots.map(slot=>({item_id:'id1',phase:'after',slot,photo_id:'after-'+slot}))
           ],checklist:[],checklistItemIds:['id1','id2'],permission:'None'};
           const body={month:'2026-12',today:'2026-12-01',role:'Assignee',plants:[{id:'p1',site_code:'P1',name:'Test plant',configured:true}],activities:[a],templates:{Inverter:['Check cleanliness','Check fan']},legacy:[],categories:['Inverter'],covered:['Inverter']};
           window.reads=[];window.Solar91PortalAPI={request:async url=>{if(url.startsWith('/api/photos?')){reads.push(url);return {items:[{id:'p1',thumbnailUrl:'/private/1',uploader:'Engineer'},{id:'p2',thumbnailUrl:'/private/2',checklistItemId:'id1',phase:'before',slot:1}],has_more:false};}return body;}};
-          window.uploadCount=0;window.Solar91PhotoEvidence={watch:()=>{},open:p=>{window.opened=p.id;},capture:async()=>({files:['mock'],confirmed:true}),submissionId:()=> 'submission',upload:async o=>{window.sent=o;window.uploadCount++;return {persisted:true,pm_photo_count:6+window.uploadCount,records:[{id:'photo-'+window.uploadCount}]};}};
-        }''')
+          window.uploadCount=0;window.Solar91PhotoEvidence={watch:()=>{},open:p=>{window.opened=p.id;},capture:async()=>({files:['mock'],confirmed:true}),submissionId:()=> 'submission',upload:async o=>{window.sent=o;window.uploadCount++;return {persisted:true,pm_photo_count:saved+window.uploadCount,records:[{id:'photo-'+window.uploadCount}]};}};
+        }''', PM_SLOTS)
         page.add_script_tag(path=str(ROOT/'assets/js/pm-tracking.js'))
         page.evaluate("Solar91PMTracking.show(document.getElementById('host'),{siteCode:'P1',calendar:true,initialMonth:'2026-12',eventId:'a1'})")
         page.get_by_role('button',name='Record PM').wait_for()
@@ -49,10 +55,11 @@ def test_pm_evidence_gallery_and_progress(chromium):
         assert page.evaluate('sent.checklistItemId') == 'id2'
         assert page.evaluate('sent.phase') == 'before'
         assert page.evaluate('sent.slot') == 1
-        for slot in (2,3):
+        for slot in PM_SLOTS[1:]:
             form.locator(f'[data-item-id="id2"][data-phase="before"][data-slot="{slot}"]').click()
             page.wait_for_function(f"window.uploadCount === {slot}")
-        form.get_by_text('9 photos saved · 2/2 complete Before sets · 1/2 complete After sets · Ready to submit',exact=True).wait_for()
+        assert form.locator('[data-pmx-photo-panel]').count() == 0
+        assert form.locator('[data-pmx-point="id2"] [data-pmx-phase-count]').first.inner_text() == f'{PM_CHECKPOINT_SLOTS}/{PM_CHECKPOINT_SLOTS}'
         assert form.locator('button[type=submit]').is_enabled()
         assert form.locator('[name=note1]').input_value() == 'Fan abnormality'
     finally:

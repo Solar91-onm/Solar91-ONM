@@ -4,8 +4,13 @@ import pytest
 from sqlalchemy import select
 
 from app.core.models import AuditLog, Plant, PMCyclePlan, SitePhoto, UserPlantAssignment
+from app.photos.router import PM_CHECKPOINT_SLOTS
 from app.pmplan.tracking import CHECKLISTS, PMTrackingActivity, _checklist_item_id
 from tests.conftest import login_user
+
+# One number defines how many photos a checkpoint carries; the submission gate derives from
+# it, so these tests do too rather than restating the rule in a message or a slot list.
+PM_SLOTS = tuple(range(1, PM_CHECKPOINT_SLOTS + 1))
 
 MONTH = "2026-11"
 BASE = "/api/pm-plan/tracking"
@@ -39,13 +44,13 @@ def seed_pm_photos(db, row, tasks=None, after_tasks=None):
                   link_type="pm", link_id=str(row.id), storage_path=f"pm/{row.id}/{index}-{phase}-{slot}.webp",
                   file_name=f"{index}-{phase}-{slot}.webp", content_type="image/webp", size_bytes=100,
                   phase=phase, slot=slot, checklist_item_id=_checklist_item_id(row.id, task))
-        for index, task in enumerate(task_names) for phase in ("before",) for slot in (1, 2, 3)
+        for index, task in enumerate(task_names) for phase in ("before",) for slot in PM_SLOTS
     ] + [
         SitePhoto(plant_id=row.plant_id, uploader_name="Test Engineer", category="pm",
                   link_type="pm", link_id=str(row.id), storage_path=f"pm/{row.id}/{index}-after-{slot}.webp",
                   file_name=f"{index}-after-{slot}.webp", content_type="image/webp", size_bytes=100,
                   phase="after", slot=slot, checklist_item_id=_checklist_item_id(row.id, task))
-        for index, task in enumerate(after_names) for slot in (1, 2, 3)
+        for index, task in enumerate(after_names) for slot in PM_SLOTS
     ])
     db.commit()
 
@@ -277,12 +282,12 @@ def test_pm_submission_requires_before_photo_for_every_checkpoint(client, db, mo
 
     response = submit(client, row)
     assert response.status_code == 422
-    assert "3 Before photos" in response.json()["detail"]
+    assert f"{PM_CHECKPOINT_SLOTS} Before photos" in response.json()["detail"]
     db.refresh(row)
     assert row.status == "Scheduled"
 
 
-def test_pm_submission_requires_three_phase_photos_for_ok_but_not_for_na(client, db, monkeypatch):
+def test_pm_submission_requires_both_phase_photo_sets_for_ok_but_not_for_na(client, db, monkeypatch):
     monkeypatch.setattr("app.pmplan.tracking.business_today", lambda: date(2026, 11, 25))
     plant = Plant(site_code="PHOTO03", plant_name="PM Photo Sets", status="active")
     db.add(plant); db.flush()
@@ -303,25 +308,25 @@ def test_pm_submission_requires_three_phase_photos_for_ok_but_not_for_na(client,
                      phase="before", slot=1, checklist_item_id=item_id))
     db.commit()
     response = submit(client, row, checks)
-    assert response.status_code == 422 and "3 Before photos" in response.json()["detail"]
+    assert response.status_code == 422 and f"{PM_CHECKPOINT_SLOTS} Before photos" in response.json()["detail"]
 
     db.add_all([
         SitePhoto(plant_id=plant.id, uploader_name="Test Engineer", category="pm",
                   link_type="pm", link_id=str(row.id), storage_path=f"pm/before-{slot}.webp",
                   file_name=f"before-{slot}.webp", content_type="image/webp", size_bytes=100,
                   phase="before", slot=slot, checklist_item_id=item_id)
-        for slot in (2, 3)
+        for slot in PM_SLOTS[1:]
     ])
     db.commit()
     response = submit(client, row, checks)
-    assert response.status_code == 422 and "3 After photos" in response.json()["detail"]
+    assert response.status_code == 422 and f"{PM_CHECKPOINT_SLOTS} After photos" in response.json()["detail"]
 
     db.add_all([
         SitePhoto(plant_id=plant.id, uploader_name="Test Engineer", category="pm",
                   link_type="pm", link_id=str(row.id), storage_path=f"pm/after-{slot}.webp",
                   file_name=f"after-{slot}.webp", content_type="image/webp", size_bytes=100,
                   phase="after", slot=slot, checklist_item_id=item_id)
-        for slot in (1, 2, 3)
+        for slot in PM_SLOTS
     ])
     db.commit()
     response = submit(client, row, checks)

@@ -41,7 +41,12 @@ LINK_TYPES = {"issue", "pm", "washing", "inventory"}
 EXTENSIONS = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
 MAX_FILES = 10
 MAX_ISSUE_PHOTOS = 4   # one ticket's evidence; the Raise issue form offers the same four
-MAX_CHECKPOINT_PHOTOS = 6   # three Before and three After photos per PM checklist checkpoint
+# How many Before and After photos a single PM checkpoint takes. This one number is the rule;
+# the slot checks, the per-checkpoint ceiling and the submission gate in app/pmplan/tracking.py
+# all derive from it, so the three can never again disagree.
+PM_CHECKPOINT_SLOTS = 2
+PM_SLOT_SET = frozenset(range(1, PM_CHECKPOINT_SLOTS + 1))
+MAX_CHECKPOINT_PHOTOS = PM_CHECKPOINT_SLOTS * 2   # one Before and one After set per checkpoint
 MAX_SIZE = 15 * 1024 * 1024
 MAX_WASHING_PDF_SIZE = 10 * 1024 * 1024
 PHOTO_STORAGE_FULL = "Photo storage is full — contact an administrator."
@@ -420,11 +425,6 @@ def bulk_delete_photos_endpoint(payload: PhotoBulkDelete,
 # The portfolio-wide Photo Gallery is intentionally narrower than record-level evidence access.
 # Site Engineers and Supervisors may still capture and view evidence inside the records they are
 # authorised to work on, but cannot open this gallery.
-# How many Before and After photos a single PM checkpoint takes. Change this one
-# number to change the rule; the slot checks below all derive from it.
-PM_CHECKPOINT_SLOTS = 2
-PM_SLOT_SET = frozenset(range(1, PM_CHECKPOINT_SLOTS + 1))
-
 PHOTO_GALLERY_ROLES = {"O&M Head", "Assignee", "Administration"}
 # Inventory, safety and other unlinked evidence is outside this operational expiry workflow.
 GALLERY_LINK_TYPES = PHOTO_EVIDENCE_LINK_TYPES
