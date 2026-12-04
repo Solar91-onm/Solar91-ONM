@@ -137,6 +137,28 @@ def test_recorded_checklist_opens_overlay_and_legacy_photos_can_be_assigned(chro
         page.get_by_role('button', name='View checklist & photos (2)').click()
         dialog=page.get_by_role('dialog', name='INV 1 · Recorded checklist')
         dialog.wait_for()
+        page.wait_for_function(
+            "document.querySelector('.s91pm-recorded-card')?.getAnimations().every(animation => animation.playState === 'finished')"
+        )
+        photo_status = dialog.locator('.s91pm-recorded-photo-status')
+        assert photo_status.evaluate('(node) => getComputedStyle(node).position') != 'sticky'
+        mobile_bounds = dialog.evaluate('''(node) => {
+          const box = node.getBoundingClientRect();
+          return {left: box.left, top: box.top, right: box.right, bottom: box.bottom,
+            width: box.width, height: box.height, viewportWidth: window.innerWidth,
+            viewportHeight: window.innerHeight};
+        }''')
+        assert mobile_bounds['left'] >= 0 and mobile_bounds['top'] >= 0
+        assert mobile_bounds['right'] <= mobile_bounds['viewportWidth']
+        assert mobile_bounds['bottom'] <= mobile_bounds['viewportHeight'], mobile_bounds
+        page.set_viewport_size({'width': 1280, 'height': 900})
+        assert dialog.evaluate('(node) => node.getBoundingClientRect().width') > 900
+        assert dialog.evaluate('''(node) => {
+          const box = node.getBoundingClientRect();
+          return box.left >= 0 && box.top >= 0 &&
+            box.right <= window.innerWidth && box.bottom <= window.innerHeight;
+        }''')
+        page.set_viewport_size({'width': 430, 'height': 900})
         dialog.locator('.s91pm-recorded-point b').filter(has_text='Check inverter cleanliness').wait_for()
         dialog.locator('[data-pmx-point="id1"] [data-pmx-recorded-photo="linked-before-1"]').wait_for()
         dialog.locator('[data-pmx-point="id1"] [data-pmx-recorded-photo="linked-after-1"]').wait_for()

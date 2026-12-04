@@ -215,10 +215,10 @@
 .s91pm-recorded-summary{display:grid;gap:8px;padding:10px;border:1px solid var(--ep-border,#dce4df);border-radius:8px;background:#fbfdfb}
 .s91pm-recorded-summary h3{margin:0;font-size:var(--ep-fs-md)}.s91pm-recorded-summary p{margin:3px 0 0;font-size:var(--ep-fs-xs);color:var(--ep-text-muted,#5b6761)}
 .s91pm-recorded-summary .s91pm-btn{justify-self:start}
-.s91pm-recorded-card{width:min(900px,96vw);max-height:min(90vh,900px)}
-.s91pm-recorded-body{gap:12px;max-height:min(72vh,760px)}
+.s91pm-recorded-card{width:min(1080px,96vw);max-height:min(94vh,1080px)}
+.s91pm-recorded-body{gap:12px;max-height:min(86.4vh,912px)}
 .s91pm-recorded-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px;border:1px solid #dce7df;border-radius:8px;background:#f4f8f5;font-size:var(--ep-fs-sm)}
-.s91pm-recorded-photo-status{position:sticky;top:0;z-index:2;padding:9px 11px;border:1px solid #dce7df;border-radius:8px;background:#f4f8f5;font-size:var(--ep-fs-sm);color:#344e3e}
+.s91pm-recorded-photo-status{padding:9px 11px;border:1px solid #dce7df;border-radius:8px;background:#f4f8f5;font-size:var(--ep-fs-sm);color:#344e3e}
 .s91pm-recorded-list{display:grid;gap:10px;min-width:0}
 .s91pm-recorded-point{display:grid;gap:7px;min-width:0;padding:11px;border:1px solid var(--ep-border,#dce4df);border-radius:9px;background:#fff}
 .s91pm-recorded-point-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;min-width:0}
