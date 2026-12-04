@@ -2491,16 +2491,17 @@ def test_plant_washing_range_sheet_and_health_issue_wizard_are_wired():
     assert "ep-calendar__record-modal" in calendar_styles
     assert "function renderDraftRecordPhotos(state, row)" in calendar
     assert 'data-record-draft-photo data-date="' in calendar
-    # The disclosure now names how many of the eight before/after slots are filled, so the
-    # engineer can see what is still missing without opening it.
-    assert "'/8 selected</summary>'" in calendar
+    # Before photos persist independently; After photos stay staged until the daily entry is saved.
+    assert "Before photos · " in calendar and "After photos · " in calendar
+    assert 'linkType: "washing_draft"' in calendar
+    assert "Before photos save immediately" in calendar
     assert "'/8 captured' : '')" in calendar
     assert 'reportDate: report && report.report_date' in calendar
-    assert "<summary>Photos · " in calendar
+    assert "<summary>Photo gallery" in calendar
     # Before/after evidence is a live photo: one button straight to the camera, rendered by the
     # shared control in photo-evidence.js, so no accept list or capture attribute is written here.
     assert "Solar91PhotoEvidence.sourceControl({" in calendar
-    assert calendar.count("cameraOnly: true") == 2
+    assert calendar.count("cameraOnly: true") == 3
     assert 'photo.contentType === "application/pdf"' in (PORTAL_ASSETS / "js" / "photo-evidence.js").read_text(encoding="utf-8")
     assert "recordPendingPhotos[draftKey]" in calendar
     assert "Array.isArray(result.reports)" in calendar

@@ -1,6 +1,11 @@
 (function (global) {
   "use strict";
 
+  var MAX_IMAGE_SIDE = 1600;
+  var TARGET_MAX_BYTES = 400 * 1024;
+  var PHOTO_QUALITY = 0.8;
+  var MIN_PHOTO_QUALITY = 0.75;
+
   function submissionId() {
     if (global.crypto && typeof global.crypto.randomUUID === "function") return global.crypto.randomUUID();
     return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (char) {
@@ -14,76 +19,172 @@
     return match ? match[3] + "/" + match[2] + "/" + match[1] : String(value || "");
   }
 
-  function scaled(file) {
-    if (file.type === "application/pdf") return Promise.resolve({ blob: file, name: file.name });
-    function encode(image, close) {
-      var width = image.width || image.naturalWidth;
-      var height = image.height || image.naturalHeight;
-      if (!width || !height || !global.document.createElement) {
-        if (close) close();
-        return Promise.resolve({ blob: file, name: file.name });
-      }
-      var scale = Math.min(1, 2048 / Math.max(width, height));
-      if (scale === 1) {
-        if (close) close();
-        return Promise.resolve({ blob: file, name: file.name });
-      }
-      var canvas = global.document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(width * scale));
-      canvas.height = Math.max(1, Math.round(height * scale));
-      var context = canvas.getContext("2d");
-      if (!context) {
-        if (close) close();
-        return Promise.resolve({ blob: file, name: file.name });
-      }
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      if (close) close();
-      return new Promise(function (resolve) {
-        try {
-          canvas.toBlob(function (blob) {
-            resolve(blob ? {
-              blob: blob,
-              name: file.name.replace(/\.[^.]+$/, "") + ".webp"
-            } : { blob: file, name: file.name });
-          }, "image/webp", 0.8);
-        } catch (_error) {
-          resolve({ blob: file, name: file.name });
-        }
-      });
-    }
-
-    if (typeof global.createImageBitmap === "function") {
-      return global.createImageBitmap(file).then(function (image) {
-        try {
-          return encode(image, function () { image.close(); });
-        } catch (error) {
-          // encode() releases the bitmap on every path it returns from, but not if it throws --
-          // drawImage does, on a canvas the device will not allocate. A decoded phone photo is
-          // tens of megabytes, so holding one until GC is exactly where a low-memory Android
-          // webview gets killed, which looks to the engineer like the app closing itself.
-          try { image.close(); } catch (closeError) { /* already gone */ }
-          return { blob: file, name: file.name };
-        }
-      }).catch(function () {
-        return { blob: file, name: file.name };
-      });
-    }
-    return new Promise(function (resolve) {
+  function decodeImageElement(file) {
+    return new Promise(function (resolve, reject) {
       var url = global.URL.createObjectURL(file);
-      var image = new Image();
+      var image = new global.Image();
       image.onload = function () {
-        encode(image, function () { global.URL.revokeObjectURL(url); }).then(resolve);
+        global.URL.revokeObjectURL(url);
+        resolve({
+          image: image,
+          close: function () {
+            image.onload = null;
+            image.onerror = null;
+            image.src = "data:,";
+          }
+        });
       };
       image.onerror = function () {
         global.URL.revokeObjectURL(url);
-        resolve({ blob: file, name: file.name });
+        reject(new Error("The selected image could not be decoded."));
       };
       image.src = url;
     });
   }
 
+  function decodeImage(file) {
+    if (typeof global.createImageBitmap !== "function") return decodeImageElement(file);
+    return global.createImageBitmap(file, { imageOrientation: "from-image" }).then(function (image) {
+      return { image: image, close: function () { image.close(); } };
+    }).catch(function () {
+      return global.createImageBitmap(file).then(function (image) {
+        return { image: image, close: function () { image.close(); } };
+      });
+    }).catch(function () {
+      return decodeImageElement(file);
+    });
+  }
+
+  function canvasBlob(canvas, type, quality) {
+    return new Promise(function (resolve, reject) {
+      if (typeof canvas.toBlob !== "function") {
+        reject(new Error("This browser cannot encode photos."));
+        return;
+      }
+      try {
+        canvas.toBlob(function (blob) {
+          if (!blob) {
+            reject(new Error("This browser could not encode the photo."));
+            return;
+          }
+          resolve(blob);
+        }, type, quality);
+      } catch (error) {
+        reject(error);
+      }
+    });
+  }
+
+  function fileName(file, extension) {
+    return (file.name || "photo").replace(/\.[^.]+$/, "") + extension;
+  }
+
+  function smallerAtMinimumQuality(canvas, first, type, redraw) {
+    if (first.size <= TARGET_MAX_BYTES) return Promise.resolve(first);
+    if (redraw) redraw();
+    return canvasBlob(canvas, type, MIN_PHOTO_QUALITY).then(function (candidate) {
+      return candidate.type === type && candidate.size < first.size ? candidate : first;
+    }).catch(function () {
+      return first;
+    });
+  }
+
+  function compressPhoto(file) {
+    if (file.type === "application/pdf") return Promise.resolve({ blob: file, name: file.name });
+    if (["image/jpeg", "image/png", "image/webp"].indexOf(file.type) === -1) {
+      return Promise.reject(new Error("Choose a JPEG, PNG, or WebP photo and retry."));
+    }
+
+    return decodeImage(file).then(function (decoded) {
+      var image = decoded.image;
+      var canvas = null;
+      var context = null;
+      var released = false;
+      function release() {
+        if (released) return;
+        released = true;
+        decoded.close();
+      }
+      function cleanCanvas() {
+        if (!canvas) return;
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+      function draw(whiteBackground) {
+        context.clearRect(0, 0, canvas.width, canvas.height);
+        if (whiteBackground) {
+          context.fillStyle = "#fff";
+          context.fillRect(0, 0, canvas.width, canvas.height);
+        }
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      }
+      try {
+        var width = image.width || image.naturalWidth;
+        var height = image.height || image.naturalHeight;
+        if (!width || !height || !global.document.createElement) {
+          throw new Error("The selected image has invalid dimensions.");
+        }
+        var scale = Math.min(1, MAX_IMAGE_SIDE / Math.max(width, height));
+        canvas = global.document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(width * scale));
+        canvas.height = Math.max(1, Math.round(height * scale));
+        context = canvas.getContext("2d");
+        if (!context) throw new Error("This device could not prepare the photo.");
+        if (scale < 1) context.imageSmoothingQuality = "high";
+        draw(false);
+      } catch (error) {
+        cleanCanvas();
+        release();
+        if (error && /invalid dimensions|could not prepare/.test(error.message || "")) throw error;
+        throw new Error("This device could not prepare the photo. Retake it or choose it again.");
+      }
+
+      function encodeJpeg() {
+        draw(true);
+        return canvasBlob(canvas, "image/jpeg", PHOTO_QUALITY).then(function (blob) {
+          if (blob.type !== "image/jpeg") throw new Error("JPEG photo encoding is unavailable.");
+          return smallerAtMinimumQuality(canvas, blob, "image/jpeg").then(function (best) {
+            return { blob: best, name: fileName(file, ".jpg") };
+          });
+        });
+      }
+      return canvasBlob(canvas, "image/webp", PHOTO_QUALITY).then(function (blob) {
+        if (blob.type !== "image/webp") return encodeJpeg();
+        return smallerAtMinimumQuality(canvas, blob, "image/webp").then(function (best) {
+          return { blob: best, name: fileName(file, ".webp") };
+        });
+      }, function () {
+        return encodeJpeg();
+      }).then(function (prepared) {
+        cleanCanvas();
+        release();
+        return prepared;
+      }, function () {
+        cleanCanvas();
+        release();
+        throw new Error("This photo could not be compressed. Retake it or choose a JPEG, PNG, or WebP photo and retry.");
+      });
+    }).catch(function (error) {
+      if (error && /could not be compressed|could not be decoded|invalid dimensions|could not prepare|Choose a JPEG/.test(error.message || "")) {
+        throw error;
+      }
+      throw new Error("This photo could not be decoded or compressed. Retake it or choose it again.");
+    });
+  }
+
+  function emitProgress(onProgress, progress) {
+    if (typeof onProgress === "function") onProgress(progress);
+  }
+
   function upload(options) {
-    return prepare(options.files).then(function (files) {
+    options = options || {};
+    return prepare(options.files, options.onProgress).then(function (files) {
+      emitProgress(options.onProgress, {
+        stage: "uploading",
+        completed: files.length,
+        total: files.length,
+        message: "Uploading prepared evidence…"
+      });
       var body = new FormData();
       body.append("plant_id", options.plantId);
       body.append("category", options.category);
@@ -96,6 +197,14 @@
       if (options.slot !== undefined && options.slot !== null) body.append("slot", String(options.slot));
       files.forEach(function (file) { body.append("files", file.blob, file.name); });
       return global.Solar91PortalAPI.request("/api/photos", { method: "POST", body: body });
+    }).then(function (result) {
+      emitProgress(options.onProgress, {
+        stage: "complete",
+        completed: (options.files || []).length,
+        total: (options.files || []).length,
+        message: "Photos uploaded."
+      });
+      return result;
     });
   }
 
@@ -246,14 +355,29 @@
     });
   }
 
-  /**
-   * Downscale a set of files without sending them anywhere, for the one upload that still
-   * posts raw bytes (a ticket's resolution photos, whose ids the resolve call needs). The
-   * bytes that reach Storage are the prepared ones either way.
-   */
-  function prepare(files) {
-    return files.reduce(function (pending, file) {
-      return pending.then(function (prepared) { return scaled(file).then(function (item) { prepared.push(item); return prepared; }); });
+  function prepare(files, onProgress) {
+    var source = Array.prototype.slice.call(files || []);
+    return source.reduce(function (pending, file, index) {
+      return pending.then(function (prepared) {
+        emitProgress(onProgress, {
+          stage: "compressing",
+          completed: index,
+          current: index + 1,
+          total: source.length,
+          message: "Compressing photo " + (index + 1) + " of " + source.length + "…"
+        });
+        return compressPhoto(file).then(function (item) {
+          prepared.push(item);
+          emitProgress(onProgress, {
+            stage: "compressing",
+            completed: index + 1,
+            current: index + 1,
+            total: source.length,
+            message: "Prepared " + (index + 1) + " of " + source.length + " photos."
+          });
+          return prepared;
+        });
+      });
     }, Promise.resolve([]));
   }
 
@@ -538,7 +662,7 @@
       cameraDialog.querySelector("[data-camera-status]").textContent = "Wait for the camera preview, then capture.";
       return;
     }
-    var scale = Math.min(1, 2048 / Math.max(video.videoWidth, video.videoHeight));
+    var scale = Math.min(1, MAX_IMAGE_SIDE / Math.max(video.videoWidth, video.videoHeight));
     var canvas = global.document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
     canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
@@ -559,7 +683,7 @@
       stopCamera();
       cameraDialog.querySelector("[data-camera-status]").textContent = "";
       drawCameraPhotos();
-    }, "image/jpeg", 0.88);
+    }, "image/jpeg", 0.96);
   }
 
   function openCamera(options) {

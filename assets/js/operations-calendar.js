@@ -163,7 +163,9 @@
         recordPhotos: {},
         recordPhotosLoaded: {},
         recordPhotoLoading: {},
+        recordPhotoNeedsReload: {},
         recordPhotoBusy: {},
+        recordPhotoProgress: {},
         recordPhotoErrors: {},
         recordPendingPhotos: {},
         recordPhotoOpenId: "",
@@ -1866,7 +1868,92 @@
     Object.keys(state.recordDraftPhotoUrls || {}).forEach(function (key) {
       if (key.indexOf("draft:") === 0) releaseDraftPhotoPreview(state, key);
     });
+    Object.keys(state.recordPhotos || {}).forEach(function (key) {
+      if (key.indexOf("draft:") === 0) {
+        delete state.recordPhotos[key];
+        delete state.recordPhotosLoaded[key];
+        delete state.recordPhotoLoading[key];
+        delete state.recordPhotoNeedsReload[key];
+        delete state.recordPhotoErrors[key];
+      }
+    });
+    Object.keys(state.recordPhotoErrors || {}).forEach(function (key) {
+      if (key.indexOf("draft:") === 0) delete state.recordPhotoErrors[key];
+    });
     if (state.recordPhotoOpenId.indexOf("draft:") === 0) state.recordPhotoOpenId = "";
+  }
+
+  function draftPhotoSource(row, phase, slot, label) {
+    return global.Solar91PhotoEvidence.sourceControl({
+      label: label,
+      describe: phase + " photo",
+      cameraOnly: true,
+      attrs: 'data-record-draft-photo data-date="' + escape(row.date) +
+        '" data-phase="' + phase + '" data-slot="' + slot + '"'
+    });
+  }
+
+  function renderDraftPhotoSlot(state, row, phase, slot) {
+    var draftId = "draft:" + row.date;
+    var photos = state.recordPhotos[draftId] || [];
+    var photo = photos.find(function (item) {
+      return item.phase === phase && Number(item.slot) === slot;
+    });
+    var key = recordPhotoKey(draftId, phase, slot);
+    var pending = state.recordPendingPhotos[key];
+    var busy = state.recordPhotoBusy[key];
+    var error = state.recordPhotoErrors[key] || "";
+    var controls = "";
+    if (photo) {
+      controls = '<button type="button" class="ep-calendar__photo-preview" data-washing-photo-open="' +
+        escape(photo.id) + '" data-washing-report="' + escape(draftId) + '" aria-label="Open Before photo slot ' +
+        slot + '"><img data-photo-src="' + escape(photo.thumbnailUrl) +
+        '" loading="lazy" width="' + Math.max(1, Number(photo.width) || 480) +
+        '" height="' + Math.max(1, Number(photo.height) || 360) +
+        '" alt="Before photo ' + slot + '" /></button>' +
+        '<small class="ep-calendar__photo-file">Saved · ' + escape(photo.uploader || "Unknown uploader") +
+        (photo.uploadedAt ? ' · ' + escape(new Date(photo.uploadedAt).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})) : "") +
+        '</small><div class="ep-calendar__photo-actions">' +
+        draftPhotoSource(row, "before", slot, "Replace Before " + slot) +
+        '<button type="button" class="ep-calendar__photo-remove" data-record-draft-photo-saved-remove="' +
+        escape(photo.id) + '" data-date="' + escape(row.date) + '" data-slot="' + slot +
+        '">Remove</button></div>';
+    } else if (pending) {
+      controls = '<span class="ep-calendar__photo-chosen" title="' + escape(pending.name) + '">' +
+        (/^image\//.test(pending.type || "")
+          ? '<img class="ep-calendar__photo-thumb" src="' +
+            escape(draftPhotoPreview(state, key, pending)) + '" alt="Selected Before photo" />'
+          : '<span class="ep-calendar__photo-file">' + escape(pending.name) + '</span>') +
+        '</span>';
+    } else if (phase === "before") {
+      controls = draftPhotoSource(row, phase, slot, "Take Before " + slot);
+    } else {
+      controls = global.Solar91PhotoEvidence.sourceControl({
+        label: "Take After " + slot,
+        describe: "after photo",
+        cameraOnly: true,
+        attrs: 'data-record-draft-photo data-date="' + escape(row.date) +
+          '" data-phase="after" data-slot="' + slot + '"'
+      });
+    }
+    if (busy) {
+      return '<div class="ep-calendar__photo-slot is-busy" role="status">' +
+        escape(state.recordPhotoProgress[key] || "Preparing photo…") + '</div>';
+    }
+    return '<div class="ep-calendar__photo-slot">' +
+      '<small class="ep-calendar__photo-tag">' + (phase === "before" ? "Before" : "After") +
+        ' · ' + escape(photoDateLabel(row.date)) + '</small>' + controls +
+      (pending && error
+        ? '<button type="button" class="ep-calendar__photo-remove" data-record-draft-photo-retry="' +
+          escape(row.date) + '" data-phase="' + phase + '" data-slot="' + slot + '">Retry upload</button>' +
+          '<button type="button" class="ep-calendar__photo-remove" data-record-draft-photo-discard="' +
+          escape(row.date) + '" data-phase="' + phase + '" data-slot="' + slot + '">Discard pending photo</button>'
+        : pending && phase === "after"
+          ? '<button type="button" class="ep-calendar__photo-remove" data-record-draft-photo-remove="' +
+            escape(row.date) + '" data-phase="after" data-slot="' + slot + '">Remove</button>'
+          : "") +
+      (error ? '<small class="ep-calendar__photo-error" role="alert">' + escape(error) + '</small>' : "") +
+    '</div>';
   }
 
   function renderRecordPhotoSlot(state, report, phase, slot) {
@@ -1885,7 +1972,8 @@
         escape(report.id) + '" data-phase="' + phase + '" data-slot="' + slot + '">Discard</button>'
       : "";
     if (busy) {
-      return '<div class="ep-calendar__photo-slot is-busy" role="status">Uploading…</div>';
+      return '<div class="ep-calendar__photo-slot is-busy" role="status">' +
+        escape(state.recordPhotoProgress[key] || "Preparing photo…") + '</div>';
     }
     if (photo) {
       var isPdf = photo.contentType === "application/pdf";
@@ -1936,35 +2024,27 @@
   function renderDraftRecordPhotos(state, row) {
     var draftId = "draft:" + row.date;
     var opened = state.recordPhotoOpenId === draftId;
+    var savedBefore = (state.recordPhotos[draftId] || []).filter(function (photo) {
+      return photo.phase === "before";
+    }).length;
+    var afterCount = [1, 2, 3, 4].filter(function (slot) {
+      return !!state.recordPendingPhotos[recordPhotoKey(draftId, "after", slot)];
+    }).length;
+    var loading = state.recordPhotoLoading[draftId];
+    var error = state.recordPhotoErrors[draftId];
     return '<details class="ep-calendar__record-photos" data-record-draft-photos="' + escape(row.date) + '"' +
-      (opened ? " open" : "") + '><summary>Photos · ' + ["before","after"].reduce(function(n,phase){return n+[1,2,3,4].filter(function(slot){return !!state.recordPendingPhotos[recordPhotoKey(draftId,phase,slot)];}).length;},0) + '/8 selected</summary>' +
+      (opened ? " open" : "") + '><summary>Before photos · ' + savedBefore + '/4 saved · After photos · ' +
+      afterCount + '/4 selected</summary>' +
+      '<p class="ep-calendar__photo-message">Optional. Before photos save immediately and stay here until you save the entry. After photos upload with the entry; closing this sheet discards unsaved After photos.</p>' +
+      (loading ? '<p class="ep-calendar__photo-message" role="status">Loading saved Before photos…</p>' : "") +
+      (error ? '<p class="ep-calendar__photo-error" role="alert">' + escape(error) +
+        ' <button type="button" data-record-draft-photo-retry-load="' + escape(row.date) + '">Retry</button></p>' : "") +
       '<div class="ep-calendar__photo-rows">' +
         ["before", "after"].map(function (phase) {
           return '<div class="ep-calendar__photo-row"><strong>' +
             (phase === "before" ? "Before" : "After") + '</strong><div>' +
             [1, 2, 3, 4].map(function (slot) {
-              var key = recordPhotoKey(draftId, phase, slot);
-              var file = state.recordPendingPhotos[key];
-              return '<div class="ep-calendar__photo-slot">' +
-                '<small class="ep-calendar__photo-tag">' + (phase === "before" ? "Before" : "After") +
-                  ' · ' + escape(photoDateLabel(row.date)) + '</small>' +
-                (file
-                  ? '<span class="ep-calendar__photo-chosen" title="' + escape(file.name) + '">' +
-                    (/^image\//.test(file.type || "")
-                      ? '<img class="ep-calendar__photo-thumb" src="' +
-                        escape(draftPhotoPreview(state, key, file)) + '" alt="Selected ' + phase +
-                        ' photo" />'
-                      : '<span class="ep-calendar__photo-file">' + escape(file.name) + '</span>') +
-                    '</span><button type="button" class="ep-calendar__photo-remove" data-record-draft-photo-remove="' +
-                    escape(row.date) + '" data-phase="' + phase + '" data-slot="' + slot + '">Remove</button>'
-                  : global.Solar91PhotoEvidence.sourceControl({
-                      label: "Take " + phase + " photo",
-                      describe: phase + " photo",
-                      cameraOnly: true,
-                      attrs: 'data-record-draft-photo data-date="' + escape(row.date) +
-                        '" data-phase="' + phase + '" data-slot="' + slot + '"'
-                    })) +
-              '</div>';
+              return renderDraftPhotoSlot(state, row, phase, slot);
             }).join("") +
           '</div></div>';
         }).join("") +
@@ -2046,6 +2126,7 @@
         });
       });
       state.recordPhotosLoaded[reportId] = true;
+      delete state.recordPhotoNeedsReload[reportId];
       state.recordPhotoLoading[reportId] = false;
       updateRecordPhotoContent(host, state, reportId);
     }).catch(function (error) {
@@ -2056,12 +2137,98 @@
     });
   }
 
+  function loadDraftPhotos(host, state, reportDate, retry) {
+    var draftId = "draft:" + reportDate;
+    if (!retry && (state.recordPhotosLoaded[draftId] || state.recordPhotoLoading[draftId])) return;
+    state.recordPhotoLoading[draftId] = true;
+    delete state.recordPhotoErrors[draftId];
+    renderView(host, state, active.context);
+    global.Solar91PortalAPI.request(
+      "/api/photos?link=washing_draft&link_id=" +
+      encodeURIComponent(state.washingPlant.plant_id + "|" + reportDate) +
+      "&phase_slots=true&window=all&limit=4&meta=false"
+    ).then(function (result) {
+      if (!active || active.host !== host || active.state !== state) return;
+      state.recordPhotos[draftId] = (result.items || []).map(function (photo) {
+        return Object.assign({}, photo, { reportDate: reportDate });
+      });
+      state.recordPhotosLoaded[draftId] = true;
+      state.recordPhotoLoading[draftId] = false;
+      renderView(host, state, active.context);
+      if (global.Solar91PhotoEvidence) global.Solar91PhotoEvidence.watch(host);
+    }).catch(function (error) {
+      if (!active || active.host !== host || active.state !== state) return;
+      state.recordPhotoLoading[draftId] = false;
+      state.recordPhotoErrors[draftId] = error.message || "Saved Before photos could not be loaded.";
+      renderView(host, state, active.context);
+    });
+  }
+
+  function uploadDraftBeforePhoto(host, state, reportDate, slot, file) {
+    var draftId = "draft:" + reportDate;
+    var key = recordPhotoKey(draftId, "before", slot);
+    if (!file || state.recordPhotoBusy[key]) return Promise.resolve(false);
+    if (!global.Solar91PhotoEvidence) {
+      state.recordPendingPhotos[key] = file;
+      state.recordPhotoErrors[key] = "Photo compression is unavailable. Reload and retry.";
+      renderView(host, state, active.context);
+      return Promise.resolve(false);
+    }
+    state.recordPendingPhotos[key] = file;
+    state.recordPhotoBusy[key] = true;
+    state.recordPhotoSubmissionIds = state.recordPhotoSubmissionIds || new WeakMap();
+    if (!state.recordPhotoSubmissionIds.has(file)) {
+      state.recordPhotoSubmissionIds.set(file, global.Solar91PhotoEvidence.submissionId());
+    }
+    delete state.recordPhotoErrors[key];
+    state.recordPhotoProgress[key] = "Preparing Before photo for upload…";
+    state.recordPhotoOpenId = draftId;
+    renderView(host, state, active.context);
+    return global.Solar91PhotoEvidence.upload({
+      plantId: state.washingPlant.plant_id,
+      category: "washing",
+      linkType: "washing_draft",
+      linkId: state.washingPlant.plant_id + "|" + reportDate,
+      phase: "before",
+      slot: slot,
+      files: [file],
+      submissionId: state.recordPhotoSubmissionIds.get(file),
+      onProgress: function (progress) {
+        state.recordPhotoProgress[key] = progress.message;
+        if (active && active.host === host && active.state === state) renderView(host, state, active.context);
+      }
+    }).then(function (result) {
+      if (!active || active.host !== host || active.state !== state) return false;
+      var photo = result.records && result.records[0];
+      state.recordPhotos[draftId] = (state.recordPhotos[draftId] || []).filter(function (item) {
+        return !(item.phase === "before" && Number(item.slot) === slot);
+      });
+      if (photo) state.recordPhotos[draftId].push(Object.assign({}, photo, { reportDate: reportDate }));
+      state.recordPhotosLoaded[draftId] = true;
+      state.recordPhotoBusy[key] = false;
+      delete state.recordPhotoProgress[key];
+      delete state.recordPendingPhotos[key];
+      delete state.recordPhotoErrors[key];
+      if (result.storage_warning && isStorageAdministrator()) state.recordNotice = result.storage_warning;
+      renderView(host, state, active.context);
+      if (global.Solar91PhotoEvidence) global.Solar91PhotoEvidence.watch(host);
+      return true;
+    }).catch(function (error) {
+      if (!active || active.host !== host || active.state !== state) return false;
+      state.recordPhotoBusy[key] = false;
+      delete state.recordPhotoProgress[key];
+      state.recordPhotoErrors[key] = error.message || "Before photo upload failed. Retry or remove it.";
+      renderView(host, state, active.context);
+      return false;
+    });
+  }
+
   function uploadRecordPhoto(host, state, input) {
     var reportId = input.dataset.reportId;
     var phase = input.dataset.phase;
     var slot = Number(input.dataset.slot);
     var file = input.files && input.files[0];
-    if (!file || !global.Solar91PhotoEvidence) return;
+    if (!file) return;
     var key = recordPhotoKey(reportId, phase, slot);
     if (state.recordPhotoBusy[key]) return;
     state.recordPendingPhotos[key] = file;
@@ -2072,14 +2239,21 @@
   }
 
   function uploadRecordPhotoFile(host, state, report, phase, slot, file) {
-    if (!file || !global.Solar91PhotoEvidence || !report || !report.id) return Promise.resolve(false);
+    if (!file || !report || !report.id) return Promise.resolve(false);
     var reportId = String(report.id);
     var key = recordPhotoKey(reportId, phase, slot);
     if (state.recordPhotoBusy[key]) return Promise.resolve(false);
+    if (!global.Solar91PhotoEvidence) {
+      state.recordPendingPhotos[key] = file;
+      state.recordPhotoErrors[key] = "Photo compression is unavailable. Reload and retry.";
+      updateRecordPhotoContent(host, state, reportId);
+      return Promise.resolve(false);
+    }
     state.recordPhotoBusy[key] = true;
     state.recordPhotoSubmissionIds = state.recordPhotoSubmissionIds || new WeakMap();
     if (!state.recordPhotoSubmissionIds.has(file)) state.recordPhotoSubmissionIds.set(file, global.Solar91PhotoEvidence.submissionId());
     delete state.recordPhotoErrors[key];
+    state.recordPhotoProgress[key] = "Preparing photo for upload…";
     state.recordPhotoOpenId = reportId;
     updateRecordPhotoContent(host, state, reportId);
     return global.Solar91PhotoEvidence.upload({
@@ -2090,9 +2264,17 @@
       phase: phase,
       slot: slot,
       files: [file],
-      submissionId: state.recordPhotoSubmissionIds.get(file)
+      submissionId: state.recordPhotoSubmissionIds.get(file),
+      onProgress: function (progress) {
+        state.recordPhotoProgress[key] = progress.message;
+        updateRecordPhotoContent(host, state, reportId);
+      }
     }).then(function (result) {
-      if (!active || active.host !== host || active.state !== state) return false;
+      if (!active || active.host !== host || active.state !== state) {
+        state.recordPhotoBusy[key] = false;
+        delete state.recordPhotoProgress[key];
+        return false;
+      }
       var photo = result.records && result.records[0];
       state.recordPhotos[reportId] = (state.recordPhotos[reportId] || []).filter(function (item) {
         return !(item.phase === phase && Number(item.slot) === slot);
@@ -2103,14 +2285,20 @@
       }));
       state.recordPhotosLoaded[reportId] = true;
       state.recordPhotoBusy[key] = false;
+      delete state.recordPhotoProgress[key];
       delete state.recordPendingPhotos[key];
       delete state.recordPhotoErrors[key];
       if (result.storage_warning && isStorageAdministrator()) state.recordNotice = result.storage_warning;
       updateRecordPhotoContent(host, state, reportId);
       return true;
     }).catch(function (error) {
-      if (!active || active.host !== host || active.state !== state) return false;
+      if (!active || active.host !== host || active.state !== state) {
+        state.recordPhotoBusy[key] = false;
+        delete state.recordPhotoProgress[key];
+        return false;
+      }
       state.recordPhotoBusy[key] = false;
+      delete state.recordPhotoProgress[key];
       state.recordPhotoErrors[key] = error.message || "Photo upload failed. The cleaning report is still saved.";
       updateRecordPhotoContent(host, state, reportId);
       return false;
@@ -2203,7 +2391,7 @@
           escape(row.error) + '</span>' +
         '<span class="ep-calendar__record-note" data-record-note' + (row.note ? "" : " hidden") + '>' +
           escape(row.note || "") + '</span>' +
-        '</div>' + (rowEntered(row) ? renderDraftRecordPhotos(state, row) : "");
+        '</div>' + (!row.full ? renderDraftRecordPhotos(state, row) : "");
     }).join("");
 
     return '<div class="ep-calendar__modal ep-calendar__record-modal" data-calendar-record-modal>' +
@@ -2910,6 +3098,33 @@
         if (selectedPhoto && global.Solar91PhotoEvidence) global.Solar91PhotoEvidence.open(selectedPhoto);
         return;
       }
+      var retryDraftLoad = event.target.closest("[data-record-draft-photo-retry-load]");
+      if (retryDraftLoad) {
+        loadDraftPhotos(host, active.state, retryDraftLoad.dataset.recordDraftPhotoRetryLoad, true);
+        return;
+      }
+      var retryDraftPhoto = event.target.closest("[data-record-draft-photo-retry]");
+      if (retryDraftPhoto) {
+        var retryDraftDate = retryDraftPhoto.dataset.recordDraftPhotoRetry;
+        var retryDraftKey = recordPhotoKey(
+          "draft:" + retryDraftDate, retryDraftPhoto.dataset.phase, Number(retryDraftPhoto.dataset.slot)
+        );
+        uploadDraftBeforePhoto(host, active.state, retryDraftDate,
+          Number(retryDraftPhoto.dataset.slot), active.state.recordPendingPhotos[retryDraftKey]);
+        return;
+      }
+      var discardDraftPhoto = event.target.closest("[data-record-draft-photo-discard]");
+      if (discardDraftPhoto) {
+        var discardDraftKey = recordPhotoKey(
+          "draft:" + discardDraftPhoto.dataset.recordDraftPhotoDiscard,
+          discardDraftPhoto.dataset.phase, Number(discardDraftPhoto.dataset.slot)
+        );
+        delete active.state.recordPendingPhotos[discardDraftKey];
+        delete active.state.recordPhotoErrors[discardDraftKey];
+        releaseDraftPhotoPreview(active.state, discardDraftKey);
+        renderView(host, active.state, active.context);
+        return;
+      }
       var photoRetry = event.target.closest("[data-washing-photo-retry]");
       if (photoRetry) {
         loadRecordPhotos(host, active.state, photoRetry.dataset.washingPhotoRetry, true);
@@ -2947,6 +3162,36 @@
         delete active.state.recordPendingPhotos[removeKey];
         releaseDraftPhotoPreview(active.state, removeKey);   // the preview holds the picture in memory
         renderView(host, active.state, active.context);
+        return;
+      }
+      var removeSavedDraftPhoto = event.target.closest("[data-record-draft-photo-saved-remove]");
+      if (removeSavedDraftPhoto) {
+        var savedDraftState = active.state;
+        var savedDraftDate = removeSavedDraftPhoto.dataset.date;
+        var savedDraftId = removeSavedDraftPhoto.dataset.recordDraftPhotoSavedRemove;
+        var savedDraftSlot = Number(removeSavedDraftPhoto.dataset.slot);
+        var savedDraftKey = recordPhotoKey("draft:" + savedDraftDate, "before", savedDraftSlot);
+        if (savedDraftState.recordPhotoBusy[savedDraftKey]) return;
+        savedDraftState.recordPhotoBusy[savedDraftKey] = true;
+        delete savedDraftState.recordPhotoErrors[savedDraftKey];
+        renderView(host, savedDraftState, active.context);
+        global.Solar91PortalAPI.request("/api/photos/" + encodeURIComponent(savedDraftId), { method: "DELETE" })
+          .then(function (result) {
+            if (!active || active.host !== host || active.state !== savedDraftState) return;
+            var savedDraftKeyId = "draft:" + savedDraftDate;
+            savedDraftState.recordPhotos[savedDraftKeyId] =
+              (savedDraftState.recordPhotos[savedDraftKeyId] || []).filter(function (item) {
+                return item.id !== savedDraftId;
+              });
+            savedDraftState.recordPhotoBusy[savedDraftKey] = false;
+            if (result.cleanup_warning) savedDraftState.recordPhotoErrors[savedDraftKey] = result.cleanup_warning;
+            renderView(host, savedDraftState, active.context);
+          }).catch(function (error) {
+            if (!active || active.host !== host || active.state !== savedDraftState) return;
+            savedDraftState.recordPhotoBusy[savedDraftKey] = false;
+            savedDraftState.recordPhotoErrors[savedDraftKey] = error.message || "Before photo could not be removed.";
+            renderView(host, savedDraftState, active.context);
+          });
         return;
       }
       var photoRemove = event.target.closest("[data-washing-photo-remove]");
@@ -3269,6 +3514,13 @@
         renderView(host, state, context);
       } else if (action.dataset.calendarAction === "save-record") {
         if (state.recordSaving || !canRecordWashing() || !state.washingSetup) return;
+        if (Object.keys(state.recordPhotoBusy).some(function (key) {
+          return key.indexOf("draft:") === 0 && state.recordPhotoBusy[key];
+        })) {
+          state.recordError = "Wait for Before photo uploads to finish, or retry/remove the photo before saving.";
+          renderView(host, state, context);
+          return;
+        }
         syncRecordRangeInputs(host, state);
         var rows = recordRows(state);
         var entries = [];
@@ -3343,8 +3595,20 @@
           });
           reports.forEach(function (report) {
             state.washingReports.push(report);
-            state.recordPhotos[report.id] = [];
-            state.recordPhotosLoaded[report.id] = true;
+            var draftId = "draft:" + report.report_date;
+            var savedDraftPhotos = state.recordPhotos[draftId] || [];
+            state.recordPhotos[report.id] = savedDraftPhotos.map(function (photo) {
+              return Object.assign({}, photo, {
+                linkType: "washing",
+                reportDate: report.report_date
+              });
+            });
+            state.recordPhotosLoaded[report.id] = !!state.recordPhotosLoaded[draftId];
+            state.recordPhotoNeedsReload[report.id] = !state.recordPhotosLoaded[report.id];
+            delete state.recordPhotos[draftId];
+            delete state.recordPhotosLoaded[draftId];
+            delete state.recordPhotoLoading[draftId];
+            delete state.recordPhotoErrors[draftId];
           });
           var uploads = [];
           reports.forEach(function (report) {
@@ -3378,6 +3642,13 @@
             });
           }, Promise.resolve()).then(function () {
             if (!active || active.host !== host || active.state !== state) return;
+            reports.forEach(function (report) {
+              if (!state.recordPhotoNeedsReload[report.id] || !uploads.some(function (item) {
+                return String(item.report.id) === String(report.id);
+              })) return;
+              state.recordPhotosLoaded[report.id] = false;
+              loadRecordPhotos(host, state, String(report.id), true);
+            });
             state.recordNotice = "Saved " + result.saved + " module cleaning day" +
               (result.saved === 1 ? "" : "s") + ".";
             if (uploads.length) {
@@ -3403,6 +3674,9 @@
       if (event.target.matches("[data-record-draft-photos]")) {
         active.state.recordPhotoOpenId = event.target.open
           ? "draft:" + event.target.dataset.recordDraftPhotos : "";
+        if (event.target.open) loadDraftPhotos(
+          host, active.state, event.target.dataset.recordDraftPhotos, false
+        );
         return;
       }
       if (!event.target.matches("[data-record-photos]")) return;
@@ -3430,10 +3704,14 @@
         var draftRow = recordRows(draftState).find(function (item) {
           return item.date === draftDate && !item.report;
         });
-        if (!draftRow || !rowEntered(draftRow)) return;
-        draftState.recordPendingPhotos[recordPhotoKey("draft:" + draftDate, draftPhase, draftSlot)] = draftFile;
+        if (!draftRow || draftRow.full) return;
         draftState.recordPhotoOpenId = "draft:" + draftDate;
-        renderView(host, draftState, active.context);
+        if (draftPhase === "before") {
+          uploadDraftBeforePhoto(host, draftState, draftDate, draftSlot, draftFile);
+        } else {
+          draftState.recordPendingPhotos[recordPhotoKey("draft:" + draftDate, draftPhase, draftSlot)] = draftFile;
+          renderView(host, draftState, active.context);
+        }
         return;
       }
       if (event.target.matches("[data-washing-photo-file]")) {

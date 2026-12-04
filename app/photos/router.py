@@ -37,7 +37,7 @@ from app.storage.usage import adjust_bucket_usage, bucket_usage_bytes
 
 router = APIRouter(prefix="/api/photos", tags=["Photo Intelligence"])
 CATEGORIES = {"issue", "pm", "washing", "inventory", "safety", "other"}
-LINK_TYPES = {"issue", "pm", "washing", "inventory"}
+LINK_TYPES = {"issue", "pm", "washing", "washing_draft", "inventory"}
 EXTENSIONS = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
 MAX_FILES = 10
 MAX_ISSUE_PHOTOS = 4   # one ticket's evidence; the Raise issue form offers the same four
@@ -83,6 +83,15 @@ def _resolve_link(db: Session, plant_id: uuid.UUID, kind: str | None, ref: str |
         return None, None
     if kind not in LINK_TYPES or not ref or len(ref) > 120:
         raise HTTPException(422, "Choose a valid linked record or leave both fields empty")
+    if kind == "washing_draft":
+        from app.photos.washing_drafts import parse_washing_draft_ref
+        try:
+            draft_plant_id, _report_date = parse_washing_draft_ref(ref)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if draft_plant_id != plant_id:
+            raise HTTPException(422, "The photo draft belongs to another plant")
+        return kind, ref
     models = {
         "issue": (Issue, Issue.ticket_no),
         "pm": (OMTask, OMTask.work_order_no),
@@ -90,6 +99,8 @@ def _resolve_link(db: Session, plant_id: uuid.UUID, kind: str | None, ref: str |
         "inventory": (InventoryItem, InventoryItem.legacy_id),
     }
     model, field = models[kind]
+    washing_draft_date = None
+    washing_draft_existing_id = None
     if kind == "washing":
         try:
             val = uuid.UUID(ref)
@@ -140,7 +151,7 @@ def links(db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends
           plant_id: uuid.UUID, kind: str, q: str = ""):
     _role(user)
     _plant(db, user, plant_id)
-    if kind not in LINK_TYPES:
+    if kind not in LINK_TYPES or kind == "washing_draft":
         raise HTTPException(422, "Unsupported link type")
     q = q.strip()[:80]
     if kind == "issue":
@@ -169,8 +180,8 @@ def list_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User, D
                 meta: bool = True, cursor: str | None = Query(None, max_length=200),
                 phase_slots: bool = False):
     _role(user)
-    if phase_slots and (link != "washing" or not link_id):
-        raise HTTPException(422, "Photo slot lookup requires a module cleaning report link")
+    if phase_slots and (link not in {"washing", "washing_draft"} or not link_id):
+        raise HTTPException(422, "Photo slot lookup requires a Module Cleaning link")
     allowed = user_scoped_plant_ids(db, user)
     if allowed is not None and not allowed:
         return {"items": [], "total": 0, "summary": {"inWindow":0,"today":0,"awaiting":0,"unlinked":0}, "days": {}, "facets": {"uploaders":[],"issues":[]},
@@ -672,6 +683,7 @@ def photo_gallery_activity(
     _photo_gallery_role(user)
     actions = (
         "Uploaded washing photo evidence", "Removed washing photo evidence",
+        "Uploaded Module Cleaning Before photo draft", "Removed Module Cleaning Before photo draft",
         "Uploaded site issue photo evidence", "Uploaded PM photo evidence",
         "Linked PM photo to checklist checkpoint", "Replaced PM checkpoint photo",
         "Deleted module cleaning photo", *PHOTO_EVIDENCE_SWEEP_ACTIONS.values(),
@@ -834,6 +846,16 @@ def delete_photo(photo_id: uuid.UUID, db: Annotated[Session, Depends(get_db)],
             action="Removed washing photo evidence", module="Washing",
             entity_type="washing_daily_report", entity_id=str(link_id),
             metadata_json={"photo_id": str(photo.id), "plant_id": str(photo.plant_id),
+                           "uploader": photo.uploader_name, "file_name": photo.file_name},
+        ))
+    elif photo.link_type == "washing_draft":
+        _check_washing_draft_write(db, user, photo.plant_id, link_id)
+        db.add(AuditLog(
+            user_id=user.id, actor_name=user.display_name,
+            action="Removed Module Cleaning Before photo draft", module="Washing",
+            entity_type="washing_photo_draft", entity_id=str(link_id),
+            metadata_json={"photo_id": str(photo.id), "plant_id": str(photo.plant_id),
+                           "phase": photo.phase, "slot": photo.slot,
                            "uploader": photo.uploader_name, "file_name": photo.file_name},
         ))
     elif photo.link_type == "issue":
@@ -1046,6 +1068,31 @@ def _check_washing_photo_write(db: Session, user: User, link_id: str | None) -> 
     return report
 
 
+def _check_washing_draft_write(
+    db: Session, user: User, plant_id: uuid.UUID, link_id: str | None
+) -> date:
+    from app.photos.washing_drafts import parse_washing_draft_ref
+    from app.scheduled.washing_cycles import (
+        _locked_report_plant, _validate_report_date,
+    )
+
+    try:
+        draft_plant_id, report_date = parse_washing_draft_ref(link_id or "")
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if draft_plant_id != plant_id:
+        raise HTTPException(422, "The photo draft belongs to another plant")
+    plant, _config, manager, _total_tables = _locked_report_plant(db, user, plant_id)
+    _validate_report_date(user, manager, report_date)
+    existing_report = db.scalar(select(WashingDailyReport.id).where(
+        WashingDailyReport.plant_id == plant.id,
+        WashingDailyReport.report_date == report_date,
+    ).limit(1))
+    if existing_report is not None:
+        raise HTTPException(409, "A Module Cleaning entry already exists for this date")
+    return report_date
+
+
 def _sync_issue_photo_count(db: Session, ticket_no: str | None) -> int | None:
     if not ticket_no:
         return None
@@ -1153,6 +1200,15 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
         elif category == "other":
             # A generic attachment through the report evidence flow uses the same write scope.
             washing_report = _check_washing_photo_write(db, user, ref)
+    elif kind == "washing_draft":
+        if category != "washing" or phase != "before" or slot not in {1, 2, 3, 4} or len(files) != 1:
+            raise HTTPException(422, "A Module Cleaning draft accepts one Before photo in slots 1 to 4")
+        washing_draft_date = _check_washing_draft_write(db, user, plant.id, ref)
+        occupied = db.scalar(select(SitePhoto).where(
+            SitePhoto.link_type == "washing_draft", SitePhoto.link_id == ref,
+            SitePhoto.phase == "before", SitePhoto.slot == slot,
+        ))
+        washing_draft_existing_id = occupied.id if occupied else None
     if pm_tracking_activity:
         if user.role not in {"Site Engineer", "Assignee", "O&M Head"} or (plant.status or "").casefold() == "inactive":
             raise HTTPException(403, "Only a scoped Site Engineer, Assignee or O&M Head can record PM evidence")
@@ -1188,7 +1244,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
             raise HTTPException(422, "Choose one Before or After PM checkpoint photo")
     elif pm_tracking_activity and (phase is not None or slot is not None or category != "pm"):
         raise HTTPException(422, "PM activity evidence must be uploaded without checkpoint slots")
-    elif kind != "washing" and (phase is not None or slot is not None):
+    elif kind not in {"washing", "washing_draft"} and (phase is not None or slot is not None):
         raise HTTPException(422, "Photo phase and slot are only valid for module cleaning or PM checkpoints")
     if kind == "issue":
         if len(files) < 2:
@@ -1211,6 +1267,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
         from app.core.timeutil import business_today
 
         def validate_pm_activity(activity_row):
+            today = business_today()
             if activity_row is None or activity_row.plant_id != plant.id:
                 raise HTTPException(404, "PM activity not found at this plant")
             if user.role not in {"Site Engineer", "Assignee", "O&M Head"} or (plant.status or "").casefold() == "inactive":
@@ -1223,8 +1280,9 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                              and phase == "after" and slot in PM_SLOT_SET and checklist_item_id
                              and any(c.get("id") == checklist_item_id and c.get("result") == "Not OK"
                                      for c in (activity_row.checklist or [])))
-            if not rectification and (activity_row.status not in {"Scheduled", "Returned"} or activity_row.scheduled_on > business_today()
-                    or activity_row.equipment not in CHECKLISTS or _blocker(activity_row, first_open)):
+            if not rectification and (activity_row.status not in {"Scheduled", "Returned"} or activity_row.scheduled_on > today
+                    or activity_row.equipment not in CHECKLISTS or
+                    _blocker(activity_row, first_open, today)):
                 raise HTTPException(409, "PM activity is not open for recording")
             if checklist_item_id:
                 item_ids = {_checklist_item_id(activity_row.id, task) for task in _checks_for(activity_row)}
@@ -1275,7 +1333,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                 )
     elif checklist_item_id and kind != "pm":
         raise HTTPException(422, "checklist_item_id is only valid for PM photos")
-    if category == "washing" and kind != "washing":
+    if category == "washing" and kind not in {"washing", "washing_draft"}:
         raise HTTPException(422, "Module cleaning photos must be linked to a daily report")
     # Cheap checks of every file (type, size, magic bytes) before anything is decoded or stored.
     for file in files:
@@ -1303,10 +1361,10 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
             raise HTTPException(415, "The selected file is not a valid JPEG, PNG, or WebP photo")
     # Checks are done: hand the pooled connection back while photos are decoded and sent to Storage.
     replacing = None
-    if kind == "washing":
+    if kind in {"washing", "washing_draft"}:
         if phase is not None:
             replacing = db.scalar(select(SitePhoto).where(
-                SitePhoto.link_type == "washing", SitePhoto.link_id == ref,
+                SitePhoto.link_type == kind, SitePhoto.link_id == ref,
                 SitePhoto.phase == phase, SitePhoto.slot == slot
             ))
     if replace_photo_id:
@@ -1364,7 +1422,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
             thumb_path = f"site-photo-thumbnails/{plant.id}/{photo_id}.webp"
             storage.upload(thumb_path, thumbnail, "image/webp")
             uploaded.append(thumb_path)
-            if replacing is not None and not replace_photo_id:
+            if replacing is not None and not replace_photo_id and kind != "washing_draft":
                 db.delete(replacing)
                 db.flush()
                 replacing = None
@@ -1374,7 +1432,8 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                             file_name=(file.filename or ("evidence.pdf" if mime == "application/pdf" else "photo"))[:255],
                             content_type=stored_type, size_bytes=len(stored_data),
                             thumbnail_size_bytes=len(thumbnail), width=width, height=height,
-                            phase=phase if kind in {"washing", "pm"} else None, slot=slot if kind in {"washing", "pm"} else None,
+                            phase=phase if kind in {"washing", "washing_draft", "pm"} else None,
+                            slot=slot if kind in {"washing", "washing_draft", "pm"} else None,
                             checklist_item_id=checklist_item_id if kind == "pm" else None,
                             submission_id=submission_id, submission_index=index if submission_id else None))
             if mime != "application/pdf":
@@ -1451,6 +1510,18 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                 if not current.checklist:
                     current.checklist = [{"id": _checklist_item_id(current.id, task), "task": task}
                                          for task in _checks_for(current)]
+        if kind == "washing_draft":
+            _check_washing_draft_write(db, user, plant.id, ref)
+            current = db.scalar(select(SitePhoto).where(
+                SitePhoto.link_type == "washing_draft", SitePhoto.link_id == ref,
+                SitePhoto.phase == "before", SitePhoto.slot == slot,
+            ).with_for_update())
+            current_id = current.id if current else None
+            if current_id != washing_draft_existing_id:
+                raise HTTPException(409, "This Before photo slot changed during upload; refresh and retry")
+            if current is not None:
+                db.delete(current)
+                db.flush()
         db.add_all(records)
         db.flush()
         issue_photo_count = None
@@ -1490,6 +1561,18 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                                 "uploaded_at": photo.created_at.isoformat()} for photo in records],
                     "plant_id": str(plant.id), "plant_code": plant.site_code,
                     "plant_name": plant.plant_name, "report_id": str(ref),
+                },
+            ))
+        elif kind == "washing_draft":
+            db.add(AuditLog(
+                user_id=user.id, actor_name=user.display_name,
+                action="Uploaded Module Cleaning Before photo draft", module="Washing",
+                entity_type="washing_photo_draft", entity_id=str(ref),
+                metadata_json={
+                    "photo_ids": [str(photo.id) for photo in records],
+                    "plant_id": str(plant.id), "report_date": washing_draft_date.isoformat(),
+                    "phase": phase, "slot": slot,
+                    "replaced_photo_id": str(washing_draft_existing_id) if washing_draft_existing_id else None,
                 },
             ))
         if kind == "issue":

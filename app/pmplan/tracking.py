@@ -145,9 +145,10 @@ def _role_scope(db: Session, user: User):
     return user_scoped_plant_ids(db, user)
 
 
-def _blocker(row: PMTrackingActivity, first_open: PMTrackingActivity | None):
-    # Same-date activities can proceed together. A one-time grant bypasses its own row.
-    if (row.status in {"Scheduled", "Returned"} and first_open is not None
+def _blocker(row: PMTrackingActivity, first_open: PMTrackingActivity | None, today: date):
+    # Earlier work can block an activity only before its own scheduled date arrives.
+    # Same-date activities proceed together, and a one-time grant bypasses its own row.
+    if (row.scheduled_on > today and row.status in {"Scheduled", "Returned"} and first_open is not None
             and first_open.scheduled_on < row.scheduled_on and row.permission != "Granted"):
         return first_open
     return None
@@ -572,7 +573,7 @@ def tracking_month(db: Annotated[Session, Depends(get_db)], user: Annotated[User
         daily_codes = {entry.get("plantSiteCode") for entry in legacy}
         portfolio_plants = [plant for plant in portfolio_plants if plant.id in daily_ids or plant.site_code in daily_codes]
     raised = raised_tickets(db, rows) if not summary else {}
-    activities = [_out(r, _blocker(r, first_open.get(r.plant_id)), user, today, summary=summary,
+    activities = [_out(r, _blocker(r, first_open.get(r.plant_id), today), user, today, summary=summary,
                        raised=raised.get(str(r.id)), pm_owner_id=pm_owner_ids.get(r.plant_id),
                        photo_count=photo_metadata.get(str(r.id), {}).get("count", 0),
                        photo_slots=photo_metadata.get(str(r.id), {}).get("slots", [])) for r in rows]
@@ -620,8 +621,9 @@ def bulk_grant_options(db: Annotated[Session, Depends(get_db)],
     rows = _rows(db, plant_ids, first, last, summary=True)
     first_open = _first_open_by_plant(rows)
     activities = []
+    today = business_today()
     for row in rows:
-        blocker = _blocker(row, first_open.get(row.plant_id))
+        blocker = _blocker(row, first_open.get(row.plant_id), today)
         if (row.equipment in CHECKLISTS and row.status in {"Scheduled", "Returned"}
                 and row.permission in {"None", "Denied", "Requested"} and blocker):
             activities.append({
@@ -678,7 +680,7 @@ def bulk_grant(payload: BulkGrantRequest, db: Annotated[Session, Depends(get_db)
     first_open = _first_open_by_plant(sequence_rows)
     today = business_today()
     for row in rows:
-        blocker = _blocker(row, first_open.get(row.plant_id))
+        blocker = _blocker(row, first_open.get(row.plant_id), today)
         caps = _out(row, blocker, user, today)
         if row.equipment not in CHECKLISTS or not caps["can_grant"]:
             raise HTTPException(409, f"{row.equipment_id} is no longer a blocked activity eligible for authorization. Refresh and retry.")
@@ -726,7 +728,7 @@ def tracking_action(activity_id: uuid.UUID, payload: TrackingAction,
     first, last = _bounds(row.scheduled_on.strftime("%Y-%m"))
     first_open = _first_open_by_plant(_rows(db, [target_plant], first, last)).get(target_plant)
     today = business_today()
-    caps = _out(row, _blocker(row, first_open), user, today)
+    caps = _out(row, _blocker(row, first_open, today), user, today)
     before = _snapshot(row)
     action, reason = payload.action, payload.reason.strip()
     now = datetime.now(timezone.utc)

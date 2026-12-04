@@ -116,6 +116,9 @@ class SitePhoto(Base):
         Index("ux_site_photos_washing_slot", "link_type", "link_id", "phase", "slot", unique=True,
               postgresql_where=text("link_type = 'washing' AND phase IS NOT NULL"),
               sqlite_where=text("link_type = 'washing' AND phase IS NOT NULL")),
+        Index("ux_site_photos_washing_draft_slot", "link_type", "link_id", "phase", "slot", unique=True,
+              postgresql_where=text("link_type = 'washing_draft' AND phase IS NOT NULL"),
+              sqlite_where=text("link_type = 'washing_draft' AND phase IS NOT NULL")),
         Index("ux_site_photos_pm_checkpoint_slot", "link_type", "link_id", "checklist_item_id", "phase", "slot",
               unique=True,
               postgresql_where=text("link_type = 'pm' AND checklist_item_id IS NOT NULL AND phase IS NOT NULL AND slot IS NOT NULL"),
@@ -853,6 +856,26 @@ class MovableAsset(Base, TimestampMixin):
     units: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     __table_args__ = (UniqueConstraint("plant_id", "part"),)
+
+
+class MovableAssetEdit(Base, TimestampMixin):
+    """Site Engineer changes awaiting approval before movable-asset counts are applied."""
+    __tablename__ = "movable_asset_edits"
+    id: Mapped[uuid.UUID] = uuid_pk()
+    plant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("plants.id", ondelete="CASCADE"), nullable=False)
+    submitted_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    submitted_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    changes: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="Pending")
+    reviewed_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    reviewed_name: Mapped[str | None] = mapped_column(String(255))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_note: Mapped[str | None] = mapped_column(Text)
+    __table_args__ = (
+        Index("ux_movable_asset_edits_one_pending", "plant_id", unique=True,
+              postgresql_where=text("status = 'Pending'"), sqlite_where=text("status = 'Pending'")),
+        Index("ix_movable_asset_edits_plant_created", "plant_id", "created_at"),
+    )
 
 
 class BomItem(Base, TimestampMixin):

@@ -218,6 +218,7 @@
     // is fetched by the viewer on an explicit click). Keyed by ticket number.
     issuePhotos: {},
     photoBusy: {},
+    photoUploadProgress: {},
     photoError: "",
     selectedIssuePlantCode: "",
     // A ticket whose photos failed to upload. The ticket itself is already saved, so the retry
@@ -228,9 +229,7 @@
   var active = null;
   var wiredHost = null;
 
-  // Raise issue takes at most four photos. Each is downscaled in the browser (2048 px, WebP)
-  // before it leaves the phone, so a field upload costs a fraction of a camera original and the
-  // bucket is not filled by full-resolution JPEGs.
+  // Raise issue takes at most four photos. Each is compressed in the browser before upload.
   var MAX_ISSUE_PHOTOS = 4;
 
   function photoEvidence() {
@@ -3115,20 +3114,32 @@
   function uploadIssuePhotos(issue, files, submissionId) {
     var evidence = photoEvidence();
     if (!evidence) {
-      state.submitNotice = "Ticket saved. The photo uploader is still loading — open the ticket to add photos.";
+      state.pendingPhotos = {
+        ticket: issue.id, plantId: issue.plantId,
+        files: files, submissionId: submissionId
+      };
+      state.submitNotice = "Ticket " + issue.id +
+        " was saved, but photo compression is unavailable. Reload and retry the photos.";
       return Promise.resolve(null);
     }
     state.pendingPhotos = null;
     state.photoBusy[issue.id] = true;
+    state.photoUploadProgress[issue.id] = "Preparing photos for upload…";
     return evidence.upload({
       plantId: issue.plantId,
       category: "issue",
       linkType: "issue",
       linkId: issue.id,
       submissionId: submissionId,
-      files: files
+      files: files,
+      onProgress: function (progress) {
+        state.photoUploadProgress[issue.id] = progress.message;
+        state.submitNotice = progress.message + " · " + issue.id;
+        renderView();
+      }
     }).then(function (result) {
       state.photoBusy[issue.id] = false;
+      delete state.photoUploadProgress[issue.id];
       state.issuePhotos[issue.id] = (result && result.records) || [];
       // photo_count is kept by the server across linked photos and legacy evidence alike.
       // Take its number, and never guess one from this submission: a retry answers with the
@@ -3143,6 +3154,7 @@
       return result;
     }).catch(function (error) {
       state.photoBusy[issue.id] = false;
+      delete state.photoUploadProgress[issue.id];
       // The ticket stays. Keep the same submission id so the retry is the same submission.
       state.pendingPhotos = {
         ticket: issue.id, plantId: issue.plantId,
@@ -3213,7 +3225,7 @@
       return;
     }
     state.photoError = "";
-    state.submitNotice = "Uploading photos for " + ticket + "…";
+    state.submitNotice = "Preparing photos for " + ticket + "…";
     renderView();
     uploadIssuePhotos(issue, files, submissionIdFor()).then(function (result) {
       delete state.issuePhotos[ticket];
@@ -3252,9 +3264,11 @@
     var canChange = canEditIssue(issue) && state.liveMode;
     var body;
     if (busy && !photos) {
-      body = '<p class="ep-issues__photo-status" role="status">Loading photos…</p>';
+      body = '<p class="ep-issues__photo-status" role="status">' +
+        escape(state.photoUploadProgress[issue.id] || "Loading photos…") + '</p>';
     } else if (photos && photos.length) {
-      body = (busy ? '<p class="ep-issues__photo-status" role="status">Uploading photos…</p>' : "") +
+      body = (busy ? '<p class="ep-issues__photo-status" role="status">' +
+        escape(state.photoUploadProgress[issue.id] || "Uploading photos…") + '</p>' : "") +
         '<div class="ep-issues__photo-grid">' + photos.map(function (photo) {
         return '<figure class="ep-issues__photo">' +
           '<button type="button" class="ep-issues__photo-open" data-issue-photo-open="' +
@@ -3385,15 +3399,20 @@
       });
       steps.push(function () {
         // The resolve call needs the evidence ids this endpoint returns, so these photos still
-        // post as files. They are downscaled first all the same: a fix photo costs the bucket
-        // the same 2048px WebP as any other, not a 5 MB camera original.
+        // post as files, after passing through the shared client-side compressor.
         var evidence = photoEvidence();
         var ready = !photos.length
           ? Promise.resolve([])
-          : (evidence ? evidence.prepare(photos)
-            : Promise.resolve(photos.map(function (file) { return { blob: file, name: file.name }; })));
+          : (evidence
+            ? evidence.prepare(photos, function (progress) {
+              state.submitNotice = progress.message;
+              renderView();
+            })
+            : Promise.reject(new Error("Photo compression is unavailable; reload and retry.")));
         return ready.then(function (prepared) {
           if (!prepared.length) return [];
+          state.submitNotice = "Uploading optimized resolution photos…";
+          renderView();
           var files = new FormData();
           prepared.forEach(function (item) { files.append("files", item.blob, item.name); });
           return api.request(base + "/evidence", { method: "POST", body: files });

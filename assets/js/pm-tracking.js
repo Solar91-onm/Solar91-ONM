@@ -30,7 +30,7 @@
   const option = (value,label,current) => `<option value="${e(value)}"${value===current?" selected":""}>${e(label)}</option>`;
   const count = (r, predicate) => r.filter(predicate).length;
   const stats = r => ({total:r.length,approved:count(r,a=>a.status==="Approved"),pending:count(r,a=>a.status==="Pending approval"),returned:count(r,a=>a.status==="Returned"),late:count(r,a=>a.late),locked:count(r,a=>!!a.blocker),requests:count(r,a=>a.permission==="Requested"&&!!a.blocker)});
-  // Primary states are mutually exclusive. Past due and locked can overlap with them.
+  // Only activities whose own scheduled date has not arrived can still be sequence-locked.
   function distribution(r){const result={Approved:0,"Pending approval":0,Returned:0,Overdue:0,Scheduled:0};for(const a of r){const state=a.status==="Approved"?"Approved":a.status==="Pending approval"?"Pending approval":a.status==="Returned"?"Returned":a.late?"Overdue":"Scheduled";result[state]++;}return result;}
   function statusSegments(r){const parts=Object.entries(distribution(r)).filter(([,n])=>n);const desc=parts.map(([label,n])=>`${label}: ${n}`).join(' · ');return `<div class="s91pm-segments" role="img" aria-label="${e(desc)}" title="${e(desc)}">${parts.map(([label,n])=>`<i class="s91pm-seg-${tones[label]}" style="flex:${n}"></i>`).join('')}</div><small class="s91pm-segment-label">${parts.map(([label,n])=>`${e(label)} ${n}`).join(' · ')}</small>`;}
 
@@ -191,7 +191,7 @@
   }
   function plant(s,p) {
     const r=rollup(s,p), n=stats(r), l=old(s,p), first=r.find(a=>a.status!=="Approved"), filtered=r.filter(a=>matches(a,s));
-    return header(s,p)+kpis(s,r,false)+`<div class="s91pm-plant-grid"><section class="s91pm-panel"><div class="s91pm-section-head"><div><h2>Equipment-wise progress</h2></div>${pill(plantStatus(r,p),plantTone(plantStatus(r,p)))}</div><div class="s91pm-eq-grid">${s.data.categories.map(c=>`<div class="s91pm-eq"><b>${e(c)}</b>${cell(s,p,c)}${!s.data.covered.includes(c)?'<small>Existing workflow</small>':c.startsWith('4 Pole')?'<small>Four Pole · ACDB · Auxiliary TX</small>':""}</div>`).join("")}</div></section><section class="s91pm-panel"><div class="s91pm-section-head"><div><h2>Sequence control</h2><p>Earlier dates must be approved first.</p></div></div>${first?`<div class="s91pm-next"><small>FIRST UNRESOLVED ACTIVITY</small><strong>${e(first.equipment_id)}</strong><span>${dlabel(first.date)} · ${e(first.label)}</span>${btn(first.can_submit?"Record PM":first.can_review?"Review PM":"Open activity","event",`data-id="${e(first.id)}"`,true)}</div>`:`<div class="s91pm-empty">${n.total?'All assigned activities approved.':'No assigned activities for this month.'}</div>`}<div class="s91pm-totals"><div><b>${n.locked}</b><small>Locked activities</small></div><div><b>${n.requests}</b><small>Permission requests</small></div><div><b>${n.pending}</b><small>Pending reviews</small></div></div><p class="s91pm-foot">An authorised override unlocks one activity, not the missed earlier task.</p></section></div>${registerPanel(s,p,r,filtered)}<section class="s91pm-panel"><div class="s91pm-section-head"><div><h2>Existing schedule & work orders</h2><p>${l.length} records · planning context; not part of new checklist totals.</p></div></div>${rowTable(s,l.filter(a=>matches(a,s)))}</section>`;
+    return header(s,p)+kpis(s,r,false)+`<div class="s91pm-plant-grid"><section class="s91pm-panel"><div class="s91pm-section-head"><div><h2>Equipment-wise progress</h2></div>${pill(plantStatus(r,p),plantTone(plantStatus(r,p)))}</div><div class="s91pm-eq-grid">${s.data.categories.map(c=>`<div class="s91pm-eq"><b>${e(c)}</b>${cell(s,p,c)}${!s.data.covered.includes(c)?'<small>Existing workflow</small>':c.startsWith('4 Pole')?'<small>Four Pole · ACDB · Auxiliary TX</small>':""}</div>`).join("")}</div></section><section class="s91pm-panel"><div class="s91pm-section-head"><div><h2>Sequence control</h2><p>Each activity opens on its scheduled date; reschedule earlier missed work if needed.</p></div></div>${first?`<div class="s91pm-next"><small>FIRST UNRESOLVED ACTIVITY</small><strong>${e(first.equipment_id)}</strong><span>${dlabel(first.date)} · ${e(first.label)}</span>${btn(first.can_submit?"Record PM":first.can_review?"Review PM":"Open activity","event",`data-id="${e(first.id)}"`,true)}</div>`:`<div class="s91pm-empty">${n.total?'All assigned activities approved.':'No assigned activities for this month.'}</div>`}<div class="s91pm-totals"><div><b>${n.locked}</b><small>Locked activities</small></div><div><b>${n.requests}</b><small>Permission requests</small></div><div><b>${n.pending}</b><small>Pending reviews</small></div></div><p class="s91pm-foot">An authorised override unlocks one future activity, not the missed earlier task.</p></section></div>${registerPanel(s,p,r,filtered)}<section class="s91pm-panel"><div class="s91pm-section-head"><div><h2>Existing schedule & work orders</h2><p>${l.length} records · planning context; not part of new checklist totals.</p></div></div>${rowTable(s,l.filter(a=>matches(a,s)))}</section>`;
   }
   function calendar(s,p) {
     const all=[...s.activities,...s.legacy].filter(a=>!p||a.plant_id===p.id).sort((a,b)=>a.date.localeCompare(b.date)||a.equipment_id.localeCompare(b.equipment_id));
@@ -353,13 +353,13 @@
     const stats=photoEvidenceStats(a,form);
     const progress=form.querySelector('[data-pmx-photo-progress]');
     if(progress){
-      progress.textContent=!a.checklistItemIds?.length
+      progress.textContent=s.photoProgress||(!a.checklistItemIds?.length
         ?'Checkpoint photo assignments are unavailable. Refresh before submitting.'
         :stats.required===0
           ?'No checkpoint photos are needed for the selected N/A results.'
           :`${stats.captured}/${stats.required} required checkpoint photos captured.`+
-            (ready?'':' Capture the remaining photos to submit.');
-      progress.classList.toggle('is-complete',ready);
+            (ready?'':' Capture the remaining photos to submit.'));
+      progress.classList.toggle('is-complete',ready&&!s.photoProgress);
     }
     const submit=form.querySelector('[type="submit"]');
     if(submit)submit.disabled=!ready||!!s.photoBusy||!!pending||draft.length>0;
@@ -626,11 +626,12 @@
         s.photoPending=s.photoPending||new Map();
         s.photoDrafts=s.photoDrafts||new Map();
         async function send(pending){
-          s.photoBusy=true;s.photoUploading=true;refreshPhotoEvidence(form,a,s);
+          s.photoBusy=true;s.photoUploading=true;s.photoProgress='Preparing photos for upload…';refreshPhotoEvidence(form,a,s);
           try{
             const result=await global.Solar91PhotoEvidence.upload({
               plantId,category:'pm',linkType:'pm',linkId:activityId,
-              files:pending.files,submissionId:pending.id,...(pending.itemId?{checklistItemId:pending.itemId,phase:pending.phase,slot:pending.slot,replacePhotoId:pending.replacePhotoId}:{})
+              files:pending.files,submissionId:pending.id,...(pending.itemId?{checklistItemId:pending.itemId,phase:pending.phase,slot:pending.slot,replacePhotoId:pending.replacePhotoId}:{}),
+              onProgress:progress=>{s.photoProgress=progress.message;refreshPhotoEvidence(form,a,s);}
             });
             if(!result.persisted)throw new Error('Upload not confirmed');
             if(typeof result.pm_photo_count!=="number")throw new Error('Server did not confirm the photo count; retry to reconcile.');
@@ -652,7 +653,7 @@
             global.Solar91PortalToast?.success('Photos uploaded',`${a.equipment_id} · ${a.photo_count} captured`);
           }catch(err){
             global.Solar91PortalToast?.error('Photo not saved',err.message||'Reconnect and retry.');
-          }finally{s.photoBusy=false;s.photoUploading=false;refreshPhotoEvidence(form,a,s);}
+          }finally{s.photoBusy=false;s.photoUploading=false;s.photoProgress='';refreshPhotoEvidence(form,a,s);}
         }
         if(s.photoPending.has(activityId)){send(s.photoPending.get(activityId));return;}
         if(itemId&&s.photoDrafts.get(activityId)?.length){global.Solar91PortalToast?.info("Finish current capture","Confirm or discard pending general photos first.");return;}

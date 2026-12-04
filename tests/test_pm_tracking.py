@@ -70,68 +70,42 @@ def engineer(client,db,plant,email="se@example.com"):
     return u
 
 
-def test_approval_sequence_override_and_scopes(client,db,monkeypatch):
-    plant, other, rows=setup_rows(db,monkeypatch)
+def test_due_activities_unlock_without_earlier_approval(client,db,monkeypatch):
+    plant, _, rows=setup_rows(db,monkeypatch)
     engineer(client,db,plant)
-    seed_pm_photos(db, rows[0])
     seed_pm_photos(db, rows[1])
-    s=state(client); assert s['INV-01']['can_submit']; assert s['INV-02']['label']=='Locked'
+    s=state(client)
+    assert s['INV-01']['status']=='Scheduled'
+    assert s['INV-02']['can_submit'] and s['INV-02']['label']=='Overdue'
+    assert s['INV-02']['blocker'] is None
     assert client.get(BASE,params={'month':MONTH,'site_code':'ALN01'}).status_code==404
     assert submit(client,rows[4]).status_code==404
-    assert submit(client,rows[1]).status_code==409
-    assert submit(client,rows[0],[]).status_code==422
-    assert submit(client,rows[0],[{'result':'Not OK'}]*len(CHECKLISTS['Inverter'])).status_code==422
-    assert submit(client,rows[0]).status_code==200
-    assert state(client)['INV-01']['status']=='Pending approval'
-    assert state(client)['INV-02']['label']=='Locked'
-    assert act(client,rows[0],'approve').status_code==409
-    assert act(client,rows[1],'request','Engineer available today').status_code==200
-    assignee=login_user(client,db,role='Assignee',email='assignee@example.com')
-    db.add(UserPlantAssignment(user_id=assignee.id,plant_id=plant.id));db.commit()
-    assert act(client,rows[0],'approve').status_code==409
-    assert act(client,rows[1],'grant','Allow this unit only').status_code==200
-    # Use a second scoped engineer to mimic a different logged-in session.
-    engineer(client,db,plant,'se2@example.com')
-    assert state(client)['INV-02']['can_submit']
-    assert state(client)['INV-03']['label']=='Locked'
+    assert submit(client,rows[1],[]).status_code==422
+    assert submit(client,rows[1],[{'result':'Not OK'}]*len(CHECKLISTS['Inverter'])).status_code==422
     assert submit(client,rows[1]).status_code==200
-    login_user(client,db,role='O&M Head',email='head@example.com')
-    assert act(client,rows[1],'approve').status_code==200
-    assert state(client)['INV-03']['label']=='Locked'  # first unit still awaiting approval
-    assert act(client,rows[0],'return','Please recheck').status_code==200
-    engineer(client,db,plant,'se3@example.com')
-    assert submit(client,rows[0]).status_code==200
-    login_user(client,db,role='O&M Head',email='head2@example.com')
-    assert act(client,rows[0],'approve').status_code==200
-    s=state(client); assert s['INV-03']['blocker'] is None and s['INV-04']['blocker'] is None
-    assert s['INV-01']['status']=='Approved' and s['INV-02']['status']=='Approved'
-    assert db.scalar(select(AuditLog).where(AuditLog.action=='PM tracking: grant')) is not None
+    s=state(client)
+    assert s['INV-02']['status']=='Pending approval'
+    assert s['INV-01']['status']=='Scheduled'
+    assert s['INV-01']['can_submit']
 
 
-def test_approved_grant_advances_past_older_returned_activity(client,db,monkeypatch):
+def test_future_activity_unlocks_on_its_date_with_earlier_work_unfinished(client,db,monkeypatch):
     plant, _, rows=setup_rows(db,monkeypatch)
     later=PMTrackingActivity(plant_id=plant.id,equipment="Inverter",equipment_id="INV-05",
-        scheduled_on=date(2026,11,7))
+        scheduled_on=date(2026,11,30))
     rows[0].status="Returned"
     db.add(later);db.commit()
 
-    login_user(client,db,role="O&M Head",email="advance-head@example.com")
-    assert act(client,rows[1],"grant","Allow this activity to proceed").status_code==200
     engineer(client,db,plant,"advance-engineer@example.com")
-    seed_pm_photos(db,rows[1])
-    assert submit(client,rows[1]).status_code==200
-    assert state(client)["INV-03"]["label"]=="Locked"
+    before=state(client)["INV-05"]
+    assert before["label"]=="Locked" and before["blocker"]["id"]==str(rows[0].id)
+    assert not before["can_submit"]
 
-    login_user(client,db,role="O&M Head",email="advance-reviewer@example.com")
-    assert act(client,rows[1],"approve").status_code==200
-    after=state(client)
-    assert after["INV-01"]["status"]=="Returned"
-    assert after["INV-03"]["can_submit"] and after["INV-04"]["can_submit"]
-    assert after["INV-05"]["label"]=="Locked"
-    daily=client.get(BASE,params={"month":MONTH,"date":"2026-11-05","site_code":"ABH01"})
-    assert daily.status_code==200,daily.text
-    daily_by_id={activity["equipment_id"]:activity for activity in daily.json()["activities"]}
-    assert daily_by_id["INV-03"]["can_submit"] and daily_by_id["INV-04"]["can_submit"]
+    monkeypatch.setattr("app.pmplan.tracking.business_today", lambda: date(2026,11,30))
+    due=state(client)["INV-05"]
+    assert due["label"]=="Due today" and due["blocker"] is None
+    assert due["can_submit"]
+    assert state(client)["INV-01"]["status"]=="Returned"
 
 
 def test_head_can_approve_returned_activity_as_is_with_audited_reason(client,db,monkeypatch):
@@ -177,6 +151,7 @@ def test_assignee_and_head_submissions_are_auto_approved_and_unlock_next_activit
 
     before=state(client)
     assert before['INV-01']['can_submit']
+    assert before['INV-02']['can_submit']
     assert submit(client,rows[0]).status_code==200
 
     after=state(client)
@@ -208,6 +183,7 @@ def test_unassigned_marker_and_future_activity(client,db,monkeypatch):
 
 def test_head_bulk_grant_is_atomic_and_scoped_to_selected_activities(client,db,monkeypatch):
     _, other, rows=setup_rows(db,monkeypatch)
+    monkeypatch.setattr("app.pmplan.tracking.business_today", lambda: date(2026,11,1))
     other_target=PMTrackingActivity(plant_id=other.id,equipment="ACCB",equipment_id="ACCB-02",
         scheduled_on=date(2026,11,3))
     db.add(other_target);db.commit()
@@ -262,7 +238,8 @@ def test_portfolio_summary_omits_details_without_changing_status(client,db,monke
     for a,b in zip(lite['activities'],full['activities']):
         assert a=={k:b[k] for k in a}
         assert 'checks' not in a and 'checklist' not in a
-    assert any(a['label']=='Locked' for a in lite['activities'])
+    assert not any(a['label']=='Locked' for a in lite['activities'])
+    assert next(a for a in lite['activities'] if a['equipment_id']=='INV-02')['label']=='Overdue'
 
 
 def test_portfolio_date_and_compliance_filters(client, db, monkeypatch):

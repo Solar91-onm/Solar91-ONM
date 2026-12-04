@@ -159,6 +159,10 @@ def _purge_photo_originals(db: Session, *, dry_run: bool = False, batch_size: in
         category, plant_id = policy.get("category"), policy.get("plant_id")
     category, plant_id = _scope(category, plant_id)
     conditions = []
+    conditions.append(or_(
+        SitePhoto.link_type.is_(None),
+        SitePhoto.link_type != "washing_draft",
+    ))
     if category is not None:
         conditions.append(SitePhoto.category == category)
     if plant_id is not None:
@@ -450,7 +454,7 @@ BULK_DELETE_MAX_PHOTOS = 2000
 # Site Issue and Module Cleaning photos carry bookkeeping outside site_photos (issues.photo_count
 # and a washing report's evidence JSON). They are excluded unless a caller names one explicitly,
 # so a careless "clear December" cannot quietly desynchronise an operational record.
-BULK_DELETE_PROTECTED_LINK_TYPES = ("issue", "washing")
+BULK_DELETE_PROTECTED_LINK_TYPES = ("issue", "washing", "washing_draft")
 BULK_DELETE_LINK_TYPES = ("pm", "issue", "washing", "inventory", "unlinked")
 BULK_DELETE_ACTIONS = {
     "washing": "Bulk deleted module cleaning photo",

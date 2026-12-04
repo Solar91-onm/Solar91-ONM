@@ -7,9 +7,10 @@ import pytest
 from fastapi import HTTPException
 from PIL import Image
 
-from app.core.models import InventoryItem, Issue, OMTask, Plant, SitePhoto, UserPlantAssignment, WashingDailyReport
+from app.core.models import InventoryItem, Issue, OMTask, Plant, SitePhoto, UserPlantAssignment, WashingConfig, WashingDailyReport
 from app.storage import service as storage_mod
 from app.photos.router import PM_CHECKPOINT_SLOTS, _resolve_link
+from app.core.timeutil import business_today
 
 # The PM checkpoint slot rule is one number in the application; these tests derive from it
 # rather than restating it, so changing the rule cannot silently leave them behind.
@@ -294,6 +295,104 @@ def test_washing_record_photo_slot_lookup_returns_only_indexed_slots(client,db):
     assert client.get('/api/photos',params={'phase_slots':'true'}).status_code==422
 
 
+def test_washing_before_draft_persists_replaces_and_attaches_to_report(client, db):
+    p = plant(db, "Before Draft Plant")
+    engineer = login_user(
+        client, db, role="Site Engineer", name="Field Engineer", email="before-draft@example.com"
+    )
+    db.add_all([
+        UserPlantAssignment(user_id=engineer.id, plant_id=p.id, assignment_role="Site Engineer"),
+        WashingConfig(plant_id=p.id, tables_per_cycle=4),
+    ])
+    db.commit()
+    report_date = business_today()
+    draft_ref = f"{p.id}|{report_date.isoformat()}"
+
+    def upload(slot=1, phase="before", ref=draft_ref):
+        return client.post("/api/photos", data={
+            "plant_id": str(p.id), "category": "washing", "link_type": "washing_draft",
+            "link_id": ref, "phase": phase, "slot": str(slot),
+        }, files=[photo_file(f"before-{slot}.jpg")])
+
+    first = upload()
+    assert first.status_code == 201, first.text
+    old_photo_id = first.json()["records"][0]["id"]
+    assert first.json()["records"][0]["linkType"] == "washing_draft"
+    listed = client.get("/api/photos", params={
+        "link": "washing_draft", "link_id": draft_ref, "phase_slots": "true",
+        "window": "all", "limit": 4, "meta": "false",
+    })
+    assert listed.status_code == 200 and len(listed.json()["items"]) == 1
+
+    replaced = upload()
+    assert replaced.status_code == 201, replaced.text
+    photo_id = replaced.json()["records"][0]["id"]
+    assert photo_id != old_photo_id
+    assert db.get(SitePhoto, uuid.UUID(old_photo_id)) is None
+
+    removable = upload(slot=2)
+    assert removable.status_code == 201, removable.text
+    removed_id = removable.json()["records"][0]["id"]
+    removed = client.delete(f"/api/photos/{removed_id}")
+    assert removed.status_code == 200, removed.text
+    assert db.get(SitePhoto, uuid.UUID(removed_id)) is None
+
+    invalid_entry = client.post("/api/scheduled/washing/daily-reports/sheet", json={
+        "plant_id": str(p.id),
+        "entries": [{
+            "report_date": report_date.isoformat(), "job_status": "Done",
+            "tables_cleaned": 1, "table_numbers": [9],
+        }],
+    })
+    assert invalid_entry.status_code == 422
+    db.expire_all()
+    photo = db.get(SitePhoto, uuid.UUID(photo_id))
+    assert photo.link_type == "washing_draft" and photo.link_id == draft_ref
+
+    saved = client.post("/api/scheduled/washing/daily-reports/sheet", json={
+        "plant_id": str(p.id),
+        "entries": [{
+            "report_date": report_date.isoformat(), "job_status": "Done",
+            "tables_cleaned": 1, "table_numbers": [1],
+        }],
+    })
+    assert saved.status_code == 200, saved.text
+    report_id = saved.json()["reports"][0]["id"]
+    db.expire_all()
+    photo = db.get(SitePhoto, uuid.UUID(photo_id))
+    report = db.get(WashingDailyReport, uuid.UUID(report_id))
+    assert photo.link_type == "washing" and photo.link_id == report_id
+    assert any(item["photo_id"] == photo_id and item["phase"] == "before" for item in report.evidence)
+    attached = client.get("/api/photos", params={
+        "link": "washing", "link_id": report_id, "phase_slots": "true",
+        "window": "all", "limit": 4, "meta": "false",
+    })
+    assert attached.status_code == 200
+    assert [item["id"] for item in attached.json()["items"]] == [photo_id]
+    assert upload().status_code == 409
+
+
+def test_washing_before_draft_rejects_after_phase_and_cross_plant_reference(client, db):
+    login_user(client, db, role="O&M Head", email="before-draft-validation@example.com")
+    p = plant(db, "Draft Validation Plant")
+    other = plant(db, "Other Draft Plant")
+    db.add(WashingConfig(plant_id=p.id, tables_per_cycle=4))
+    db.commit()
+    ref = f"{p.id}|{business_today().isoformat()}"
+    assert client.post("/api/photos", data={
+        "plant_id": str(p.id), "category": "washing", "link_type": "washing_draft",
+        "link_id": ref, "phase": "after", "slot": "1",
+    }, files=[photo_file()]).status_code == 422
+    assert client.post("/api/photos", data={
+        "plant_id": str(p.id), "category": "washing", "link_type": "washing_draft",
+        "link_id": f"{other.id}|{business_today().isoformat()}",
+        "phase": "before", "slot": "1",
+    }, files=[photo_file()]).status_code == 422
+    assert client.get("/api/photos/links", params={
+        "plant_id": str(p.id), "kind": "washing_draft",
+    }).status_code == 422
+
+
 def test_further_gallery_pages_return_rows_only_and_thumbnails_are_small_webp(client,db):
     login_user(client,db)
     p=plant(db,'Paged Plant')
@@ -376,7 +475,7 @@ def test_recurring_pm_camera_evidence_slots_and_retry(client, db):
     assert post().status_code == 422
 
 
-def test_recurring_pm_camera_rejects_locked_and_wrong_role(client, db):
+def test_due_pm_activity_unlocks_and_wrong_role_is_rejected(client, db):
     from app.pmplan.tracking import PMTrackingActivity, CHECKLISTS, _checklist_item_id
     from app.core.timeutil import business_today
     from datetime import timedelta
@@ -390,14 +489,18 @@ def test_recurring_pm_camera_rejects_locked_and_wrong_role(client, db):
     db.add_all([a,b]); db.commit()
     payload = {'plant_id': str(p.id), 'category': 'pm', 'link_type': 'pm', 'link_id': str(a.id),
                'checklist_item_id': _checklist_item_id(a.id, CHECKLISTS['Inverter'][0]), 'phase': 'before', 'slot': '1'}
-    assert client.post('/api/photos', data=payload, files=[photo_file()]).status_code == 409
-    login_user(client, db, role='Assignee', email='assignee-camera@example.com')
-    assert client.post('/api/photos', data=payload, files=[photo_file()]).status_code == 409
+    unlocked = client.post('/api/photos', data=payload, files=[photo_file()])
+    assert unlocked.status_code == 201, unlocked.text
+    payload['slot'] = '2'
+    login_user(client, db, role='Administration', email='admin-camera@example.com')
+    assert client.post('/api/photos', data=payload, files=[photo_file()]).status_code == 403
     login_user(client, db, role='O&M Head', email='head-camera@example.com')
-    assert client.post('/api/photos', data=payload, files=[photo_file()]).status_code == 409
-    assert not StorageStub.objects
+    assert client.post('/api/photos', data=payload, files=[photo_file()]).status_code == 201
+    assert len(StorageStub.objects) == 4
     b.status = 'Approved'; db.commit()
     login_user(client, db, role='Assignee', email='eligible-assignee-camera@example.com')
+    payload['slot'] = '1'
+    payload['checklist_item_id'] = _checklist_item_id(a.id, CHECKLISTS['Inverter'][1])
     assert client.post('/api/photos', data=payload, files=[photo_file()]).status_code == 201
 
 

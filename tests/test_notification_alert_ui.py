@@ -45,6 +45,39 @@ def test_personal_alerts_ring_without_extra_poll_and_open_ticket(chromium,width)
         page.close()
 
 
+def test_movable_asset_approval_alert_opens_the_plant_review_page(chromium):
+    page = chromium.new_page(viewport={'width': 390, 'height': 844})
+    try:
+        page.set_content('''<div data-notification-centre><button data-notification-toggle><svg width="24" height="24"></svg><span data-notification-count hidden></span></button><div data-notification-panel hidden></div></div>''')
+        page.add_style_tag(path=str(ROOT / 'assets/css/notifications.css'))
+        page.evaluate('''() => {
+          window.opened = [];
+          const plant = {siteCode: 'MA01', plantName: 'Movable MA01'};
+          const item = {id: 'edit-1', title: 'Movable Assets edit awaiting approval',
+            priority: 'normal', category: 'general', event_type: 'movable_asset_edit_pending',
+            message: 'MA01 · Movable MA01', target_type: 'movable_asset', target_id: 'edit-1',
+            link: {page: 'movable-assets', site_code: 'MA01'}, created_at: new Date().toISOString(),
+            read: false};
+          window.Solar91PortalAPI = {
+            request: (url) => url.includes('/summary')
+              ? Promise.resolve({unread_count: 1, personal_alerts: true, actions: [], recent_unread: [item]})
+              : Promise.resolve({unread_count: 0}),
+            plants: () => Promise.resolve([plant])
+          };
+          window.Solar91PortalNav = {
+            selectPlantPage: (site, page, range, record) => opened.push([site, page, record.siteCode])
+          };
+        }''')
+        page.add_script_tag(path=str(ROOT / 'assets/js/notifications.js'))
+        page.evaluate('Solar91PortalNotifications.init()')
+        popup = page.locator('.ep-notification-alert')
+        popup.get_by_role('button', name='View details').click(timeout=5000)
+        page.wait_for_function('opened.length === 1')
+        assert page.evaluate('opened') == [['MA01', 'movable-assets', 'MA01']]
+    finally:
+        page.close()
+
+
 @pytest.mark.parametrize('width', [320, 390, 1600])
 def test_speech_bubble_icons_and_touch_targets(chromium, width):
     page = chromium.new_page(viewport={'width': width, 'height': 844}, reduced_motion='reduce')

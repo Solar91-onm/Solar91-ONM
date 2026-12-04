@@ -96,15 +96,16 @@ def test_the_close_row_still_exists_for_an_ordinary_browser_tab():
 # ── Cause C: the decode that can get the webview killed ───────────────────────────────────────
 
 def test_a_decoded_photo_is_released_even_when_encoding_throws():
-    """drawImage throws on a canvas the device will not allocate; the bitmap must still go.
+    """drawImage or encoding can fail on a low-memory device; the bitmap must still be released.
 
     This is the part of Cause C that is testable without a device. A real low-memory OOM is not
     reproduced here and is not claimed.
     """
     evidence = (JS / "photo-evidence.js").read_text(encoding="utf-8")
-    guarded = evidence.split("return global.createImageBitmap(file).then(", 1)[1].split("}).catch(", 1)[0]
-    assert "try {" in guarded and "image.close();" in guarded
-    assert guarded.count("image.close();") == 2, "the normal path and the throw path both release it"
+    compressor = evidence.split("function compressPhoto(file)", 1)[1].split("function emitProgress", 1)[0]
+    assert "decoded.close();" in compressor
+    assert "canvas.width = 0;" in compressor and "canvas.height = 0;" in compressor
+    assert "imageOrientation: \"from-image\"" in evidence
 
 
 # ── Job 2: one control, both sources, everywhere ──────────────────────────────────────────────

@@ -11,7 +11,7 @@ from app.core.models import (AuditLog, Issue, IssueHistory, Plant, PlantResponsi
                              User, WashingConfig, WashingDailyReport)
 from app.photos.retention import (
     PHOTO_EVIDENCE_RETENTION_DAYS, PHOTO_EVIDENCE_RETENTION_BY_LINK_TYPE,
-    PHOTO_EVIDENCE_SWEEP_ACTIONS, purge_expired_photo_evidence,
+    PHOTO_EVIDENCE_SWEEP_ACTIONS, _purge_photo_originals, purge_expired_photo_evidence,
 )
 from tests.conftest import login_user
 
@@ -261,7 +261,15 @@ def test_source_specific_expiry_deletes_only_expired_linked_evidence(client, db)
         content_type="image/webp", size_bytes=500, thumbnail_size_bytes=100,
         created_at=datetime.now(timezone.utc) - timedelta(days=16),
     )
-    db.add_all([pm_photo, issue_photo, recent_pm_photo, recent_issue_photo])
+    before_draft = SitePhoto(
+        plant_id=plant.id, uploader_name="Field Engineer", category="washing",
+        link_type="washing_draft", link_id=f"{plant.id}|2026-01-01",
+        storage_path="washing-draft-original.webp", thumbnail_path="washing-draft-thumb.webp",
+        file_name="before.jpg", content_type="image/webp", size_bytes=500,
+        thumbnail_size_bytes=100, phase="before", slot=1,
+        created_at=datetime.now(timezone.utc) - timedelta(days=60),
+    )
+    db.add_all([pm_photo, issue_photo, recent_pm_photo, recent_issue_photo, before_draft])
     db.commit()
 
     result = purge_expired_photo_evidence(db)
@@ -274,6 +282,9 @@ def test_source_specific_expiry_deletes_only_expired_linked_evidence(client, db)
     assert db.get(SitePhoto, issue_photo.id) is None
     assert db.get(SitePhoto, recent_pm_photo.id) is not None
     assert db.get(SitePhoto, recent_issue_photo.id) is not None
+    assert db.get(SitePhoto, before_draft.id) is not None
+    assert before_draft.storage_path not in StorageStub.removed
+    assert _purge_photo_originals(db, dry_run=True)["photos"] == 0
     db.refresh(issue)
     assert issue.photo_count == 0
     assert db.scalar(select(IssueHistory).where(

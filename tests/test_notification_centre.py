@@ -292,8 +292,8 @@ def test_permission_request_and_decision_reach_the_right_person(client, db, monk
     plant = _plant(db, code="PMN03", name="PM Sequence")
     head = login_user(client, db, role="O&M Head", name="Head", email="seq-head@example.com")
     db.commit()
-    first = _activity(db, plant, unit="INV-01", day=2)
-    second = _activity(db, plant, unit="INV-02", day=3)
+    first = _activity(db, plant, unit="INV-01", day=26)
+    second = _activity(db, plant, unit="INV-02", day=28)
     engineer = _engineer(client, db, plant, email="seq-engineer@example.com")
 
     asked = client.post(f"{PM}/{second.id}/action", json={"action": "request", "reason": "Earlier unit locked"})

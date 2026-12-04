@@ -5,7 +5,7 @@
   var data = global.Solar91PortalData;
   var fmt = global.Solar91PortalFormat;
 
-  var state = { rows: [], parts: [], units: {} };   // units[siteCode][part] = number
+  var state = { rows: [], parts: [], units: {}, pendingChanges: [] };   // units[siteCode][part] = number
   var mode = { kind: "all", siteCode: null };
   var ui = { search: "", spv: "__all", district: "__all", part: "__all", sort: "name" };
   var searchTimer = null;
@@ -13,6 +13,13 @@
 
   function api() { return global.Solar91PortalAPI; }
   function canEdit() { return !!(api() && api().can("plants.manage")); }
+  function currentRole() {
+    var user = api() && api().currentUser ? api().currentUser() : null;
+    return user && user.role;
+  }
+  function canEditPlant() {
+    return canEdit() || (mode.kind === "single" && currentRole() === "Site Engineer");
+  }
 
   // --- Data -----------------------------------------------------------
   function load() {
@@ -21,6 +28,7 @@
     return Promise.all([data.fetchPortfolio(), api().request(url)]).then(function (res) {
       state.rows = res[0].rows || [];
       state.parts = (res[1] && res[1].parts) || [];
+      state.pendingChanges = (res[1] && res[1].pendingChanges) || [];
       state.units = {};
       ((res[1] && res[1].records) || []).forEach(function (r) {
         (state.units[r.siteCode] = state.units[r.siteCode] || {})[r.part] = r.units;
@@ -111,6 +119,29 @@
     return '<td class="num mono">' + (value === null ? '<span class="ep-pt__dash">\u2014</span>' : fmt.formatNumber(value)) + "</td>";
   }
 
+  function pendingEditHTML(siteCode) {
+    var edit = state.pendingChanges.find(function (item) { return item.siteCode === siteCode; });
+    if (!edit) return "";
+    var changes = (edit.changes || []).map(function (item) {
+      var previous = item.from === null || item.from === undefined ? "\u2014" : fmt.formatNumber(item.from);
+      return '<li><strong>' + fmt.escape(item.part) + "</strong>: " + previous +
+        " \u2192 " + fmt.formatNumber(item.to) + "</li>";
+    }).join("");
+    return '<section class="ep-ma__approval" aria-label="Movable Assets edit approval">' +
+      '<div><strong>Movable Assets changes \u00b7 Pending approval</strong>' +
+        '<p>Submitted by ' + fmt.escape(edit.submittedBy || "Site Engineer") +
+          (edit.canReview ? ". Review and approve or reject these quantities." :
+            ". Current saved counts remain unchanged until approval.") + "</p></div>" +
+      '<ul>' + changes + "</ul>" +
+      (edit.canReview
+        ? '<label>Review note (required to reject)<textarea data-ma-review-reason maxlength="4000" rows="2"></textarea></label>' +
+          '<div class="ep-ma__approval-actions"><button type="button" data-ma-review="' + fmt.escape(edit.id) +
+            '" data-decision="approve">Approve changes</button><button type="button" data-ma-review="' +
+            fmt.escape(edit.id) + '" data-decision="reject">Reject</button></div>'
+        : "") +
+    "</section>";
+  }
+
   function render(container, keepScroll) {
     var oldScroll = keepScroll ? container.querySelector(".ep-ma__scroll") : null;
     var keepLeft = oldScroll ? oldScroll.scrollLeft : 0, keepTop = oldScroll ? oldScroll.scrollTop : 0;
@@ -119,6 +150,7 @@
     var parts = shownParts();
     var plant = single && rows[0] ? rows[0].plant : null;
     var editor = canEdit();
+    var plantEditor = canEditPlant();
     var showTotal = !single;          // the per-plant view has no Total column
     var colCount = rows.length + 1 + (showTotal ? 1 : 0);   // part name + one column per plant (+ total)
 
@@ -130,7 +162,7 @@
       return '<th class="num ep-ma__th" title="' + fmt.escape(p.displayName || p.plantName) + '">' +
         '<span class="ep-pt__code">' + fmt.escape(p.siteCode) + "</span>" +
         '<span class="ep-ma__plantname">' + fmt.escape(p.displayName || p.plantName) + "</span>" +
-        (editor ? '<button class="ep-pt__edit" type="button" data-ma-edit="' + fmt.escape(p.siteCode) +
+        (plantEditor ? '<button class="ep-pt__edit" type="button" data-ma-edit="' + fmt.escape(p.siteCode) +
           '" aria-label="Edit movable assets of ' + fmt.escape(p.siteCode) + '">' + editIcon + "Edit</button>" : "") +
         "</th>";
     }).join("") + (showTotal ? '<th class="num">Total</th>' : "");
@@ -167,6 +199,7 @@
         (single && plant ? '<h1 class="ep-pt__title">' + fmt.escape(plant.displayName || plant.plantName) + "</h1>" : "") +
         '<p class="ep-pt__sub">' + (single ? (plant ? fmt.escape(plant.siteCode) + " · " + fmt.escape(plant.district || "") : "")
           : state.rows.length + " plants · " + state.parts.length + " parts") + "</p></div>" +
+      pendingEditHTML(single && plant ? plant.siteCode : "") +
       '<div class="ep-pt__card">' + (single ? "" : toolbarHTML()) +
         '<div class="ep-pt__meta"><span class="ep-pt__count">' +
           (single ? "This plant" : (rows.length === state.rows.length ? "All " + state.rows.length + " plants"
@@ -286,7 +319,14 @@
       api().request("/api/movable-assets/plant", {
         method: "PUT", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ site_code: siteCode, items: items })
-      }).then(function () {
+      }).then(function (result) {
+        if (result && result.status === "Pending") {
+          saving = false;
+          close();
+          return reload(container).then(function () {
+            setStatus(container, "Changes submitted for Assignee or O&M Head approval. Saved counts have not changed.");
+          });
+        }
         var byPlant = (state.units[siteCode] = state.units[siteCode] || {});
         items.forEach(function (it) { byPlant[it.part] = it.units; });
         saving = false;
@@ -305,6 +345,35 @@
 
     var first = form.querySelector("[data-ma-input]");
     if (first) first.focus();
+  }
+
+  function reviewEdit(container, id, decision) {
+    if (busy) return;
+    var reason = "";
+    if (decision === "approve" && !global.confirm("Approve and apply these Movable Assets quantity changes?")) return;
+    if (decision === "reject") {
+      var field = container.querySelector("[data-ma-review-reason]");
+      reason = field ? field.value.trim() : "";
+      if (!reason) {
+        setStatus(container, "Enter a reason before rejecting this edit.", true);
+        if (field) field.focus();
+        return;
+      }
+    }
+    busy = true;
+    setStatus(container, decision === "approve" ? "Approving changes…" : "Rejecting changes…");
+    api().request("/api/movable-assets/plant-edits/" + encodeURIComponent(id) + "/review", {
+      method: "POST",
+      body: { decision: decision, reason: reason || null }
+    }).then(function (result) {
+      busy = false;
+      return reload(container).then(function () {
+        setStatus(container, "Movable Assets edit " + result.status.toLowerCase() + ".");
+      });
+    }).catch(function (err) {
+      busy = false;
+      setStatus(container, "Could not review edit: " + (err && err.message ? err.message : "try again"), true);
+    });
   }
 
   function addPart(container) {
@@ -401,6 +470,12 @@
     if (add) add.addEventListener("click", function () { addPart(container); });
     container.querySelectorAll("[data-ma-remove]").forEach(function (btn) {
       btn.addEventListener("click", function () { removePart(container, Number(btn.getAttribute("data-ma-remove"))); });
+    });
+    container.querySelectorAll("[data-ma-review]").forEach(function (btn) {
+      btn.disabled = busy;
+      btn.addEventListener("click", function () {
+        reviewEdit(container, btn.getAttribute("data-ma-review"), btn.getAttribute("data-decision"));
+      });
     });
   }
 

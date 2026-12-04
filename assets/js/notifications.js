@@ -534,7 +534,8 @@
     if (!page || page === "settings") { close(); return; }
     if (!link.site_code) {
       close();
-      if (nav()) nav().selectView(page === "pm" ? "pm" : page === "washing" ? "washing" : "health");
+      if (nav()) nav().selectView(page === "pm" || page === "washing" || page === "movable-assets"
+        ? page : "health");
       return;
     }
     plantRecord(link.site_code).then(plant => {
@@ -550,7 +551,8 @@
           pmCalendarMonth: link.month || null, pmCalendarEventId: link.activity_id || null
         });
       } else {
-        nav().selectPlantPage(plant.siteCode, page === "washing" ? "washing" : "health", null, plant);
+        const destination = page === "washing" || page === "movable-assets" ? page : "health";
+        nav().selectPlantPage(plant.siteCode, destination, null, plant);
       }
     });
   }

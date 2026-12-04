@@ -80,7 +80,7 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--ep-s-4);
   max-width: 1280px;
-  margin: 0 auto;
+  margin: 0;
   width: 100%;
 }
 /* Six tiles fit evenly into three columns on a wide content area. */

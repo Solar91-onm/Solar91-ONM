@@ -967,13 +967,16 @@ def test_raise_issue_photos_go_through_the_shared_pipeline_not_raw_bytes():
 
 
 def test_the_browser_prepares_a_ticket_photo_before_it_leaves_the_phone():
-    """2048px, WebP at 0.8, falling back to the original file when the browser cannot
-    encode one. This is what keeps a 5 MB camera original off the Free-plan bucket."""
+    """Image evidence is compressed centrally, and encoder failures cannot upload originals."""
     evidence = (PORTAL_ASSETS / "js" / "photo-evidence.js").read_text(encoding="utf-8")
-    assert "2048 / Math.max(width, height)" in evidence
-    assert '"image/webp", 0.8' in evidence
-    # Every failure path hands back the untouched file rather than losing the photo.
-    assert evidence.count("{ blob: file, name: file.name }") >= 4
+    compressor = evidence.split("function compressPhoto(file)", 1)[1].split("function emitProgress", 1)[0]
+    assert "MAX_IMAGE_SIDE = 1600" in evidence
+    assert "imageOrientation: \"from-image\"" in evidence
+    assert '"image/webp", PHOTO_QUALITY' in compressor
+    assert '"image/jpeg", PHOTO_QUALITY' in compressor
+    assert "This photo could not be compressed" in compressor
+    image_compression = compressor.split('if (["image/jpeg", "image/png", "image/webp"]', 1)[1]
+    assert "blob: file" not in image_compression
     assert "global.crypto.randomUUID" in evidence, "the submission id is browser-generated"
 
 
@@ -1023,21 +1026,31 @@ def test_a_storage_warning_from_a_ticket_upload_reaches_administrators_only():
 
 def test_resolution_fix_photos_are_downscaled_even_though_they_still_post_as_files():
     """The resolve call needs the ids the legacy evidence endpoint returns, so those photos
-    keep that endpoint. They are still prepared in the browser first, so a fix photo costs
-    the bucket the same 2048px WebP as every other photo."""
+    keep that endpoint. The shared compressor prepares them first, and a missing compressor
+    is an explicit failure rather than a raw-file upload."""
     issues = (PORTAL_ASSETS / "js" / "site-issues.js").read_text(encoding="utf-8")
     evidence = (PORTAL_ASSETS / "js" / "photo-evidence.js").read_text(encoding="utf-8")
 
-    assert "prepare: prepare" in evidence, "the downscaler is shared, not copied"
-    assert "function prepare(files)" in evidence
-    assert "evidence.prepare(photos)" in issues
+    assert "prepare: prepare" in evidence, "the compressor is shared, not copied"
+    assert "function prepare(files, onProgress)" in evidence
+    assert "evidence.prepare(photos, function (progress)" in issues
     assert 'files.append("files", item.blob, item.name);' in issues
-    # And it still degrades to the untouched files if the module has not loaded.
-    assert "Promise.resolve(photos.map(function (file) { return { blob: file, name: file.name }; }))" in issues
+    assert 'Promise.reject(new Error("Photo compression is unavailable; reload and retry."))' in issues
     # The resolve contract is unchanged: it still takes the ids the upload returned.
     # Fix photos are optional, so with none attached nothing is uploaded and the list is empty.
     assert "evidence_ids: (uploaded || []).map(function (entry) { return entry.id; })" in issues
     assert "if (!prepared.length) return [];" in issues
+
+
+def test_active_portal_photo_uploads_use_the_shared_browser_pipeline():
+    issues = (PORTAL_ASSETS / "js" / "site-issues.js").read_text(encoding="utf-8")
+    pm = (PORTAL_ASSETS / "js" / "pm-tracking.js").read_text(encoding="utf-8")
+    cleaning = (PORTAL_ASSETS / "js" / "operations-calendar.js").read_text(encoding="utf-8")
+
+    assert "evidence.upload({" in issues
+    assert "evidence.prepare(photos, function (progress)" in issues
+    assert "Solar91PhotoEvidence.upload({" in pm
+    assert "Solar91PhotoEvidence.upload({" in cleaning
 
 
 def test_the_equipment_drill_down_reuses_the_tiles_figures_rather_than_refetching():

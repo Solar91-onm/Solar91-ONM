@@ -139,6 +139,15 @@
 @media (hover: none) { .ep-ma__remove { opacity: .5; } }
 .ep-ma__status { font-size: var(--ep-fs-sm); opacity: .85; }
 .ep-ma__status.is-error { color: #b42318; opacity: 1; }
+.ep-ma__approval { display: grid; gap: var(--ep-s-3); margin: var(--ep-s-3) 0; padding: var(--ep-s-4); border: 1px solid var(--ep-border-strong); border-radius: var(--ep-radius-md); background: var(--ep-bg-subtle, #f6f7f9); }
+.ep-ma__approval p { margin: 4px 0 0; }
+.ep-ma__approval ul { margin: 0; padding-left: 20px; }
+.ep-ma__approval label { display: grid; gap: 4px; }
+.ep-ma__approval textarea { width: 100%; max-width: 720px; padding: 8px; border: 1px solid var(--ep-border-strong); border-radius: var(--ep-radius-sm); font: inherit; }
+.ep-ma__approval-actions { display: flex; flex-wrap: wrap; gap: var(--ep-s-2); }
+.ep-ma__approval-actions button { min-height: 36px; padding: 6px 12px; border: 1px solid var(--ep-border-strong); border-radius: var(--ep-radius-sm); background: var(--ep-bg, #fff); color: inherit; cursor: pointer; font: inherit; }
+.ep-ma__approval-actions button:first-child { border-color: var(--ep-primary, #16843d); background: var(--ep-primary, #16843d); color: #fff; }
+.ep-ma__approval-actions button:disabled { opacity: .55; cursor: not-allowed; }
 
 /* Movable Assets table: fixed layout like Details. Every part column is the same width,
    sized so 13 of them fill the frame (never narrower than 72px); the rest scroll sideways. */

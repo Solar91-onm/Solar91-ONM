@@ -27,6 +27,9 @@ def test_site_engineer_can_open_and_submit_missing_current_day_from_date_drawer(
                 plants:async()=>[{dbId:'plant-1',siteCode:'SITE1',plantName:'Test plant'}],
                 request:async(url, options={})=>{
                   (window.calls||(window.calls=[])).push({url,method:options.method,body:options.body});
+                  if(url.includes('/api/photos?link=washing_draft'))return {
+                    items:window.draftPhotos||[],has_more:false,next_cursor:null
+                  };
                   if(url.includes('/overview?'))return {
                     today,plants:[{plant_id:'plant-1',plant:'Test plant',site_code:'SITE1',table_count:2}]
                   };
@@ -45,7 +48,24 @@ def test_site_engineer_can_open_and_submit_missing_current_day_from_date_drawer(
                   throw new Error('Unexpected request: '+url);
                 }
               };
-              window.Solar91PhotoEvidence={watch:()=>{},sourceControl:({label,attrs})=>'<span '+attrs+'>'+label+'</span>'};
+              window.uploaded=[];
+              window.uploadRefs=[];
+              window.draftPhotos=[];
+              window.Solar91PhotoEvidence={
+                watch:()=>{},
+                sourceControl:({label,attrs})=>'<label>'+label+'<input type="file" '+attrs+'></label>',
+                submissionId:()=> 'photo-submission',
+                upload:async options=>{
+                  window.uploaded.push({phase:options.phase,slot:options.slot});
+                  window.uploadRefs.push({linkType:options.linkType,linkId:options.linkId});
+                  const record={id:'photo-'+window.uploaded.length,phase:options.phase,slot:options.slot,
+                    linkType:options.linkType,linkId:options.linkId,thumbnailUrl:'',width:1,height:1,
+                    uploader:'Field Engineer',uploadedAt:new Date().toISOString(),contentType:'image/webp'};
+                  if(options.linkType==='washing_draft')window.draftPhotos=window.draftPhotos.filter(
+                    item=>!(item.phase===options.phase&&item.slot===options.slot)).concat([record]);
+                  return {records:[record]};
+                }
+              };
             }""",
             {"today": today, "month": month},
         )
@@ -63,17 +83,49 @@ def test_site_engineer_can_open_and_submit_missing_current_day_from_date_drawer(
         page.get_by_text("No Module Cleaning report recorded for this date.").wait_for()
         page.get_by_role("button", name="Record this date").click()
         row = page.locator(f'[data-record-date="{today}"]')
-        row.locator("[data-record-list]").fill("1")
         photos = page.locator(f'[data-record-draft-photos="{today}"]')
         photos.locator("summary").click()
-        assert "0/8 selected" in photos.locator("summary").inner_text()
+        assert "0/4 saved" in photos.locator("summary").inner_text()
         assert photos.locator('[data-record-draft-photo][data-phase="before"]').count() == 4
         assert photos.locator('[data-record-draft-photo][data-phase="after"]').count() == 4
+        photos.locator('[data-record-draft-photo][data-phase="before"][data-slot="1"]').set_input_files({
+            "name": "before.jpg", "mimeType": "image/jpeg", "buffer": b"before-photo"
+        })
+        page.wait_for_function(
+            "today=>document.querySelector('[data-record-draft-photos=\"'+today+'\"] summary').innerText.includes('1/4 saved')",
+            arg=today,
+        )
+        assert "Before photos · 1/4 saved" in page.locator(
+            f'[data-record-draft-photos="{today}"] summary'
+        ).inner_text()
+        assert page.locator('[data-calendar-action="save-record"]').is_disabled()
+        page.locator('[data-calendar-action="close-record"]').last.click()
+        page.locator(
+            f'[data-calendar-action="open-date"][data-date="{today}"]'
+        ).click()
+        page.get_by_text("No Module Cleaning report recorded for this date.").wait_for()
+        page.get_by_role("button", name="Record this date").click()
+        photos = page.locator(f'[data-record-draft-photos="{today}"]')
+        photos.locator("summary").click()
+        page.wait_for_function(
+            "today=>document.querySelector('[data-record-draft-photos=\"'+today+'\"] summary').innerText.includes('1/4 saved')",
+            arg=today,
+        )
+        assert page.evaluate("window.calls.filter(call=>call.url.includes('/api/photos?link=washing_draft')).length") >= 2
+        photos.locator('[data-record-draft-photo][data-phase="after"][data-slot="1"]').set_input_files({
+            "name": "after.jpg", "mimeType": "image/jpeg", "buffer": b"after-photo"
+        })
+        assert page.evaluate("window.uploaded.length") == 1
+        row.locator("[data-record-list]").fill("1")
+        assert "Before photos · 1/4 saved" in page.locator(
+            f'[data-record-draft-photos="{today}"] summary'
+        ).inner_text()
         photo_date = today[8:10] + "/" + today[5:7] + "/" + today[:4]
-        tags = photos.locator(".ep-calendar__photo-tag").all_inner_texts()
+        tags = page.locator(f'[data-record-draft-photos="{today}"] .ep-calendar__photo-tag').all_inner_texts()
         assert tags.count("Before · " + photo_date) == 4
         assert tags.count("After · " + photo_date) == 4
         page.locator('[data-calendar-action="save-record"]').click()
+        page.wait_for_function("window.uploaded.length===2")
         page.wait_for_timeout(250)
         assert page.evaluate("window.submitted && window.submitted.entries.length===1"), (
             page.locator("[data-calendar-record-modal]").inner_text() +
@@ -89,6 +141,13 @@ def test_site_engineer_can_open_and_submit_missing_current_day_from_date_drawer(
         )
         assert page.evaluate("window.submitted.entries[0].report_date") == today
         assert page.evaluate("window.submitted.entries[0].table_numbers") == [1]
+        assert page.evaluate("window.uploaded") == [
+            {"phase": "before", "slot": 1}, {"phase": "after", "slot": 1}
+        ]
+        assert page.evaluate("window.uploadRefs") == [
+            {"linkType": "washing_draft", "linkId": "plant-1|" + today},
+            {"linkType": "washing", "linkId": "report-1"},
+        ]
     finally:
         page.close()
 

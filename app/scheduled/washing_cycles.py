@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.timeutil import BUSINESS_TZ, business_today
 from app.core.config import get_settings
-from app.core.models import AppSetting, AuditLog, Notification, Plant, User, WashingConfig, WashingDailyReport, WashingHistory, WashingTable
+from app.core.models import AppSetting, AuditLog, Notification, Plant, SitePhoto, User, WashingConfig, WashingDailyReport, WashingHistory, WashingTable
 from app.core.security import user_scoped_plant_ids
 from app.notifications.service import notify_users, users_with_role
 from app.scheduled.schemas import (
@@ -2008,6 +2008,7 @@ def _add_report(
         report.review_note = OM_ENTRY_NOTE
     db.add(report)
     db.flush()
+    _attach_washing_before_drafts(db, report)
     # a back-filled day takes its place by date; the days after it move to the right cycle
     moved = [m for m in _resequence_month(db, plant.id, month, total_tables) if m["report_date"] != report_date.isoformat()]
     _audit_moves(db, user, plant, month, moved, f"{report_date.isoformat()} added")
@@ -2018,6 +2019,40 @@ def _add_report(
         metadata_json={"plant": plant.site_code, "cycle_month": month, "cycle_no": report.cycle_no, "report_date": report_date.isoformat(), "job_status": report.job_status, "tables_cleaned": report.tables_cleaned, "exception_reason": report.exception_reason, "cycle_completed": cycle_completed},
     ))
     return report, cycle_completed
+
+
+def _attach_washing_before_drafts(db: Session, report: WashingDailyReport) -> None:
+    """Move saved Before-photo drafts onto their report in the same transaction."""
+    from app.photos.washing_drafts import washing_draft_ref
+
+    draft_ref = washing_draft_ref(report.plant_id, report.report_date)
+    photos = list(db.scalars(
+        select(SitePhoto)
+        .where(
+            SitePhoto.plant_id == report.plant_id,
+            SitePhoto.link_type == "washing_draft",
+            SitePhoto.link_id == draft_ref,
+            SitePhoto.phase == "before",
+        )
+        .order_by(SitePhoto.slot, SitePhoto.created_at, SitePhoto.id)
+        .with_for_update()
+    ))
+    if not photos:
+        return
+    report.evidence = list(report.evidence or []) + [{
+        "id": str(photo.id),
+        "photo_id": str(photo.id),
+        "phase": "before",
+        "kind": "before",
+        "slot": photo.slot,
+        "at": photo.created_at.isoformat(),
+        "by": photo.uploader_name,
+        "name": photo.file_name,
+        "size": photo.size_bytes,
+    } for photo in photos]
+    for photo in photos:
+        photo.link_type = "washing"
+        photo.link_id = str(report.id)
 
 
 def create_daily_report(db: Session, user: User, payload: WashingDailyReportRequest) -> dict:
