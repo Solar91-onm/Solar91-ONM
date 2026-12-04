@@ -678,7 +678,7 @@
     const ICON_INVERTER = `<svg class="ep-metric__icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M13 7l-4 6h3l-1 4 4-6h-3l1-4z"></path></svg>`;
     const ICON_STRING = `<svg class="ep-metric__icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="4" height="4" rx=".5"></rect><rect x="10" y="5" width="4" height="4" rx=".5"></rect><rect x="18" y="5" width="4" height="4" rx=".5"></rect><rect x="2" y="15" width="4" height="4" rx=".5"></rect><rect x="10" y="15" width="4" height="4" rx=".5"></rect><rect x="18" y="15" width="4" height="4" rx=".5"></rect><path d="M4 9v6M12 9v6M20 9v6"></path></svg>`;
     const ICON_ISSUES = `<svg class="ep-metric__icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>`;
-    const ICON_GENERATION = `<svg class="ep-metric__icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"></path></svg>`;
+    const ICON_GENERATION = `<svg class="ep-metric__icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h6l-1 8 11-12h-7l1-8z"></path></svg>`;
     const CHEVRON = `<svg class="ep-metric__chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>`;
 
     // The tile's own state, used for the icon chip, the headline figure and the meter. The
@@ -825,7 +825,7 @@
       {
         title: "Generation",
         icon: ICON_GENERATION,
-        tone: "neutral",
+        tone: "accent",
         placeholder: true
       }
     ];
@@ -845,10 +845,20 @@
         <span class="ep-metric__head">
           <span class="ep-metric__chip">${c.icon || ""}</span>
           <span class="ep-metric__title">${fmt.escape(c.title)}</span>
-          ${c.placeholder ? "" : CHEVRON}
+          ${CHEVRON}
         </span>
         ${c.placeholder
-          ? `<span class="ep-metric__figure" aria-hidden="true"></span>`
+          ? `<div class="ep-generation">
+              <div class="ep-generation__stat">
+                <span class="ep-generation__label">Avg Daily Generation</span>
+                <strong class="ep-generation__value">— <small>kWh</small></strong>
+              </div>
+              <div class="ep-generation__stat">
+                <span class="ep-generation__label">Yesterday's Generation</span>
+                <strong class="ep-generation__value">— <small>kWh</small></strong>
+              </div>
+            </div>
+            <div class="ep-generation__chart" aria-hidden="true"></div>`
           : c.figure
           ? `<span class="ep-metric__figure"><span class="ep-metric__value">${fmt.escape(c.figure.value)}</span>` +
             `${c.figure.unit ? `<span class="ep-metric__unit">${fmt.escape(c.figure.unit)}</span>` : ""}` +
@@ -856,7 +866,7 @@
           : `<span class="ep-metric__figure"><span class="ep-metric__empty">${fmt.escape(c.empty)}</span></span>`}
         ${c.placeholder ? "" : meterHTML(c.meter)}
         ${c.subline ? `<span class="ep-metric__subline">${fmt.escape(c.subline)}</span>` : ""}
-        ${c.placeholder ? "" : `<span class="ep-metric__legend">
+        ${c.placeholder ? "" : `<span class="ep-metric__legend ep-metric__legend--${c.legend.length}">
           ${c.legend.map((item) => `<span class="ep-metric__stat">
             <span class="ep-hint-light${item.dot ? " ep-hint-light--" + item.dot : ""}"></span>
             <span class="ep-metric__stat-label">${fmt.escape(item.label)}</span>

@@ -53,6 +53,14 @@ def test_sidebar_order_and_overview_metric_grid(client):
     assert "@media (min-width: 1200px) {\n  .ep-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }\n}" in styles
     assert ".ep-metrics > :nth-child(5)" not in styles
     assert "@media (max-width: 760px) { .ep-metrics { grid-template-columns: 1fr; } }" in styles
+    assert ".ep-metric__chip" in styles and "border-radius: 50%;" in styles
+    assert "grid-template-columns: repeat(3, minmax(0, 1fr));" in styles
+    assert ".ep-metric__legend--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }" in styles
+    assert "grid-template-rows: auto auto;" in styles
+    assert ".ep-generation__chart" in styles
+    density = (PORTAL_ASSETS / "css" / "mobile-density.css").read_text(encoding="utf-8")
+    assert "@media (max-width: 820px) {\n  .ep-metric { min-height: 188px;" in density
+    assert "@media (max-width: 760px)" in density
 
 
 
@@ -114,6 +122,14 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                           <span class="ep-meter"><span class="ep-meter__seg ep-meter__seg--accent" style="width:100%"></span></span>
                           <span class="ep-metric__legend"><span class="ep-metric__stat"><span class="ep-metric__stat-label">Total inverters</span><strong>383</strong></span></span>
                         </button>
+                        <div class="ep-metric ep-metric--accent ep-metric--placeholder" role="group" aria-label="Generation">
+                          <span class="ep-metric__head"><span class="ep-metric__chip"></span><span class="ep-metric__title">Generation</span><span class="ep-metric__chevron"></span></span>
+                          <div class="ep-generation">
+                            <div class="ep-generation__stat"><span class="ep-generation__label">Avg Daily Generation</span><strong class="ep-generation__value">— <small>kWh</small></strong></div>
+                            <div class="ep-generation__stat"><span class="ep-generation__label">Yesterday's Generation</span><strong class="ep-generation__value">— <small>kWh</small></strong></div>
+                          </div>
+                          <div class="ep-generation__chart" aria-hidden="true"></div>
+                        </div>
                       </div>
                       <section class="ep-panel">
                         <div class="ep-panel__head"><span class="ep-panel__title">A very long operational panel title for narrow screens</span><div class="ep-panel__tools"><button>Apply filter</button></div></div>
@@ -723,6 +739,9 @@ def test_overview_filters_keep_full_options_and_metric_tiles_open_scoped_pages()
     assert "placeholder: true" in overview
     assert 'class="ep-metric ep-metric--${c.tone} ep-metric--placeholder"' in overview
     assert 'aria-label="${fmt.escape(c.title)}"' in overview
+    assert 'Avg Daily Generation' in overview
+    assert "Yesterday's Generation" in overview
+    assert 'class="ep-generation__value">— <small>kWh</small>' in overview
     assert 'role="link" tabindex="0"' not in overview
     navigation = (PORTAL_ASSETS / "js" / "navigation.js").read_text(encoding="utf-8")
     assert "selectView: selectView" in navigation
@@ -3648,6 +3667,7 @@ def test_dashboard_tiles_are_buttons_with_state_coloured_figures_and_meters():
     assert "ep-metric__chevron" in overview
     assert ".ep-metric:hover { transform: translateY(-2px);" in styles
     assert ".ep-metric--placeholder { cursor: default; }" in styles
+    assert ".ep-generation__stat + .ep-generation__stat" in styles
 
 
 def test_inverter_health_hero_band_fleet_composition_and_fitted_ticket_table():

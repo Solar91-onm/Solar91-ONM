@@ -90,11 +90,11 @@
 @media (max-width: 760px) { .ep-metrics { grid-template-columns: 1fr; } }
 
 .ep-metric {
-  padding: 22px 24px;
+  padding: 20px 22px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  min-height: 210px;
+  gap: 12px;
+  min-height: 264px;
   min-width: 0;
   width: 100%;
   text-align: left;
@@ -148,21 +148,71 @@
 /* Icon chip, tinted by the tile's state. */
 .ep-metric__chip {
   display: inline-flex; align-items: center; justify-content: center;
-  width: 34px; height: 34px; flex: 0 0 34px;
-  border-radius: var(--ep-radius-md);
+  width: 54px; height: 54px; flex: 0 0 54px;
+  border-radius: 50%;
   background: var(--ep-grey-soft);
   color: var(--ep-text-muted);
 }
 .ep-metric--accent .ep-metric__chip { background: var(--ep-accent-soft); color: var(--ep-accent-strong); }
 .ep-metric--amber  .ep-metric__chip { background: var(--ep-amber-soft); color: var(--ep-amber); }
 .ep-metric--red    .ep-metric__chip { background: var(--ep-red-soft); color: var(--ep-red); }
-.ep-metric__icon { flex: 0 0 auto; }
+.ep-metric__icon { width: 24px; height: 24px; flex: 0 0 auto; }
 
-/* Headline figure: the number carries the state colour, the unit and caption share its baseline. */
-.ep-metric__figure { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; min-height: 54px; }
+/* Keep the metric and its caption in stable rows so progress bars line up across each grid row. */
+.ep-metric__figure {
+  display: grid;
+  grid-template-columns: max-content auto;
+  grid-template-rows: auto auto;
+  align-content: start;
+  align-items: baseline;
+  column-gap: 6px;
+  row-gap: 2px;
+  min-height: 72px;
+}
+.ep-metric__figure .ep-metric__value { grid-column: 1; grid-row: 1; }
 .ep-metric__unit { font-size: 24px; font-weight: 650; color: inherit; }
-.ep-metric__caption { font-size: var(--ep-fs-sm); color: var(--ep-text-muted); margin-left: 4px; }
+.ep-metric__figure .ep-metric__unit { grid-column: 2; grid-row: 1; }
+.ep-metric__caption {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  margin-left: 0;
+  font-size: var(--ep-fs-sm);
+  color: var(--ep-text-muted);
+  line-height: 1.25;
+}
 .ep-metric__empty { font-size: 17px; font-weight: 650; color: var(--ep-text-muted); }
+.ep-metric__figure .ep-metric__empty { grid-column: 1 / -1; }
+
+.ep-generation {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 2px;
+}
+.ep-generation__stat {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+}
+.ep-generation__stat + .ep-generation__stat {
+  border-left: 1px solid var(--ep-border-soft);
+  padding-left: 16px;
+}
+.ep-generation__label { color: var(--ep-text-muted); font-size: var(--ep-fs-sm); line-height: 1.3; }
+.ep-generation__value {
+  color: var(--ep-text-strong);
+  font-size: clamp(20px, 2vw, 28px);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.ep-generation__value small { font-size: 0.65em; font-weight: 600; }
+.ep-generation__chart {
+  min-height: 34px;
+  margin-top: auto;
+  border-radius: 45% 45% 0 0 / 30% 30% 0 0;
+  background: linear-gradient(180deg, #e5f6e9 0%, #f6fbf7 65%, transparent 100%);
+}
 
 /* Meter: the tile's own number, as a track with block-level fills. */
 .ep-meter {
@@ -180,18 +230,39 @@
 .ep-meter__seg--short  { background: var(--ep-red-soft); }
 .ep-meter__seg--grey   { background: var(--ep-grey-soft); }
 
-/* Legend: pinned to the bottom so all four tiles line up however tall they grow. */
+/* Three-column legend follows the reference tile's stacked label/value layout. */
 .ep-metric__legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 18px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
   margin-top: auto;
   padding-top: 12px;
   border-top: 1px solid var(--ep-border-soft);
 }
-.ep-metric__stat { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.ep-metric__legend--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ep-metric__legend--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ep-metric__stat {
+  display: grid;
+  grid-template-columns: auto auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 6px;
+  min-width: 0;
+  padding: 0 5px;
+  text-align: center;
+}
+.ep-metric__stat + .ep-metric__stat { border-left: 1px solid var(--ep-border-soft); }
+.ep-metric__stat .ep-hint-light { grid-column: 1; grid-row: 1; }
 .ep-metric__stat-label { font-size: var(--ep-fs-sm); color: var(--ep-text-muted); }
-.ep-metric__stat-value { font-size: var(--ep-fs-md); font-weight: 700; color: var(--ep-text-strong); font-variant-numeric: tabular-nums; }
+.ep-metric__stat-value {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  font-size: var(--ep-fs-md);
+  font-weight: 700;
+  color: var(--ep-text-strong);
+  font-variant-numeric: tabular-nums;
+}
 .ep-metric__stat-value.is-bad { color: var(--ep-red); }
 .ep-metric__pill {
   display: inline-flex;
