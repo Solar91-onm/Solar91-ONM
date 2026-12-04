@@ -1,4 +1,4 @@
-"""The register's status chips and the Dashboard's "Open Site Issues" tile must agree.
+"""The register's Status menu and the Dashboard's "Open Site Issues" tile stay data-backed.
 
 The register reads its rows a page at a time and filters them again in the browser, so
 counting the rows on screen under-reports any scope holding more issues than one page, and
@@ -137,7 +137,7 @@ def test_register_refetches_when_the_date_range_changes():
     assert 'state.loadedRange = state.issueDateStart + ":" + state.issueDateEnd;' in issues
 
 
-def test_status_chips_count_the_database_not_the_loaded_page():
+def test_status_counts_are_database_backed_not_page_limited():
     issues = (PORTAL_ASSETS / "site-issues.js").read_text(encoding="utf-8")
     assert '"/api/issues/status-counts"' in issues
     assert "state.statusCounts = result.counts && result.counts.byStatus ? result.counts.byStatus : null;" in issues
@@ -145,9 +145,8 @@ def test_status_chips_count_the_database_not_the_loaded_page():
     assert "api.request(countsUrl()).catch(function () { return null; })" in issues
     # Filters the server was never told about fall back to counting the rows on screen.
     assert "if (state.search.trim() || state.plantFilter || state.equipmentFilter) return null;" in issues
-    # The status chips were removed from the register; the database-wide count now feeds the
-    # section heading instead, so that is where the "not the loaded page" rule must hold.
-    assert 'totalForStatus(headingTotals, state.statusFilter)' in issues
+    # Database counts feed the heading and the Status menu; they must not be limited to one page.
+    assert 'totalForStatus(headingTotals, statusView)' in issues
     assert 'data-issue-status=' not in issues
 
 
@@ -157,15 +156,17 @@ from tests.test_site_issue_responsibility_dialog import chromium  # noqa: E402,F
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 
-# Three loaded rows standing in for a page that is far shorter than the backlog behind it.
+# Four loaded rows, including resolved and closed tickets, standing in for a short page.
 REGISTER_STUB = '''() => {
   window.Solar91PortalFormat = {escape: v => String(v == null ? '' : v)
     .replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')};
   const user = {id: 'a', name: 'Head', role: 'O&M Head'};
   const day = new Date().toISOString();
-  const rows = ['ISS-0001','ISS-0002','ISS-0003'].map((ticket, i) => ({
-    id: 'i' + i, ticket_no: ticket, plant_id: 'p', vertical: 'Inverter', description: 'Fault ' + i,
-    status: 'Open', created_at: day, occurred_at: day}));
+  const statuses = ['Open', 'In Progress', 'Resolved', 'Closed'];
+  const rows = statuses.map((status, i) => ({
+    ticket_no: 'ISS-000' + (i + 1),
+    id: 'i' + i, plant_id: 'p', vertical: 'Inverter', description: 'Fault ' + i,
+    status, created_at: day, occurred_at: day}));
   window.calls = [];
   window.Solar91PortalAPI = {
     currentUser: () => user,
@@ -176,9 +177,15 @@ REGISTER_STUB = '''() => {
       calls.push(url);
       if (url.startsWith('/api/issues/status-counts')) {
         return Promise.resolve({total: 412, open: 170,
-          byStatus: {Open: 162, 'In Progress': 8, Closed: 242}});
+          byStatus: {Open: 162, 'In Progress': 8, Resolved: 120, Closed: 122}});
       }
-      if (url.startsWith('/api/issues?')) return Promise.resolve(rows);
+      if (url.startsWith('/api/issues?')) {
+        const status = new URLSearchParams(url.split('?')[1]).get('status');
+        if (status === 'open') return Promise.resolve(rows.filter(issue =>
+          issue.status !== 'Resolved' && issue.status !== 'Closed'));
+        if (status) return Promise.resolve(rows.filter(issue => issue.status === status));
+        return Promise.resolve(rows);
+      }
       if (url.startsWith('/api/photos')) return Promise.resolve([]);
       return Promise.reject(new Error(url));
     }
@@ -186,7 +193,7 @@ REGISTER_STUB = '''() => {
 }'''
 
 
-def open_register(browser, prefill_all_dates):
+def open_register(browser, prefill_all_dates, use_dashboard_range=True):
     page = browser.new_page(viewport={'width': 1600, 'height': 900})
     page.set_content('<main id="host"></main>')
     page.evaluate(REGISTER_STUB)
@@ -197,8 +204,8 @@ def open_register(browser, prefill_all_dates):
     if prefill_all_dates:
         page.evaluate("window.Solar91IssuesPrefill = {allDates: true}")
     # The Dashboard hands the register its own range; the tile's figure is not filtered by it.
-    page.evaluate("Solar91PortalIssues.render(document.getElementById('host'),"
-                  " {startDate: '2026-12-01', endDate: '2026-12-01'})")
+    context = "{startDate: '2026-12-01', endDate: '2026-12-01'}" if use_dashboard_range else "{}"
+    page.evaluate("Solar91PortalIssues.render(document.getElementById('host'), " + context + ")")
     if prefill_all_dates:
         page.locator('[data-issue-open="ISS-0001"]').wait_for(timeout=5000)
     else:
@@ -232,18 +239,16 @@ def test_without_the_prefill_the_dashboard_range_still_applies(chromium):
         page.close()
 
 
-def test_the_heading_shows_the_backlog_not_the_three_rows_on_screen(chromium):
-    """The register loads a page of rows but must report the whole Open + In Progress backlog.
+def test_the_heading_shows_the_backlog_not_the_loaded_rows(chromium):
+    """The dashboard shortcut reports the whole Open + In Progress backlog.
 
-    This used to be shown on the status chips. They were removed from the register, so the
-    section heading is now the one place the database-wide figure appears.
+    The figure is database-wide even though only one page of rows is loaded.
     """
     page = open_register(chromium, prefill_all_dates=True)
     try:
         heading = page.locator('.ep-issues__section-head h2')
         assert '170' in heading.inner_text(), heading.inner_text()
-        # The removed chips must not come back without this test being reconsidered, but the
-        # applied-filters strip stays, showing nothing applied over the default view.
+        # The status dropdown stays in the table; the applied-filters strip shows no user filter.
         assert page.locator('[data-issue-status]').count() == 0
         assert page.locator('.ep-issues__active-filters').count() == 1
         assert page.locator('.ep-issues__applied-chip').count() == 0
@@ -254,6 +259,44 @@ def test_the_heading_shows_the_backlog_not_the_three_rows_on_screen(chromium):
             "sel => document.querySelector(sel).textContent.indexOf('1') !== -1 "
             "&& document.querySelector(sel).textContent.indexOf('170') === -1",
             arg='.ep-issues__section-head h2')
+    finally:
+        page.close()
+
+
+def test_status_column_fetches_resolved_and_closed_from_database(chromium):
+    page = open_register(chromium, prefill_all_dates=True)
+    try:
+        assert page.locator('.ep-issues__row').count() == 2
+        page.locator('[data-issue-column-filter-toggle="status"]').click()
+        page.locator(
+            '[data-issue-column-filter-option="status"][data-issue-column-filter-value="Closed"]'
+        ).click()
+        page.wait_for_function('''() =>
+          calls.some(url => url.startsWith('/api/issues?') &&
+            new URLSearchParams(url.split('?')[1]).get('status') === 'Closed') &&
+          document.querySelector('.ep-issues__row td[data-label="Status"]')?.textContent.includes('Closed')
+        ''')
+        assert 'Closed Issues: 122' in page.locator('.ep-issues__section-head h2').inner_text()
+
+        page.locator('[data-issue-column-filter-toggle="status"]').click()
+        page.locator(
+            '[data-issue-column-filter-option="status"][data-issue-column-filter-value="Resolved"]'
+        ).click()
+        page.wait_for_function('''() =>
+          calls.some(url => url.startsWith('/api/issues?') &&
+            new URLSearchParams(url.split('?')[1]).get('status') === 'Resolved') &&
+          document.querySelector('.ep-issues__row td[data-label="Status"]')?.textContent.includes('Resolved')
+        ''')
+        assert 'Resolved Issues: 120' in page.locator('.ep-issues__section-head h2').inner_text()
+        page.locator('[data-issue-column-filter-toggle="status"]').click()
+        page.locator(
+            '[data-issue-column-filter-option="status"][data-issue-column-filter-value=""]'
+        ).click()
+        page.wait_for_function('''() =>
+          calls.some(url => url.startsWith('/api/issues?') &&
+            new URLSearchParams(url.split('?')[1]).get('status') === 'open') &&
+          document.querySelectorAll('.ep-issues__row').length === 2
+        ''')
     finally:
         page.close()
 
@@ -274,6 +317,6 @@ def test_health_register_has_no_duplicate_filter_row_and_column_menus_cover_all_
         assert page.locator('[data-issue-column-filter-toggle="current"]').count() == 1
         assert page.locator('[data-issue-column-filter-toggle="id"]').count() == 1
         assert page.locator('[data-issue-column-filter-toggle="action"]').count() == 1
-        assert page.locator(".ep-issues__row").count() == 3
+        assert page.locator(".ep-issues__row").count() == 2
     finally:
         page.close()

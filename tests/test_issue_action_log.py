@@ -67,9 +67,15 @@ def open_editor(browser, role="Assignee", status="Assigned", activity=None, widt
         page.add_script_tag(path=str(ROOT / "assets/js" / js))
     page.evaluate("Solar91PortalIssues.render(document.getElementById('host'), {})")
     if page.locator('[data-issue-actions="ISS-0001"]').count() == 0:
-        # The register opens on active work and the status chips were removed, so reach a
-        # finished ticket the way the UI now does: search for it.
-        page.locator('[data-issue-filter="search"]').fill("ISS-0001")
+        # The register opens on active work; choose a finished status from its Status menu.
+        if status in ("Resolved", "Closed"):
+            page.locator('[data-issue-column-filter-toggle="status"]').click()
+            page.locator(
+                '[data-issue-column-filter-option="status"][data-issue-column-filter-value="' +
+                status + '"]'
+            ).click()
+        else:
+            page.locator('[data-issue-filter="search"]').fill("ISS-0001")
         page.locator('[data-issue-actions="ISS-0001"]').wait_for()
     # The action log is its own drawer now, opened from the register's "View actions" button,
     # not a section of the edit form.

@@ -1237,7 +1237,7 @@ def test_health_issue_register_uses_column_menus_without_duplicate_filter_dropdo
     assert '{ key: "etc"' not in columns
     assert 'data-issue-filter="search"' in issues
     assert 'data-issue-filter="sort"' in issues
-    # The status chips were removed: the register always opens on Open + In Progress.
+    # The Status column is the server-backed override to the actionable default.
     assert 'data-issue-status=' not in issues
     assert 'ep-issues__status-filters' not in issues
     # The "Applied filters" strip stays: it is how you see what is narrowing the register,
@@ -1246,7 +1246,7 @@ def test_health_issue_register_uses_column_menus_without_duplicate_filter_dropdo
     assert 'data-issue-remove-filter' in issues
     assert 'data-issue-action="clear"' in issues
     assert 'Clear all filters' in issues
-    # The permanent Open + In Progress baseline is not listed as an applied filter.
+    assert 'statusFilter: "Active"' in issues
     assert 'add("status", "Status"' not in issues
     assert '.ep-issues__toolbar-grid' not in styles
     assert '.ep-issues__toolbar-field' not in styles
@@ -1672,12 +1672,13 @@ def test_site_issue_register_places_id_before_action_and_labels_description():
     assert "occurredAt: String(issue.occurred_at" in issues
     assert "dueAt: issue.etc_at" in issues
     assert "function etcCell(" not in issues
-    assert 'state.statusFilter === "Active" ? "Open Issues:"' in issues
+    assert 'var statusView = String(state.columnFilters.status || state.statusFilter);' in issues
+    assert 'var issueHeading = statusView === "Active" ? "Open Issues:"' in issues
     # The count beside the heading is the database's total for the chosen status when the
-    # server counted this exact scope, so it cannot disagree with the status chips or with
+    # server counted this exact scope, so it cannot disagree with the Status menu or with
     # the Dashboard's "Open Site Issues" tile; the loaded rows are the fallback.
     assert "'<h2>' + issueHeading + ' <span>' +" in issues
-    assert "(headingTotals ? totalForStatus(headingTotals, state.statusFilter) : rows.length)" in issues
+    assert "(headingTotals ? totalForStatus(headingTotals, statusView) : rows.length)" in issues
 
 
 def test_portal_scripts_do_not_reference_removed_endpoints():

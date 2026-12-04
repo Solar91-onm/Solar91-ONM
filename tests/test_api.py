@@ -357,6 +357,14 @@ def test_issue_filters_are_server_side(client, db):
     assert len(rows) == 1 and rows[0]['ticket_no'] == 'TKT-F-1'
     assert rows[0]['severity'] == 'Critical'
     assert len(client.get('/api/issues?severity=Critical').json()) == 1
+    db.query(Issue).filter(Issue.ticket_no == 'TKT-F-1').one().status = 'Resolved'
+    db.query(Issue).filter(Issue.ticket_no == 'TKT-F-2').one().status = 'Closed'
+    db.commit()
+    resolved = client.get('/api/issues?status=Resolved').json()
+    closed = client.get('/api/issues?status=Closed').json()
+    assert [issue['ticket_no'] for issue in resolved] == ['TKT-F-1']
+    assert [issue['ticket_no'] for issue in closed] == ['TKT-F-2']
+    assert client.get('/api/issues?status=open').json() == []
     invalid = client.post('/api/issues', json={'ticket_no':'TKT-F-3','plant_id':plant['id'],'description':'Invalid severity','severity':'Normal'})
     assert invalid.status_code == 422
 

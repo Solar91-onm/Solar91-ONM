@@ -139,8 +139,7 @@
     error: "",
     search: "",
     plantFilter: "",
-    // The register opens on the actionable work — Open + In Progress. Resolved / Closed
-    // tickets stay out of the default view but remain reachable through the status filter.
+    // Keep the register focused on actionable tickets; the Status column can fetch any status.
     statusFilter: "Active",
     equipmentFilter: "",
     deadlineFilter: "",
@@ -195,8 +194,8 @@
     // The scope + date range the loaded rows were read for, so a return to the register with a
     // different range refetches instead of filtering a page that was never read for it.
     loadedRange: null,
-    // Per-status totals from the server for that same scope and range (null = not available;
-    // the chips then fall back to counting the rows on screen).
+    // Per-status totals from the server for that same scope and range; also supply the Status
+    // column menu with values that may not be present on the currently loaded page.
     statusCounts: null,
     hasMore: false,
     loadingMore: false,
@@ -253,8 +252,8 @@
 
   /**
    * A write lands on one row in place; the register does not refetch its rows for that. The
-   * status chips count the database, so they would sit on the pre-write totals until the next
-   * full load. This re-reads the counts alone (no row data) and leaves the rows untouched.
+   * Status menu counts come from the database, so they would sit on pre-write totals until the
+   * next full load. This re-reads the counts alone (no row data) and leaves the rows untouched.
    * While a drawer is open the new totals are stored and shown when it closes, so the re-read
    * never rebuilds a drawer the user is working in.
    */
@@ -265,7 +264,7 @@
       if (requestId !== state.requestId || !body || !body.byStatus) return;
       state.statusCounts = body.byStatus;
       if (!state.modalMode) renderView();
-    }).catch(function () { /* the chips keep the totals they already have */ });
+    }).catch(function () { /* keep the last known database totals */ });
   }
 
   function localDate(date) {
@@ -381,7 +380,7 @@
         if (!term) return false;
         return issueColumnValue(issue, key).toLowerCase() !== term;
       })) return false;
-      if (!ignoreStatus && state.statusFilter !== "All" &&
+      if (!ignoreStatus && !state.columnFilters.status && state.statusFilter !== "All" &&
           (state.statusFilter === "Active"
             ? statusGroup(issue.status) === "Solved"
             : state.statusFilter === "Pending Closure"
@@ -411,8 +410,8 @@
 
   /**
    * Per-status totals from the server for the register's current scope, or null when they
-   * cannot speak for what is on screen. Search, plant, equipment and column filters are
-   * applied in the browser only, so the server's totals would overstate a narrowed view;
+   * cannot speak for what is on screen. Search, plant, equipment and non-status column filters
+   * are applied in the browser only, so the server's totals would overstate a narrowed view;
    * the caller then counts the loaded rows as before.
    */
   function serverTotals(context) {
@@ -420,7 +419,7 @@
     if (state.search.trim() || state.plantFilter || state.equipmentFilter) return null;
     if (state.selectedIssuePlantCode || state.deadlineFilter || state.trackingFilter) return null;
     var narrowedByColumn = Object.keys(state.columnFilters).some(function (key) {
-      return String(state.columnFilters[key] || "").trim();
+      return key !== "status" && String(state.columnFilters[key] || "").trim();
     });
     if (narrowedByColumn) return null;
     // The counts were read for `state.scope`; a plant page rendered before its reload is not it.
@@ -434,6 +433,7 @@
       var matches = status === "All" ? true
         : status === "Active" ? statusGroup(key) !== "Solved"
         : status === "Pending Closure" ? key === "Pending Closure"
+        : Object.prototype.hasOwnProperty.call(totals, status) ? key === status
         : statusGroup(key) === status;
       if (matches) sum += totals[key];
     });
@@ -541,9 +541,7 @@
     return (issue.latestAction && issue.latestAction.day_status) || "Action recorded";
   }
 
-  // What is narrowing the register right now, and one button to drop it all. The permanent
-  // Open + In Progress default is deliberately NOT listed: it is the register's baseline, not
-  // something the user applied, and with the status chips gone there is no way to undo it.
+  // What is narrowing the register right now, and one button to drop it all.
   function activeFilterSummary() {
     var filters = [];
     function add(key, label, value) { if (value) filters.push({key:key, label:label + ": " + value}); }
@@ -571,9 +569,8 @@
     state.issueDateDraftStart = ""; state.issueDateDraftEnd = ""; state.issueDateError = "";
   }
 
-  // The status chips and the "Applied filters" strip were removed: the register always opens
-  // on Open + In Progress, and search / plant / sort remain for everything else. unfilteredRows
-  // is still accepted so the call sites stay unchanged.
+  // The actionable default is overridden by an explicit Status column selection.
+  // unfilteredRows is still accepted so the call sites stay unchanged.
   function renderFilters(context, unfilteredRows) {   // eslint-disable-line no-unused-vars
     var isPlant = !!context.plantCode;
     return '<section class="ep-issues__filters" aria-label="Issue filters">' +
@@ -625,6 +622,11 @@
 
   function issueColumnOptions(key) {
     var values = {};
+    if (key === "status" && state.statusCounts) {
+      Object.keys(state.statusCounts).forEach(function (value) {
+        if (value) values[value] = true;
+      });
+    }
     state.rows.forEach(function (issue) {
       var value = issueColumnValue(issue, key);
       if (value) values[value] = true;
@@ -691,7 +693,13 @@
       keepAllOptionVisible: false,
       onSelect: function (key, _scope, value) {
         if (key === "equipment") state.equipmentFilter = value;
-        else state.columnFilters[key] = value;
+        else {
+          state.columnFilters[key] = value;
+          if (key === "status") {
+            load();
+            return;
+          }
+        }
         renderView();
       }
     });
@@ -742,15 +750,19 @@
   }
 
   function renderTable(rows) {
-    if (!rows.length) {
+    if (!rows.length && !state.liveMode) {
       return '<div class="ep-issues__empty"><strong>No issues found</strong>' +
         '<button type="button" class="ep-issues__button" data-issue-action="clear">Clear filters</button></div>';
     }
     var headers = COLUMNS.map(function (c) { return c.label; });
+    var body = rows.length
+      ? rows.map(function (issue) { return renderIssueRow(issue, headers); }).join("")
+      : '<tr><td class="ep-issues__empty-cell" colspan="' + COLUMNS.length + '" data-label="Issues">' +
+        '<div class="ep-issues__empty"><strong>No issues found</strong>' +
+        '<button type="button" class="ep-issues__button" data-issue-action="clear">Clear filters</button></div>' +
+        '</td></tr>';
     return '<div class="ep-issues__table-wrap"><table class="ep-issues__table"><thead><tr>' +
-      COLUMNS.map(issueColumnHeader).join("") + '</tr></thead><tbody>' + rows.map(function (issue) {
-        return renderIssueRow(issue, headers);
-      }).join("") + '</tbody></table></div>';
+      COLUMNS.map(issueColumnHeader).join("") + '</tr></thead><tbody>' + body + '</tbody></table></div>';
   }
 
   // The latest action collapses to a single line with a "More" toggle, exactly like the Issue
@@ -1910,8 +1922,9 @@
       return matchesOwnerView(issue) && (!context.plantCode || issue.plantCode === context.plantCode) &&
         statusGroup(issue.status) !== "Solved";
     }).length;
-    var issueHeading = state.statusFilter === "Active" ? "Open Issues:"
-      : state.statusFilter === "All" ? "Issues:" : escape(state.statusFilter) + " Issues:";
+    var statusView = String(state.columnFilters.status || state.statusFilter);
+    var issueHeading = statusView === "Active" ? "Open Issues:"
+      : statusView === "All" ? "Issues:" : escape(statusView) + " Issues:";
     var content = "";
     if (state.loading) {
       content = '<div class="ep-issues__message" role="status">' +
@@ -1925,11 +1938,11 @@
     } else {
       content = '<section class="ep-issues__results"><div class="ep-issues__section-head">' +
             '<h2>' + issueHeading + ' <span>' +
-              (headingTotals ? totalForStatus(headingTotals, state.statusFilter) : rows.length) +
+              (headingTotals ? totalForStatus(headingTotals, statusView) : rows.length) +
             '</span></h2>' +
-            '<span>' + rows.length + ' visible · ' + (state.statusFilter === "All" ? "All statuses"
-              : state.statusFilter === "Active" ? "Open + in progress"
-              : escape(state.statusFilter)) +
+            '<span>' + rows.length + ' visible · ' + (statusView === "All" ? "All statuses"
+              : statusView === "Active" ? "Open + in progress"
+              : escape(statusView)) +
             (state.issueDateStart || state.issueDateEnd
               ? " · Occurred " + escape(state.issueDateStart || "any date") +
                 " to " + escape(state.issueDateEnd || "any date")
@@ -2080,6 +2093,9 @@
     var url = "/api/issues?limit=" + state.pageSize + "&offset=" + offset + "&action_summary=true" +
       (state.scope ? "&site_code=" + encodeURIComponent(state.scope) : "");
     if (state.isAssignee && state.issueOwnerView === "mine") url += "&mine=true";
+    var selectedStatus = String(state.columnFilters.status || "");
+    if (selectedStatus) url += "&status=" + encodeURIComponent(selectedStatus);
+    else if (state.statusFilter === "Active") url += "&status=open";
     if (state.issueDateStart) {
       url += "&occurred_from=" + encodeURIComponent(state.issueDateStart + "T00:00:00Z");
     }
@@ -2089,9 +2105,8 @@
     return url;
   }
 
-  // Per-status totals for exactly the scope `issuesUrl` reads, counted in the database. The
-  // register shows one 200-row page at a time, so the chips cannot be counted from the rows
-  // on screen without under-reporting a portfolio that holds more issues than that.
+  // Per-status totals for exactly the register's scope, counted in the database. The row list
+  // is paged, so these values also keep the Status menu complete beyond the loaded page.
   function countsUrl() {
     var params = [];
     if (state.scope) params.push("site_code=" + encodeURIComponent(state.scope));
@@ -2147,8 +2162,7 @@
       var requests = [
         api.plants(),
         api.request(issuesUrl(0)),
-        // Totals are a nicety on top of the rows: a failure here leaves the chips counting
-        // what is on screen, it must not fail the register.
+        // Counts populate the Status menu; a failure here must not fail the register.
         api.request(countsUrl()).catch(function () { return null; })
       ];
       return Promise.all(requests).then(function (result) {
