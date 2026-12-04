@@ -47,11 +47,11 @@ def test_sidebar_order_and_overview_metric_grid(client):
     assert '<span class="ep-nav-item__label">Dashboard</span>' in page
     assert page.index('data-nav-group="plants"') < page.index('data-nav="security"')
     assert '<span class="ep-nav-item__label">Overview</span>' in page
-    # Five tiles: one column on phones, two in zoomed/tablet layouts, and three only when the
+    # Six tiles: one column on phones, two in zoomed/tablet layouts, and three only when the
     # content area is wide enough.
     assert "  grid-template-columns: repeat(2, minmax(0, 1fr));\n  gap: var(--ep-s-4);" in styles
     assert "@media (min-width: 1200px) {\n  .ep-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }\n}" in styles
-    assert "@media (min-width: 760px) and (max-width: 1199px)" in styles
+    assert ".ep-metrics > :nth-child(5)" not in styles
     assert "@media (max-width: 760px) { .ep-metrics { grid-template-columns: 1fr; } }" in styles
 
 
@@ -684,7 +684,7 @@ def test_overview_area_filter_and_operational_trend_controls_are_wired(client):
     assert "syncLocationFilters(row ? row.plant : null);" in overview
     assert 'if (!plantInput.value.trim() && filters.plant !== "__all") selectPlantFilter("__all");' in overview
     assert "selectPlantFilter(code);" in overview
-    # The Overview is the three tiles and nothing else: the trend chart was removed from the tab,
+    # The Overview is the metric tiles and nothing else: the trend chart was removed from the tab,
     # markup and script alike, so the tiles fit one screen without scrolling.
     assert "data-overview-trend-chart" not in overview_markup
     assert "ep-overview-trend" not in overview_markup
@@ -717,8 +717,12 @@ def test_overview_filters_keep_full_options_and_metric_tiles_open_scoped_pages()
     assert 'destination: "health"' in overview
     assert "global.Solar91PortalNav.selectView(destination, dateRange)" in overview
     assert "global.Solar91PortalNav.selectPlantPage(filters.plant, destination, dateRange, row.plant)" in overview
-    # Each tile is a real button: clickable and reachable by keyboard without a role of our own.
+    # Action tiles are real buttons; the placeholder is intentionally static.
     assert '<button type="button" class="ep-metric ep-metric--${c.tone}"' in overview
+    assert 'title: "Generation"' in overview
+    assert "placeholder: true" in overview
+    assert 'class="ep-metric ep-metric--${c.tone} ep-metric--placeholder"' in overview
+    assert 'aria-label="${fmt.escape(c.title)}"' in overview
     assert 'role="link" tabindex="0"' not in overview
     navigation = (PORTAL_ASSETS / "js" / "navigation.js").read_text(encoding="utf-8")
     assert "selectView: selectView" in navigation
@@ -3603,7 +3607,7 @@ def test_progress_bar_fill_is_block_level_so_every_bar_actually_paints():
 
 
 def test_dashboard_tiles_are_buttons_with_state_coloured_figures_and_meters():
-    """Four tiles, each a real button carrying its own figure, meter and legend."""
+    """Five actionable tiles and a static Generation placeholder."""
     overview = (PORTAL_ASSETS / "js" / "overview.js").read_text(encoding="utf-8")
     styles = (PORTAL_ASSETS / "css" / "components.css").read_text(encoding="utf-8")
 
@@ -3611,7 +3615,7 @@ def test_dashboard_tiles_are_buttons_with_state_coloured_figures_and_meters():
     # keydown handler must then stand aside, or the destination opens twice.
     assert '<button type="button" class="ep-metric ep-metric--${c.tone}"' in overview
     assert 'if (!card || card.tagName === "BUTTON") return;' in overview
-    assert overview.index("${meterHTML(c.meter)}") < overview.index('${c.subline ?')
+    assert overview.index('${c.placeholder ? "" : meterHTML(c.meter)}') < overview.index('${c.subline ?')
     assert ".ep-metric:focus-visible {\n  outline: 2px solid var(--ep-accent);" in styles
 
     # The headline figure is coloured by the tile's state, from the tokens.
@@ -3643,6 +3647,7 @@ def test_dashboard_tiles_are_buttons_with_state_coloured_figures_and_meters():
     # And the tile shows it is clickable.
     assert "ep-metric__chevron" in overview
     assert ".ep-metric:hover { transform: translateY(-2px);" in styles
+    assert ".ep-metric--placeholder { cursor: default; }" in styles
 
 
 def test_inverter_health_hero_band_fleet_composition_and_fitted_ticket_table():

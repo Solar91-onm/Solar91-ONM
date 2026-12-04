@@ -678,6 +678,7 @@
     const ICON_INVERTER = `<svg class="ep-metric__icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M13 7l-4 6h3l-1 4 4-6h-3l1-4z"></path></svg>`;
     const ICON_STRING = `<svg class="ep-metric__icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="4" height="4" rx=".5"></rect><rect x="10" y="5" width="4" height="4" rx=".5"></rect><rect x="18" y="5" width="4" height="4" rx=".5"></rect><rect x="2" y="15" width="4" height="4" rx=".5"></rect><rect x="10" y="15" width="4" height="4" rx=".5"></rect><rect x="18" y="15" width="4" height="4" rx=".5"></rect><path d="M4 9v6M12 9v6M20 9v6"></path></svg>`;
     const ICON_ISSUES = `<svg class="ep-metric__icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>`;
+    const ICON_GENERATION = `<svg class="ep-metric__icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"></path></svg>`;
     const CHEVRON = `<svg class="ep-metric__chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>`;
 
     // The tile's own state, used for the icon chip, the headline figure and the meter. The
@@ -820,6 +821,12 @@
           { dot: issueUnsolved > 0 ? "red" : "", label: "Unsolved", value: fmt.formatNumber(issueUnsolved), bad: issueUnsolved > 0 },
           { dot: "", label: "In progress", value: fmt.formatNumber(totals.inProgressIssues) }
         ]
+      },
+      {
+        title: "Generation",
+        icon: ICON_GENERATION,
+        tone: "neutral",
+        placeholder: true
       }
     ];
 
@@ -827,32 +834,36 @@
       `<span class="ep-meter" aria-hidden="true">${segments.map((segment) =>
         `<span class="ep-meter__seg ep-meter__seg--${segment.tone}" style="width:${clamp(segment.width)}%"></span>`).join("")}</span>`;
 
-    // A real <button>: clickable and reachable by keyboard without a role/tabindex of our own.
+    // Action tiles are real buttons; the empty Generation scaffold is deliberately non-interactive.
     document.querySelector("[data-overview-metrics]").innerHTML = cards.map((c) => {
-      const button = `
-      <button type="button" class="ep-metric ep-metric--${c.tone}" data-overview-destination="${c.destination}"
-        aria-label="${fmt.escape(c.title + (c.figure ? ": " + c.figure.value + c.figure.unit + " " + c.figure.caption : ", " + c.empty))}">
+      const openingTag = c.placeholder
+        ? `<div class="ep-metric ep-metric--${c.tone} ep-metric--placeholder" role="group" aria-label="${fmt.escape(c.title)}">`
+        : `<button type="button" class="ep-metric ep-metric--${c.tone}" data-overview-destination="${c.destination}"
+        aria-label="${fmt.escape(c.title + (c.figure ? ": " + c.figure.value + c.figure.unit + " " + c.figure.caption : ", " + c.empty))}">`;
+      return `
+      ${openingTag}
         <span class="ep-metric__head">
           <span class="ep-metric__chip">${c.icon || ""}</span>
           <span class="ep-metric__title">${fmt.escape(c.title)}</span>
-          ${CHEVRON}
+          ${c.placeholder ? "" : CHEVRON}
         </span>
-        ${c.figure
+        ${c.placeholder
+          ? `<span class="ep-metric__figure" aria-hidden="true"></span>`
+          : c.figure
           ? `<span class="ep-metric__figure"><span class="ep-metric__value">${fmt.escape(c.figure.value)}</span>` +
             `${c.figure.unit ? `<span class="ep-metric__unit">${fmt.escape(c.figure.unit)}</span>` : ""}` +
             `<span class="ep-metric__caption">${fmt.escape(c.figure.caption)}</span></span>`
           : `<span class="ep-metric__figure"><span class="ep-metric__empty">${fmt.escape(c.empty)}</span></span>`}
-        ${meterHTML(c.meter)}
+        ${c.placeholder ? "" : meterHTML(c.meter)}
         ${c.subline ? `<span class="ep-metric__subline">${fmt.escape(c.subline)}</span>` : ""}
-        <span class="ep-metric__legend">
+        ${c.placeholder ? "" : `<span class="ep-metric__legend">
           ${c.legend.map((item) => `<span class="ep-metric__stat">
             <span class="ep-hint-light${item.dot ? " ep-hint-light--" + item.dot : ""}"></span>
             <span class="ep-metric__stat-label">${fmt.escape(item.label)}</span>
             <b class="ep-metric__stat-value${item.bad ? " is-bad" : ""}">${item.value}</b>
           </span>`).join("")}
-        </span>
-      </button>`;
-      return button;
+        </span>`}
+      ${c.placeholder ? "</div>" : "</button>"}`;
     }).join("");
   }
 
