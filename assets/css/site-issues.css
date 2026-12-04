@@ -1384,3 +1384,20 @@
    longer pinned to 1100px, headers and cells wrap instead of being clipped. */
 @media(min-width:761px){.ep-issues__table-wrap{overflow:hidden}.ep-issues__table{min-width:0;width:100%}.ep-issues__table th{font-size:10px;white-space:normal}.ep-issues__table td{overflow-wrap:anywhere;white-space:normal}}
 @media(max-width:760px){.ep-issues__applied-chip,.ep-issues__clear-all{min-height:36px}.ep-issues__clear-all{margin-left:0}}
+
+@media(min-width:761px){
+  .ep-issues__table th{font-size:11px}
+  .ep-issues__table td{font-size:10px;font-weight:500}
+  .ep-issues__table td::before,
+  .ep-issues__table td strong,
+  .ep-issues__table td small{font-size:10px}
+  .ep-issues__table td .ep-issues__status{font-size:11px}
+}
+@media(max-width:760px){
+  .ep-issues__table th{font-size:13.2px}
+  .ep-issues__table td{font-size:13.75px;font-weight:500}
+  .ep-issues__table td::before,
+  .ep-issues__table td strong,
+  .ep-issues__table td small{font-size:13.2px}
+  .ep-issues__table td .ep-issues__status{font-size:13.75px}
+}
