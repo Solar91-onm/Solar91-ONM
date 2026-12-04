@@ -214,13 +214,14 @@
   const raiseLabel=n=>n?`Raise ${n} site issue${n===1?'':'s'}`:'Choose findings to raise';
   function gallery(a){return `<details class="s91pm-gallery" data-pmx-gallery="${e(a.id)}"><summary>View PM Photos (${Number(a.photo_count)||0})</summary><div data-pmx-gallery-content><p>Open to load saved evidence.</p></div></details>`;}
   function checkpointName(a,id){const item=(a?.checklist||[]).find(c=>c.id===id);if(item?.task)return item.task;const index=a?.checklistItemIds?.indexOf(id);return index>=0?a.checks?.[index]||'Historical checkpoint':'Historical checkpoint';}
+  function compareCheckpointPhotos(a,b){const slotOrder=(Number(a.slot)||0)-(Number(b.slot)||0);if(slotOrder)return slotOrder;const phaseOrder=phase=>phase==='before'?0:phase==='after'?1:2;return phaseOrder(a.phase)-phaseOrder(b.phase);}
   function withCheckpoint(photo,a){if(!a)return photo;const checkpoint=photo?.checklistItemId?checkpointName(a,photo.checklistItemId):'Not linked';return Object.assign({},photo,{checkpoint,pmEquipment:a.equipment,pmEquipmentId:a.equipment_id,pmDate:a.inspected_on||a.date,pmDateLabel:a.inspected_on?'Inspection date':'Scheduled date'});}
   function photoContext(a,checkpoint){return `<small>Equipment: ${e(a?.equipment||'Unavailable')} · ${e(a?.equipment_id||'Unavailable')}</small><small>Checkpoint: ${e(checkpoint||'Not linked')}</small><small>${a?.inspected_on?'Inspection date':'Scheduled date'}: ${dlabel(a?.inspected_on||a?.date)}</small>`;}
   function galleryRender(node,a){const g=node._pmGallery;const body=node.querySelector('[data-pmx-gallery-content]');if(!g||!body)return;
     const groups=new Map();for(const p of g.items){const key=p.checklistItemId||'';if(!groups.has(key))groups.set(key,[]);groups.get(key).push(p);}
-    const cards=(items,checkpoint)=>`<div class="s91pm-gallery-grid">${items.map(p=>`<figure><button type="button" data-pmx-gallery-photo="${e(p.id)}" aria-label="Open ${e(p.phase||'PM')} photo"><img data-photo-src="${e(p.thumbnailUrl)}" width="${Math.max(1,Number(p.width)||480)}" height="${Math.max(1,Number(p.height)||360)}" alt="${e(p.phase||'PM')} evidence" loading="lazy"></button><figcaption><b>${e(p.phase==='before'?'Before':p.phase==='after'?'After':'General evidence')}</b>${photoContext(a,checkpoint)}<small>Uploaded: ${e(p.uploader||'Unknown')} · ${e(p.uploadedAt?new Date(p.uploadedAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}):'')}</small>${p.originalPurgedAt?'<small>Original purged · thumbnail retained</small>':''}</figcaption></figure>`).join('')}</div>`;
+    const cards=(items,checkpoint)=>`<div class="s91pm-gallery-grid">${items.slice().sort(compareCheckpointPhotos).map(p=>`<figure><button type="button" data-pmx-gallery-photo="${e(p.id)}" aria-label="Open ${e(p.phase||'PM')} photo"><img data-photo-src="${e(p.thumbnailUrl)}" width="${Math.max(1,Number(p.width)||480)}" height="${Math.max(1,Number(p.height)||360)}" alt="${e(p.phase||'PM')} evidence" loading="lazy"></button><figcaption><b>${e(p.phase==='before'?'Before':p.phase==='after'?'After':'General evidence')}</b>${photoContext(a,checkpoint)}<small>Uploaded: ${e(p.uploader||'Unknown')} · ${e(p.uploadedAt?new Date(p.uploadedAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}):'')}</small>${p.originalPurgedAt?'<small>Original purged · thumbnail retained</small>':''}</figcaption></figure>`).join('')}</div>`;
     const sections=[];if(groups.has(''))sections.push(`<h4>General PM Evidence</h4>${cards(groups.get(''))}`);
-    for(const [key,items] of groups){if(!key)continue;const title=checkpointName(a,key);sections.push(`<h4>${e(title)}</h4>${cards(items.slice().sort((x,y)=>(x.slot||0)-(y.slot||0)),title)}`);}
+    for(const [key,items] of groups){if(!key)continue;const title=checkpointName(a,key);sections.push(`<h4>${e(title)}</h4>${cards(items,title)}`);}
     body.innerHTML=sections.join('')+(g.loading?'<p role="status">Loading photos…</p>':g.error?`<p role="alert">${e(g.error)} <button type="button" data-pmx-gallery-retry>Retry</button></p>`:!g.items.length?'<p>No photographs have been uploaded for this PM activity.</p>':g.cursor?'<button type="button" class="s91pm-btn" data-pmx-gallery-more>Load more photos</button>':'');
     global.Solar91PhotoEvidence?.watch(body);
   }
@@ -241,7 +242,7 @@
       const photos=visible.filter(p=>p.checklistItemId===id);
       const target=point.querySelector('[data-pmx-point-photos]')||point;
       target.innerHTML=photos.length
-        ?recordedPhotoCards(photos.slice().sort((a,b)=>(a.slot||0)-(b.slot||0)),title,activity)
+        ?recordedPhotoCards(photos.slice().sort(compareCheckpointPhotos),title,activity)
         :node._cursor?`<small class="s91pm-no-point-photo">Load more photos to find ${e(stage==='all'?'evidence':stage+' evidence')} for ${e(title)}</small>`
           :`<small class="s91pm-no-point-photo">No ${e(stage==='all'?'checkpoint photo':stage+' photo')} recorded for ${e(title)}</small>`;
     }
