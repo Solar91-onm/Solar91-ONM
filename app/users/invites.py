@@ -136,8 +136,8 @@ def _validate_person(
     plants = _resolve_plants(plant_tokens, index) if role == "Site Engineer" else []
     if role in PORTFOLIO_ROLES or role == "Viewer":
         _resolve_plants(plant_tokens, index)
-    if role == "Site Engineer" and len(plants) != 1:
-        raise ValueError("A Site Engineer needs exactly one plant")
+    if role == "Site Engineer" and not plants:
+        raise ValueError("A Site Engineer needs at least one plant")
 
     existing = _existing_user_for_email(db, email)
     if existing:
@@ -217,8 +217,13 @@ def _scope_text(db: Session, user: User) -> str:
     if user.role == "Assignee":
         return "All plants"
     if user.role == "Site Engineer":
-        names = list(db.scalars(select(Plant.plant_name).join(UserPlantAssignment, UserPlantAssignment.plant_id == Plant.id).where(UserPlantAssignment.user_id == user.id)))
-        return names[0] if names else "Your plant"
+        names = list(db.scalars(
+            select(Plant.plant_name)
+            .join(UserPlantAssignment, UserPlantAssignment.plant_id == Plant.id)
+            .where(UserPlantAssignment.user_id == user.id)
+            .order_by(Plant.site_code)
+        ))
+        return ", ".join(names) if names else "No plants assigned yet"
     if user.role == "Supervisor":
         names = list(db.scalars(
             select(Plant.plant_name).where(Plant.supervisor_user_id == user.id).order_by(Plant.plant_name)

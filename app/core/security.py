@@ -79,7 +79,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "plants.view", "issues.view", "tasks.view", "reports.view", "performance.view",
         "requirements.view",
     },
-    # Exactly one assigned plant; no fleet-wide modules.
+    # Assigned plants only; no fleet-wide modules.
     "Site Engineer": {
         "plants.view", "issues.view", "issues.create", "tasks.view", "tasks.execute", "washing.log",
         "requirements.view", "requirements.create",
@@ -193,12 +193,12 @@ def user_scoped_plant_ids(db: Session, user: User) -> set[UUID] | None:
     """Plants visible to a role. ``None`` means the whole portfolio.
 
     Assignees and O&M Heads see the whole portfolio. Site Engineers are limited
-    to their explicit plant assignment; Supervisors are limited to plants whose
+    to their explicit plant assignments; Supervisors are limited to plants whose
     authoritative supervisor user reference matches their account. Free-text
     plant contact fields are never treated as authorization boundaries.
 
-    * **Site Engineer** — deliberately strict: exactly one plant. Zero is a
-      pending-access state and more than one is a configuration error.
+    * **Site Engineer** — limited to all explicitly assigned plants. Zero is a
+      pending-access state.
     * **Supervisor** — zero or more plants, assigned through ``supervisor_user_id``.
     """
     if user.role in {"O&M Head", "Administration", "Assignee"}:
@@ -214,11 +214,6 @@ def user_scoped_plant_ids(db: Session, user: User) -> set[UUID] | None:
             )
         )
     )
-    if user.role == "Site Engineer" and len(explicit) > 1:
-        raise HTTPException(
-            status_code=403,
-            detail="Site Engineer account must be assigned to exactly one plant",
-        )
     return explicit
 
 

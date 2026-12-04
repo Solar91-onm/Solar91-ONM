@@ -577,8 +577,9 @@ def test_login_access_uses_real_users_and_hides_categories_from_settings(client)
     assert 'data-settings-action="edit-pm-responsibility"' in settings
     assert '"/pm-responsibility"' in settings
     assert 'values.getAll("pm_plants")' in settings
-    # A Site Engineer's single plant is still assigned here.
+    # Site Engineers can be assigned one or more plants here.
     assert 'var plantsRequired = role === "Site Engineer";' in settings
+    assert "Select one or more plants." in settings
     assert "Role &amp; plant assignments" not in settings
     # The Photo storage card carries the retention window and the one-off sweep.
     assert "/api/photos/retention" in settings

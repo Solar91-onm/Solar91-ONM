@@ -23,7 +23,7 @@ Problem-based Preventive Maintenance creation is allowed to:
 - O&M Head
 - Assignee / O&M Team for explicitly assigned registered equipment; assignments may span plants
 
-Administration is limited to the read-only Command Center and Reports. A **Site Engineer cannot create planned work** and executes the existing schedule for exactly one assigned plant. O&M Head manages team roles, including Assignees and Site Engineers.
+Administration is limited to the read-only Command Center and Reports. A **Site Engineer cannot create planned work** and executes the existing schedule for their assigned plants. O&M Head manages team roles, including Assignees and Site Engineers.
 
 ## Problem-based task creation
 
@@ -73,7 +73,7 @@ Completed task evidence is immutable through the normal workflow.
 - O&M Head: portfolio
 - Administration: read-only Command Center and Reports
 - Assignee: explicitly assigned registered equipment and matching work, including across plants
-- Site Engineer: exactly one plant, fail closed if account configuration resolves to zero or multiple plants
+- Site Engineer: only explicitly assigned plants; zero assignments remain pending access
 
 ## PM follow-up and alert ladder
 

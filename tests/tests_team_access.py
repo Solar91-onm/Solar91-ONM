@@ -22,20 +22,21 @@ def test_head_assigns_site_engineer_role_and_plant_atomically(client, db):
     p1, p2 = _plants(db)
     login_user(client, db, name="Head", email="head@example.com")
     pending = _person(db, "new@example.com")
-    r = client.put(f"/api/users/{pending.id}/access", json={"role": "Site Engineer", "plant_ids": [str(p1.id)]})
+    r = client.put(f"/api/users/{pending.id}/access", json={
+        "role": "Site Engineer", "plant_ids": [str(p1.id), str(p2.id)],
+    })
     assert r.status_code == 200, r.text
     assert r.json()["role"] == "Site Engineer"
     listing = {u["email"]: u for u in client.get("/api/users").json()}
-    assert [p["site_code"] for p in listing["new@example.com"]["plants"]] == ["T00"]
+    assert [p["site_code"] for p in listing["new@example.com"]["plants"]] == ["T00", "T01"]
 
 
-def test_site_engineer_requires_exactly_one_plant(client, db):
-    p1, p2 = _plants(db)
+def test_site_engineer_requires_at_least_one_plant(client, db):
+    _plants(db)
     login_user(client, db, email="head@example.com")
     target = _person(db, "se@example.com")
-    for ids in ([], [str(p1.id), str(p2.id)]):
-        r = client.put(f"/api/users/{target.id}/access", json={"role": "Site Engineer", "plant_ids": ids})
-        assert r.status_code == 422
+    r = client.put(f"/api/users/{target.id}/access", json={"role": "Site Engineer", "plant_ids": []})
+    assert r.status_code == 422
 
 
 def test_portfolio_roles_drop_plant_rows(client, db):
@@ -93,6 +94,25 @@ def test_assignee_invite_does_not_require_or_assign_plants(client, db):
     assert response.status_code == 201, response.text
     target = db.query(User).filter_by(email="new-assignee@example.com").one()
     assert db.query(UserPlantAssignment).filter_by(user_id=target.id).count() == 0
+
+
+def test_site_engineer_invite_assigns_multiple_plants(client, db, monkeypatch):
+    first, second = _plants(db)
+    from app.users import invites as inv
+    sent = []
+    monkeypatch.setattr(inv, "send_invite_email", lambda **kw: (sent.append(kw) or (True, "sent")))
+    login_user(client, db, email="head@example.com")
+
+    response = client.post("/api/users/invite", json={
+        "name": "Shared Engineer", "email": "shared-engineer@example.com", "role": "Site Engineer",
+        "plants": [first.site_code, second.site_code],
+    })
+    assert response.status_code == 201, response.text
+    target = db.query(User).filter_by(email="shared-engineer@example.com").one()
+    assert {row.plant_id for row in db.query(UserPlantAssignment).filter_by(user_id=target.id)} == {
+        first.id, second.id,
+    }
+    assert sent[0]["scope"] == "Plant 0, Plant 1"
 
 
 def test_assignee_csv_import_accepts_plants_column(client, db):

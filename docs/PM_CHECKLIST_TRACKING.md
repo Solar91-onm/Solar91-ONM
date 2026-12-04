@@ -5,7 +5,7 @@
 1. Back up your Supabase database and test on staging. For a new PM tracking installation, run `database/migrations/051_pm_checklist_tracking.sql` before deploying the application files. Apply `database/migrations/060_pm_checkpoint_photo_sets.sql` after the previously installed migrations and before deploying the updated application. It remaps existing checkpoint After-photo slots and enforces unique phase/slot assignments; resolve any duplicate-slot preflight error before retrying.
 2. Overlay the changed files from this archive onto the matching paths in the original Solar91-ONM project, then deploy the existing application normally. No new Python or JavaScript dependencies are required.
 3. For the permanent recurring workflow, use Manage PM schedule as O&M Head or Assignee after verifying the existing recurrence schema. No sample records have been inserted into your live database.
-4. Sign in as a Site Engineer assigned to one plant to record a checklist; Site Engineer submissions await O&M Head approval. Assignees and O&M Heads can also record eligible checklists, which are approved on submission. An O&M Head or an Assignee can grant/deny a permission request. Existing portal authentication and Site Engineer plant scope are used.
+4. Sign in as a Site Engineer assigned to one or more plants to record a checklist; Site Engineer submissions await O&M Head approval. Assignees and O&M Heads can also record eligible checklists, which are approved on submission. An O&M Head or an Assignee can grant/deny a permission request. Existing portal authentication and Site Engineer plant scope are used.
 
 ## SQL scheduling
 

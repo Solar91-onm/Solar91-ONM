@@ -122,7 +122,7 @@ def field_overview(
                 "due": due.isoformat() if due else None, "overdue_days": max(0, (today - due).days) if due else 0,
                 "assignee": t.assignee_text or "", "safety": (t.safety or "")[:600]}
     return {
-        "role": user.role, "scope": "one-plant" if user.role == "Site Engineer" else "assigned-plants" if user.role == "Supervisor" else "assigned-types" if user.role == "Assignee" else "portfolio",
+        "role": user.role, "scope": "assigned-plants" if user.role in {"Site Engineer", "Supervisor"} else "assigned-types" if user.role == "Assignee" else "portfolio",
         "plants": [{"id": str(p.id), "name": p.plant_name, "code": p.site_code} for p in plants],
         "issues": [issue_out(t) for t in issues[:limit]],
         "tasks": [task_out(t) for t in tasks[:limit]],
@@ -324,7 +324,7 @@ def run_operational_search(db: Session, user: User, q: str = "", *, limit: int =
     evidence and private personnel data never pass through. Each module is inspected up to 500 records.
     """
     _authorize(user)
-    role_scope = 'one-plant' if user.role == 'Site Engineer' else 'assigned-plants' if user.role == 'Assignee' else 'portfolio'
+    role_scope = 'assigned-plants' if user.role in {'Site Engineer', 'Assignee'} else 'portfolio'
     empty = {'records': [], 'total': 0, 'limited': False, 'scope': role_scope, 'partial': False,
              'filters': {'modules': [], 'severities': [], 'statuses': [], 'plant': None, 'terms': []}, 'facets': {}}
     ids = _assistant_plant_scope_ids(db, user)
@@ -558,7 +558,7 @@ def _assistant_fact_answer(db: Session, user: User, question: str) -> dict | Non
     elif "today" in q:
         explicit_date = today
 
-    role_scope = "one-plant" if user.role == "Site Engineer" else "assigned-plants" if user.role == "Assignee" else "portfolio"
+    role_scope = "assigned-plants" if user.role in {"Site Engineer", "Assignee"} else "portfolio"
     plant_clause = [WashingDailyReport.plant_id == plant.id] if plant else []
     if plant_ids is not None:
         plant_clause.append(WashingDailyReport.plant_id.in_(plant_ids))

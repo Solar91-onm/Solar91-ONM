@@ -88,7 +88,7 @@ def test_scope_sets_match_the_assignment_matrix(client, db):
 
     assert user_scoped_plant_ids(db, supervisor_a) == {plant_a.id, plant_b.id}
     assert user_scoped_plant_ids(db, supervisor_b) == {plant_c.id}
-    # One plant carries several Site Engineers; each engineer still sees exactly one plant.
+    # One plant carries several Site Engineers; assignments do not widen one another's scope.
     for name in ("A1", "A2", "A3"):
         assert user_scoped_plant_ids(db, engineers[name]) == {plant_a.id}
     for name in ("B1", "B2"):

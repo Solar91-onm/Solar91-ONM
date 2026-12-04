@@ -97,8 +97,8 @@ def _active_head_count(db: Session, exclude_id: UUID | None = None) -> int:
 def _validate_access(role: str, plant_ids: list[UUID]) -> None:
     if role not in ALLOWED_ROLES:
         raise HTTPException(422, "Unsupported role")
-    if role == "Site Engineer" and len(plant_ids) != 1:
-        raise HTTPException(422, "A Site Engineer must be assigned to exactly one plant")
+    if role == "Site Engineer" and not plant_ids:
+        raise HTTPException(422, "A Site Engineer must be assigned to at least one plant")
     if role == "Supervisor" and plant_ids:
         raise HTTPException(422, "Assign Supervisor plants through Plant team assignments")
 
@@ -201,15 +201,15 @@ def list_plant_teams(
         .join(User, User.id == UserPlantAssignment.user_id)
         .join(Plant, Plant.id == UserPlantAssignment.plant_id)
         .where(User.role == "Site Engineer")
-        .order_by(User.display_name)
+        .order_by(User.display_name, Plant.site_code)
     ))
     engineers_by_plant: dict[UUID, list[dict[str, str]]] = {}
-    engineer_plant_by_user: dict[UUID, str] = {}
+    engineer_plants_by_user: dict[UUID, list[str]] = {}
     for plant_id, user_id, name, site_code, is_active in engineer_assignments:
         engineers_by_plant.setdefault(plant_id, []).append(
             {"id": str(user_id), "name": name, "active": is_active}
         )
-        engineer_plant_by_user[user_id] = site_code
+        engineer_plants_by_user.setdefault(user_id, []).append(site_code)
     active_supervisor_ids = {str(user_id) for user_id, _ in supervisors}
     return {
         "plants": [
@@ -232,7 +232,8 @@ def list_plant_teams(
             {
                 "id": str(user_id),
                 "name": name,
-                "plant_code": engineer_plant_by_user.get(user_id),
+                "plant_code": (engineer_plants_by_user.get(user_id) or [None])[0],
+                "plant_codes": engineer_plants_by_user.get(user_id, []),
             }
             for user_id, name in engineers
         ],
@@ -280,40 +281,7 @@ def update_plant_team(
             detail={"message": "Choose active Site Engineer accounts", "user_ids": invalid_engineers},
         )
 
-    assignments = list(db.scalars(
-        select(UserPlantAssignment)
-        .where(UserPlantAssignment.user_id.in_(wanted_engineers))
-        .order_by(UserPlantAssignment.user_id, UserPlantAssignment.plant_id)
-        .with_for_update()
-    )) if wanted_engineers else []
-    assignments_by_engineer: dict[UUID, list[UserPlantAssignment]] = {}
-    for assignment in assignments:
-        assignments_by_engineer.setdefault(assignment.user_id, []).append(assignment)
-    duplicate_scope = [
-        str(engineer_id) for engineer_id, rows in assignments_by_engineer.items()
-        if len(rows) > 1
-    ]
-    if duplicate_scope:
-        raise HTTPException(
-            409,
-            detail={
-                "message": "A Site Engineer has more than one plant assignment; correct the existing assignment first.",
-                "user_ids": duplicate_scope,
-            },
-        )
-
-    affected_plant_ids = {plant_id}
-    affected_plant_ids.update(
-        assignment.plant_id
-        for rows in assignments_by_engineer.values()
-        for assignment in rows
-    )
-    locked_plants = list(db.scalars(
-        select(Plant).where(Plant.id.in_(affected_plant_ids))
-        .order_by(Plant.id).with_for_update()
-    ))
-    plants_by_id = {plant.id: plant for plant in locked_plants}
-    plant = plants_by_id.get(plant_id)
+    plant = db.scalar(select(Plant).where(Plant.id == plant_id).with_for_update())
     if plant is None:
         raise HTTPException(404, "Plant not found")
 
@@ -326,28 +294,14 @@ def update_plant_team(
     ))
     before_engineer_ids = [row.user_id for row in current_rows]
     before_supervisor_id = plant.supervisor_user_id
-    moved_engineers = []
+    current_engineer_ids = set(before_engineer_ids)
 
     for row in current_rows:
         if row.user_id not in wanted_engineers:
             db.delete(row)
 
     for engineer_id in wanted_engineers:
-        old_rows = assignments_by_engineer.get(engineer_id, [])
-        if old_rows and old_rows[0].plant_id != plant_id:
-            source = plants_by_id.get(old_rows[0].plant_id)
-            moved_engineers.append({
-                "user_id": str(engineer_id),
-                "from_plant_id": str(old_rows[0].plant_id),
-                "from_site_code": source.site_code if source else None,
-            })
-            db.delete(old_rows[0])
-            db.add(UserPlantAssignment(
-                user_id=engineer_id, plant_id=plant_id, assignment_role="Site Engineer"
-            ))
-        elif old_rows:
-            old_rows[0].assignment_role = "Site Engineer"
-        else:
+        if engineer_id not in current_engineer_ids:
             db.add(UserPlantAssignment(
                 user_id=engineer_id, plant_id=plant_id, assignment_role="Site Engineer"
             ))
@@ -357,7 +311,6 @@ def update_plant_team(
     if (
         before_supervisor_id != data.supervisor_user_id
         or set(before_engineer_ids) != after_engineer_ids
-        or moved_engineers
     ):
         db.add(AuditLog(
             user_id=user.id,
@@ -374,14 +327,14 @@ def update_plant_team(
                 "supervisor_user_id": str(data.supervisor_user_id) if data.supervisor_user_id else None,
                 "site_engineer_ids": [str(engineer_id) for engineer_id in wanted_engineers],
             },
-            metadata_json={"moved_engineers": moved_engineers},
+            metadata_json={"moved_engineers": []},
         ))
     db.commit()
     return {
         "plant_id": str(plant.id),
         "supervisor_user_id": str(plant.supervisor_user_id) if plant.supervisor_user_id else None,
         "site_engineer_ids": [str(engineer_id) for engineer_id in wanted_engineers],
-        "moved_engineers": moved_engineers,
+        "moved_engineers": [],
     }
 
 
@@ -613,8 +566,8 @@ def update_role(
     assignment_ids = list(db.scalars(
         select(UserPlantAssignment.plant_id).where(UserPlantAssignment.user_id == row.id)
     ))
-    if data.role == "Site Engineer" and len(assignment_ids) != 1:
-        raise HTTPException(422, "A Site Engineer role requires exactly one plant assignment")
+    if data.role == "Site Engineer" and not assignment_ids:
+        raise HTTPException(422, "A Site Engineer role requires at least one plant assignment")
     if row.role == "O&M Head" and data.role != "O&M Head" and _active_head_count(db, exclude_id=row.id) == 0:
         raise HTTPException(409, "At least one active O&M Head is required")
     if row.id == user.id and data.role != "O&M Head":
@@ -703,8 +656,8 @@ def replace_plant_assignments(
     unique_ids = list(dict.fromkeys(data.plant_ids))
     if target_user.role != "Site Engineer" and unique_ids:
         raise HTTPException(422, "Plant assignments are only applicable to Site Engineers")
-    if target_user and target_user.role == "Site Engineer" and len(unique_ids) != 1:
-        raise HTTPException(422, "Site Engineer must be assigned to exactly one plant")
+    if target_user.role == "Site Engineer" and not unique_ids:
+        raise HTTPException(422, "A Site Engineer must be assigned to at least one plant")
     before_ids = list(db.scalars(
         select(UserPlantAssignment.plant_id).where(UserPlantAssignment.user_id == user_id)
     ))

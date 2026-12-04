@@ -37,15 +37,14 @@ def auth_config():
     }
 
 
-def _scoped_plant(db: Session, user: User) -> dict[str, str] | None:
-    """The one assigned plant, or None when there is no unique assigned plant.
+def _scoped_plant(db: Session, scoped: set[UUID] | None) -> dict[str, str] | None:
+    """The assigned plant when the scoped user has exactly one.
 
-    Site Engineers have one plant, and Supervisors may have several. The portal only needs to name
-    a plant when the scope contains exactly one. Portfolio roles and unassigned users return None.
+    The portal can name a plant only when the scope contains exactly one. Portfolio roles and
+    users assigned to zero or multiple plants return None.
 
     `user_scoped_plant_ids` is the authority for this scope.
     """
-    scoped = user_scoped_plant_ids(db, user)
     if scoped is None or len(scoped) != 1:
         return None
     plant = db.get(Plant, next(iter(scoped)))
@@ -57,6 +56,7 @@ def _scoped_plant(db: Session, user: User) -> dict[str, str] | None:
 @router.get("/api/auth/session")
 def session_info(user: Annotated[User, Depends(get_current_user)],
                  db: Annotated[Session, Depends(get_db)]):
+    scoped = user_scoped_plant_ids(db, user)
     return {
         "authenticated": True,
         "provider": "clerk",
@@ -68,7 +68,8 @@ def session_info(user: Annotated[User, Depends(get_current_user)],
             "role": user.role,
         },
         # A unique assigned plant, or null for multi-plant, portfolio, and unassigned scopes.
-        "plant": _scoped_plant(db, user),
+        "plant": _scoped_plant(db, scoped),
+        "plant_count": len(scoped) if scoped is not None else None,
         "role_model": ["O&M Head", "Assignee", "Administration", "Supervisor", "Site Engineer"],
         # What the portal may offer this user; the API still enforces every permission itself.
         "permissions": sorted(ROLE_PERMISSIONS.get(user.role, set())),

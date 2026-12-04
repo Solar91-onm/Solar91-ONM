@@ -80,7 +80,7 @@ def test_supervisor_reads_only_assigned_plants_and_cannot_write(client, db):
     assert user_scoped_plant_ids(db, supervisor) == {mine.id}
 
 
-def test_plant_team_manager_can_share_and_move_engineer_assignments(client, db):
+def test_plant_team_manager_can_share_engineers_across_plants(client, db):
     first, second = _plant(db, "TEAM01"), _plant(db, "TEAM02")
     supervisor_one = _person(db, "supervisor-one@example.com", "Supervisor")
     supervisor_two = _person(db, "supervisor-two@example.com", "Supervisor")
@@ -96,28 +96,32 @@ def test_plant_team_manager_can_share_and_move_engineer_assignments(client, db):
         "site_engineer_ids": [str(engineer_one.id), str(engineer_two.id)],
     })
     assert assigned.status_code == 200, assigned.text
-    moved = client.put(f"/api/users/plant-teams/{second.id}", json={
+    shared = client.put(f"/api/users/plant-teams/{second.id}", json={
         "supervisor_user_id": str(supervisor_one.id),
         "site_engineer_ids": [str(engineer_one.id)],
     })
-    assert moved.status_code == 200, moved.text
-    assert moved.json()["moved_engineers"][0]["from_site_code"] == first.site_code
+    assert shared.status_code == 200, shared.text
+    assert shared.json()["moved_engineers"] == []
 
     assert client.put(f"/api/users/plant-teams/{first.id}", json={
         "supervisor_user_id": str(supervisor_two.id),
-        "site_engineer_ids": [str(engineer_two.id)],
+        "site_engineer_ids": [str(engineer_one.id), str(engineer_two.id)],
     }).status_code == 200
     teams = client.get("/api/users/plant-teams").json()
     by_plant = {plant["site_code"]: plant for plant in teams["plants"]}
     assert by_plant[first.site_code]["supervisor_user_id"] == str(supervisor_two.id)
-    assert [row["id"] for row in by_plant[first.site_code]["site_engineers"]] == [str(engineer_two.id)]
+    assert {row["id"] for row in by_plant[first.site_code]["site_engineers"]} == {
+        str(engineer_one.id), str(engineer_two.id),
+    }
     assert [row["id"] for row in by_plant[second.site_code]["site_engineers"]] == [str(engineer_one.id)]
-
     assert user_scoped_plant_ids(db, supervisor_one) == {second.id}
     assert user_scoped_plant_ids(db, supervisor_two) == {first.id}
-    assert user_scoped_plant_ids(db, engineer_one) == {second.id}
+    assert user_scoped_plant_ids(db, engineer_one) == {first.id, second.id}
     assert user_scoped_plant_ids(db, engineer_two) == {first.id}
-    assert db.query(UserPlantAssignment).filter_by(user_id=engineer_one.id).count() == 1
+    assert db.query(UserPlantAssignment).filter_by(user_id=engineer_one.id).count() == 2
+    teams = client.get("/api/users/plant-teams").json()
+    engineer_row = next(row for row in teams["site_engineers"] if row["id"] == str(engineer_one.id))
+    assert engineer_row["plant_codes"] == [first.site_code, second.site_code]
     assert db.query(AuditLog).filter_by(
         user_id=admin.id, action="Changed plant team assignments"
     ).count() == 3

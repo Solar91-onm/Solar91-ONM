@@ -482,8 +482,8 @@ def test_auth_config_reports_clerk(client):
     body = response.json()
     assert body["provider"] == "clerk"
     assert body["configured"] is get_settings().clerk_configured
-def test_site_engineer_fails_closed_if_assigned_to_multiple_plants(client, db):
-    from app.core.models import Plant, User, UserPlantAssignment, WashingConfig, WashingTable
+def test_site_engineer_can_be_assigned_to_multiple_plants(client, db):
+    from app.core.models import Plant, UserPlantAssignment
     from tests.conftest import login_user
 
     p1 = Plant(site_code='LOCK01', plant_name='Locked Plant One')
@@ -497,8 +497,9 @@ def test_site_engineer_fails_closed_if_assigned_to_multiple_plants(client, db):
     db.commit()
 
     response = client.get('/api/bootstrap')
-    assert response.status_code == 403, response.text
-    assert 'exactly one plant' in response.json()['detail'].lower()
+    assert response.status_code == 200, response.text
+    assert set(response.json()['scope']['plant_ids']) == {str(p1.id), str(p2.id)}
+    assert {row['site_code'] for row in client.get('/api/plants').json()} == {'LOCK01', 'LOCK02'}
 
 
 def test_site_engineer_scope_uses_explicit_assignment_not_legacy_engineer_text(client, db):
@@ -642,7 +643,7 @@ def test_washing_domain_endpoint_is_plant_scoped(client, db):
     assert 'daily module cleaning report' in logged.json()['detail'].lower()
 
 
-def test_site_engineer_multiple_assignments_fails_closed(client, db):
+def test_site_engineer_multiple_assignments_are_visible(client, db):
     first = Plant(site_code='MULTI01', plant_name='Multi One')
     second = Plant(site_code='MULTI02', plant_name='Multi Two')
     db.add_all([first, second]); db.commit(); db.refresh(first); db.refresh(second)
@@ -652,8 +653,8 @@ def test_site_engineer_multiple_assignments_fails_closed(client, db):
         UserPlantAssignment(user_id=user.id, plant_id=second.id, assignment_role='Site Engineer'),
     ]); db.commit()
     response = client.get('/api/bootstrap')
-    assert response.status_code == 403
-    assert 'exactly one plant' in response.json()['detail']
+    assert response.status_code == 200, response.text
+    assert set(response.json()['scope']['plant_ids']) == {str(first.id), str(second.id)}
 
 
 def test_assignee_can_read_only_scoped_extra_services(client, db):

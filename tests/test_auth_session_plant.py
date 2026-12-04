@@ -1,4 +1,4 @@
-"""`/api/auth/session` names a unique assigned plant when one exists.
+"""`/api/auth/session` names a plant when the scoped user has exactly one.
 
 The PWA is installed on a phone and opened from the home screen, so the first thing on screen is
 the dashboard with no indication of which plant it belongs to. The manifest cannot answer that --
@@ -66,9 +66,7 @@ def test_a_site_engineer_without_an_assignment_is_pending_not_broken(client, db)
     assert response.json()["plant"] is None
 
 
-def test_a_site_engineer_on_two_plants_is_refused_not_guessed(client, db):
-    # More than one plant is a configuration error. Picking one of them would quietly show the
-    # wrong plant's name on every screen, so the 403 from user_scoped_plant_ids is left to stand.
+def test_a_site_engineer_on_multiple_plants_gets_multi_plant_scope(client, db):
     first = _plant(db, "ASA04", "Asadi Four")
     second = _plant(db, "ASA05", "Asadi Five")
     engineer = login_user(client, db, role="Site Engineer",
@@ -76,7 +74,10 @@ def test_a_site_engineer_on_two_plants_is_refused_not_guessed(client, db):
     _assign(db, engineer, first)
     _assign(db, engineer, second)
 
-    assert client.get("/api/auth/session").status_code == 403
+    response = client.get("/api/auth/session")
+    assert response.status_code == 200
+    assert response.json()["plant"] is None
+    assert response.json()["plant_count"] == 2
 
 
 def test_the_rest_of_the_session_payload_is_unchanged(client, db):

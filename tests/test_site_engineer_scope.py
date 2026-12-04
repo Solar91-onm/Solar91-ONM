@@ -1,4 +1,4 @@
-"""A Site Engineer sees only their own plant — across every read endpoint the portal uses."""
+"""A Site Engineer sees only their assigned plants across the portal's read endpoints."""
 from __future__ import annotations
 
 from datetime import date, timedelta
@@ -9,16 +9,17 @@ from tests.conftest import login_user
 
 def _seed(db):
     mine = Plant(site_code="SEOWN1", plant_name="Own Plant")
+    mine_too = Plant(site_code="SEOWN2", plant_name="Second Own Plant")
     other = Plant(site_code="SEOTH1", plant_name="Other Plant")
-    db.add_all([mine, other]); db.commit()
-    for plant, tag in ((mine, "OWN"), (other, "OTHER")):
+    db.add_all([mine, mine_too, other]); db.commit()
+    for plant, tag in ((mine, "OWN"), (mine_too, "OWN2"), (other, "OTHER")):
         db.add(Issue(ticket_no=f"ISS-{tag}", plant_id=plant.id, description=f"Fault at {tag}", severity="Medium", status="Open", vertical="Inverter"))
         db.add(OMTask(work_order_no=f"WO-{tag}", plant_id=plant.id, task_name=f"Inspect {tag}", task_type="Inverter", status="Scheduled",
                       due_on=date.today() + timedelta(days=2)))
         db.add(WashingConfig(plant_id=plant.id, team=[], frequency_days=14))
         db.add(WashingTable(plant_id=plant.id, legacy_id=f"W-{tag}", table_code=f"T-{tag}", inverter_no=1))
     db.commit()
-    return mine, other
+    return mine, mine_too, other
 
 
 def _text(response) -> str:
@@ -26,10 +27,14 @@ def _text(response) -> str:
     return response.text if response.status_code == 200 else ""
 
 
-def test_site_engineer_reads_only_their_own_plant(client, db):
-    mine, other = _seed(db)
+def test_site_engineer_reads_only_their_assigned_plants(client, db):
+    mine, mine_too, other = _seed(db)
     engineer = login_user(client, db, role="Site Engineer", name="Field Person", email="field@example.com")
-    db.add(UserPlantAssignment(user_id=engineer.id, plant_id=mine.id)); db.commit()
+    db.add_all([
+        UserPlantAssignment(user_id=engineer.id, plant_id=mine.id),
+        UserPlantAssignment(user_id=engineer.id, plant_id=mine_too.id),
+    ])
+    db.commit()
 
     endpoints = [
         "/api/bootstrap", "/api/bootstrap?lite=1", "/api/state/collections?keys=plants,issues,tasks,equipment,washing,washMeta",
@@ -42,7 +47,9 @@ def test_site_engineer_reads_only_their_own_plant(client, db):
     leaks = {}
     for url in endpoints:
         body = _text(client.get(url))
-        found = [marker for marker in ("Other Plant", "SEOTH1", "ISS-OTHER", "WO-OTHER", "INV-OTHER", "T-OTHER", str(other.id)) if marker in body]
+        found = [marker for marker in (
+            "Other Plant", "SEOTH1", "ISS-OTHER", "WO-OTHER", "INV-OTHER", "T-OTHER", str(other.id)
+        ) if marker in body]
         if found:
             leaks[url] = found
     assert not leaks, leaks
@@ -54,4 +61,6 @@ def test_site_engineer_reads_only_their_own_plant(client, db):
 
     # and their own plant is visible
     assert "ISS-OWN" in client.get("/api/issues").text
+    assert "ISS-OWN2" in client.get("/api/issues").text
     assert "Own Plant" in client.get("/api/scheduled/washing/overview").text
+    assert "Second Own Plant" in client.get("/api/scheduled/washing/overview").text

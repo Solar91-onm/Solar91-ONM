@@ -77,16 +77,19 @@
    * title carries it too: that is what the phone's app switcher shows, so it answers the question
    * before the page has even painted.
    */
-  function showPlantIdentity(plant, role) {
+  function showPlantIdentity(plant, role, plantCount) {
     var chip = document.querySelector("[data-topbar-plant]");
     if (chip) {
       if (plant && plant.plant_name) {
         chip.textContent = plant.plant_name + " · " + (plant.site_code || "");
         chip.title = chip.textContent;
         chip.hidden = false;
+      } else if (role === "Site Engineer" && plantCount > 1) {
+        chip.textContent = "Multiple plants assigned";
+        chip.title = "Choose a plant from the navigation";
+        chip.hidden = false;
       } else if (role === "Site Engineer") {
-        // Scoped to one plant but not assigned one yet: say so rather than showing nothing,
-        // which would look like the plant simply failed to load.
+        // A Site Engineer with no assignment is pending access, so make that state explicit.
         chip.textContent = "No plant assigned — ask your O&M Head";
         chip.title = chip.textContent;
         chip.hidden = false;
@@ -151,7 +154,7 @@
       }).catch(function () { /* the portal works without the bell; nothing else depends on it */ });
     }
 
-    showPlantIdentity(user.plant, user.role);
+    showPlantIdentity(user.plant, user.role, user.plant_count);
 
     // Only here: a valid session whose role has been granted access. It is never reached from
     // the sign-in screen, the pending-access Viewer card or the error card. It is fetched as a
@@ -225,7 +228,7 @@
       // After a sign-in by code the sign-in panel is still on screen: bring the portal shell back first.
       if (typeof global.s91RestoreShell === "function") global.s91RestoreShell();
       renderPortal({ name: AUTH_IDENTITY.name, email: AUTH_IDENTITY.email, role: AUTH_IDENTITY.role,
-                     plant: AUTH_IDENTITY.plant });
+                     plant: AUTH_IDENTITY.plant, plant_count: session.plant_count });
     } catch (e) {
       var message = String((e && e.message) || e);
       console.error("Solar91 startup", e);

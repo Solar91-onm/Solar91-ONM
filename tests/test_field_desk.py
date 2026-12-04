@@ -36,7 +36,7 @@ def test_engineer_only_sees_own_plant_and_can_post_field_updates(client,db):
     head,engineer,plants=fixture_data(client,db)
     conftest._CURRENT_USER=db.get(User,engineer.id)
     overview=client.get('/api/field/overview').json()
-    assert overview['scope']=='one-plant'
+    assert overview['scope']=='assigned-plants'
     assert len(overview['plants'])==1 and overview['plants'][0]['code']=='FE01'
     assert [x['plant'] for x in overview['issues']]==['Field FE01']
     assert [x['id'] for x in overview['tasks']]==['FIELD-PM-1']

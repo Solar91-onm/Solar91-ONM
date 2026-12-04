@@ -116,8 +116,9 @@
           escape(person.name || "Unnamed") + "</option>";
       }).join("");
     var engineerOptions = engineerOptionsList.map(function (person) {
-      var assignedElsewhere = person.plant_code && person.plant_code !== plant.site_code;
-      var suffix = assignedElsewhere ? " (currently " + person.plant_code + ")" : "";
+      var assignedElsewhere = (person.plant_codes || (person.plant_code ? [person.plant_code] : []))
+        .filter(function (code) { return code !== plant.site_code; });
+      var suffix = assignedElsewhere.length ? " (also assigned: " + assignedElsewhere.join(", ") + ")" : "";
       if (person.active === false) suffix += " (disabled)";
       return '<option value="' + escape(person.id) + '" data-plant-code="' +
         escape(person.plant_code || "") + '"' +
@@ -137,7 +138,7 @@
       '<label>Supervisor<select name="supervisor_user_id">' + supervisorOptions + "</select></label>" +
       '<label>Site Engineers<select name="site_engineer_ids" multiple size="6">' +
       engineerOptions + "</select></label>" +
-      '<p>One Supervisor can cover multiple plants. Multiple Site Engineers can share this plant; each Site Engineer remains assigned to one plant.</p>' +
+      '<p>One Supervisor can cover multiple plants. Multiple Site Engineers can share this plant, and an engineer may be assigned to multiple plants.</p>' +
       '<button type="submit" class="ep-settings__button ep-settings__button--primary"' +
       (saving ? " disabled" : "") + ">" + (saving ? "Saving…" : "Save plant team") + "</button>" +
       "</form></details>";
@@ -544,7 +545,7 @@
     var teamAccess = canManage
       ? '<section class="ep-settings__panel ep-settings__team" aria-labelledby="settings-team-title">' +
         '<div class="ep-settings__panel-intro ep-settings__team-intro"><div class="ep-settings__team-title"><div class="ep-settings__team-copy"><h2 id="settings-team-title">Team &amp; access</h2>' +
-          '<p>Assignees and O&amp;M Heads can work across all plants and equipment. Equipment responsibility routes site issues; PM responsibility is assigned plant-wise. Site Engineers remain assigned to one plant.</p></div>' +
+          '<p>Assignees and O&amp;M Heads can work across all plants and equipment. Equipment responsibility routes site issues; PM responsibility is assigned plant-wise. Site Engineers can be assigned to multiple plants.</p></div>' +
           '<button type="button" class="ep-settings__button ep-settings__button--primary ep-settings__routing-launch" data-settings-action="open-issue-routing" aria-haspopup="dialog">Site Issue Responsibility</button></div></div>' +
         renderRoleChips() +
         '<div class="ep-settings__toolbar">' +
@@ -625,15 +626,6 @@
     var engineerIds = Array.from(engineerSelect.selectedOptions).map(function (option) {
       return option.value;
     });
-    var moved = Array.from(engineerSelect.selectedOptions).filter(function (option) {
-      var source = option.getAttribute("data-plant-code");
-      return source && source !== siteCode;
-    });
-    if (moved.length && !global.confirm(
-      "Move " + moved.map(function (option) { return option.textContent.replace(/\s+\(currently .*$/, ""); }).join(", ") +
-      " from " + moved.map(function (option) { return option.getAttribute("data-plant-code"); }).join(", ") +
-      " to " + siteCode + "? Each Site Engineer can be assigned to only one plant."
-    )) return Promise.resolve();
     if (form.dataset.previousSupervisor !== (supervisorId || "") &&
         form.dataset.previousSupervisor && !global.confirm("Replace or remove the current Supervisor for " + siteCode + "?")) {
       return Promise.resolve();
@@ -647,11 +639,9 @@
     return api().request("/api/users/plant-teams/" + encodeURIComponent(plantId), {
       method: "PUT",
       body: { supervisor_user_id: supervisorId, site_engineer_ids: engineerIds }
-    }).then(function (result) {
+    }).then(function () {
       plantTeams.saving = "";
-      plantTeams.message = "Plant team saved for " + siteCode + "." +
-        (result.moved_engineers && result.moved_engineers.length
-          ? " " + result.moved_engineers.length + " Site Engineer assignment(s) moved." : "");
+      plantTeams.message = "Plant team saved for " + siteCode + ".";
       if (global.Solar91PortalToast) global.Solar91PortalToast.success("Plant team saved");
       return loadPlantTeams(true);
     }).catch(function (error) {
@@ -1620,7 +1610,7 @@
           'Assigned plants<select name="plants" multiple size="7" data-settings-plants' + (plantsRequired ? " required" : "") +
           '>' + selectedPlantOptions(plantList, mode === "invite" ? selectedCodes : selectedIds, mode === "invite") +
           '</select></label>' +
-        '<p data-plant-help>' + (role === "Site Engineer" ? "Select exactly one plant." :
+        '<p data-plant-help>' + (role === "Site Engineer" ? "Select one or more plants." :
         role === "Supervisor" ? "Supervisor access is read-only. Assign plants in Plant team assignments." :
         role === "Assignee" ? "All plants and equipment are available. Equipment responsibility is used for automatic assignment." :
         "Portfolio roles have access to all plants.") + '</p>';
@@ -1676,7 +1666,7 @@
     plantField.classList.toggle("is-hidden", !needsPlants);
     plantSelect.required = needsPlants;
     if (help) {
-      help.textContent = role === "Site Engineer" ? "Select exactly one plant." :
+      help.textContent = role === "Site Engineer" ? "Select one or more plants." :
         role === "Supervisor" ? "Supervisor access is read-only. Assign plants in Plant team assignments." :
         role === "Assignee" ? "All plants and equipment are available. Equipment responsibility is used for automatic assignment." :
         "Portfolio roles have access to all plants.";
