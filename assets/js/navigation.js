@@ -95,6 +95,7 @@
     pmParent: "overview",
     pmCalendarOpen: false,
     pmCalendarMonth: null,
+    pmCalendarDate: null,
     pmCalendarEventId: null,
     // Which page a plant's PM calendar was opened from: "plant" (its own PM tracker) or
     // "overview" (straight from the all-plants dashboard, which is where Back returns to).
@@ -129,6 +130,7 @@
       pmParent: navState.pmParent,
       pmCalendarOpen: navState.pmCalendarOpen,
       pmCalendarMonth: navState.pmCalendarMonth,
+      pmCalendarDate: navState.pmCalendarDate,
       pmCalendarEventId: navState.pmCalendarEventId,
       pmCalendarParent: navState.pmCalendarParent,
       washingMonth: navState.washingMonth
@@ -169,6 +171,7 @@
         pmParent: "overview",
         pmCalendarOpen: false,
         pmCalendarMonth: null,
+        pmCalendarDate: null,
         pmCalendarEventId: null,
         pmCalendarParent: "plant",
         washingMonth: null
@@ -203,6 +206,9 @@
         pmCalendarMonth: viewPage === "pm" &&
           typeof snapshot.pmCalendarMonth === "string" &&
           /^\d{4}-\d{2}$/.test(snapshot.pmCalendarMonth) ? snapshot.pmCalendarMonth : null,
+        pmCalendarDate: viewPage === "pm" &&
+          typeof snapshot.pmCalendarDate === "string" &&
+          /^\d{4}-\d{2}-\d{2}$/.test(snapshot.pmCalendarDate) ? snapshot.pmCalendarDate : null,
         pmCalendarEventId: viewPage === "pm" && typeof snapshot.pmCalendarEventId === "string"
           ? snapshot.pmCalendarEventId : null,
         pmCalendarParent: "plant"
@@ -228,6 +234,9 @@
         pmCalendarMonth: plantSubPage === "pm" &&
           typeof snapshot.pmCalendarMonth === "string" &&
           /^\d{4}-\d{2}$/.test(snapshot.pmCalendarMonth) ? snapshot.pmCalendarMonth : null,
+        pmCalendarDate: plantSubPage === "pm" &&
+          typeof snapshot.pmCalendarDate === "string" &&
+          /^\d{4}-\d{2}-\d{2}$/.test(snapshot.pmCalendarDate) ? snapshot.pmCalendarDate : null,
         pmCalendarEventId: plantSubPage === "pm" && typeof snapshot.pmCalendarEventId === "string"
           ? snapshot.pmCalendarEventId : null,
         pmCalendarParent: plantSubPage === "pm" && snapshot.pmCalendarParent === "overview"
@@ -251,6 +260,7 @@
     navState.pmParent = snapshot.pmParent || "overview";
     navState.pmCalendarOpen = snapshot.pmCalendarOpen === true;
     navState.pmCalendarMonth = snapshot.pmCalendarMonth || null;
+    navState.pmCalendarDate = snapshot.pmCalendarDate || null;
     navState.pmCalendarEventId = snapshot.pmCalendarEventId || null;
     navState.pmCalendarParent = snapshot.pmCalendarParent === "overview" ? "overview" : "plant";
     navState.washingMonth = snapshot.washingMonth || null;
@@ -277,6 +287,7 @@
     navState.pmParent = "overview";
     navState.pmCalendarOpen = false;
     navState.pmCalendarMonth = null;
+    navState.pmCalendarDate = null;
     navState.pmCalendarEventId = null;
     navState.pmCalendarParent = "plant";
     navState.washingMonth = null;
@@ -504,6 +515,7 @@
     navState.pmParent = "overview";
     navState.pmCalendarOpen = false;
     navState.pmCalendarMonth = null;
+    navState.pmCalendarDate = null;
     navState.pmCalendarEventId = null;
     navState.pmCalendarParent = "plant";
     navState.washingMonth = null;
@@ -564,13 +576,17 @@
     navState.selectedRange = dateRange || null;
     navState.pmParent = pageId === "pm" && options && options.pmParent === "overview"
       ? "overview" : "plants";
-    // The all-plants PM dashboard opens a plant directly on its PM calendar, with the month it
-    // was showing. Every other route still opens the plant's PM page, which has its own calendar
-    // button. A role without the PM page never gets here: selectedSubPage falls back first.
+    // The all-plants PM dashboard opens a plant directly on its PM calendar, carrying its month
+    // and optional scheduled date. Other routes still open the plant's PM page with its own
+    // calendar button. A role without the PM page never gets here: selectedSubPage falls back first.
     var openCalendar = navState.selectedSubPage === "pm" && !!(options && options.pmCalendar);
     navState.pmCalendarOpen = openCalendar;
     navState.pmCalendarMonth = openCalendar && options && typeof options.pmCalendarMonth === "string" &&
       /^\d{4}-\d{2}$/.test(options.pmCalendarMonth) ? options.pmCalendarMonth : null;
+    navState.pmCalendarDate = openCalendar && options && typeof options.pmCalendarDate === "string" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(options.pmCalendarDate) &&
+      (!navState.pmCalendarMonth || options.pmCalendarDate.slice(0, 7) === navState.pmCalendarMonth)
+      ? options.pmCalendarDate : null;
     // A notification can name the activity itself, so the calendar opens with it selected.
     navState.pmCalendarEventId = openCalendar && options && typeof options.pmCalendarEventId === "string"
       ? options.pmCalendarEventId : null;
@@ -601,6 +617,7 @@
     navState.pmCalendarOpen = true;
     navState.pmCalendarMonth = typeof month === "string" && /^\d{4}-\d{2}$/.test(month)
       ? month : null;
+    navState.pmCalendarDate = null;
     navState.pmCalendarEventId = typeof eventId === "string" ? eventId : null;
     navState.pmCalendarParent = "plant";
     pmCalendarPushed = true;
@@ -626,6 +643,7 @@
     }
     navState.pmCalendarOpen = false;
     navState.pmCalendarMonth = null;
+    navState.pmCalendarDate = null;
     navState.pmCalendarEventId = null;
     navState.pmCalendarParent = "plant";
     writeNavigationHistory(false);
@@ -951,6 +969,7 @@
           { siteCode: plantCode, parent: navState.pmParent, calendar: navState.pmCalendarOpen,
             calendarParent: navState.pmCalendarParent,
             initialMonth: navState.pmCalendarOpen ? navState.pmCalendarMonth : (navState.selectedRange?.endDate || "").slice(0,7) || null,
+            initialDate: navState.pmCalendarOpen ? navState.pmCalendarDate : null,
             eventId: navState.pmCalendarOpen ? navState.pmCalendarEventId : null }
         );
       }

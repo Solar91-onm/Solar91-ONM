@@ -171,6 +171,7 @@
     actionDraft: null,
     isAssignee: false,
     issueOwnerView: "mine",
+    assigneeDefaultPending: false,
     currentUserId: "",
     unitConfigError: "",
     modalId: "",
@@ -566,6 +567,13 @@
     state.issueDatePeriod = "all"; state.issueMonth = ""; state.issueDateRangeMode = false;
     state.issueDateStart = ""; state.issueDateEnd = "";
     state.issueDateDraftStart = ""; state.issueDateDraftEnd = ""; state.issueDateError = "";
+  }
+
+  function applyAssigneeRegisterDefaults() {
+    state.issueOwnerView = "mine";
+    clearIssueDates();
+    state.sort = "recent";
+    state.columnSort = { key: "", dir: "asc" };
   }
 
   // The actionable default is overridden by an explicit Status column selection.
@@ -1706,6 +1714,8 @@
   function render(host, context) {
     if (!host) throw new Error("Site issues host element is missing.");
     context = context || {};
+    // The user's role arrives with the session read, so apply Assignee defaults before its first issue query.
+    state.assigneeDefaultPending = true;
     var resetOwnerView = context.resetOwnerView && state.isAssignee && state.issueOwnerView !== "mine";
     if (resetOwnerView) {
       state.issueOwnerView = "mine";
@@ -1764,6 +1774,7 @@
       state.issueDateDraftEnd = state.issueDateEnd;
       state.issueDateError = "";
     }
+    if (state.isAssignee) applyAssigneeRegisterDefaults();
     if (active && previousScope !== nextScope) {
       clearDraftPhotoPending(state.draft);
       state.modalId = "";
@@ -1791,7 +1802,10 @@
     }
     if (prefill && prefill.filtered) { state.columnFilters = {}; state.search = ""; state.equipmentFilter = ""; state.trackingFilter = ""; state.deadlineFilter = ""; state.selectedIssuePlantCode = ""; state.plantFilter = ""; state.statusFilter = "Active"; }
     var remembered = registerFilterMemo.get(filterMemoKey(context));
-    if (remembered && !resetOwnerView && !prefill && !context.startDate && !context.endDate && !context.openBacklog && !hadPendingEquipment) Object.assign(state, remembered);
+    if (remembered && !state.isAssignee && !resetOwnerView && !prefill &&
+        !context.startDate && !context.endDate && !context.openBacklog && !hadPendingEquipment) {
+      Object.assign(state, remembered);
+    }
     active = { host: host, context: context };
     wire(host);
     // Re-entering Health after more than 30 seconds refreshes a personal register,
@@ -2158,6 +2172,11 @@
       if (state.currentUserId !== userId) state.issueOwnerView = "mine";
       state.currentUserId = userId;
       state.isAssignee = role === "Assignee";
+      if (state.assigneeDefaultPending && state.isAssignee) {
+        applyAssigneeRegisterDefaults();
+        state.loadedRange = state.issueDateStart + ":" + state.issueDateEnd;
+      }
+      state.assigneeDefaultPending = false;
       var requests = [
         api.plants(),
         api.request(issuesUrl(0)),

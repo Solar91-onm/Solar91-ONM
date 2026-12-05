@@ -2787,6 +2787,55 @@ def test_health_month_filter_uses_complete_month_bounds():
     assert run.returncode == 0, run.stderr or run.stdout
 
 
+def test_assignee_issue_register_defaults_to_all_dates_and_recent_order():
+    issues = (PORTAL_ASSETS / "js" / "site-issues.js").read_text(encoding="utf-8")
+    styles = (PORTAL_ASSETS / "css" / "site-issues.css").read_text(encoding="utf-8")
+    assert "if (state.isAssignee) applyAssigneeRegisterDefaults();" in issues
+    assert "if (state.assigneeDefaultPending && state.isAssignee)" in issues
+    assert ".ep-issues__table td .ep-issues__plant-code-filter strong { font-size: 1.3em; }" in styles
+    script = r"""
+      const fs=require('fs'),vm=require('vm'),assert=require('assert');
+      const source=fs.readFileSync('assets/js/site-issues.js','utf8');
+      function extract(name) {
+        const start=source.indexOf('function '+name+'(');
+        assert(start>=0,name+' missing');
+        const open=source.indexOf('{',start);let depth=0;
+        for(let i=open;i<source.length;i++){
+          if(source[i]==='{')depth++;
+          else if(source[i]==='}'&&--depth===0)return source.slice(start,i+1);
+        }
+        throw new Error(name+' is incomplete');
+      }
+      const box={state:{
+        issueOwnerView:'all',issueDatePeriod:'month',issueMonth:'2026-11',
+        issueDateStart:'2026-11-01',issueDateEnd:'2026-11-30',
+        issueDateDraftStart:'2026-11-01',issueDateDraftEnd:'2026-11-30',
+        issueDateRangeMode:false,issueDateError:'',sort:'priority',
+        columnSort:{key:'occurred',dir:'asc'},scope:'',pageSize:200,isAssignee:true,
+        columnFilters:{},statusFilter:'Active'
+      }};
+      vm.createContext(box);
+      vm.runInContext(extract('clearIssueDates')+extract('applyAssigneeRegisterDefaults')+
+        extract('issuesUrl')+';this.apply=applyAssigneeRegisterDefaults;this.url=issuesUrl;',box);
+      box.apply();
+      assert.strictEqual(box.state.issueOwnerView,'mine');
+      assert.strictEqual(box.state.issueDatePeriod,'all');
+      assert.strictEqual(box.state.issueDateStart,'');
+      assert.strictEqual(box.state.issueDateEnd,'');
+      assert.strictEqual(box.state.sort,'recent');
+      assert.strictEqual(box.state.columnSort.key,'');
+      const defaultUrl=box.url(0);
+      assert(defaultUrl.includes('&mine=true'));
+      assert(!defaultUrl.includes('occurred_from=')&&!defaultUrl.includes('occurred_to='));
+      box.state.issueDateStart='2026-10-01';box.state.issueDateEnd='2026-10-31';
+      const manualUrl=box.url(0);
+      assert(manualUrl.includes('occurred_from=2026-10-01T00%3A00%3A00Z'));
+      assert(manualUrl.includes('occurred_to=2026-10-31T23%3A59%3A59.999999Z'));
+    """
+    run = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True, timeout=20)
+    assert run.returncode == 0, run.stderr or run.stdout
+
+
 def test_health_loading_does_not_wait_for_categories_and_table_search_is_debounced():
     issues = (PORTAL_ASSETS / "js" / "site-issues.js").read_text(encoding="utf-8")
     plants = (PORTAL_ASSETS / "js" / "plants-table.js").read_text(encoding="utf-8")

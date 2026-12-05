@@ -875,6 +875,7 @@
 .ep-issues__plant-code-filter:hover strong,
 .ep-issues__plant-code-filter.is-selected strong { color: #17643f; text-decoration: underline; }
 .ep-issues__plant-code-filter:focus-visible { outline: 2px solid #4a9b70; outline-offset: 2px; border-radius: 3px; }
+.ep-issues__table td .ep-issues__plant-code-filter strong { font-size: 1.3em; }
 .ep-issues__plant-code-filter small { display: block; margin-top: 3px; color: #8a968e; font-size: var(--ep-fs-micro); }
 .ep-issues__table td strong { color: #2e3c33; font-size: var(--ep-fs-micro); font-weight: 650; }
 .ep-issues__table td small { display: block; margin-top: 3px; color: #8a968e; font-size: var(--ep-fs-micro); }

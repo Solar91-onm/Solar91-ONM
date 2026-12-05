@@ -14,6 +14,11 @@
   const dlabel = v => v ? new Intl.DateTimeFormat("en-IN",{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"}).format(new Date(v.slice(0,10)+"T00:00:00Z")) : "—";
   const mlabel = v => new Intl.DateTimeFormat("en-IN",{month:"long",year:"numeric",timeZone:"UTC"}).format(new Date(v+"-01T00:00:00Z"));
   const monthKey = v => v && /^\d{4}-\d{2}$/.test(v) ? v : "";
+  const dateKey = (v, month) => {
+    if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v) || v.slice(0, 7) !== month) return "";
+    const parsed = new Date(v + "T00:00:00Z");
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === v ? v : "";
+  };
   const shift = (v,n) => {const t=new Date(v+"-01T00:00:00Z"); t.setUTCMonth(t.getUTCMonth()+n); return t.toISOString().slice(0,7);};
   // Opening a plant's calendar leaves the all-plants dashboard behind; coming back puts it back
   // as it was - same search, filters, layout and scroll position. One-shot: the next portfolio
@@ -128,7 +133,11 @@
   function portfolio(s) {
     const rows=s.data.plants.filter(p=>{
       const r=rollup(s,p),l=old(s,p),planned=p.configured||r.length||l.length;
-      return (s.plan==="all"||(s.plan==="planned"?planned:!planned))&&(!s.query||`${p.name} ${p.site_code} ${p.district} ${p.pm_assignee||""}`.toLowerCase().includes(s.query.toLowerCase()))&&(!s.status&&!s.equipment||[...r,...l].some(a=>matches(a,{...s,query:""})));}).sort((a,b)=>{const rank=p=>{const n=stats(rollup(s,p));return n.late?0:n.returned?1:n.pending?2:n.total&&n.approved<n.total?3:n.total?4:5;};return rank(a)-rank(b)||a.name.localeCompare(b.name)||a.site_code.localeCompare(b.site_code);});
+      return (!s.selectedDate||[...r,...l].some(a=>a.date===s.selectedDate))&&
+        (s.plan==="all"||(s.plan==="planned"?planned:!planned))&&
+        (!s.query||`${p.name} ${p.site_code} ${p.district} ${p.pm_assignee||""}`.toLowerCase().includes(s.query.toLowerCase()))&&
+        (!s.status&&!s.equipment||[...r,...l].some(a=>matches(a,{...s,query:""})));
+    }).sort((a,b)=>a.site_code.localeCompare(b.site_code,undefined,{numeric:true,sensitivity:"base"}));
     const cats=s.equipment?[s.equipment]:s.data.categories;
     return header(s)+kpis(s,s.activities,true)+`<div class="s91pm-panel s91pm-portfolio-clean"><div class="s91pm-section-head"><div><h2>Plant-wise maintenance</h2><p>Approved / assigned activities · ${rows.length} plants shown</p></div>${viewToggle(s)}</div>${s.selectedDate?`<div class="s91pm-note s91pm-date-scope" role="status">Showing work scheduled on ${e(dlabel(s.selectedDate))}.${btn("Clear date","clear-date")}</div>`:""}${filters(s,true)}<div class="s91pm-compact-legend"><span>Approved / assigned</span><span><i class="s91pm-track-approved"></i> Approved</span><span><i class="s91pm-track-review"></i> Review</span><span><i class="s91pm-track-returned"></i> Returned</span><span><i class="s91pm-track-overdue"></i> Overdue</span><span><i class="s91pm-track-scheduled"></i> Scheduled</span></div>`+
       (!rows.length?`<div class="s91pm-empty" role="status">${s.selectedDate?`No plants have work scheduled on ${e(dlabel(s.selectedDate))} that matches these filters.`:"No plants match these filters."}</div>`:
@@ -679,7 +688,7 @@
         return;
       }
       const b=ev.target.closest('[data-pmx]');if(!b)return;const a=b.dataset.pmx;
-      if(a==='plant'){const p=s.data.plants.find(x=>x.site_code===b.dataset.code);if(p){keepPortfolio(s);nav().selectPlantPage(p.site_code,'pm',null,{siteCode:p.site_code,displayName:p.name,plantName:p.name,displayCode:p.site_code},{pmParent:'overview',pmCalendar:true,pmCalendarMonth:s.month});toTop();}}
+      if(a==='plant'){const p=s.data.plants.find(x=>x.site_code===b.dataset.code);if(p){keepPortfolio(s);nav().selectPlantPage(p.site_code,'pm',null,{siteCode:p.site_code,displayName:p.name,plantName:p.name,displayCode:p.site_code},{pmParent:'overview',pmCalendar:true,pmCalendarMonth:s.month,pmCalendarDate:s.selectedDate});toTop();}}
       else if(a==='equipment-detail'){s.matrixPlant=b.dataset.code;s.matrixCat=b.dataset.cat;render(s);host.querySelector('.s91pm-matrix-detail')?.scrollIntoView({block:'nearest'});}
       else if(a==='equipment-close'){s.matrixPlant=s.matrixCat='';render(s);}
       else if(a==='calendar')nav().openPMCalendar(s.month,null);
@@ -785,7 +794,7 @@
       finally{s.saving=false;Array.from(form.querySelectorAll('button')).forEach(b=>b.disabled=false);}
     });
   }
-  function show(host,opts={}){if(!host)return;const month=monthKey(opts.initialMonth)||rememberedMonth||todayMonth();rememberedMonth=month;const siteCode=opts.siteCode||null;const s={host,siteCode,parent:opts.parent||'overview',view:opts.calendar?'calendar':'overview',calendarParent:opts.calendarParent==='overview'?'overview':'plant',month,selected:opts.eventId||'',form:'',recordedOpen:'',query:'',status:'',equipment:'',day:'',selectedDate:'',compliance:'',plan:'all',layout:'matrix',filtersOpen:false,open:new Set(),loading:true,error:'',notice:'',saving:false,token:0};if(!siteCode&&!opts.calendar)takePortfolio(s);const cached=recent.get(cacheKey(s));if(cached&&Date.now()-cached.at<60000){s.data=cached.data;s.loading=false;enrich(s);}active=s;wire(host);if(s.data){render(s);planPoll(s);}else load(s);}
+  function show(host,opts={}){if(!host)return;const month=monthKey(opts.initialMonth)||rememberedMonth||todayMonth();rememberedMonth=month;const siteCode=opts.siteCode||null;const s={host,siteCode,parent:opts.parent||'overview',view:opts.calendar?'calendar':'overview',calendarParent:opts.calendarParent==='overview'?'overview':'plant',month,selected:opts.eventId||'',form:'',recordedOpen:'',query:'',status:'',equipment:'',day:dateKey(opts.initialDate,month),selectedDate:'',compliance:'',plan:'all',layout:'matrix',filtersOpen:false,open:new Set(),loading:true,error:'',notice:'',saving:false,token:0};if(!siteCode&&!opts.calendar)takePortfolio(s);const cached=recent.get(cacheKey(s));if(cached&&Date.now()-cached.at<60000){s.data=cached.data;s.loading=false;enrich(s);}active=s;wire(host);if(s.data){render(s);planPoll(s);}else load(s);}
   function resume(){if(active&&visible(active)&&!busy(active)&&!active.loading&&global.navigator?.onLine!==false)load(active,true);}
   document.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&active?.recordedOpen&&!document.querySelector('.ep-photo-viewer,.ep-camera-capture[open]')){active.recordedOpen='';render(active);return;}if(ev.key==='Escape'&&active&&active.form==='submit'&&!active.saving&&!active.photoBusy&&!document.querySelector('.ep-photo-viewer,.ep-camera-capture[open]')){if(active.photoPending?.size||active.photoDrafts?.size)return;active.form='';render(active);}});
   document.addEventListener('portal:data-invalidated',()=>{recent.clear();});

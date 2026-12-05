@@ -67,7 +67,8 @@ HARNESS = r"""
                         'Transmission line', 'GSS visit', 'Earth pit', 'Miscellaneous'];
     const PLANTS = [
       { id: 'p1', site_code: 'ABH01', name: 'Abhaneri', district: 'Dausa', supervisor: 'S One', configured: true },
-      { id: 'p2', site_code: 'ALN01', name: 'Alaniyawas', district: 'Ajmer', supervisor: 'S Two', configured: true }
+      { id: 'p2', site_code: 'ALN01', name: 'Alaniyawas', district: 'Ajmer', supervisor: 'S Two', configured: true },
+      { id: 'p3', site_code: 'ZZZ01', name: 'Aardvark', district: 'Ajmer', supervisor: 'S Three', configured: true }
     ];
     function activity(over) {
       return Object.assign({
@@ -159,7 +160,7 @@ def test_a_plant_on_the_all_plants_dashboard_opens_its_own_calendar_in_the_same_
         // Cards view: the same action on every card.
         fire(host, 'click', { pmx: 'layout', layout: 'cards' });
         assert(host.html.indexOf('s91pm-cards') !== -1, 'cards layout did not render');
-        assert((host.html.match(/data-pmx="plant"/g) || []).length === 2, 'every card is a plant link');
+        assert((host.html.match(/data-pmx="plant"/g) || []).length === 3, 'every card is a plant link');
 
         // A month other than today's, then open a plant.
         fire(host, 'click', { pmx: 'prev' });
@@ -173,6 +174,45 @@ def test_a_plant_on_the_all_plants_dashboard_opens_its_own_calendar_in_the_same_
         assert(call.opts.pmCalendarMonth === '2026-10', 'the month was not carried: ' + call.opts.pmCalendarMonth);
         assert(call.opts.pmParent === 'overview', 'the way back to all plants was lost');
         assert(scrolls.some(s => s[1] === 0), 'the calendar should open at the top of the page');
+      })().then(() => process.exit(0)).catch(e => { console.error(e.message); process.exit(1); });
+    """)
+
+
+def test_portfolio_uses_site_code_order_and_a_selected_date_carries_to_the_plant_calendar():
+    _run(r"""
+      (async () => {
+        const host = makeHost();
+        Solar91PMTracking.show(host, {});
+        await settle();
+        const codes = [...host.html.matchAll(/class="s91pm-plant-link" data-pmx="plant" data-code="([^"]+)"/g)]
+          .map(match => match[1]);
+        assert(JSON.stringify(codes) === JSON.stringify(['ABH01', 'ALN01', 'ZZZ01']),
+          'portfolio rows are not ordered by plant code: ' + JSON.stringify(codes));
+
+        host.handlers.change({ target: { dataset: { pmxFilter: 'selectedDate' }, value: '2026-11-04' } });
+        await settle();
+        const selectedCodes = [...host.html.matchAll(/class="s91pm-plant-link" data-pmx="plant" data-code="([^"]+)"/g)]
+          .map(match => match[1]);
+        assert(JSON.stringify(selectedCodes) === JSON.stringify(['ABH01']),
+          'the date filter should show only plants with scheduled activity on that date');
+        fire(host, 'click', { pmx: 'plant', code: 'ABH01' });
+        const call = navCalls.find(c => c.kind === 'plant-page');
+        assert(call && call.opts.pmCalendarDate === '2026-11-04',
+          'the selected scheduled date was not carried into the plant calendar');
+      })().then(() => process.exit(0)).catch(e => { console.error(e.message); process.exit(1); });
+    """)
+
+
+def test_plant_calendar_applies_the_date_carried_from_the_portfolio():
+    _run(r"""
+      (async () => {
+        routeState = { activeView: 'plant-sub', selectedPlant: 'ABH01', selectedSubPage: 'pm', pmCalendarOpen: true };
+        const host = makeHost();
+        Solar91PMTracking.show(host, { siteCode: 'ABH01', calendar: true, calendarParent: 'overview',
+          initialMonth: '2026-11', initialDate: '2026-11-04', parent: 'overview' });
+        await settle();
+        assert(host.html.includes('<option value="2026-11-04" selected>'),
+          'the plant calendar did not select the portfolio scheduled date');
       })().then(() => process.exit(0)).catch(e => { console.error(e.message); process.exit(1); });
     """)
 
@@ -312,6 +352,8 @@ def test_navigation_opens_the_calendar_without_a_second_page_or_a_reload():
     # The plant route can open straight on the calendar, with its month and activity.
     assert 'var openCalendar = navState.selectedSubPage === "pm" && !!(options && options.pmCalendar);' in navigation
     assert "options.pmCalendarMonth" in navigation and "options.pmCalendarEventId" in navigation
+    assert "options.pmCalendarDate" in navigation
+    assert "initialDate: navState.pmCalendarOpen ? navState.pmCalendarDate : null" in navigation
     assert "calendarParent: navState.pmCalendarParent," in navigation
     # Which page Back returns to travels with the history entry.
     assert "pmCalendarParent: navState.pmCalendarParent" in navigation
