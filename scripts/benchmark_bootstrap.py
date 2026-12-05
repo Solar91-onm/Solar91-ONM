@@ -1,7 +1,7 @@
 """Measure start-up and refresh API cost on a production-like synthetic SQLite database.
 
 Safety: the database is always a fresh file inside a TemporaryDirectory; the script accepts no
-database URL, never reads .env credentials, and never contacts Supabase, Clerk or Render.
+database URL, never reads .env credentials, and never contacts Supabase or Render.
 
 What it reports per endpoint and role: p50/p95 wall time inside the app, database time and query
 count (from the app's own Server-Timing header), raw and gzip payload size. SQLite runs in-process,

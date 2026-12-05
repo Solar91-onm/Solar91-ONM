@@ -31,7 +31,7 @@ def test_homepage_does_not_embed_production_tokens():
     page = PAGE.read_text(encoding='utf8')
     assert 'SUPABASE_SERVICE_ROLE_KEY' not in page
     assert 'database_url' not in page.lower()
-    for secret in ('sk_live', 'sk_test', 'service_role', 'CLERK_SECRET'):
+    for secret in ('sk_live', 'sk_test', 'service_role', 'sb_secret_'):
         assert secret not in page
 
 
@@ -40,8 +40,12 @@ def test_boot_splash_has_no_empty_form_label():
     assert '<label aria-label="Filter dashboard by equipment"></label>' not in page
 
 
-def test_signin_fields_have_autofill_metadata_and_names():
-    # The sign-in panel moved to its own file unchanged; its markup must not drift.
+def test_the_google_signin_button_is_the_only_control_on_the_panel():
+    # Google sign-in has nothing to type, so there is no field to autofill. The button itself
+    # must stay a real submit control inside the form, and big enough to tap on a phone.
     auth = (ROOT / 'frontend/static/js/auth-gate.js').read_text(encoding='utf8')
-    assert 'id="clerk-code-email" name="email" type="email" autocomplete="email"' in auth
-    assert 'id="clerk-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code"' in auth
+    assert 'id="s91-google" type="submit"' in auth
+    assert 'Continue with Google' in auth
+    assert 'min-height:48px' in auth
+    assert 'autocomplete="one-time-code"' not in auth
+    assert 'type="email"' not in auth

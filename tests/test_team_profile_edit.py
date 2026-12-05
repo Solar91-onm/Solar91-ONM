@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from app.auth.service import upsert_clerk_user
+from app.auth.service import upsert_supabase_user
 from app.core.models import AuditLog, Issue, OMTask, User
 from tests.conftest import login_user
-from tests.test_clerk_auth import CLERK_SETTINGS, SUBJECT, verified_profile
+from tests.test_supabase_auth import SUPABASE_SETTINGS, SUBJECT, google_claims
 
 
 def _person(db, email, *, name=None, role="Assignee", invited=False, active=True):
-    u = User(auth_provider="clerk", external_subject=("invite:" + email) if invited else f"user_{email}",
+    u = User(auth_provider="supabase", external_subject=("invite:" + email) if invited else f"user_{email}",
              email=email, display_name=name or email, role=role, is_active=active)
     db.add(u); db.commit(); db.refresh(u)
     return u
@@ -126,8 +126,7 @@ def test_head_corrected_name_survives_first_sign_in(client, db, monkeypatch):
     login_user(client, db, email="head@example.com")
     invited = _person(db, "staff@example.com", name="Sollar", role="Site Engineer", invited=True)
     assert _patch(client, invited, name="Solar Kumar").status_code == 200
-    monkeypatch.setattr("app.auth.service._fetch_clerk_user", lambda subject, settings: verified_profile())
     db.expire_all()  # sign-in runs in its own request/session
-    user = upsert_clerk_user(db, {"sub": SUBJECT}, CLERK_SETTINGS)
+    user = upsert_supabase_user(db, google_claims(), SUPABASE_SETTINGS)
     assert user.id == invited.id and user.external_subject == SUBJECT
     assert user.display_name == "Solar Kumar"

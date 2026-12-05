@@ -1,7 +1,7 @@
 /**
  * drafts.js — keep what an engineer typed when the session dies under them.
  *
- * A phone at a plant gets backgrounded mid-entry, the OS freezes the webview, Clerk's token
+ * A phone at a plant gets backgrounded mid-entry, the OS freezes the webview, the access token
  * goes stale, and the next Save returns 401. The portal's answer to a 401 is to replace the
  * shell with the sign-in panel, which until now took every unsaved field with it: a day record
  * filled in standing in front of an inverter was simply gone.

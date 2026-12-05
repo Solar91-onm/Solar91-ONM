@@ -669,10 +669,10 @@ def test_homepage_does_not_embed_production_tokens(client):
     config = re.search(r'<script id="s91-config"[^>]*>(.*?)</script>', page, re.S)
     assert config, "the page must publish its public auth config as JSON"
     parsed = json.loads(config.group(1))
-    assert set(parsed) == {"authProvider", "clerkPublishableKey"}
-    assert parsed["authProvider"] == "clerk"
-    # Only the publishable key may ever reach the browser.
-    for secret in ("sk_live", "sk_test", "service_role", "CLERK_SECRET", "DATABASE_URL"):
+    assert set(parsed) == {"authProvider", "supabaseUrl", "supabaseAnonKey"}
+    assert parsed["authProvider"] == "supabase"
+    # Only the anon (publishable) key may ever reach the browser.
+    for secret in ("sk_live", "sk_test", "service_role", "sb_secret_", "SUPABASE_SERVICE_ROLE_KEY", "DATABASE_URL"):
         assert secret not in page
 
 

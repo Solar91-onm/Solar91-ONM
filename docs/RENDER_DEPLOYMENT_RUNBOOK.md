@@ -1,6 +1,6 @@
 # Render deployment runbook
 
-This runbook describes the current FastAPI + Clerk + Supabase + Render deployment. It does not create a Render service or apply database changes.
+This runbook describes the current FastAPI + Supabase (Auth, PostgreSQL, Storage) + Render deployment. It does not create a Render service or apply database changes.
 
 ## Runtime configuration
 
@@ -24,9 +24,8 @@ Configure these in the Render service environment. Never place secret values in 
 | `SUPABASE_URL` | Project URL, for example `https://<project-ref>.supabase.co`; used for Storage. |
 | `SUPABASE_SERVICE_ROLE_KEY` | Server-only service credential for private Storage operations. Never expose it to the frontend. |
 | `SUPABASE_STORAGE_BUCKET` | Private evidence bucket name; default is `scheduled-om-evidence`. |
-| `CLERK_PUBLISHABLE_KEY` | Clerk publishable key; safe to send to the browser. |
-| `CLERK_SECRET_KEY` | Server-only Clerk API key used to confirm verified email identity. |
-| `CLERK_ISSUER` | Exact issuer origin of Clerk session tokens, such as `https://<instance>.clerk.accounts.dev`. |
+| `SUPABASE_ANON_KEY` | Supabase anon/publishable key; public by design and sent to the browser to start Google sign-in. Never the service-role key. |
+| `SUPABASE_JWT_ISSUER` | Exact issuer of Supabase access tokens, including the path: `https://<project-ref>.supabase.co/auth/v1`. The JWKS is read from `<issuer>/.well-known/jwks.json`; do not set a JWKS URL here. |
 | `ALLOWED_ORIGINS` | Comma-separated exact HTTPS origins; include the Render URL and any active custom domain. |
 
 `PORT` is assigned by Render and must not be set manually. Other optional settings include `BOOTSTRAP_ADMIN_EMAILS`, `APP_PUBLIC_URL`, `RESEND_API_KEY`, `MAIL_FROM`, `MAX_UPLOAD_MB`, the `DB_POOL_*` variables, and the invitation limits below. `PM_DAILY_JOB` defaults to `0`.
@@ -49,12 +48,15 @@ Before deploying the invitation limiter, review and manually apply the additive 
 
 Before enabling Supervisor assignments, review and manually apply the additive `database/migrations/058_supervisor_user_assignment.sql` through the same controlled process. It adds an account reference to `plants`; it does not backfill the legacy free-text Supervisor names, which must be matched to accounts by an authorized manager.
 
-## Clerk setup
+## Supabase Auth setup (Google sign-in)
 
-1. Add the deployed HTTPS origin and any active custom domain to Clerk's allowed origins.
-2. Enable email address verification with email codes in the Clerk Dashboard. The portal sends codes for sign-in and uses verified email to match existing Solar91 invitations and accounts.
-3. Copy Clerk's publishable key and secret key to the service environment. Set `CLERK_ISSUER` to the issuer origin shown in a Clerk session token; do not set a JWKS URL here.
-4. Existing Supabase Auth accounts are not used for login. On first Clerk sign-in, the portal links the Clerk identity to a matching verified Solar91 email while preserving that user's role and assignments.
+1. In **Supabase - Authentication - Providers**, enable **Google** with your own Google Cloud OAuth client ID and secret.
+2. In **Authentication - URL Configuration**, set the Site URL to the deployed HTTPS origin and add redirect URLs for that origin, `<origin>/**`, and `http://localhost:8000/**` for local work.
+3. In **Authentication - Signing Keys**, keep an asymmetric key active (this project uses **ECC P-256 / ES256**). The server verifies tokens against the project JWKS, so a key rotation needs no deploy.
+4. Set `SUPABASE_ANON_KEY` and `SUPABASE_JWT_ISSUER` in the service environment. Only the anon key reaches the browser.
+5. Leave email/password and other providers **disabled**. The server accepts an address as verified only when the token's server-controlled `app_metadata` shows a provider that verifies e-mail ownership (Google); `user_metadata` is end-user writable and is never trusted for that decision.
+6. Adding a person in **Settings - Login access** is what grants access: there is no provider-side invitation. Their first Google sign-in on that exact address links the row and keeps their role and plant assignments.
+7. Access is revoked by setting a user inactive in Solar91, which is enforced on every authenticated endpoint, not only at sign-in.
 5. Keep the Supabase evidence bucket private. The application uses its server-side service-role key and applies Solar91 route/role checks before file access.
 6. Back up the database and Storage objects before schema changes. A database backup does not include Storage objects.
 
@@ -88,7 +90,7 @@ The service reached a PostgreSQL database that has no Solar91 tables. This usual
 2. In Render, create/refresh the Blueprint from `render.yaml`; verify it will create/update only the intended `solar91-om` service.
 3. Add the environment variables above in Render and deploy. Do not deploy if preflight fails.
 4. Confirm `/health` returns HTTP 200 and `/health/ready` returns HTTP 200 with `status: "ready"` and `auth_configured: true`.
-5. Open the service URL, sign in with a Clerk email code, and verify `/api/auth/session`, plant scope, issue workflows, evidence access, and sign-out.
+5. Open the service URL, press **Continue with Google**, and verify `/api/auth/session`, plant scope, issue workflows, evidence access, and sign-out.
 6. Review Render logs for startup/preflight errors without copying credentials or tokens into tickets.
 7. Record the actual deployed URL and smoke-test results. A successful build alone is not a deployment smoke test.
 

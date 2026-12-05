@@ -1,7 +1,7 @@
 """Browser + live FastAPI SQLite smoke. Run: python scripts/browser_smoke.py
 
 Requires requirements-dev.txt and either a system Chromium or Playwright Chromium.
-Test-only Clerk SDK stub runs *only* in the temporary Playwright page; no
+Test-only Supabase SDK stub runs *only* in the temporary Playwright page; no
 bypass, credentials or mock identity is shipped into the application's JS.
 """
 from pathlib import Path
@@ -20,7 +20,15 @@ from urllib.error import HTTPError
 from playwright.sync_api import sync_playwright
 
 ROOT=Path(__file__).resolve().parents[1]
-SDK_STUB='''window.Clerk={load:async()=>{},session:{getToken:async()=>"isolated-browser-test-token"},signOut:async()=>{}};'''
+# Stands in for @supabase/supabase-js: createClient() returns just the auth surface the
+# sign-in gate uses, with a session already present so the smoke run lands in the portal.
+SDK_STUB='''window.supabase={createClient:()=>({auth:{
+  getSession:async()=>({data:{session:{access_token:"isolated-browser-test-token",user:{email:"smoke@example.invalid"}}}}),
+  refreshSession:async()=>({data:{session:{access_token:"isolated-browser-test-token"}},error:null}),
+  signInWithOAuth:async()=>({data:{},error:null}),
+  signOut:async()=>({error:null}),
+  onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}})
+}})};'''
 
 def main():
     with tempfile.TemporaryDirectory(prefix="solar91-browser-") as td:
@@ -28,9 +36,8 @@ def main():
         env={**os.environ,"SOLAR91_E2E_TEST_MODE":"1","APP_ENV":"test","DEBUG":"false",
              "DATABASE_URL":"sqlite:///"+db_file.as_posix(),
              "SUPABASE_URL":"https://example.invalid",
-             "CLERK_PUBLISHABLE_KEY":"pk_test_c2lsdmVyLWV3ZS0yOS5jbGVyay5hY2NvdW50cy5kZXYk",
-             "CLERK_SECRET_KEY":"sk_test_isolated_browser_smoke",
-             "CLERK_ISSUER":"https://silver-ewe-29.clerk.accounts.dev",
+             "SUPABASE_ANON_KEY":"sb_publishable_isolated_browser_smoke",
+             "SUPABASE_JWT_ISSUER":"https://example.invalid/auth/v1",
              "PM_DAILY_JOB":"0"}
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
@@ -52,7 +59,7 @@ def main():
                 page=browser.new_page(viewport={"width":1400,"height":900},reduced_motion="reduce")
                 errors=[]
                 page.on("pageerror",lambda exc: errors.append(str(exc)))
-                page.route(re.compile(r"https://silver-ewe-29\.clerk\.accounts\.dev/npm/@clerk/clerk-js@6/"),lambda r:r.fulfill(status=200,content_type="application/javascript",body=SDK_STUB))
+                page.route(re.compile(r"https://cdn\.jsdelivr\.net/npm/@supabase/supabase-js@2"),lambda r:r.fulfill(status=200,content_type="application/javascript",body=SDK_STUB))
                 page.route(re.compile(r"https://fonts\.googleapis\.com/|https://fonts\.gstatic\.com/"),lambda r:r.abort())
 
                 # Some hosted environments prohibit Chromium from navigating to *any*
@@ -95,8 +102,8 @@ def main():
                     page.on("pageerror",lambda exc:errors.append(str(exc)))
                     page.expose_function("__s91BrowserTransport",transport)
                     html=urlopen(base+"/",timeout=15).read().decode("utf8")
-                    # Clerk is mocked only in this isolated browser test.
-                    html=re.sub(r'<script defer crossorigin="anonymous" data-clerk-publishable-key="[^"]+" src="https://[^"]+/npm/@clerk/clerk-js@6/dist/clerk.browser.js" type="text/javascript"></script>',
+                    # The Supabase browser SDK is mocked only in this isolated browser test.
+                    html=re.sub(r'<script defer crossorigin="anonymous" src="https://cdn\.jsdelivr\.net/npm/@supabase/supabase-js@2"></script>',
                                 '<script>'+SDK_STUB+'</script>',html)
                     scripts=re.findall(r'<script defer src="(/static/js/[^"]+)"></script>',html)
                     html=re.sub(r'<script defer src="/static/js/[^"]+"></script>','',html)

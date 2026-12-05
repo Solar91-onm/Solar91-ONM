@@ -209,10 +209,10 @@
   }
 
   function fetchBlob(url) {
-    if (typeof global.clerkToken !== "function") {
+    if (typeof global.s91AuthToken !== "function") {
       return Promise.reject(new Error("Solar91 sign-in is not ready. Reload the page."));
     }
-    return global.clerkToken().then(function (token) {
+    return global.s91AuthToken().then(function (token) {
       var headers = {};
       if (token) headers.Authorization = "Bearer " + token;
       return fetch(url, { headers: headers });

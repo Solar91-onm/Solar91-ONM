@@ -31,7 +31,7 @@ def get_current_user(request: Request, db: Annotated[Session, Depends(get_db)]) 
     claims = verify_session_token(token)
     settings = get_settings()
     if settings.traffic_guard_enabled and settings.app_env != "test":
-        # Claims are verified before using the stable Clerk subject, never token text or user input.
+        # Claims are verified before using the stable Supabase subject, never token text or user input.
         read = request.method in {"GET", "HEAD", "OPTIONS"}
         limit = settings.api_user_reads_per_minute if read else settings.api_user_writes_per_minute
         wait = _user_buckets.take(f"{claims['sub']}:{read}", limit, min(limit, 40 if read else 12))
@@ -84,7 +84,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "plants.view", "issues.view", "issues.create", "tasks.view", "tasks.execute", "washing.log",
         "requirements.view", "requirements.create",
     },
-    # New Clerk-authenticated users wait here until an O&M Head assigns one of the four operational roles.
+    # Newly signed-in users wait here until an O&M Head assigns one of the four operational roles.
     "Viewer": set(),
 }
 

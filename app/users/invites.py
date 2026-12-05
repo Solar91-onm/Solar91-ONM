@@ -34,7 +34,10 @@ router = APIRouter(prefix="/api/users", tags=["Users"])
 settings = get_settings()
 
 # A person added by the O&M Head before signing in is stored as a pending user row whose
-# external_subject is "invite:<email>". Clerk's first verified sign-in promotes the row.
+# external_subject is "invite:<email>". Adding that row IS the grant of access: there is no
+# provider-side invitation to send, because Google sign-in needs none. The first verified
+# Supabase sign-in on that address promotes the row (see upsert_supabase_user). The e-mail below
+# is a plain notification telling the person to open the portal and press Continue with Google.
 INVITE_PREFIX = "invite:"
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -185,7 +188,7 @@ def _upsert_person(
         status = "updated"
     else:
         user = User(
-            auth_provider="clerk", external_subject=INVITE_PREFIX + canonical_email(email), email=email,
+            auth_provider="supabase", external_subject=INVITE_PREFIX + canonical_email(email), email=email,
             display_name=(name or "").strip() or email, role=role, is_active=True,
             metadata_json={"invited_by": actor.display_name},
         )
@@ -300,7 +303,7 @@ def update_profile(
     actor: Annotated[User, Depends(require_permission("users.manage"))],
 ):
     """Fix a wrongly typed name or email. Email can only change before the person's first sign-in: after that
-    their Clerk-verified address is their login identity."""
+    their Google-verified address is their login identity."""
     target = db.get(User, user_id)
     if not target:
         raise HTTPException(404, "User not found")
@@ -341,7 +344,7 @@ def update_profile(
     if name_changed:
         renamed = _carry_name_to_assignments(db, target, target.display_name or "", name)
         target.display_name = name
-        # Keep the corrected name when the person later links their sign-in (see upsert_clerk_user).
+        # Keep the corrected name when the person later links their sign-in (see upsert_supabase_user).
         target.metadata_json = {**(target.metadata_json or {}), "name_set_by_head": True}
     if email_changed:
         target.email = email

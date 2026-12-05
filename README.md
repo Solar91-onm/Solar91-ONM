@@ -6,7 +6,7 @@ preventive maintenance (PM), module washing, BOM and movable assets.
 - Backend: Python, FastAPI, SQLAlchemy
 - Database: PostgreSQL on Supabase (tests use SQLite)
 - Files and photos: Supabase Storage (private bucket)
-- Sign-in: Clerk email codes. Roles and plant access are stored in our own database.
+- Sign-in: Supabase Auth with Google (one tap). Roles and plant access are stored in our own database.
 - Frontend: plain JavaScript and CSS, served by FastAPI
 - Hosting: Render (Docker)
 
@@ -59,7 +59,7 @@ python -m pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Fill in `.env` with the database URL, Supabase URL and keys, and the Clerk keys and issuer. Keep `.env` private and
+Fill in `.env` with the database URL, the Supabase URL, anon key, JWT issuer and service-role key. Keep `.env` private and
 never commit it. Then:
 
 ```bash
@@ -68,7 +68,7 @@ python scripts/ensure_storage.py
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-Open http://127.0.0.1:8000 and sign in with the code Clerk emails you. `/health` shows the server is running and
+Open http://127.0.0.1:8000 and press **Continue with Google**. `/health` shows the server is running and
 `/health/ready` shows it can reach the database. On Windows you can also double-click
 `launchers\START_SOLAR91_WINDOWS.bat`.
 

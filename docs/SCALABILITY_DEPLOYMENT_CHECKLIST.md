@@ -4,7 +4,7 @@ Use this checklist for a controlled staging rollout first. Configure secret valu
 
 ## Configuration and Render
 
-- [ ] Set `APP_ENV`, `DEBUG`, `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET`, `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `CLERK_ISSUER`, and `ALLOWED_ORIGINS`.
+- [ ] Set `APP_ENV`, `DEBUG`, `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET`, `SUPABASE_ANON_KEY`, `SUPABASE_JWT_ISSUER`, and `ALLOWED_ORIGINS`.
 - [ ] Review optional `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_RECYCLE_SECONDS`, `MAX_UPLOAD_MB`, `BOOTSTRAP_CLOSED_ISSUE_DAYS`, `BOOTSTRAP_PM_HISTORY_DAYS`, `STATE_SYNC_ENABLED`, and background-job settings.
 - [ ] Confirm aggregate pool connections across every Render process/instance remain below the Supabase pooler quota with operational headroom.
 - [ ] Use the documented Supabase PostgreSQL Session Pooler connection mode for the Render service; do not infer that a successful app start proves schema completeness.
@@ -15,7 +15,7 @@ Use this checklist for a controlled staging rollout first. Configure secret valu
 
 - [ ] Compare live schema and index catalog to the migration history; take and verify a backup before any manual SQL.
 - [ ] Apply only individually reviewed, missing migrations. Application startup does not apply SQL automatically.
-- [ ] Verify Clerk issuer/origin and a test account for each applicable Solar91 role.
+- [ ] Verify the Supabase JWT issuer, the Google provider's redirect URLs, and a test account for each applicable Solar91 role.
 - [ ] Verify plant/equipment scoping and denied access for out-of-scope records.
 - [ ] Verify the configured evidence bucket exists and is private. Check storage policies and confirm service-role credentials remain server-only.
 - [ ] Exercise allowed file types, upload-size limits, unauthorized retrieval denial, failed upload behavior and evidence-to-record association.

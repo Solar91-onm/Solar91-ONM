@@ -24,16 +24,21 @@ def login_entry():
 
 @router.post("/auth/logout")
 def logout_entry():
-    return {"ok": True, "provider": "clerk"}
+    return {"ok": True, "provider": "supabase"}
 
 
 @router.get("/api/auth/config")
 def auth_config():
+    """Public sign-in configuration for the browser.
+
+    Only the anon (publishable) key is ever returned. SUPABASE_SERVICE_ROLE_KEY is a
+    server-only Storage credential and must never leave the server.
+    """
     return {
-        "provider": "clerk",
-        "configured": settings.clerk_configured,
-        "publishable_key": settings.clerk_publishable_key,
-        "frontend_api": settings.clerk_frontend_api,
+        "provider": "supabase",
+        "configured": settings.supabase_auth_configured,
+        "url": settings.supabase_url or "",
+        "anon_key": settings.supabase_anon_key,
     }
 
 
@@ -59,7 +64,7 @@ def session_info(user: Annotated[User, Depends(get_current_user)],
     scoped = user_scoped_plant_ids(db, user)
     return {
         "authenticated": True,
-        "provider": "clerk",
+        "provider": "supabase",
         "user": {
             "id": str(user.id),
             "external_id": user.external_subject,

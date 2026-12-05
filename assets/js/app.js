@@ -1,14 +1,13 @@
 /**
  * app.js — Boots the Solar91 O&M portal behind the sign-in gate.
  *
- * The access panel is unchanged: frontend/static/js/auth-gate.js owns Clerk
- * loading, the e-mail-code sign-in screen, token refresh and apiFetch. This
- * file only decides what happens *after* a valid session exists, which is the
- * part the redesign replaced.
+ * The access panel is frontend/static/js/auth-gate.js: it owns the Supabase
+ * client, the Continue-with-Google screen, token refresh and apiFetch. This
+ * file only decides what happens *after* a valid session exists.
  *
- * Boot order (same contract the previous bundle used):
- *   ensureClerkReady() → no Clerk session ? showClerkSignIn()
- *                      → GET /api/auth/session → role gate → render portal
+ * Boot order (same contract as before):
+ *   s91AuthReady() → no session ? s91ShowSignIn()
+ *                  → GET /api/auth/session → role gate → render portal
  */
 (function (global) {
   "use strict";
@@ -59,7 +58,7 @@
       var action = item.getAttribute("data-user-action");
       if (action === "logout") {
         item.disabled = true;   // one sign-out request, even on a double click
-        if (typeof global.clerkSignOut === "function") global.clerkSignOut();
+        if (typeof global.s91SignOut === "function") global.s91SignOut();
         else global.location.assign("/");
       } else if (action === "close") {
         global.close();
@@ -199,9 +198,9 @@
    */
   global.startSolar91App = async function startSolar91App() {
     try {
-      var ready = await ensureClerkReady();
+      var ready = await s91AuthReady();
       if (!ready) return;
-      if (!global.Clerk.session) { showClerkSignIn(); return; }
+      if (!(await global.s91HasSession())) { s91ShowSignIn(); return; }
 
       var session = await apiFetch("/api/auth/session");
       var user = session.user || {};
@@ -218,9 +217,9 @@
       if (AUTH_IDENTITY.role === "Viewer") {
         authSetupCard(
           "Access pending",
-          "Your Clerk sign-in is valid, but a Solar91 O&amp;M Head must assign your operational role " +
+          "Your Google sign-in is valid, but a Solar91 O&amp;M Head must assign your operational role " +
           "before business data is shown." +
-          '<button onclick="clerkSignOut()" style="margin-left:12px;padding:8px 12px">Sign out</button>'
+          '<button onclick="s91SignOut()" style="margin-left:12px;padding:8px 12px">Sign out</button>'
         );
         return;
       }
@@ -232,17 +231,29 @@
     } catch (e) {
       var message = String((e && e.message) || e);
       console.error("Solar91 startup", e);
-      if (message.includes("Authentication required")) { showClerkSignIn(); return; }
+      if (message.includes("Authentication required")) { s91ShowSignIn(); return; }
+      // These two send the person to different people for help, so they never share a message.
       if (/not registered for Solar91/i.test(message)) {
-        try { await global.Clerk.signOut(); } catch (_) {}
-        showClerkSignIn("This email is not registered. Ask your O&M Head to add you, then try again.");
+        var address = "";
+        try { address = await global.s91SignedInEmail(); } catch (_) {}
+        // Signed out so the app does not sit half-logged-in, but the panel still names the
+        // address that was refused -- it is the one thing the O&M Head needs to add.
+        try { await global.s91DropSession(); } catch (_) {}
+        s91ShowSignIn("This Google account isn't registered. Ask your O&M Head to add " +
+          (address ? "<b>" + esc(address) + "</b>" : "<b>this exact email</b>") +
+          " to Solar91, then press Continue with Google again.");
+        return;
+      }
+      if (/account is disabled|This Solar91 account is disabled/i.test(message)) {
+        try { await global.s91DropSession(); } catch (_) {}
+        s91ShowSignIn("Your Solar91 access has been removed. Contact your O&M Head if this is unexpected.");
         return;
       }
       // Usually the server waking up or a dropped connection right after sign-in: offer a retry, not a dead end.
       authSetupCard("Solar91 could not start", esc(message) +
         '<span style="display:flex;gap:8px;margin-top:14px">' +
         '<button onclick="startSolar91App()" style="padding:8px 12px">Try again</button>' +
-        '<button onclick="clerkSignOut()" style="padding:8px 12px">Sign out</button></span>');
+        '<button onclick="s91SignOut()" style="padding:8px 12px">Sign out</button></span>');
     }
   };
 

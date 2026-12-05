@@ -32,7 +32,7 @@ def _node(script: str) -> str:
 # ── Cause A: the session, and the work it used to take with it ────────────────────────────────
 
 def test_the_token_is_refreshed_when_the_app_returns_to_the_foreground():
-    """The OS freezes a backgrounded webview and Clerk's refresh timers stop with it.
+    """The OS freezes a backgrounded webview and the token-refresh timer stops with it.
 
     Recovering on resume means the token is already current by the time anything is saved, so
     the common case never reaches the 401 path at all.
@@ -50,21 +50,21 @@ def test_a_request_waits_for_a_refresh_that_is_already_running():
     assert "await s91SessionRefresh" in transport
 
 
-def test_the_401_retry_waits_for_clerk_before_asking_for_a_fresh_token():
-    """Straight after a resume Clerk is still re-establishing, so an immediate ask is wasted."""
-    assert "function s91ClerkReady(ms)" in AUTH_GATE
+def test_the_401_retry_waits_for_the_session_before_asking_for_a_fresh_token():
+    """Straight after a resume the client is still re-establishing, so an immediate ask is wasted."""
+    assert "function s91SessionReady(ms)" in AUTH_GATE
     # Bounded: a genuinely signed-out user must not be left waiting indefinitely.
     assert "const deadline=Date.now()+(ms||4000);" in AUTH_GATE
     retry = AUTH_GATE.split("// Expired-on-arrival token", 1)[1].split("if(res.status===401){", 2)[1]
-    assert "await s91ClerkReady(4000);" in retry
-    assert "await clerkToken(true);" in retry
+    assert "await s91SessionReady(4000);" in retry
+    assert "await s91AuthToken(true);" in retry
 
 
 def test_an_expired_session_keeps_the_entry_and_says_so():
     """A 401 must read as "sign in again", not as the app crashing with the work gone."""
     final = AUTH_GATE.split("// Genuinely expired.", 1)[1]
-    # Captured before showClerkSignIn() replaces the shell, or there is nothing left to capture.
-    assert final.index("Solar91Drafts?.captureAll()") < final.index("showClerkSignIn(")
+    # Captured before s91ShowSignIn() replaces the shell, or there is nothing left to capture.
+    assert final.index("Solar91Drafts?.captureAll()") < final.index("s91ShowSignIn(")
     assert "Your session expired" in final
     assert "still here" in final
 
@@ -73,7 +73,7 @@ def test_signing_out_clears_every_draft_even_if_the_draft_module_never_loaded():
     """drafts.js ships with three pages; sign-out has to clear up regardless of that."""
     assert "function s91ClearDrafts()" in AUTH_GATE
     assert 'key.indexOf("solar91.draft.")===0' in AUTH_GATE
-    sign_out = AUTH_GATE.split("async function clerkSignOut(){", 1)[1].split("}", 1)[0]
+    sign_out = AUTH_GATE.split("async function s91SignOut(){", 1)[1].split("}", 1)[0]
     assert "s91ClearDrafts();" in sign_out
 
 

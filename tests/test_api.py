@@ -481,15 +481,23 @@ def test_excel_plant_and_location_imports_run_on_backend(client, db):
     assert round(float(plant.latitude),2) == 26.90
 
 
-def test_auth_config_reports_clerk(client):
+def test_auth_config_reports_supabase_and_only_the_anon_key(client):
     from app.core.config import get_settings
 
+    settings = get_settings()
     response = client.get("/api/auth/config")
     assert response.status_code == 200
 
     body = response.json()
-    assert body["provider"] == "clerk"
-    assert body["configured"] is get_settings().clerk_configured
+    assert body["provider"] == "supabase"
+    assert body["configured"] is settings.supabase_auth_configured
+    assert set(body) == {"provider", "configured", "url", "anon_key"}
+    assert body["anon_key"] == settings.supabase_anon_key
+    # The service-role key is a server-only Storage credential and must never be returned.
+    assert "service_role" not in response.text
+    assert "secret_key" not in body
+    if settings.supabase_service_role_key:
+        assert settings.supabase_service_role_key not in response.text
 def test_site_engineer_can_be_assigned_to_multiple_plants(client, db):
     from app.core.models import Plant, UserPlantAssignment
     from tests.conftest import login_user

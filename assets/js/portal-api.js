@@ -2,7 +2,7 @@
  * portal-api.js — the portal's one route to the backend.
  *
  * Authentication is NOT handled here. frontend/static/js/auth-gate.js owns the
- * Clerk session, token refresh and the sign-out-on-401 path, and exposes the
+ * Supabase session, token refresh and the sign-out-on-401 path, and exposes the
  * global `apiFetch(url, opts)`. This module is a thin, cached wrapper over it so
  * UI code never has to think about tokens.
  *
@@ -160,11 +160,11 @@
    * failed download as a readable error instead of saving an HTML or JSON error page as a .xlsx.
    */
   function downloadFile(url, fallbackName, options) {
-    if (typeof global.clerkToken !== "function") {
+    if (typeof global.s91AuthToken !== "function") {
       return Promise.reject(new Error("Solar91 sign-in is not ready. Reload the page."));
     }
     var requestOptions = options || {};
-    return global.clerkToken().then(function (token) {
+    return global.s91AuthToken().then(function (token) {
       var headers = {};
       if (token) headers.Authorization = "Bearer " + token;
       if (requestOptions.body !== undefined) headers["Content-Type"] = "application/json";

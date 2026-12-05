@@ -119,7 +119,7 @@ async def lifespan(app: FastAPI):
 app=FastAPI(
     title="Solar91 O&M Command Center API",
     version="1.6.0",
-    description="FastAPI backend for the Solar91 O&M Command Center. Persistent business data is stored in Supabase PostgreSQL; authentication is provided by Clerk.",
+    description="FastAPI backend for the Solar91 O&M Command Center. Persistent business data is stored in Supabase PostgreSQL; authentication is provided by Supabase Auth (Google sign-in).",
     lifespan=lifespan,
 )
 if settings.app_env == "production":
@@ -409,9 +409,10 @@ def index(request:Request):
     info = build_info(app.version, settings.app_env)
     html = templates.get_template("index.html").render(
         request=request,
-        auth_provider="clerk",
-        clerk_publishable_key=settings.clerk_publishable_key,
-        clerk_frontend_api=settings.clerk_frontend_api,
+        auth_provider="supabase",
+        # Public by design: the browser needs both to start the Google sign-in flow.
+        supabase_url=settings.supabase_url or "",
+        supabase_anon_key=settings.supabase_anon_key,
         build_id=(info["commit_short"] or "local") + "." + info["frontend_bundle"],
         # Absolute origin for the canonical link and the share-preview tags. The configured public
         # URL wins; otherwise the origin actually being browsed, which is always right for a
@@ -472,7 +473,7 @@ def ready():
         return JSONResponse(status_code=503,content={"status":"schema_missing"})
     return {
         "status": "ready",
-        "auth_provider": "clerk",
+        "auth_provider": "supabase",
         "auth_configured": settings.auth_configured,
         "storage_configured": settings.storage_configured,
     }

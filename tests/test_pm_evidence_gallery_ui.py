@@ -234,7 +234,7 @@ def test_photo_viewer_shows_pm_stage_context_and_date_safely(chromium):
     try:
         page.set_content('<main></main>')
         page.evaluate('''() => {
-          window.clerkToken=()=>Promise.resolve('token');
+          window.s91AuthToken=()=>Promise.resolve('token');
           window.fetch=()=>Promise.resolve(new Response(new Blob(['image']),{status:200}));
         }''')
         page.add_script_tag(path=str(ROOT/'assets/js/photo-evidence.js'))
@@ -256,7 +256,7 @@ def test_photo_viewer_shows_module_cleaning_stage_and_date(chromium):
     try:
         page.set_content('<main></main>')
         page.evaluate('''() => {
-          window.clerkToken=()=>Promise.resolve('token');
+          window.s91AuthToken=()=>Promise.resolve('token');
           window.fetch=()=>Promise.resolve(new Response(new Blob(['image']),{status:200}));
         }''')
         page.add_script_tag(path=str(ROOT/'assets/js/photo-evidence.js'))

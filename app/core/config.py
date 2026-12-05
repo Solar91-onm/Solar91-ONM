@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-import base64
-import binascii
 from functools import lru_cache
-import re
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -24,19 +21,22 @@ class Settings(BaseSettings):
     debug: bool = False
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/postgres"
 
-    # Supabase provides PostgreSQL and Storage. Clerk is the identity provider.
+    # Supabase provides PostgreSQL, Storage and identity (Supabase Auth with Google).
     supabase_url: str | None = None
     # Server-only Supabase Storage credential. This is NOT used for login/authentication.
     supabase_service_role_key: str | None = None
     supabase_storage_bucket: str = "scheduled-om-evidence"
 
-    clerk_publishable_key: str = ""
-    clerk_secret_key: str = ""
-    clerk_issuer: str = ""
+    # Supabase Auth (Google sign-in). The anon/publishable key is public by design and is sent
+    # to the browser; the service-role key above never is.
+    supabase_anon_key: str = ""
+    # Exact issuer origin from the Supabase access token, e.g.
+    # https://<project-ref>.supabase.co/auth/v1 . The JWKS is read from "<issuer>/.well-known/jwks.json".
+    supabase_jwt_issuer: str = ""
 
     bootstrap_admin_emails: str = ""
     # False (default): only people already added to the users table (or listed in BOOTSTRAP_ADMIN_EMAILS) may sign in.
-    # True: any verified Clerk user is auto-created as a role-less "Viewer".
+    # True: any verified Supabase user is auto-created as a role-less "Viewer".
     allow_unregistered_signin: bool = False
 
     # Invite e-mails (Resend, https://resend.com). Leave empty to disable sending.
@@ -177,14 +177,21 @@ class Settings(BaseSettings):
     def admin_emails(self) -> set[str]:
         return {x.strip().lower() for x in self.bootstrap_admin_emails.split(",") if x.strip()}
 
-    @field_validator("clerk_issuer", mode="before")
+    @field_validator("supabase_jwt_issuer", mode="before")
     @classmethod
-    def _validate_clerk_issuer(cls, value):
+    def _validate_supabase_jwt_issuer(cls, value):
+        """Accept only a Supabase Auth issuer: an HTTPS origin whose path is exactly /auth/v1.
+
+        This issuer carries a path, because that is what Supabase puts in the
+        token's `iss` claim and what the JWKS URL is built from. Anything else (a bare origin, a
+        REST endpoint, a credential-bearing URL) is rejected rather than silently used, since a
+        wrong issuer means every token fails to verify.
+        """
         if value is None:
             return ""
         if not isinstance(value, str):
             return value
-        value = value.strip().strip("\"'").strip()
+        value = value.strip().strip("\"'").strip().rstrip("/")
         if not value:
             return value
         try:
@@ -192,19 +199,22 @@ class Settings(BaseSettings):
             hostname = parsed.hostname
             parsed.port
         except ValueError as exc:
-            raise ValueError("CLERK_ISSUER must be a valid HTTPS origin.") from exc
+            raise ValueError("SUPABASE_JWT_ISSUER must be a valid HTTPS Supabase Auth issuer URL.") from exc
         local_http = hostname in {"localhost", "127.0.0.1", "::1"}
         if (
             parsed.scheme not in ({"https", "http"} if local_http else {"https"})
             or not hostname
             or parsed.username is not None
             or parsed.password is not None
-            or parsed.path not in ("", "/")
+            or parsed.path != "/auth/v1"
             or parsed.query
             or parsed.fragment
         ):
-            raise ValueError("CLERK_ISSUER must be an HTTPS origin without credentials, a path, query, or fragment.")
-        return value.rstrip("/")
+            raise ValueError(
+                "SUPABASE_JWT_ISSUER must be an HTTPS Supabase Auth issuer ending in /auth/v1, "
+                "without credentials, query, or fragment."
+            )
+        return value
 
     @field_validator(
         "invite_direct_per_hour", "invite_profile_per_hour", "invite_bulk_per_hour",
@@ -225,34 +235,26 @@ class Settings(BaseSettings):
         return value
 
     @property
-    def clerk_configured(self) -> bool:
-        issuer_host = urlsplit(self.clerk_issuer).netloc.casefold()
-        return bool(
-            self.clerk_publishable_key.strip()
-            and self.clerk_secret_key.strip()
-            and self.clerk_issuer
-            and self.clerk_frontend_api
-            and issuer_host == self.clerk_frontend_api.casefold()
-        )
+    def supabase_auth_configured(self) -> bool:
+        """Whether Supabase Auth can actually verify a sign-in.
 
-    @property
-    def clerk_frontend_api(self) -> str | None:
-        parts = self.clerk_publishable_key.strip().split("_", 2)
-        if len(parts) != 3 or parts[0] != "pk" or parts[1] not in {"test", "live"}:
-            return None
-        encoded_domain = parts[2]
-        try:
-            decoded = base64.b64decode(encoded_domain + "=" * (-len(encoded_domain) % 4), altchars=b"-_", validate=True)
-        except (ValueError, binascii.Error):
-            return None
-        domain = decoded.decode("ascii", errors="ignore").rstrip("$")
-        if not re.fullmatch(r"[A-Za-z0-9.-]+(?::[0-9]{1,5})?", domain):
-            return None
-        return domain.lower()
+        All three parts must be present: the project URL and anon key the browser needs to start
+        the Google flow, and the issuer the server verifies tokens against. The issuer must still
+        look like a Supabase Auth issuer here, not only when it was parsed, so a value injected
+        past the validator cannot turn verification into a no-op.
+        """
+        issuer = (self.supabase_jwt_issuer or "").strip()
+        if not issuer.endswith("/auth/v1"):
+            return False
+        parsed = urlsplit(issuer)
+        secure = parsed.scheme == "https" or (
+            parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+        )
+        return bool(self.supabase_url and self.supabase_anon_key.strip() and parsed.hostname and secure)
 
     @property
     def auth_configured(self) -> bool:
-        return self.clerk_configured
+        return self.supabase_auth_configured
 
     @property
     def storage_configured(self) -> bool:

@@ -16,7 +16,11 @@ ARGS = sys.argv[1:]
 OUT = Path(ARGS[ARGS.index("--out") + 1]) if "--out" in ARGS else Path(tempfile.mkdtemp(prefix="s91-laptop-shots-"))
 SIZES = [tuple(map(int, a.split("x"))) for a in ARGS if "x" in a and a[0].isdigit()] or [(1280, 720), (1366, 768), (1440, 900), (1536, 864), (1728, 1117), (1920, 1080)]
 PROBLEMS = []
-SDK_STUB = 'window.Clerk={load:async()=>{},session:{getToken:async()=>"t"},signOut:async()=>{}};'
+SDK_STUB = ('window.supabase={createClient:()=>({auth:{'
+             'getSession:async()=>({data:{session:{access_token:"t",user:{email:"layout@example.invalid"}}}}),'
+             'refreshSession:async()=>({data:{session:{access_token:"t"}},error:null}),'
+             'signInWithOAuth:async()=>({data:{},error:null}),signOut:async()=>({error:null}),'
+             'onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}})}})};')
 
 SEED = r'''
 import os, random
@@ -60,7 +64,8 @@ def main():
     tmp = tempfile.mkdtemp(prefix="s91-laptop-")
     env = {**os.environ, "SOLAR91_E2E_TEST_MODE": "1", "APP_ENV": "test", "DEBUG": "false", "PM_DAILY_JOB": "0",
            "DATABASE_URL": "sqlite:///" + (Path(tmp) / "l.sqlite3").as_posix(), "SUPABASE_URL": "https://example.invalid",
-           "CLERK_PUBLISHABLE_KEY": "pk_test_c2lsdmVyLWV3ZS0yOS5jbGVyay5hY2NvdW50cy5kZXYk", "CLERK_SECRET_KEY": "sk_test_x", "CLERK_ISSUER": "https://silver-ewe-29.clerk.accounts.dev"}
+           "SUPABASE_ANON_KEY": "sb_publishable_laptop_layout_check",
+           "SUPABASE_JWT_ISSUER": "https://example.invalid/auth/v1"}
     r = subprocess.run([sys.executable, "-c", SEED], cwd=ROOT, env=env, capture_output=True, text=True)
     print(r.stdout.strip() or r.stderr[-600:])
     assert "seeded" in r.stdout
@@ -79,7 +84,7 @@ def main():
             for w, h in SIZES:
                 pg = b.new_page(viewport={"width": w, "height": h}, reduced_motion="reduce")
                 errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
-                pg.route(re.compile(r"https://silver-ewe-29\.clerk\.accounts\.dev/.*"), lambda r: r.fulfill(status=200, content_type="application/javascript", body=SDK_STUB))
+                pg.route(re.compile(r"https://cdn\.jsdelivr\.net/npm/@supabase/supabase-js@2"), lambda r: r.fulfill(status=200, content_type="application/javascript", body=SDK_STUB))
                 pg.route(re.compile(r"https://fonts\.(googleapis|gstatic)\.com/.*"), lambda r: r.abort())
                 pg.goto(base, wait_until="domcontentloaded"); pg.wait_for_selector(".shell", timeout=30000); pg.wait_for_timeout(800)
                 d = OUT / f"{w}x{h}"; d.mkdir(parents=True, exist_ok=True)

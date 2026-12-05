@@ -17,12 +17,11 @@ services:
         value: https://rzonysizyladirptllns.supabase.co
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
-      - key: CLERK_PUBLISHABLE_KEY
+      # Public by design: the browser needs it to start the Google sign-in flow.
+      - key: SUPABASE_ANON_KEY
         sync: false
-      - key: CLERK_SECRET_KEY
-        sync: false
-      - key: CLERK_ISSUER
-        sync: false
+      - key: SUPABASE_JWT_ISSUER
+        value: https://rzonysizyladirptllns.supabase.co/auth/v1
       - key: SUPABASE_STORAGE_BUCKET
         value: scheduled-om-evidence
       - key: ALLOWED_ORIGINS

@@ -470,10 +470,10 @@
 </dialog>
 
 <!-- ───────────────────────── Sign-in (unchanged) ───────────────────────── -->
-<script id="s91-config" type="application/json">{{ {"authProvider": "clerk", "clerkPublishableKey": clerk_publishable_key} | tojson }}</script>
-{% if clerk_frontend_api %}
-<script defer crossorigin="anonymous" data-clerk-publishable-key="{{ clerk_publishable_key }}" src="https://{{ clerk_frontend_api }}/npm/@clerk/clerk-js@6/dist/clerk.browser.js" type="text/javascript"></script>
-{% endif %}
+<script id="s91-config" type="application/json">{{ {"authProvider": "supabase", "supabaseUrl": supabase_url, "supabaseAnonKey": supabase_anon_key} | tojson }}</script>
+{# Both values above are public by design: the browser needs them to start Google sign-in.
+   The service-role key is server-only and is never rendered here. #}
+<script defer crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 window.S91_CONFIG = JSON.parse(document.getElementById("s91-config").textContent);
 </script>

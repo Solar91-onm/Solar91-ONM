@@ -1,11 +1,11 @@
 /* ============================================================================
    auth-gate.js — Solar91 sign-in gate.
 
-   Extracted UNCHANGED from the previous frontend bundle
-   (00-auth-data-and-imports.js lines 1-277, 313, 331-408). The login panel,
-   the Clerk email-code flow, token handling and the API fetch wrapper behave
-   exactly as they did before the portal redesign; only the application that
-   boots after a successful sign-in has changed.
+   Sign-in is Supabase Auth with Google. The branded login panel, token
+   handling and the API fetch wrapper behave as they did under Clerk; only the
+   identity provider and the form inside the panel changed. Supabase refreshes
+   access tokens by itself, so every request reads the token from the live
+   session rather than holding one.
 
    Do not restyle or re-order this file: it is the access panel.
    ============================================================================ */
@@ -14,13 +14,12 @@
 
 "use strict";
 
-const AUTH_PROVIDER = (window.S91_CONFIG && window.S91_CONFIG.authProvider) || "clerk";
+const AUTH_PROVIDER = (window.S91_CONFIG && window.S91_CONFIG.authProvider) || "supabase";
 const AUTH_IDENTITY={name:null,role:null};
-const S91_CODE_RESEND_SECONDS=60;
 
 /* The portal shell (sidebar, header, pages) lives inside #app, the same element the sign-in panel and these cards draw
    into. Set the shell's nodes aside the first time either is drawn and put them back before the portal starts:
-   otherwise a sign-in by code had no portal left to show and only a page refresh brought it back. */
+   otherwise a completed sign-in had no portal left to show and only a page refresh brought it back. */
 let S91_SHELL_NODES=null;
 function s91SetAsideShell(){
   const app=document.getElementById("app");
@@ -36,22 +35,101 @@ function authSetupCard(title, detail){
   s91SetAsideShell();
   document.getElementById("app").innerHTML = '<div style="min-height:100vh;display:grid;place-items:center;padding:24px;background:#F4F6F5;font-family:Inter,system-ui,sans-serif"><div style="width:min(520px,100%);background:#fff;border:1px solid #E4E9E6;border-radius:16px;padding:24px;box-shadow:0 12px 38px rgba(16,24,20,.10)"><div style="display:flex;align-items:center;gap:10px"><img src="/static/brand/solar91-emblem.png" height="34" alt=""><img src="/static/brand/solar91-wordmark.png" height="22" alt="SOLAR 91"></div><h2 style="margin:8px 0 8px;font-size:22px">'+title+'</h2><p style="margin:0;color:#4F5B55;line-height:1.55">'+detail+'</p></div></div>';
 }
-async function ensureClerkReady(){
-  if (AUTH_PROVIDER !== "clerk" || !window.S91_CONFIG?.clerkPublishableKey) {
-    authSetupCard("Authentication setup required","Clerk is unavailable. Configure CLERK_PUBLISHABLE_KEY, CLERK_SECRET_KEY, and CLERK_ISSUER on the server, then reload.");
+/* ---- Supabase client ----------------------------------------------------------
+   One client for the page. It persists the session in localStorage, refreshes the
+   access token on its own, and — because detectSessionInUrl is on — completes the
+   Google redirect by exchanging the code in the URL for a session. */
+let s91Supabase=null;
+let s91AuthStateBound=false;
+
+async function s91AuthReady(){
+  if(s91Supabase)return true;
+  const url=window.S91_CONFIG?.supabaseUrl,key=window.S91_CONFIG?.supabaseAnonKey;
+  if(AUTH_PROVIDER!=="supabase"||!url||!key){
+    authSetupCard("Authentication setup required","Sign-in is unavailable. Configure SUPABASE_URL, SUPABASE_ANON_KEY and SUPABASE_JWT_ISSUER on the server, then reload.");
     return false;
   }
   const deadline=Date.now()+10000;
-  while(!window.Clerk&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,100));
-  if (!window.Clerk || typeof window.Clerk.load !== "function") {
-    authSetupCard("Authentication setup required","The Clerk sign-in service could not be loaded. Check your connection and reload.");
+  while(!window.supabase?.createClient&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,100));
+  if(!window.supabase?.createClient){
+    authSetupCard("Authentication setup required","The sign-in service could not be loaded. Check your connection and reload.");
     return false;
   }
-  await window.Clerk.load();
+  s91Supabase=window.supabase.createClient(url,key,{
+    auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true,flowType:"pkce"}
+  });
+  /* A refreshed token must never be missed: every request reads getSession(), and this keeps
+     the portal's own state in step when Supabase rotates the token or the session ends. */
+  if(!s91AuthStateBound){
+    s91AuthStateBound=true;
+    s91Supabase.auth.onAuthStateChange((event)=>{
+      if(event==="SIGNED_OUT"){s91ClearInflight();}
+    });
+  }
+  /* Completing the Google redirect leaves ?code=... (or an error) in the address bar.
+     Read the session first, then tidy the URL so a reload cannot replay a spent code. */
+  try{await s91Supabase.auth.getSession();}catch(e){ /* reported by the caller */ }
+  s91CleanAuthUrl();
   return true;
 }
 
-function showClerkSignIn(errorMessage){
+/* An error Google sent back on the redirect (the person pressed Cancel, or the OAuth client is
+   misconfigured). Kept here because the URL is tidied before the panel is drawn; without it a
+   cancelled sign-in would silently return to an unexplained sign-in screen. */
+let s91RedirectError="";
+
+/** Remove the OAuth redirect parameters, keeping the rest of the URL intact. */
+function s91CleanAuthUrl(){
+  try{
+    const here=new URL(window.location.href);
+    let touched=false;
+    const code=here.searchParams.get("error"),detail=here.searchParams.get("error_description");
+    if(code||detail)s91RedirectError=s91RedirectMessage(code,detail);
+    for(const key of ["code","error","error_description","error_code","state"]){
+      if(here.searchParams.has(key)){here.searchParams.delete(key);touched=true;}
+    }
+    if(here.hash&&/access_token=|error=/.test(here.hash)){here.hash="";touched=true;}
+    if(touched)window.history.replaceState({},document.title,here.pathname+(here.search||"")+(here.hash||""));
+  }catch(e){ /* older browser: leaving the URL alone is harmless */ }
+}
+
+/** Plain words for what Google sent back. */
+function s91RedirectMessage(code,detail){
+  const text=String(code||"")+" "+String(detail||"");
+  if(/access_denied|cancell?ed/i.test(text))return "Sign-in was cancelled. Press Continue with Google to try again.";
+  if(/redirect_uri|invalid_client|unauthorized_client/i.test(text))
+    return "Google refused the sign-in request. Tell your O&M Head the portal's sign-in settings need checking.";
+  return "Google could not complete the sign-in. Press Continue with Google to try again.";
+}
+
+/** The Google address of the current session, for error messages that must name it. */
+async function s91SignedInEmail(){
+  try{
+    const {data}=await s91Supabase.auth.getSession();
+    return data?.session?.user?.email||"";
+  }catch(e){return "";}
+}
+
+/** Drop the session without leaving the page, for when the sign-in panel is about to be shown.
+
+    A function, not the client itself: `s91Supabase` is a top-level `let`, so it is reachable as
+    a bare identifier from the portal's other scripts but never as `window.s91Supabase`. */
+async function s91DropSession(){
+  try{
+    if(typeof s91ClearInflight==="function")s91ClearInflight();
+    if(s91Supabase)await s91Supabase.auth.signOut();
+  }catch(e){ /* already signed out, or offline: the local session is cleared either way */ }
+}
+
+/** True when a Supabase session exists right now. */
+async function s91HasSession(){
+  try{
+    const {data}=await s91Supabase.auth.getSession();
+    return !!data?.session;
+  }catch(e){return false;}
+}
+
+function s91ShowSignIn(errorMessage){
   const h=new Date().getHours();
   const greet=h<12?"Good morning":h<17?"Good afternoon":"Good evening";
   const EM='<img src="/static/brand/solar91-emblem.png" alt="">';
@@ -91,160 +169,80 @@ function showClerkSignIn(errorMessage){
       '</div>'+
     '</main>'+
    '</div>';
-  s91ShowClerkCodeSignIn("",errorMessage);
+  s91ShowGoogleSignIn(errorMessage);
   s91Alive(document.querySelector(".s91-mesh"));
 }
 
-/* ---- Clerk email-code sign-in ---- */
-/* Same rule as app/auth/emails.py: Gmail ignores dots and +tags, so one mailbox = one account. Typos are never corrected. */
-function s91CanonEmail(v){
-  const e=String(v||"").trim().toLowerCase(),i=e.lastIndexOf("@");
-  if(i<1)return e;
-  const dom=e.slice(i+1);
-  if(dom==="gmail.com"||dom==="googlemail.com"){
-    const local=e.slice(0,i).split("+")[0].replace(/\./g,"");
-    if(local)return local+"@gmail.com";
-  }
-  return e;
-}
-function s91ClerkCode(err){
-  const first=err&&Array.isArray(err.errors)&&err.errors[0];
-  return first&&first.code||"";
-}
-function s91CodeError(err){
-  const clerkError=err&&Array.isArray(err.errors)&&err.errors[0];
-  const m=String(clerkError&&(clerkError.longMessage||clerkError.message)||err&&err.message||"");
-  if(err&&err.status===429||/rate limit|only request this after|too many/i.test(m)){
-    const secs=(m.match(/(\d+)\s*sec/i)||[])[1];
-    return "Clerk is limiting sign-in requests for this email. "+(secs?"Try again in "+secs+" seconds.":"Wait a minute and try again.");
-  }
-  if(/signups not allowed|sign.?up.*disabled/i.test(m))return "This email has no Clerk account yet. Ask your O&M Head to add you.";
-  if(/expired|invalid/i.test(m))return "That code is wrong or has expired. Check the newest email, or ask for a new code.";
-  // Clerk's own network error names the request URL ("Network error at https://... Failed to fetch"); say it plainly.
-  if(/network error|failed to fetch|load failed|networkerror/i.test(m))return "Could not reach the sign-in service. Check your internet connection and press the button again.";
-  return m||"Something went wrong. Please try again.";
-}
-// Once Clerk accepts the code the session exists, so a page reload signs in. If activating it or opening the portal
-// stalls longer than this, reload rather than leave "Signing you in…" on screen.
-const S91_SIGNIN_STALL_MS=15000;
-/* Render's free plan puts the server to sleep after about 15 idle minutes, and the code sign-in talks only to Clerk,
-   so the first request to this server comes after the code is accepted. Waking it while the person reads the email
-   (and again while Clerk checks the code) keeps that request from waiting on a cold start. Sends no data or token. */
+/* ---- Google sign-in ----
+   One button: Supabase redirects to Google, Google comes back to this origin, and
+   s91AuthReady() turns the code in the URL into a session. There is nothing to type,
+   so there is no email field, no code field and no resend cooldown. */
+
+/* Render's free plan sleeps the server after about 15 idle minutes. The Google round trip
+   talks only to Supabase and Google, so the first request to this server lands after the
+   redirect returns. Waking it while the person is choosing their Google account keeps that
+   request off a cold start. Sends no data and no token. */
 function s91WakeServer(){try{fetch("/health/ready",{cache:"no-store",credentials:"omit"}).catch(()=>{})}catch(_){}}
 
-function s91ShowClerkCodeSignIn(prefillEmail,errorMessage){
+/** A readable message for a failed sign-in attempt. */
+function s91SignInError(err){
+  const m=String(err&&(err.message||err.error_description||err.error)||err||"");
+  if(/popup|redirect_uri|invalid request/i.test(m))return "Google refused the sign-in request. Tell your O&M Head the portal's sign-in settings need checking.";
+  if(/network|failed to fetch|load failed|networkerror/i.test(m))return "Could not reach the sign-in service. Check your internet connection and press the button again.";
+  if(/rate|too many/i.test(m))return "Too many sign-in attempts. Wait a minute and try again.";
+  return m||"Sign-in could not be started. Please try again.";
+}
+
+function s91ShowGoogleSignIn(errorMessage){
   const box=document.querySelector(".s91-glow");
   if(!box)return;
-  const fld='display:grid;gap:5px;font-size:12px;font-weight:600',inp='padding:11px;border:1px solid #D7DFD9;border-radius:8px',
-        lnk='background:none;border:0;color:#16794A;font-size:12px;font-weight:600;cursor:pointer;padding:4px';
+  /* 44px minimum height: this is tapped on a phone at a plant, often with gloves. */
+  const btn="display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:48px;"+
+            "padding:13px 16px;border:1px solid #D7DFD9;border-radius:10px;background:#fff;color:#1F2A24;"+
+            "font-size:15px;font-weight:700;cursor:pointer;-webkit-tap-highlight-color:transparent";
+  const G='<svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true" focusable="false">'+
+    '<path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>'+
+    '<path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>'+
+    '<path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>'+
+    '<path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>'+
+    '</svg>';
   box.innerHTML=
-    '<form id="clerk-code-form" style="display:grid;gap:12px;background:#fff;padding:20px;border:1px solid #E4E9E6;border-radius:14px">'+
-      '<label style="'+fld+'">Email<input id="clerk-code-email" name="email" type="email" autocomplete="email" required value="'+esc(prefillEmail||"")+'" style="'+inp+'"></label>'+
-      '<label id="clerk-code-field" style="'+fld+';display:none">Code from your email<input id="clerk-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="123456" style="'+inp+';letter-spacing:4px;font-size:18px;text-align:center"></label>'+
-      '<p id="clerk-code-msg" role="status" style="margin:0;color:#2B4033;font-size:12px"></p>'+
-      '<p id="clerk-code-error" role="alert" style="margin:0;color:#B42318;font-size:12px"></p>'+
-      '<button id="clerk-code-submit" type="submit" style="padding:11px;border:0;border-radius:8px;background:#16A34A;color:white;font-weight:700;cursor:pointer">Email me a code</button>'+
-      '<button id="clerk-code-resend" type="button" style="'+lnk+';display:none"></button>'+
+    '<form id="s91-signin-form" style="display:grid;gap:12px;background:#fff;padding:20px;border:1px solid #E4E9E6;border-radius:14px">'+
+      '<button id="s91-google" type="submit" style="'+btn+'">'+G+'<span id="s91-google-label">Continue with Google</span></button>'+
+      '<p id="s91-signin-msg" role="status" style="margin:0;color:#2B4033;font-size:12px"></p>'+
+      '<p id="s91-signin-error" role="alert" style="margin:0;color:#B42318;font-size:12.5px;line-height:1.5"></p>'+
+      '<p style="margin:0;color:#6B7F72;font-size:11.5px;line-height:1.5">Use the Google account whose address your O&amp;M Head added. A different address will not have access.</p>'+
     '</form>';
   const $=id=>document.getElementById(id);
-  let sent=false,cool=0,timer=null,signInAttempt=null,signUpAttempt=null,flow=null;
-  const msg=t=>{$("clerk-code-msg").textContent=t||""},fail=t=>{$("clerk-code-error").textContent=t||""};
-  function tick(){
-    const b=$("clerk-code-resend");
-    if(!b||!document.body.contains(b)){clearInterval(timer);return}
-    if(cool>0){b.disabled=true;b.textContent="Resend code in "+cool+"s";cool-=1}
-    else{clearInterval(timer);b.disabled=false;b.textContent="Resend code"}
-  }
-  function startCooldown(){cool=S91_CODE_RESEND_SECONDS;clearInterval(timer);timer=setInterval(tick,1000);tick()}
-  async function requestCode(){
-    const email=s91CanonEmail($("clerk-code-email").value);
-    try{
-      signInAttempt=await window.Clerk.client.signIn.create({identifier:email});
-      const factor=(signInAttempt.supportedFirstFactors||[]).find(item=>item.strategy==="email_code");
-      if(!factor)throw new Error("Email sign-in codes are not enabled for this Clerk account.");
-      flow="signIn";
-      await signInAttempt.prepareFirstFactor({strategy:"email_code",emailAddressId:factor.emailAddressId});
-    }catch(err){
-      const notFound=err&&Array.isArray(err.errors)&&err.errors.some(item=>item.code==="form_identifier_not_found");
-      if(!notFound)throw err;
-      signUpAttempt=await window.Clerk.client.signUp.create({emailAddress:email});
-      flow="signUp";
-      await signUpAttempt.prepareEmailAddressVerification({strategy:"email_code"});
-    }
-  }
-  async function sendCode(){
-    const email=$("clerk-code-email").value.trim();
-    s91WakeServer();
-    await requestCode();
-    sent=true;
-    $("clerk-code-email").readOnly=true;
-    $("clerk-code-field").style.display="grid";
-    $("clerk-code-resend").style.display="block";
-    $("clerk-code-submit").textContent="Verify and sign in";
-    msg("Clerk emailed a code to "+email+". Check spam if you do not see it.");
-    startCooldown();
-    $("clerk-code").focus();
-  }
+  const msg=t=>{const el=$("s91-signin-msg");if(el)el.textContent=t||""};
+  const fail=t=>{const el=$("s91-signin-error");if(el)el.innerHTML=t||""};
   let busy=false;
-  $("clerk-code-form").addEventListener("submit",async function(ev){
+  $("s91-signin-form").addEventListener("submit",async function(ev){
     ev.preventDefault();
-    if(busy)return;   // Enter pressed twice or phone autofill: one request at a time
+    if(busy)return;                       // double tap or Enter twice: one redirect only
     busy=true;
-    const submit=$("clerk-code-submit");fail("");
-    submit.disabled=true;
+    const button=$("s91-google"),label=$("s91-google-label");
+    fail("");button.disabled=true;if(label)label.textContent="Opening Google…";
+    msg("Taking you to Google to choose your account.");
+    s91WakeServer();
     try{
-      if(!sent){
-        submit.textContent="Sending…";
-        await sendCode();
-      }else{
-        const token=$("clerk-code").value.replace(/\D/g,"");
-        if(token.length<6){fail("Enter the code from the email.");return}
-        submit.textContent="Verifying…";
-        // One thing at a time: no resend offer (or its countdown) while this code is being checked.
-        clearInterval(timer);$("clerk-code-resend").style.display="none";
-        s91WakeServer();
-        const pending=flow==="signIn"?signInAttempt:signUpAttempt;
-        let attempt;
-        try{
-          attempt=flow==="signIn"
-            ?await signInAttempt.attemptFirstFactor({strategy:"email_code",code:token})
-            :await signUpAttempt.attemptEmailAddressVerification({code:token});
-        }catch(err){
-          // The code was already accepted (a second submit, or the first reply was lost): finish signing in.
-          if(s91ClerkCode(err)==="verification_already_verified"&&pending&&pending.status==="complete"&&pending.createdSessionId)attempt=pending;
-          else throw err;
-        }
-        if(attempt.status!=="complete"||!attempt.createdSessionId)throw new Error("Clerk could not complete sign-in. Request a new code and try again.");
-        // Code accepted: say so, free the CPU from the background animation, and never hang here.
-        submit.textContent="Signing you in…";msg("Code accepted. Opening your portal…");
-        const mesh=document.querySelector(".s91-mesh");if(mesh)mesh.remove();
-        const form=$("clerk-code-form"),began=Date.now();
-        const stall=setTimeout(()=>{if(document.body.contains(form))window.location.reload()},S91_SIGNIN_STALL_MS);
-        try{
-          await window.Clerk.setActive({session:attempt.createdSessionId});
-          console.info("Solar91 sign-in: session active after "+(Date.now()-began)+" ms");
-          await startSolar91App();
-          console.info("Solar91 sign-in: portal opened after "+(Date.now()-began)+" ms");
-        }finally{clearTimeout(stall)}
-        return;
-      }
+      const {error}=await s91Supabase.auth.signInWithOAuth({
+        provider:"google",
+        options:{redirectTo:window.location.origin}
+      });
+      if(error)throw error;
+      // The browser is navigating to Google now; leave the button disabled.
     }catch(err){
-      // Already signed in (for example in another tab): open the portal instead of showing an error.
-      if(s91ClerkCode(err)==="session_exists"&&window.Clerk&&window.Clerk.session){await startSolar91App();return}
-      fail(s91CodeError(err));
-      submit.textContent=sent?"Verify and sign in":"Email me a code";
-      if(sent){$("clerk-code-resend").style.display="block";clearInterval(timer);timer=setInterval(tick,1000);tick()}
-    }finally{
       busy=false;
-      if(document.body.contains(submit))submit.disabled=false;
+      button.disabled=false;if(label)label.textContent="Continue with Google";
+      msg("");fail(esc(s91SignInError(err)));
     }
   });
-  $("clerk-code-resend").addEventListener("click",async function(){
-    fail("");
-    try{await requestCode();msg("A new code was sent. Use the newest email only.");startCooldown()}catch(err){fail(s91CodeError(err))}
-  });
-  if(errorMessage)fail(errorMessage);
-  $("clerk-code-email").focus();
+  // A cancelled or refused Google redirect explains itself here, unless the caller already
+  // has something more specific to say (an access refusal from the server, say).
+  const shown=errorMessage||s91RedirectError;
+  s91RedirectError="";
+  if(shown)fail(shown);
 }
 
 /* ---- sign-in page life: neural mesh + typing AI line. Both stop by themselves once the page is replaced. ---- */
@@ -311,12 +309,21 @@ function s91Alive(canvas){
 
 
 
-async function clerkToken(fresh){
-  if (AUTH_PROVIDER !== "clerk") return null;
+/** The current Supabase access token, or null when there is no session.
+
+    getSession() returns the live token and renews it by itself when it is close to expiry, so
+    a stale token is never sent. `fresh` forces a rotation, which is what the 401 retry wants. */
+async function s91AuthToken(fresh){
+  if (AUTH_PROVIDER !== "supabase" || !s91Supabase) return null;
   try {
-    if (window.Clerk?.session) return await window.Clerk.session.getToken(fresh?{skipCache:true}:undefined);
+    if (fresh) {
+      const {data,error}=await s91Supabase.auth.refreshSession();
+      if (!error && data?.session?.access_token) return data.session.access_token;
+    }
+    const {data}=await s91Supabase.auth.getSession();
+    return data?.session?.access_token || null;
   } catch (err) {
-    console.warn("Clerk session could not be read.");
+    console.warn("Sign-in session could not be read.");
   }
   return null;
 }
@@ -330,32 +337,34 @@ function s91ClearDrafts(){
   }catch(e){ /* storage blocked or unavailable: nothing was stored either */ }
 }
 
-async function clerkSignOut(){
+async function s91SignOut(){
   try {
     if (typeof s91ClearInflight === "function") s91ClearInflight();
     s91ClearDrafts();
-    if (window.Clerk && typeof window.Clerk.signOut === "function") await window.Clerk.signOut();
+    if (s91Supabase) await s91Supabase.auth.signOut();
+  } catch (e) {
+    /* Already signed out, or the network is down. The redirect below still leaves the
+       portal, and the local session was cleared either way. */
   } finally {
     window.location.assign("/");
   }
 }
 
 /* ── Coming back from the background ────────────────────────────────────────
-   A phone that goes in a pocket has its webview frozen by the OS, and Clerk's own refresh
-   timers stop with it. The token is then stale the moment the engineer taps Save, and the
-   recovery used to happen inside the failing request — at the worst possible time, while
-   Clerk's client was itself still re-establishing.
+   A phone that goes in a pocket has its webview frozen by the OS, and the token-refresh
+   timer stops with it. The token is then stale the moment the engineer taps Save, and the
+   recovery used to happen inside the failing request — at the worst possible time.
 
    Refreshing on resume instead moves that work to a point where nothing is at stake. By the
    time anything is saved the token is already current, so the common case never reaches the
    401 path at all. */
 
-/** Resolve once Clerk has a live session again, or false if it has not within `ms`. */
-function s91ClerkReady(ms){
+/** Resolve once there is a live session again, or false if there is not within `ms`. */
+function s91SessionReady(ms){
   const deadline=Date.now()+(ms||4000);
   return new Promise(resolve=>{
-    (function poll(){
-      if(window.Clerk&&window.Clerk.loaded&&window.Clerk.session)return resolve(true);
+    (async function poll(){
+      if(s91Supabase&&await s91HasSession())return resolve(true);
       if(Date.now()>=deadline)return resolve(false);
       setTimeout(poll,120);
     }());
@@ -365,10 +374,10 @@ function s91ClerkReady(ms){
 /** One refresh at a time; requests started meanwhile await the same promise. */
 let s91SessionRefresh=null;
 function s91RefreshSession(){
-  if(AUTH_PROVIDER!=="clerk")return Promise.resolve();
+  if(AUTH_PROVIDER!=="supabase"||!s91Supabase)return Promise.resolve();
   if(s91SessionRefresh)return s91SessionRefresh;
   s91SessionRefresh=(async()=>{
-    try{ if(await s91ClerkReady(4000)) await clerkToken(true); }
+    try{ if(await s91SessionReady(4000)) await s91AuthToken(true); }
     catch(e){ /* the request path still has its own retry */ }
   })().finally(()=>{s91SessionRefresh=null;});
   return s91SessionRefresh;
@@ -384,16 +393,16 @@ async function authenticatedFetch(url, options){
   const request=options||{};
   request.headers=Object.assign({},request.headers||{});
   const send=async fresh=>{
-    const token=await clerkToken(fresh);
+    const token=await s91AuthToken(fresh);
     if(token)request.headers.Authorization="Bearer "+token;else delete request.headers.Authorization;
     return fetch(url,request);
   };
   let response=await send(false);
-  // Clerk tokens live about a minute; one that expired on the way (slow upload, server waking up) gets one retry with a fresh token.
+  // A token that expired on the way (slow upload, server waking up) gets one retry with a fresh one.
   // A 401 is only raised by the sign-in check, before any data is written, so the retry cannot save twice.
   if(response.status===401)response=await send(true);
   if(response.status===401){
-    await clerkSignOut();
+    await s91SignOut();
     throw new Error("Authentication required");
   }
   return response;
@@ -493,7 +502,7 @@ async function apiFetch(url,opts,latency){
     // A resume refresh started by visibilitychange may still be running: use its token, not the
     // stale one it is replacing. This is what keeps the first save after unlock off the 401 path.
     if(s91SessionRefresh){try{await s91SessionRefresh;}catch(e){}}
-    const token=await clerkToken();
+    const token=await s91AuthToken();
     if(token)opts.headers["Authorization"]="Bearer "+token;
     const isForm=(typeof FormData!=="undefined"&&opts.body instanceof FormData);
     if(opts.body&&typeof opts.body!=="string"&&!isForm)opts.body=JSON.stringify(opts.body);
@@ -545,12 +554,12 @@ async function apiFetch(url,opts,latency){
       }
     }
     // Expired-on-arrival token: retry with a fresh one before signing out (401 happens before any
-    // write runs). Straight after a resume Clerk's client may itself still be re-establishing, so
+    // write runs). Straight after a resume the client may itself still be re-establishing, so
     // an immediate getToken() returns null or the same stale token and the retry is wasted. Wait
     // for it to report ready first -- bounded, so a genuinely signed-out user is not left hanging.
     if(res.status===401){
-      await s91ClerkReady(4000);
-      const fresh=await clerkToken(true);
+      await s91SessionReady(4000);
+      const fresh=await s91AuthToken(true);
       if(fresh){
         opts.headers["Authorization"]="Bearer "+fresh;
         try{res=await attempt();}catch(error){if(externalSignal&&externalSignal.aborted)throw error;throw new Error(isRead?"The server did not respond. Please retry.":"No connection. Check connectivity and verify whether the change was saved.");}
@@ -561,8 +570,8 @@ async function apiFetch(url,opts,latency){
       // the sign-in panel, otherwise a day record filled in at a plant is simply gone.
       try{window.Solar91Drafts?.captureAll();}catch(e){}
       if(typeof s91ClearInflight==='function')s91ClearInflight();
-      try{await window.Clerk?.signOut();}catch(e){}
-      showClerkSignIn("Your session expired while the app was in the background. Sign in again — anything you had typed is still here.");
+      try{await s91Supabase?.auth.signOut();}catch(e){}
+      s91ShowSignIn("Your session expired while the app was in the background. Sign in again — anything you had typed is still here.");
       throw new Error(isRead
         ?"Authentication required"
         :"Your session expired, so this was not saved. Sign in again and your entry will still be here.");

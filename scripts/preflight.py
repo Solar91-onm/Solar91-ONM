@@ -8,6 +8,7 @@ sys.path.insert(0, str(ROOT))
 
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
+from urllib.parse import urlsplit
 
 from app.core.config import get_settings
 
@@ -42,14 +43,34 @@ def main() -> int:
         problems.append("DATABASE_URL is missing or still contains a placeholder")
     if bad(settings.supabase_url):
         problems.append("SUPABASE_URL is missing or still contains a placeholder")
-    if bad(settings.clerk_publishable_key):
-        problems.append("CLERK_PUBLISHABLE_KEY is missing or still contains a placeholder")
-    if bad(settings.clerk_secret_key):
-        problems.append("CLERK_SECRET_KEY is missing or still contains a placeholder")
-    if bad(settings.clerk_issuer):
-        problems.append("CLERK_ISSUER is missing or still contains a placeholder")
-    if not settings.clerk_frontend_api:
-        problems.append("CLERK_PUBLISHABLE_KEY must be a valid Clerk publishable key")
+    if bad(settings.supabase_anon_key):
+        problems.append("SUPABASE_ANON_KEY is missing or still contains a placeholder")
+    if bad(settings.supabase_jwt_issuer):
+        problems.append("SUPABASE_JWT_ISSUER is missing or still contains a placeholder")
+    elif not settings.supabase_jwt_issuer.endswith("/auth/v1"):
+        problems.append("SUPABASE_JWT_ISSUER must end in /auth/v1 (e.g. https://<ref>.supabase.co/auth/v1)")
+    if not settings.supabase_auth_configured:
+        problems.append(
+            "Supabase Auth is not fully configured; sign-in will return 503 "
+            "(needs SUPABASE_URL, SUPABASE_ANON_KEY and SUPABASE_JWT_ISSUER)"
+        )
+    if settings.supabase_anon_key.strip() and settings.supabase_anon_key.strip() == (
+        settings.supabase_service_role_key or ""
+    ).strip():
+        problems.append(
+            "SUPABASE_ANON_KEY is the same value as SUPABASE_SERVICE_ROLE_KEY. The anon key is sent "
+            "to the browser; this would publish the service-role key."
+        )
+    # Sign-in and storage normally live in the same project. A mismatch is legal (a custom auth
+    # domain), so warn rather than fail: it is far more often a paste error.
+    if settings.supabase_url and settings.supabase_jwt_issuer:
+        issuer_host = urlsplit(settings.supabase_jwt_issuer).hostname
+        project_host = urlsplit(settings.supabase_url).hostname
+        if issuer_host and project_host and issuer_host != project_host:
+            warnings.append(
+                f"SUPABASE_JWT_ISSUER host ({issuer_host}) differs from SUPABASE_URL host "
+                f"({project_host}); check these point at the same Supabase project"
+            )
     if bad(settings.supabase_service_role_key):
         problems.append(
             "SUPABASE_SERVICE_ROLE_KEY is missing or still contains a placeholder "
@@ -122,7 +143,7 @@ def main() -> int:
             pass
         return 3
 
-    print("OK: Clerk authentication configuration is present.")
+    print("OK: Supabase Auth (Google sign-in) configuration is present.")
     print("OK: Supabase Storage credentials are present; bucket privacy is checked by ensure_storage.py.")
     print("OK: Authorized application origins: " + ", ".join(settings.origins))
     print("Preflight passed.")

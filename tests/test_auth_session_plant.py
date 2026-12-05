@@ -85,7 +85,7 @@ def test_the_rest_of_the_session_payload_is_unchanged(client, db):
     login_user(client, db, role="O&M Head", name="Head", email="shape@example.com")
     body = client.get("/api/auth/session").json()
     assert body["authenticated"] is True
-    assert body["provider"] == "clerk"
+    assert body["provider"] == "supabase"
     assert set(body["user"]) == {"id", "external_id", "name", "email", "role"}
     assert body["role_model"] == ["O&M Head", "Assignee", "Administration", "Supervisor", "Site Engineer"]
     assert "plants.view" in body["permissions"]

@@ -242,7 +242,7 @@
       return part.charAt(0);
     }).join("").slice(0, 2).toUpperCase();
     var role = roleClass(person.role);
-    var loginStatus = person.invited ? "Invite pending" : "Clerk account linked";
+    var loginStatus = person.invited ? "Not signed in yet" : "Google account linked";
     var activeStatus = person.active ? "Enabled" : "Disabled";
     var actions = '<button type="button" class="ep-settings__button ep-settings__button--small" ' +
       'data-settings-action="edit-access" data-user-id="' + escape(person.id) + '">Edit role</button>' +
@@ -570,15 +570,15 @@
               ? list.map(renderRow).join("")
               : '<p class="ep-settings__empty">' + (users.length ? "No accounts match this search." : "No user accounts were found.") + '</p>') +
           '</div>') +
-        '<p class="ep-settings__footnote">Sign-in is provided by Clerk. This page manages Solar91 invitations and database-backed access; it does not display or expose Clerk credentials.</p>' +
+        '<p class="ep-settings__footnote">Sign-in is Google, through Supabase Auth. This page manages Solar91 access: adding a person here is what grants it. No sign-in credentials are shown or stored by Solar91.</p>' +
       '</section>'
       : "";
     var pageHTML = '<div class="ep-settings">' +
       '<header class="ep-settings__page-head"><div><h1>' + (canManage ? "Login access" : "Plant team assignments") + '</h1>' +
         '<p>' + (canManage
-          ? "Manage Clerk sign-in invitations, account status, roles, and plant access."
+          ? "Manage who can sign in with Google, account status, roles, and plant access."
           : "Manage Supervisor and Site Engineer assignments without access to invitations or general role changes.") +
-        '</p></div>' + (canManage ? '<span class="ep-settings__access-badge"><i></i>Clerk sign-in</span>' : "") + '</header>' +
+        '</p></div>' + (canManage ? '<span class="ep-settings__access-badge"><i></i>Google sign-in</span>' : "") + '</header>' +
       teamAccess +
       renderPlantTeams(canAssign) +
       renderEquipmentPanel(canManage) +
@@ -1598,8 +1598,8 @@
       fields = '<label>Name<input name="name" required maxlength="255" value="' + escape(person.name || "") + '" /></label>' +
         '<label>Email<input name="email" type="email" maxlength="240" value="' + escape(person.email || "") + '"' +
           (isInvited ? "" : " disabled") + ' /></label>' +
-        '<p>' + (isInvited ? "Updating an invited email address resends the Clerk sign-in invitation." :
-          "This email is verified by Clerk and cannot be changed here.") + '</p>';
+        '<p>' + (isInvited ? "Updating the email address re-sends the notification and changes which Google account can sign in." :
+          "This person already signs in with this Google-verified address, so it cannot be changed here.") + '</p>';
     } else {
       fields = (mode === "invite"
         ? '<label>Name<input name="name" required maxlength="255" autocomplete="name" /></label>' +
