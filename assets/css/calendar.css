@@ -2198,7 +2198,7 @@
   border: 1px solid var(--ep-border-soft, #d7e2da);
   border-radius: 7px;
   object-fit: cover;
-  background: var(--ep-bg-page, #f2f6f0);
+  background: var(--ep-bg-page, #F7FAF6);
 }
 
 @media (max-width: 760px) {

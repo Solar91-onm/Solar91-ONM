@@ -161,7 +161,11 @@
 /* Keep the metric and its caption in stable rows so progress bars line up across each grid row. */
 .ep-metric__figure {
   display: grid;
-  grid-template-columns: max-content auto;
+  /* 1fr, not auto: the caption spans both columns, and a spanning item inflates an
+     intrinsically-sized track. With `auto` here the caption widened column 1 to its
+     own width (157px for a 29px digit), stranding the unit far from the figure.
+     A flexible track is excluded from that distribution, so column 1 is the value. */
+  grid-template-columns: max-content 1fr;
   grid-template-rows: auto auto;
   align-content: start;
   align-items: baseline;

@@ -9,7 +9,7 @@
   display: grid;
   place-items: center;
   padding: calc(24px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom));
-  background: var(--ep-bg-page, #F2F6F0);
+  background: var(--ep-bg-page, #F7FAF6);
   opacity: 1;
   transition: opacity .28s ease;
 }

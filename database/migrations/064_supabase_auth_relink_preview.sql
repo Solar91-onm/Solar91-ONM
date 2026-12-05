@@ -2,34 +2,47 @@
 -- 064  Supabase Auth cut-over — PREVIEW (read-only, changes nothing)
 -- ============================================================================
 --
--- Run this BEFORE 065_supabase_auth_relink_apply.sql and read every section.
+-- Read every section. Run it on its own: 065_supabase_auth_relink_apply.sql is
+-- a conditional fallback, NOT the next step after this file.
 --
 -- Why this exists
 -- ---------------
 -- Sign-in moved from Clerk to Supabase Auth (Google). Every existing row in
--- `users` still holds a *Clerk* user id in `external_subject`. A Supabase
--- token carries a different `sub`, so on the first Google sign-in
--- app/auth/service.py finds no row by subject, finds the row by e-mail, and —
--- because the row is neither an invite nor a linkable legacy account — raises
+-- `users` still holds a *Clerk* user id in `external_subject`, and a Supabase
+-- token carries a different `sub`, so no row is found by subject on the first
+-- Google sign-in.
+--
+-- app/auth/service.py then finds the row by its verified e-mail address and
+-- adopts it: the `legacy_accounts` branch in upsert_supabase_user() treats a
+-- Clerk-era row as a link candidate and writes the new Supabase subject onto
+-- it. Role, plant assignments and is_active are preserved. Confirmed live on
+-- 5 December 2026: a Clerk-era row was adopted with a genuine Supabase token
+-- and no 409.
+--
+-- So **no re-arming is needed for the December 2026 cut-over**, and 065 is not
+-- part of it. 065 exists only as a fallback for the case where the
+-- `legacy_accounts` branch is reverted; without that branch a Clerk-era row is
+-- neither an invite nor a link candidate and sign-in refuses it with
 --
 --     409  "This email is linked to a different account."
 --
--- i.e. every current user would be locked out on day one.
---
--- 065 re-arms each row by rewriting `external_subject` to 'invite:<email>',
--- which is the one shape `upsert_supabase_user()` links by e-mail. The new
--- Supabase subject is written on that person's first successful sign-in.
---
--- This preview only SELECTs. It is safe to run on production at any time.
+-- This preview is still worth running, at any time and whether or not 065 is
+-- ever used: it only SELECTs, and its blocker sections (C, C2, D, E, E2)
+-- surface duplicate addresses and missing e-mails that break sign-in
+-- regardless, because they are what upsert_supabase_user() matches on.
 -- ============================================================================
 
 -- A. Headline counts -----------------------------------------------------------
--- "would_be_relinked" is how many people 065 re-arms.
+-- "would_be_relinked" is how many people 065 re-arms. It matches 065's UPDATE
+-- exactly, auth_provider filter included, so section B below is the precise
+-- list of rows that would change. Anything under another provider is counted
+-- only in "provider_other": 065 does not touch it, and sign-in cannot link it.
 -- "already_armed"     are invite rows (added but never signed in) — untouched.
 -- "no_email_LOCKED_OUT" cannot be linked by e-mail at all: see section D.
 select
   count(*)                                                                as total_users,
   count(*) filter (where email is not null
+                     and auth_provider in ('clerk', 'supabase')
                      and external_subject not like 'invite:%')            as would_be_relinked,
   count(*) filter (where external_subject like 'invite:%')                as already_armed,
   count(*) filter (where email is null)                                   as no_email_locked_out,
@@ -53,6 +66,7 @@ select
   'invite:' || lower(email)                       as external_subject_after
 from users
 where email is not null
+  and auth_provider in ('clerk', 'supabase')
   and external_subject not like 'invite:%'
 order by is_active desc, role, lower(email);
 
@@ -146,6 +160,9 @@ where role = 'O&M Head'
 order by is_active desc, lower(email);
 
 -- ============================================================================
--- Sections C, C2, D, E and E2 must all return 0 rows before you run 065.
+-- Sections C, C2, D, E and E2 should all return 0 rows. Any row they return
+-- breaks sign-in on its own merits — fix those regardless of 065. They are also
+-- the preconditions 065 re-checks, if it is ever needed.
+--
 -- Nothing above changed any data.
 -- ============================================================================

@@ -307,7 +307,13 @@ button { font: inherit; cursor: pointer; }
   flex: 1;
   min-width: 0;
   padding: var(--ep-s-6) var(--ep-s-6) var(--ep-s-8);
-  background: var(--ep-bg-page);
+  /* Fixed-height stops rather than percentages: the gradient reads the same on a
+     short overview and a long table, and never stretches with the page. */
+  background-color: var(--ep-bg-page);
+  background-image:
+    linear-gradient(180deg, var(--ep-bg-page-top) 0, rgba(255, 255, 255, 0) 420px),
+    linear-gradient(0deg, var(--ep-bg-page-tint) 0, rgba(255, 255, 255, 0) 260px);
+  background-repeat: no-repeat;
   /* Keep stray wide content (e.g. the PM matrix at high zoom) from pushing the
      whole shell sideways; wide tables scroll inside their own overflow:auto box. */
   overflow-x: clip;

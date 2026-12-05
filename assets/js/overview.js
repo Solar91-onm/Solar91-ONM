@@ -716,7 +716,7 @@
         ]
       },
       {
-        title: "Module Cleaning Compliance",
+        title: "Module Cleaning",
         destination: "washing",
         icon: ICON_WASH,
         tone: washingHasPlan ? toneOfPill(wshP) : "neutral",

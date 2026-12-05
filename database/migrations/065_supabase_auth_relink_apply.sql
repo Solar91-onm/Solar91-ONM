@@ -2,6 +2,16 @@
 -- 065  Supabase Auth cut-over — APPLY
 -- ============================================================================
 --
+-- NOT REQUIRED for the December 2026 cut-over. Do not run it as part of that.
+--
+-- app/auth/service.py adopts Clerk-era rows by e-mail (the legacy_accounts
+-- branch), so no re-arming is needed. Verified live on 5 Dec 2026: a Clerk-era
+-- row linked with a genuine Supabase token and no 409.
+--
+-- Running this overwrites every external_subject, destroying the Clerk user
+-- ids and with them the ability to roll the application back to Clerk.
+-- Only run it if the legacy_accounts branch is reverted.
+--
 -- Re-arms every account so the next Supabase (Google) sign-in links by e-mail.
 -- The matching_invites branch in app/auth/service.py picks these up and writes
 -- the new Supabase subject on the first successful sign-in.
@@ -65,6 +75,12 @@ begin
     having count(*) > 1
   ) duplicates;
 
+  -- Guards D, E and E2 below are deliberately NOT filtered by auth_provider:
+  -- they are wider than the UPDATE, so at worst they refuse a run over a row
+  -- this script would not have touched. That is the safe direction. Do not
+  -- narrow them to match the UPDATE without re-reading guards C and C2, where
+  -- a filter narrower than the UPDATE is what allowed an unchecked write.
+
   -- D: a row with no address cannot be linked by e-mail at all
   select count(*) into missing_emails from users where email is null;
 
@@ -113,25 +129,34 @@ begin
 
   -- ── 2. Re-arm every account so the next sign-in links it by e-mail ────────
 
+  -- The provider filter matches guards C and C2 above, and matches the
+  -- candidate query in upsert_supabase_user(), which only ever considers
+  -- auth_provider in ('clerk', 'supabase'). Without it this statement would
+  -- re-arm rows under some other provider that no guard had checked for
+  -- duplicates, and that sign-in can never link anyway.
   update users
      set external_subject = 'invite:' || lower(email),
          updated_at       = now()
    where email is not null
+     and auth_provider in ('clerk', 'supabase')
      and external_subject not like 'invite:%';
 
   get diagnostics relinked = row_count;
 
   -- ── 3. Report what this block is about to commit ──────────────────────────
 
+  -- Same scope as the UPDATE: a row under another provider is neither armed
+  -- nor arm-able, so counting it would overstate how ready the cut-over is.
   select count(*) filter (where external_subject like 'invite:%'),
          count(*),
          count(*) filter (where role = 'O&M Head' and is_active
                             and external_subject like 'invite:%')
     into armed, total, heads
-  from users;
+  from users
+  where auth_provider in ('clerk', 'supabase');
 
   raise notice 'Supabase cut-over: % row(s) re-armed in this run.', relinked;
-  raise notice 'Armed for e-mail linking: % of % user rows.', armed, total;
+  raise notice 'Armed for e-mail linking: % of % linkable user rows (clerk/supabase).', armed, total;
   raise notice 'Active O&M Heads armed: %.', heads;
   if heads = 0 then
     raise warning 'No ACTIVE O&M Head is armed for linking. Check preview section F before you deploy.';

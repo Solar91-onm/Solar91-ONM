@@ -6,7 +6,11 @@
 :root {
   /* Surface */
   --ep-bg:           #FFFFFF;
-  --ep-bg-page:      #F2F6F0;   /* very soft mint tint, like the reference dashboard */
+  --ep-bg-page:      #F7FAF6;   /* very soft mint tint, like the reference dashboard */
+  /* Page gradient: a barely-there lift at the top that fades into --ep-bg-page.
+     Cards stay #FFFFFF with a 1px border, so their edge survives the lighter page. */
+  --ep-bg-page-top:  #FCFDFB;
+  --ep-bg-page-tint: #EFF5EC;
   --ep-bg-muted:     #F7F8F7;
   --ep-bg-subtle:    #FAFAFA;
   --ep-bg-elev:      #FFFFFF;
