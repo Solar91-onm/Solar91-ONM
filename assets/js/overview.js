@@ -19,7 +19,6 @@
   };
 
   let state = null;      // { allRows, rows, totals, sort }
-  let searchTerm = "";
   const filters = { plant: "__all", health: "__all", company: "__all", district: "__all" };
   // The district dropdown merges values that differ only by case or spacing, so compare them the same way.
   function districtKey(value) { return String(value || "").trim().toLocaleLowerCase(); }
@@ -68,6 +67,9 @@
    */
   function applyRange(startDate, endDate) {
     if (!state) return;
+    // One day is a range whose two ends are the same date, so it takes this same path. The
+    // wording follows: "the end date" means nothing to someone who chose a single date.
+    const oneDay = startDate && startDate === endDate;
     if (!startDate || !endDate || startDate > endDate) {
       rangeKey = "";
       rangeStatus("Choose a start date on or before the end date.", true);
@@ -75,7 +77,9 @@
     }
     if (endDate > state.businessDate) {
       rangeKey = "";
-      rangeStatus("The end date cannot be in the future.", true);
+      rangeStatus(oneDay
+        ? "Choose a date up to " + state.businessDate + ": there is nothing recorded after today."
+        : "The end date cannot be in the future.", true);
       return;
     }
     state.rangeStart = startDate;
@@ -91,7 +95,10 @@
       return;
     }
     rangeKey = key;
-    rangeStatus("Loading operational results for " + startDate + " to " + endDate + "…", false);
+    const forOneDay = startDate === endDate;
+    rangeStatus(forOneDay
+      ? "Loading operational results for " + startDate + "…"
+      : "Loading operational results for " + startDate + " to " + endDate + "…", false);
     data.fetchPortfolioRange(startDate, endDate).then((portfolio) => {
       if (!state || requestId !== rangeRequest) return;
       state.periodRows = portfolio.rows;
@@ -100,12 +107,15 @@
       state.totals = data.aggregatePortfolio(filtered);
       state.dataVersion = portfolio.dataVersion || state.dataVersion;
       lastLoadedAt = Date.now();
-      rangeStatus("Showing results from " + startDate + " to " + endDate + ".", false);
+      rangeStatus(forOneDay
+        ? "Showing results for " + startDate + "."
+        : "Showing results from " + startDate + " to " + endDate + ".", false);
       render();
     }).catch((error) => {
       if (requestId !== rangeRequest) return;
       rangeKey = "";
-      rangeStatus("Could not load results for this date range: " + error.message, true);
+      rangeStatus("Could not load results for " + (forOneDay ? startDate : "this date range")
+        + ": " + error.message, true);
     });
   }
 
@@ -192,6 +202,13 @@
     }
 
     if (plantInput && plantPanel) {
+      /** The text the box shows for the current selection, or "" when none is chosen. */
+      function selectedPlantLabel() {
+        if (filters.plant === "__all") return "";
+        const row = allRows.find(({ plant }) => plant.siteCode === filters.plant);
+        return row ? (row.plant.displayName || row.plant.plantName) : filters.plant;
+      }
+
       function renderPlantOptions(term) {
         const t = (term || "").trim().toLowerCase();
         const matched = allRows.filter(({ plant }) => {
@@ -215,8 +232,15 @@
       plantCombo.addEventListener("click", (ev) => {
         if (!ev.target.closest(".ep-filter-combo__panel")) {
           plantCombo.classList.add("is-open");
-          renderPlantOptions(plantInput.value);
+          // The box shows the plant already chosen. That text is a label, not a search anyone
+          // typed, so opening the list must not filter by it: doing so left the list holding
+          // only the plant you already had, and switching to another meant going through
+          // "All plants" first. Selecting the text keeps typing a search, not an edit.
+          const typed = plantInput.value.trim();
+          const showsSelection = typed !== "" && typed === selectedPlantLabel();
+          renderPlantOptions(showsSelection ? "" : typed);
           plantInput.focus();
+          if (showsSelection) plantInput.select();
         }
       });
       plantInput.addEventListener("input", () => {
@@ -291,9 +315,13 @@
 
     const fromDate = document.querySelector("[data-date-from]");
     const toDate = document.querySelector("[data-date-to]");
+    const onDate = document.querySelector("[data-date-on]");
     const dateToggle = document.querySelector("[data-date-toggle] input");
     const quickView = document.querySelector("[data-date-quick-view]");
     const rangeView = document.querySelector("[data-date-range-view]");
+    const rangeInputs = document.querySelector("[data-date-range-inputs]");
+    const singleInputs = document.querySelector("[data-date-single-inputs]");
+    const modeButtons = Array.from(document.querySelectorAll("[data-date-mode]"));
     const today = state.businessDate;
     const firstOfMonth = today.slice(0, 8) + "01";
     if (fromDate && toDate) {
@@ -305,13 +333,56 @@
         input.addEventListener("change", () => applyRange(fromDate.value, toDate.value));
       });
     }
+    if (onDate) {
+      onDate.max = today;
+      onDate.value = today;
+      // One date is a range of one day: the same `applyRange` the two-date form uses, so a
+      // single day goes through the same validation and the same request as any other span.
+      onDate.addEventListener("change", () => applyRange(onDate.value, onDate.value));
+    }
+
+    /**
+     * Switch the custom-date form between a span and one day.
+     *
+     * `apply` is false while the form is only being revealed or reset, so moving the
+     * selector does not fire a request for a period nobody has asked for yet.
+     */
+    function setDateMode(mode, apply) {
+      const single = mode === "single";
+      modeButtons.forEach((button) => {
+        const active = button.getAttribute("data-date-mode") === mode;
+        button.classList.toggle("is-active", active);
+        button.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+      if (rangeInputs) rangeInputs.style.display = single ? "none" : "";
+      if (singleInputs) singleInputs.style.display = single ? "" : "none";
+      if (!apply) return;
+      if (single && onDate) applyRange(onDate.value, onDate.value);
+      else if (fromDate && toDate) applyRange(fromDate.value, toDate.value);
+    }
+
+    modeButtons.forEach((button) => {
+      button.addEventListener("click", () => {
+        setDateMode(button.getAttribute("data-date-mode"), true);
+      });
+    });
+
+    function activeDateMode() {
+      const active = modeButtons.find((button) => button.classList.contains("is-active"));
+      return active ? active.getAttribute("data-date-mode") : "range";
+    }
 
     if (dateToggle) dateToggle.addEventListener("change", () => {
       const isRange = dateToggle.checked;
       if (quickView) quickView.style.display = isRange ? "none" : "";
       if (rangeView) rangeView.style.display = isRange ? "" : "none";
-      if (isRange && fromDate && toDate) applyRange(fromDate.value, toDate.value);
-      else loadQuickPeriod(document.querySelector('[data-filter="date"]').value);
+      if (!isRange) {
+        loadQuickPeriod(document.querySelector('[data-filter="date"]').value);
+      } else if (activeDateMode() === "single" && onDate) {
+        applyRange(onDate.value, onDate.value);
+      } else if (fromDate && toDate) {
+        applyRange(fromDate.value, toDate.value);
+      }
     });
     document.querySelector('[data-overview-clear-view]')?.addEventListener('click', () => {
       Object.keys(filters).forEach(key => { filters[key] = '__all'; });
@@ -321,6 +392,9 @@
       if (dateToggle) dateToggle.checked = false;
       if (quickView) quickView.style.display = '';
       if (rangeView) rangeView.style.display = 'none';
+      if (fromDate && toDate) { fromDate.value = firstOfMonth; toDate.value = today; }
+      if (onDate) onDate.value = today;
+      setDateMode('range', false);
       recomputeAndRender();
       loadQuickPeriod(DEFAULT_PERIOD);
     });
@@ -655,46 +729,6 @@
     return Promise.all([unitsRequest, summaryRequest]).then(() => { render(); });
   }
 
-  // ─── Rendering helpers ───────────────────────────────────────────────
-  function conditionChip(cond) {
-    const map = {
-      healthy:   { cls: "ep-chip--healthy",   label: "Healthy" },
-      attention: { cls: "ep-chip--attention", label: "Attention Required" },
-      critical:  { cls: "ep-chip--critical",  label: "Critical" },
-      unknown:   { cls: "ep-chip--grey",      label: "Not Available" }
-    };
-    const def = map[cond] || map.unknown;
-    return `<span class="ep-chip ${def.cls}"><span class="ep-chip__dot"></span>${def.label}</span>`;
-  }
-
-  function complianceCell(pct, decimals) {
-    if (pct === null || pct === undefined) {
-      return `<span class="ep-bar"><span class="ep-bar__value ep-bar__value--grey">N/A</span></span>`;
-    }
-    const colour = pct >= 85 ? "green" : pct >= 70 ? "amber" : "red";
-    const label = decimals ? Number(pct).toFixed(decimals) : pct + "";
-    return (
-      `<span class="ep-bar">` +
-        `<span class="ep-bar__track"><span class="ep-bar__fill ep-bar__fill--${colour}" style="width:${Math.min(100, pct)}%"></span></span>` +
-        `<span class="ep-bar__value">${label}%</span>` +
-      `</span>`
-    );
-  }
-
-  function plantCell(plant) {
-    return (
-      `<div class="ep-plant-cell">` +
-        `<span class="ep-plant-cell__name">${fmt.escape(plant.displayName || plant.plantName)}</span>` +
-        `<span class="ep-plant-cell__code">${plant.displayCode}</span>` +
-      `</div>`
-    );
-  }
-
-  function numCell(value) {
-    if (value === null || value === undefined) return `<span class="ep-text-faint">—</span>`;
-    return fmt.formatNumber(value);
-  }
-
   // ─── Header strip + big metric cards + count strip ──────────────────
   function renderTiles(totals) {
     // Header strip — title + capacity chips
@@ -920,9 +954,13 @@
     ];
 
     /**
-     * Stored kWh shown as MWh. The portfolio reports hundreds of thousands of kWh a day, and
-     * "3,77,192" is read digit by digit; "377.19 MWh" is read at a glance. Two decimals keeps a
-     * single small plant legible (1,247 kWh is 1.25 MWh), one is enough past a hundred.
+     * Stored kWh shown in megawatts. The portfolio reports hundreds of thousands of kWh a
+     * day, and "3,77,192" is read digit by digit; "377.19" is read at a glance. Two decimals
+     * keeps a single small plant legible (1,247 kWh is 1.25), one is enough past a hundred.
+     *
+     * The label is "MW", which is what the O&M team asked for and what they say on site. The
+     * figure is a day's energy, so the strictly correct unit is MWh; the number itself is the
+     * same either way, only the suffix differs.
      */
     const megawattText = (kwh) => {
       const mw = kwh / 1000;
@@ -1022,9 +1060,9 @@
         </span>
         ${c.placeholder
           ? `<div class="ep-generation">
-              ${generationStat("Avg Daily Generation", c.generation.avgDaily, "MWh/day",
+              ${generationStat("Avg Daily Generation", c.generation.avgDaily, "MW/day",
                                (c.generation.change || {}).avgDaily)}
-              ${generationStat("Yesterday's Generation", c.generation.yesterday, "MWh",
+              ${generationStat("Yesterday's Generation", c.generation.yesterday, "MW",
                                (c.generation.change || {}).yesterday)}
             </div>
             ${c.generationStatus
@@ -1049,210 +1087,12 @@
     }).join("");
   }
 
-  // ─── Plant Health ────────────────────────────────────────────────────
-  function renderHealth({ rows, totals }) {
-    document.querySelector("[data-health-summary]").innerHTML = `
-      <div class="ep-kv">
-        <div class="ep-kv__item"><span class="ep-kv__k">Total Open Issues</span><span class="ep-kv__v">${fmt.formatNumber(totals.openIssues)}</span></div>
-        <div class="ep-kv__item"><span class="ep-kv__k">Total Closed Issues</span><span class="ep-kv__v">${fmt.formatNumber(totals.closedIssues)}</span></div>
-        <div class="ep-kv__item"><span class="ep-kv__k">Critical Issues</span><span class="ep-kv__v">${fmt.formatNumber(totals.criticalIssues)}</span></div>
-        <div class="ep-kv__item"><span class="ep-kv__k">Medium Issues</span><span class="ep-kv__v">${fmt.formatNumber(totals.mediumIssues)}</span></div>
-        <div class="ep-kv__item"><span class="ep-kv__k">Plants with Open Issues</span><span class="ep-kv__v">${fmt.formatNumber(totals.plantsWithOpenIssues)}</span></div>
-        <div class="ep-kv__item"><span class="ep-kv__k">Plants in Healthy State</span><span class="ep-kv__v">${fmt.formatNumber(totals.healthyPlants)}</span></div>
-      </div>
-    `;
-
-    const body = rows.map(({ plant, profile }, i) => `
-      <tr>
-        <td class="num"><span class="ep-row-num">${i + 1}</span></td>
-        <td>${plantCell(plant)}</td>
-        <td>${conditionChip(profile.derivedCondition)}</td>
-        <td class="num">${numCell(profile.openIssues)}</td>
-        <td class="num">${numCell(profile.closedIssues)}</td>
-        <td class="num">${numCell(profile.criticalIssues)}</td>
-      </tr>
-    `).join("");
-
-    document.querySelector("[data-health-table-body]").innerHTML =
-      body || `<tr><td colspan="6" class="ep-empty">No plants to show.</td></tr>`;
-  }
-
-  // ─── PM compliance ───────────────────────────────────────────────────
-  function renderPMCompliance({ rows, totals }) {
-    document.querySelector("[data-pm-summary]").innerHTML = `
-      <div class="ep-kv">
-        <div class="ep-kv__item"><span class="ep-kv__k">Portfolio PM Compliance</span><span class="ep-kv__v">${totals.pmCompliancePercent === null ? "N/A" : totals.pmCompliancePercent + "%"}</span></div>
-        <div class="ep-kv__item"><span class="ep-kv__k">Completed</span><span class="ep-kv__v">${fmt.formatNumber(totals.pmCompleted)}</span></div>
-        <div class="ep-kv__item"><span class="ep-kv__k">Pending</span><span class="ep-kv__v">${fmt.formatNumber(totals.pmPending)}</span></div>
-        <div class="ep-kv__item"><span class="ep-kv__k">Overdue</span><span class="ep-kv__v">${fmt.formatNumber(totals.pmOverdue)}</span></div>
-      </div>
-    `;
-
-    const sorted = rows.slice().sort((a, b) => {
-      const av = (a.profile.pm && a.profile.pm.compliancePercent);
-      const bv = (b.profile.pm && b.profile.pm.compliancePercent);
-      if (av === null || av === undefined) return 1;
-      if (bv === null || bv === undefined) return -1;
-      return av - bv;
-    });
-
-    document.querySelector("[data-pm-table-body]").innerHTML = sorted.map(({ plant, profile }, i) => {
-      const pm = profile.pm || {};
-      return `
-        <tr>
-          <td class="num"><span class="ep-row-num">${i + 1}</span></td>
-          <td>${plantCell(plant)}</td>
-          <td class="num">${numCell(pm.completed)}</td>
-          <td class="num">${numCell(pm.pending)}</td>
-          <td class="num">${numCell(pm.overdue)}</td>
-          <td>${complianceCell(pm.compliancePercent)}</td>
-        </tr>
-      `;
-    }).join("");
-  }
-
-  // ─── Washing compliance ──────────────────────────────────────────────
-  function renderWashingCompliance({ rows, totals }) {
-    document.querySelector("[data-washing-summary]").innerHTML = `
-      <div class="ep-kv">
-        <div class="ep-kv__item"><span class="ep-kv__k">Portfolio Cleaning Compliance</span><span class="ep-kv__v">${Number(totals.washingCompliancePercent || 0).toFixed(1)}%</span></div>
-        <div class="ep-kv__item"><span class="ep-kv__k">Completed Activities</span><span class="ep-kv__v">${fmt.formatNumber(totals.washingCompleted)}</span></div>
-        <div class="ep-kv__item"><span class="ep-kv__k">Pending Activities</span><span class="ep-kv__v">${fmt.formatNumber(totals.washingPending)}</span></div>
-        <div class="ep-kv__item"><span class="ep-kv__k">Overdue Activities</span><span class="ep-kv__v">${fmt.formatNumber(totals.washingOverdue)}</span></div>
-        ${totals.washingWork && !totals.washingWork.due
-          ? '<div class="ep-kv__item"><span class="ep-kv__k">Schedule</span><span class="ep-kv__v">No cleaning activities scheduled</span></div>'
-          : ""}
-      </div>
-    `;
-
-    const sorted = rows.slice().sort((a, b) => {
-      const av = (a.profile.washing && a.profile.washing.compliancePercent);
-      const bv = (b.profile.washing && b.profile.washing.compliancePercent);
-      if (av === null || av === undefined) return 1;
-      if (bv === null || bv === undefined) return -1;
-      return av - bv;
-    });
-
-    document.querySelector("[data-washing-table-body]").innerHTML = sorted.map(({ plant, profile }, i) => {
-      const w = profile.washing || {};
-      return `
-        <tr>
-          <td class="num"><span class="ep-row-num">${i + 1}</span></td>
-          <td>${plantCell(plant)}</td>
-          <td class="num">${numCell(w.completed)}</td>
-          <td class="num">${numCell(w.pending)}</td>
-          <td class="num">${numCell(w.overdue)}</td>
-          <td>${complianceCell(w.compliancePercent, 1)}</td>
-        </tr>
-      `;
-    }).join("");
-  }
-
-  // ─── Plant-wise operational comparison ───────────────────────────────
-  function renderComparison() {
-    const term = searchTerm.trim().toLowerCase();
-    const rows = state.rows.filter(({ plant }) => {
-      if (!term) return true;
-      return plant.plantName.toLowerCase().includes(term) ||
-             plant.displayCode.toLowerCase().includes(term) ||
-             plant.siteCode.toLowerCase().includes(term);
-    });
-
-    const sort = state.sort;
-    const sorted = rows.slice().sort((a, b) => {
-      const dir = sort.dir === "asc" ? 1 : -1;
-      const value = (row) => {
-        const p = row.profile;
-        switch (sort.column) {
-          case "name":     return row.plant.plantName.toLowerCase();
-          case "health":   return ["critical", "attention", "healthy", "unknown"].indexOf(p.derivedCondition);
-          case "open":     return p.openIssues === null ? Infinity * dir : p.openIssues;
-          case "closed":   return p.closedIssues === null ? Infinity * dir : p.closedIssues;
-          case "pm":       return (p.pm && p.pm.compliancePercent) === null ? Infinity * dir : p.pm.compliancePercent;
-          case "washing":  return (p.washing && p.washing.compliancePercent) === null ? Infinity * dir : p.washing.compliancePercent;
-          default:         return 0;
-        }
-      };
-      const av = value(a), bv = value(b);
-      if (av < bv) return -1 * dir;
-      if (av > bv) return  1 * dir;
-      return 0;
-    });
-
-    document.querySelector("[data-comparison-body]").innerHTML = sorted.map(({ plant, profile }, i) => `
-      <tr>
-        <td class="num"><span class="ep-row-num">${i + 1}</span></td>
-        <td>${plantCell(plant)}</td>
-        <td>${conditionChip(profile.derivedCondition)}</td>
-        <td class="num">${numCell(profile.openIssues)}</td>
-        <td class="num">${numCell(profile.closedIssues)}</td>
-        <td>${complianceCell(profile.pm && profile.pm.compliancePercent)}</td>
-        <td>${complianceCell(profile.washing && profile.washing.compliancePercent, 1)}</td>
-        <td class="num">
-          <button class="ep-link-btn" data-open-plant="${plant.siteCode}">Open →</button>
-        </td>
-      </tr>
-    `).join("") || `<tr><td colspan="8" class="ep-empty">No plants match this search.</td></tr>`;
-
-    // Sort indicator state on the headers.
-    document.querySelectorAll("[data-comparison-sort]").forEach((th) => {
-      th.setAttribute("data-dir", th.getAttribute("data-comparison-sort") === sort.column ? sort.dir : "");
-    });
-  }
-
-  // ─── Critical Issues panel ───────────────────────────────────────────
-  function renderCritical({ rows }) {
-    const flagged = rows
-      .filter(({ profile }) => (profile.criticalIssues || 0) > 0 || profile.derivedCondition === "critical")
-      .sort((a, b) => (b.profile.criticalIssues || 0) - (a.profile.criticalIssues || 0));
-
-    const body = flagged.map(({ plant, profile }, i) => `
-      <tr>
-        <td class="num"><span class="ep-row-num">${i + 1}</span></td>
-        <td>${plantCell(plant)}</td>
-        <td class="num">${numCell(profile.openIssues)}</td>
-        <td class="num">${numCell(profile.criticalIssues)}</td>
-        <td class="num">${numCell(profile.mediumIssues)}</td>
-        <td>${conditionChip(profile.derivedCondition)}</td>
-      </tr>
-    `).join("");
-
-    document.querySelector("[data-critical-body]").innerHTML = body ||
-      `<tr><td colspan="6" class="ep-empty"><div class="ep-empty__title">No plants require urgent attention.</div>Every plant is below the critical threshold.</td></tr>`;
-  }
-
-  // ─── Recent activity ─────────────────────────────────────────────────
-  function renderActivity({ rows }) {
-    const host = document.querySelector("[data-activity-body]");
-    if (!host) return;
-    const codes = new Set(rows.map(({ plant }) => plant.siteCode));
-    const draw = (items) => {
-      const slice = items
-        .filter((item) => !item.plantSiteCode || codes.has(item.plantSiteCode))
-        .slice(0, 12);
-      host.innerHTML = slice.map((item) => `
-      <div class="ep-activity__row">
-        <div>
-          <div class="ep-activity__title">${fmt.escape(item.title)}</div>
-          <div class="ep-activity__sub">${fmt.escape(item.plantName || "")} · <span class="ep-plant-cell__code">${fmt.escape(item.plantSiteCode || "")}</span></div>
-        </div>
-        <div class="ep-activity__meta">
-          <div>${fmt.relativeTime(item.at)}</div>
-          <div><span class="ep-chip ep-chip--grey">${fmt.escape(item.status)}</span></div>
-        </div>
-      </div>
-    `).join("") || `<div class="ep-empty">No recent activity to show.</div>`;
-    };
-    if (activityCache) { draw(activityCache); return; }
-    host.innerHTML = `<div class="ep-empty">Loading recent activity…</div>`;
-    data.fetchActivity(null, null, 40).then((items) => {
-      activityCache = items;
-      draw(items);
-    }).catch((error) => {
-      host.innerHTML = `<div class="ep-empty">Recent activity could not be loaded: ${fmt.escape(error.message)}</div>`;
-    });
-  }
-
+  // The Overview's six panel renderers (Plant Health, PM compliance, Cleaning compliance,
+  // the plant-wise comparison table, Critical Issues and Recent activity) used to live here.
+  // Their markup is no longer in the page — the same information is reached through the
+  // metric tiles and the pages they open — so the functions had no caller and no DOM to
+  // write into. Removed with the search and sort handlers that only drove the comparison
+  // table, to keep the shell bundle to what the first screen actually renders.
   // ─── Public entry point ──────────────────────────────────────────────
   let rendered = false;
   function render() {
@@ -1318,29 +1158,6 @@
       });
     }
 
-    document.addEventListener("click", (ev) => {
-      // Comparison column header sort.
-      const sortHeader = ev.target.closest("[data-comparison-sort]");
-      if (sortHeader && state) {
-        const col = sortHeader.getAttribute("data-comparison-sort");
-        if (state.sort.column === col) {
-          state.sort.dir = state.sort.dir === "asc" ? "desc" : "asc";
-        } else {
-          state.sort = { column: col, dir: "asc" };
-        }
-        renderComparison();
-      }
-    });
-
-    const search = document.querySelector("[data-comparison-search]");
-    if (search) {
-      search.addEventListener("input", (ev) => {
-        searchTerm = ev.target.value || "";
-        renderComparison();
-      });
-      const clear = document.querySelector("[data-comparison-search-clear]");
-      if (clear) clear.addEventListener("click", () => { search.value = ""; searchTerm = ""; renderComparison(); search.focus(); });
-    }
   }
 
   // ─── Loading, failure and refresh ────────────────────────────────────
@@ -1408,8 +1225,7 @@
           rows: portfolio.rows,
           totals: portfolio.totals,
           businessDate: portfolio.businessDate,
-          dataVersion: portfolio.dataVersion,
-          sort: { column: "health", dir: "asc" }
+          dataVersion: portfolio.dataVersion
         };
       } else {
         state.allRows = portfolio.rows;

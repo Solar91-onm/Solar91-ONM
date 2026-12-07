@@ -49,7 +49,12 @@ def _cycle_due(client, plant):
     assert overview.status_code == 200, overview.text
     row = next(p for p in overview.json()["plants"] if p["plant_id"] == str(plant.id))
     c = row["cycle_compliance"]
-    assert row["cycle_compliance_percent"] == c["percent"] == (min(100, round(100 * c["done"] / c["due"])) if c["due"] else 100)
+    # Mirror the endpoint's own arithmetic (washing_cycles.py): one decimal, capped at 100,
+    # and 0.0 — not 100 — when nothing is due yet. Rounding to a whole number here agreed
+    # with it only for ratios that happen to land on one, so this passed or failed with the
+    # calendar: on 7 December 1 of 12 tables gives 8.3 against a recomputed 8.
+    expected = min(100, round(100 * c["done"] / c["due"], 1)) if c["due"] else 0.0
+    assert row["cycle_compliance_percent"] == c["percent"] == expected
     return c["due"]
 
 

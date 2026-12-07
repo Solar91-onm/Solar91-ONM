@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from app.core.config import get_settings
+from app.scheduled.schemas import WashingExceptionReason
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / "frontend" / "templates" / "index.html"
@@ -127,8 +128,8 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                         <div class="ep-metric ep-metric--accent ep-metric--placeholder" role="group" aria-label="Generation">
                           <span class="ep-metric__head"><span class="ep-metric__chip"></span><span class="ep-metric__title">Generation</span><span class="ep-metric__chevron"></span></span>
                           <div class="ep-generation">
-                            <div class="ep-generation__stat"><span class="ep-generation__label">Avg Daily Generation</span><strong class="ep-generation__value">— <small>MWh/day</small></strong></div>
-                            <div class="ep-generation__stat"><span class="ep-generation__label">Yesterday's Generation</span><strong class="ep-generation__value">— <small>MWh</small></strong></div>
+                            <div class="ep-generation__stat"><span class="ep-generation__label">Avg Daily Generation</span><strong class="ep-generation__value">— <small>MW/day</small></strong></div>
+                            <div class="ep-generation__stat"><span class="ep-generation__label">Yesterday's Generation</span><strong class="ep-generation__value">— <small>MW</small></strong></div>
                           </div>
                           <div class="ep-generation__chart" aria-hidden="true"></div>
                         </div>
@@ -777,11 +778,11 @@ def test_overview_filters_keep_full_options_and_metric_tiles_open_scoped_pages()
     # The em-dash stays the no-data state even though the tile now carries real figures:
     # a plant with no SolarSmart mapping, or a day with no report, must not read as a zero.
     assert 'class="ep-generation__value">— <small>${fmt.escape(unit)}</small>' in overview
-    # Figures are shown in MWh. The portfolio reports hundreds of thousands of kWh a day and
-    # the stored value stays kWh; only the tile divides.
+    # Figures are shown in megawatts, labelled MW at the O&M team's request. The stored
+    # value stays kWh; only the tile divides.
     assert "const mw = kwh / 1000;" in overview
-    assert 'c.generation.avgDaily, "MWh/day"' in overview
-    assert 'c.generation.yesterday, "MWh"' in overview
+    assert 'c.generation.avgDaily, "MW/day"' in overview
+    assert 'c.generation.yesterday, "MW"' in overview
     assert "generationFigures()" in overview
     assert "generationStatus()" in overview
     assert "No SolarSmart sites mapped; sync skipped." in overview
@@ -803,6 +804,40 @@ def test_overview_filters_keep_full_options_and_metric_tiles_open_scoped_pages()
     assert "selectView: selectView" in navigation
     assert ">All SPV</option>" in page
     assert 'Filter by SPV' in page
+
+
+def test_overview_plant_combo_reopens_full_list_and_range_accepts_one_day():
+    """Two fixes to the Overview filter bar, both of them about not having to clear first.
+
+    * The plant box held the selected plant's name, and the box's own text was being used as
+      the search term, so reopening the list showed only the plant already chosen: switching
+      plants meant going through "All plants" first. The typed text is a search term only
+      when it is not simply the current selection read back.
+    * The custom-date form only took a span. One day is now its own mode, routed through the
+      same ``applyRange`` so a single date is validated and fetched like any other period.
+    """
+    overview = (PORTAL_ASSETS / "js" / "overview.js").read_text(encoding="utf-8")
+    page = TEMPLATE.read_text(encoding="utf-8")
+
+    assert "function selectedPlantLabel()" in overview
+    assert 'if (filters.plant === "__all") return "";' in overview
+    assert "const showsSelection = typed !== \"\" && typed === selectedPlantLabel();" in overview
+    assert 'renderPlantOptions(showsSelection ? "" : typed);' in overview
+    # Typing then replaces the label instead of appending to it.
+    assert "if (showsSelection) plantInput.select();" in overview
+
+    assert 'data-date-mode="range"' in page and 'data-date-mode="single"' in page
+    assert "data-date-range-inputs" in page and "data-date-single-inputs" in page
+    assert 'type="date" data-date-on' in page
+    assert "function setDateMode(mode, apply)" in overview
+    assert 'applyRange(onDate.value, onDate.value);' in overview
+    assert "onDate.max = today;" in overview
+    # Revealing or resetting the form must not fire a request for a period nobody chose.
+    assert "setDateMode('range', false);" in overview
+    assert "function activeDateMode()" in overview
+    assert ".ep-date-mode button.is-active" in (
+        (PORTAL_ASSETS / "css" / "components.css").read_text(encoding="utf-8")
+    )
 
 
 def test_overview_range_and_trend_requests_are_cached_deduped_and_bounded():
@@ -1621,10 +1656,12 @@ def test_module_cleaning_cycle_sort_and_board_breakdown():
     board = (PORTAL_ASSETS / "js" / "washing-board.js").read_text(encoding="utf-8")
     board_styles = (PORTAL_ASSETS / "css" / "washing-board.css").read_text(encoding="utf-8")
 
-    assert "Portfolio Cleaning Compliance" in overview
-    assert "Completed Activities" in overview
-    assert "Pending Activities" in overview
-    assert "Overdue Activities" in overview
+    # "Portfolio Cleaning Compliance", "Completed Activities", "Pending Activities" and
+    # "Overdue Activities" used to be asserted here. They were the headings of the Overview's
+    # Cleaning-compliance panel, whose markup had already been taken out of the page: the
+    # renderer was left with no caller and no DOM to write into, so these four assertions were
+    # pinning the text of dead code. The renderer is gone and so are they. The figures
+    # themselves are the adapter arithmetic checked below, and the board owns the display.
     assert "No cleaning activities scheduled" in overview
     # Monthly compliance is a weighted aggregation of completed/planned activities.
     # The score counts a part-finished cycle by how much of it is cleaned; the legend count stays whole.
@@ -3064,7 +3101,21 @@ def test_record_sheet_saves_a_not_done_day_with_its_reason():
     # API accepts, so compliance and the month's records read the real reason instead of "Other".
     assert "data-record-zero" not in calendar and "0 cleaned" not in calendar
     assert "data-record-notdone" in calendar
-    assert 'NOT_DONE_REASONS = ["Rain", "Water shortage", "Machine breakdown", "Access restriction", "Safety stand-down", "Other"]' in calendar
+    # The list the dropdown offers must be exactly the list the API accepts, in the same order.
+    # Comparing the two lists, rather than pinning a copy of the strings here, is what keeps a
+    # reason added to one side from becoming a 422 on save.
+    offered = re.search(r"var NOT_DONE_REASONS = \[(.*?)\];", calendar, re.S)
+    assert offered, "the reason list must stay a single JS constant"
+    offered = re.findall(r'"([^"]+)"', offered.group(1))
+    assert offered == list(WashingExceptionReason.__args__), (offered, WashingExceptionReason.__args__)
+    assert offered[-1] == "Other", offered
+    # washing_daily_reports.exception_reason is varchar(80) / String(80).
+    assert max(len(reason) for reason in offered) <= 80, offered
+    # Reasons are added, never removed: the column also holds free text from before the list
+    # existed, and a dropped value would fail validation the next time such a record is edited.
+    for reason in ("Rain", "Water shortage", "Machine breakdown", "Access restriction",
+                   "Safety stand-down", "Other"):
+        assert reason in offered, reason
     assert 'job_status: "Not done",' in calendar and "exception_reason: row.draft.reason," in calendar
     assert "tables_cleaned: 0," in calendar
     # Save is enabled for a not-done day even though no table number was typed

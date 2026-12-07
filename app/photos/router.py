@@ -1397,9 +1397,16 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                     SitePhoto.link_type == "pm", SitePhoto.link_id == ref, SitePhoto.plant_id == plant.id,
                     SitePhoto.checklist_item_id == checklist_item_id, SitePhoto.phase == "before",
                     SitePhoto.slot.in_(tuple(sorted(PM_SLOT_SET))))))
-                if rectification and before_slots != set(PM_SLOT_SET):
+                # The Before photos of a checkpoint must be saved before either After photo,
+                # unless the O&M Head has waived that for this activity's PM date. The waiver
+                # is keyed to scheduled_on, so it only ever covers a visit already made.
+                from app.pmplan.photo_waiver import waived_on
+
+                waiver = (None if before_slots == set(PM_SLOT_SET)
+                          else waived_on(db, activity_row.scheduled_on))
+                if rectification and before_slots != set(PM_SLOT_SET) and waiver is None:
                     raise HTTPException(422, f"Rectification requires all {PM_CHECKPOINT_SLOTS} Before photos for this checkpoint")
-                if phase == "after" and before_slots != set(PM_SLOT_SET):
+                if phase == "after" and before_slots != set(PM_SLOT_SET) and waiver is None:
                     raise HTTPException(409, f"Capture all {PM_CHECKPOINT_SLOTS} Before photos first")
                 occupied = db.scalar(select(SitePhoto.id).where(
                     SitePhoto.link_type == "pm", SitePhoto.link_id == ref,

@@ -157,6 +157,23 @@
 .s91pm-editor-bulk textarea{font:inherit;width:100%;min-height:84px;padding:8px 10px;border:1px solid #b9c9c1;border-radius:6px}
 .s91pm-editor-bulk button{min-height:44px;margin:4px 8px 4px 0}
 .s91pm-editor-bulk [hidden]{display:none}
+
+/* Before-photo waivers: the second O&M Head panel in the schedule editor. It borrows the
+   batch panel's frame so the two read as one set of controls, and is tinted amber because
+   every row in it is a stretch of dates where PM evidence is allowed to be incomplete. */
+.s91pm-editor-waiver{border:1px solid #e3cfa4;border-radius:8px;padding:12px;background:#fffdf6;margin-top:12px}
+.s91pm-editor-waiver>summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:700}
+.s91pm-editor-waiver>p{margin:8px 0}
+.s91pm-editor-waiver-list{list-style:none;margin:8px 0;padding:0;border:1px solid #e8dcc0;border-radius:6px;max-height:240px;overflow:auto;background:#fff}
+.s91pm-editor-waiver-row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:48px;padding:6px 10px;border-bottom:1px solid #f0e8d6}
+.s91pm-editor-waiver-row:last-child{border-bottom:0}
+.s91pm-editor-waiver-row span{display:grid;gap:2px;min-width:0}
+.s91pm-editor-waiver-row b,.s91pm-editor-waiver-row small{overflow-wrap:anywhere}
+.s91pm-editor-waiver-add{display:flex;flex-wrap:wrap;gap:12px;margin:8px 0}
+.s91pm-editor-waiver-add label{display:grid;gap:4px;min-width:150px}
+.s91pm-editor-waiver input[type=date]{font:inherit;min-height:44px;padding:6px 10px;border:1px solid #b9c9c1;border-radius:6px}
+.s91pm-editor-waiver textarea{font:inherit;width:100%;min-height:60px;padding:8px 10px;border:1px solid #b9c9c1;border-radius:6px}
+.s91pm-editor-waiver button{min-height:44px;margin:4px 8px 4px 0}
 .s91pm-raise-item input{width:18px;height:18px;min-height:0!important;flex:0 0 18px;margin:1px 0 0;padding:0;accent-color:#b42318}
 .s91pm-raise-item span{display:flex;flex-direction:column;gap:2px;min-width:0;overflow-wrap:anywhere}
 .s91pm-raise-item b{font-size: var(--ep-fs-sm)}.s91pm-raise-item small{font-size: var(--ep-fs-xs)}

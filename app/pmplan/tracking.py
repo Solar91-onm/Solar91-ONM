@@ -214,7 +214,7 @@ def _may_raise_issues(user, pm_owner_id) -> bool:
 
 
 def _out(row, blocker, user, today, summary=False, raised=None, pm_owner_id=None,
-         photo_count=0, photo_slots=None):
+         photo_count=0, photo_slots=None, photo_waiver=None):
     status = row.status
     if blocker:
         label = "Locked"
@@ -232,6 +232,10 @@ def _out(row, blocker, user, today, summary=False, raised=None, pm_owner_id=None
     base["photo_count"] = photo_count
     base["photo_slots"] = photo_slots or []
     base["can_capture_rectification"] = status in {"Pending approval", "Approved"} and user.role in {"Site Engineer", "Assignee", "O&M Head"}
+    # The O&M Head waiver covering this activity's PM date, if any. The recording form reads it
+    # to stop disabling "Add after photo" on a date the server will in fact accept; without it
+    # the waiver would be granted on the server and still unusable on the screen.
+    base["photo_waiver"] = photo_waiver
     checks = _checks_for(row)
     # Deterministic checklist item IDs: stable across template edits, same as the DB backfill.
     # Derived here without a write so the GET endpoint stays read-only.
@@ -579,10 +583,16 @@ def tracking_month(db: Annotated[Session, Depends(get_db)], user: Annotated[User
         daily_codes = {entry.get("plantSiteCode") for entry in legacy}
         portfolio_plants = [plant for plant in portfolio_plants if plant.id in daily_ids or plant.site_code in daily_codes]
     raised = raised_tickets(db, rows) if not summary else {}
+    # One read for the whole list: the windows are a single app_settings row, and asking per
+    # activity would turn a 100-row month into 100 queries.
+    from app.pmplan.photo_waiver import load_windows, window_for
+
+    waiver_windows = [] if summary else load_windows(db)
     activities = [_out(r, _blocker(r, first_open.get(r.plant_id), today), user, today, summary=summary,
                        raised=raised.get(str(r.id)), pm_owner_id=pm_owner_ids.get(r.plant_id),
                        photo_count=photo_metadata.get(str(r.id), {}).get("count", 0),
-                       photo_slots=photo_metadata.get(str(r.id), {}).get("slots", [])) for r in rows]
+                       photo_slots=photo_metadata.get(str(r.id), {}).get("slots", []),
+                       photo_waiver=window_for(waiver_windows, r.scheduled_on)) for r in rows]
     templates = {}
     # Opt-in only for a single plant. Older clients retain the full row format.
     # Unstarted rows of the same equipment share one list of task descriptions.
@@ -605,6 +615,41 @@ def checklist_guidance(equipment: str, user: Annotated[User, Depends(get_current
     if equipment not in CHECKLISTS:
         raise HTTPException(404, "Checklist equipment not found")
     return {"version": TEMPLATE_VERSION, "equipment": equipment, "items": guidance_for(equipment)}
+
+
+class PhotoWaiverRequest(BaseModel):
+    """One range of PM dates whose checkpoint photo requirement is waived."""
+
+    start: date
+    end: date
+    reason: str = Field(min_length=1, max_length=500)
+
+
+@router.get("/photo-waivers")
+def read_photo_waivers(db: Annotated[Session, Depends(get_db)],
+                              user: Annotated[User, Depends(get_current_user)]):
+    """The waived PM date ranges. Everyone who records PM reads it; only the O&M Head writes."""
+    from app.pmplan.photo_waiver import list_waivers
+
+    return list_waivers(db, user)
+
+
+@router.post("/photo-waivers", dependencies=[Depends(require_csrf)])
+def add_photo_waiver(payload: PhotoWaiverRequest,
+                            db: Annotated[Session, Depends(get_db)],
+                            user: Annotated[User, Depends(get_current_user)]):
+    from app.pmplan.photo_waiver import add_waiver
+
+    return add_waiver(db, user, payload.start, payload.end, payload.reason)
+
+
+@router.delete("/photo-waivers", dependencies=[Depends(require_csrf)])
+def delete_photo_waiver(db: Annotated[Session, Depends(get_db)],
+                               user: Annotated[User, Depends(get_current_user)],
+                               start: date = Query(...), end: date = Query(...)):
+    from app.pmplan.photo_waiver import remove_waiver
+
+    return remove_waiver(db, user, start, end)
 
 
 @router.get("/bulk-grant-options")
@@ -785,12 +830,22 @@ def tracking_action(activity_id: uuid.UUID, payload: TrackingAction,
                 missing_before.append(str(i))
             if check.result == "OK" and any((item_id, "after", slot) not in evidence for slot in slots):
                 missing_after.append(str(i))
-        if missing_before:
+        # Missing checkpoint photos stop the submission unless the O&M Head has waived this
+        # activity's PM date. Inside a window both halves are waived, so the record can go
+        # through with no photographs at all; the audit entry below is what keeps that
+        # visible afterwards.
+        from app.pmplan.photo_waiver import audit_waived_submission, waived_on
+
+        waiver = (waived_on(db, row.scheduled_on)
+                  if (missing_before or missing_after) else None)
+        if missing_before and waiver is None:
             raise HTTPException(422, f"Capture all {PM_CHECKPOINT_SLOTS} Before photos for checkpoint(s): "
                                      + ", ".join(missing_before))
-        if missing_after:
+        if missing_after and waiver is None:
             raise HTTPException(422, f"Capture all {PM_CHECKPOINT_SLOTS} After photos for OK checkpoint(s): "
                                      + ", ".join(missing_after))
+        if waiver is not None:
+            audit_waived_submission(db, user, row, waiver, missing_before, missing_after)
         row.checklist = [
             {**previous.get(task, {}), "id": _checklist_item_id(row.id, task), "task": task,
              "result": c.result, "note": c.note.strip(),

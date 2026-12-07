@@ -86,12 +86,13 @@ def test_the_page_loads_the_shell_and_names_the_rest_as_modules():
     # out: inverter-health.js is ~47 KB and loads from overview.js on first open of the tile,
     # which is why it appears in LAZY_MODULES and not in SHELL_SCRIPTS.
     #
-    # What is left is the shell proper, and navigation.js (~66 KB) and overview.js (~75 KB)
-    # are most of it. The ceiling was 184 KB and the shell has been over it since early
-    # December; raised here to the current size plus a little headroom so the guard goes back
-    # to catching new growth instead of reporting the same breach every run. Trimming those
-    # two files is the next real reduction — raising this again is not.
-    assert shell_bytes < 200_000, shell_bytes
+    # What is left is the shell proper, and navigation.js (~66 KB) and overview.js (~68 KB)
+    # are most of it. The ceiling was 184 KB and the shell had been over it since early
+    # December. It was raised to 200 KB once, with the note that trimming those two files was
+    # the next real reduction; that trim has since happened — the Overview's six orphaned
+    # panel renderers and the helpers only they used came out of overview.js — so the ceiling
+    # is back near the real size. Raise it only after a trim is shown to be impossible.
+    assert shell_bytes < 192_000, shell_bytes
 
 
 def test_module_urls_are_content_hashed_when_the_page_is_served(client):

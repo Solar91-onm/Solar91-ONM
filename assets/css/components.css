@@ -581,6 +581,48 @@
 }
 .ep-date-month, .ep-date-range { display: flex; align-items: center; gap: 6px; }
 .ep-date-sep { color: var(--ep-text-faint); font-weight: 500; padding: 0 2px; }
+/* The custom-date form: span-or-one-day selector beside whichever inputs it has chosen.
+   `display` is set here, not inline, so the script can reveal it with `style.display = ""`. */
+[data-date-range-view] { display: flex; align-items: center; gap: 8px; }
+.ep-date-mode {
+  display: inline-flex;
+  background: var(--ep-bg-muted);
+  border: 1px solid var(--ep-border);
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+}
+.ep-date-mode button {
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--ep-text-muted);
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  padding: 4px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ep-date-mode button:hover { color: var(--ep-text); }
+.ep-date-mode button.is-active {
+  background: var(--ep-bg-elev);
+  color: var(--ep-text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.ep-date-mode button:focus-visible { outline: 2px solid var(--ep-accent); outline-offset: 1px; }
+
+/* The date filter's own status line. Empty most of the time, so it takes no space until it
+   has something to say; an error reads in the portal's red. */
+.ep-overview-range-status {
+  margin: 8px 2px 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ep-text-muted);
+}
+.ep-overview-range-status:empty { display: none; }
+.ep-overview-range-status.is-error { color: var(--ep-red); font-weight: 600; }
 
 /* Toggle switch */
 .ep-toggle { position: relative; display: inline-flex; cursor: pointer; flex: 0 0 auto; }
@@ -618,6 +660,19 @@
   background-repeat: no-repeat;
   background-position: right center;
   background-size: 12px;
+}
+
+/* A date input must show the whole date. The compact width is sized for a word like "All
+   time"; dd-mm-yyyy plus the native picker button needs more, and clipping it to "07-12-20"
+   leaves the year unreadable — the one thing a date filter has to get across. The select
+   chevron goes too: the picker draws its own control, so the two sat side by side. */
+.ep-filter__select[data-date-from],
+.ep-filter__select[data-date-to],
+.ep-filter__select[data-date-on] {
+  max-width: none;
+  min-width: 118px;
+  padding-right: 4px;
+  background-image: none;
 }
 
 /* Status chips */

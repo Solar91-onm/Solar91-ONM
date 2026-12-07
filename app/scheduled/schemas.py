@@ -19,6 +19,34 @@ ALLOWED_ASSETS = {
 ALLOWED_FREQUENCIES = {"Daily", "Weekly", "Monthly", "Quarterly", "Half-yearly", "Annual"}
 
 
+#: Why a Module Cleaning day was "Not done". The portal offers exactly these, in this order
+#: (``NOT_DONE_REASONS`` in ``assets/js/operations-calendar.js``), and
+#: ``washing_daily_reports.exception_reason`` is ``varchar(80)``, so every value must fit in 80
+#: characters. One alias for the three requests that accept a reason: they were three separate
+#: Literals and had to be edited together.
+#:
+#: **Nothing is ever removed from this list.** The column also holds free text written before a
+#: reason was offered here, and dropping a value would make an existing record fail validation
+#: the next time it is edited.
+#:
+#: Being on this list does not excuse a zero-table day from the compliance score: that is the
+#: separate, O&M-Head-managed ``washing_excused_reasons`` setting
+#: (``DEFAULT_EXCUSED_REASONS`` in ``app/scheduled/washing_cycles.py``).
+WashingExceptionReason = Literal[
+    "Rain",
+    "Water shortage",
+    "Water pipeline connection pending",
+    "Water flexible pipe unavailable",
+    "High water tanker rates",
+    "MOP unavailable",
+    "Water tank fitting pending",
+    "Machine breakdown",
+    "Access restriction",
+    "Safety stand-down",
+    "Other",
+]
+
+
 class ProblemTaskCreate(BaseModel):
     plant_id: str
     asset: str
@@ -138,7 +166,7 @@ class WashingDailyReportRequest(BaseModel):
     tables_cleaned: int = Field(ge=0, le=5000)
     cleaned_table_codes: list[str] = Field(default_factory=list, max_length=5000)
     job_status: Literal["Done", "Not done"]
-    exception_reason: Literal["Rain", "Water shortage", "Machine breakdown", "Access restriction", "Safety stand-down", "Other"] | None = None
+    exception_reason: WashingExceptionReason | None = None
     remarks: str | None = Field(default=None, max_length=4000)
     report_date: date | None = None
     # Mid-cycle re-cleaning (migration 048). It reuses this request, and so the existing review
@@ -178,7 +206,7 @@ class WashingSheetEntry(BaseModel):
     table_end: int | None = Field(default=None, ge=1, le=5000)
     table_numbers: list[int] | None = Field(default=None, max_length=5000)
     job_status: Literal["Done", "Not done"]
-    exception_reason: Literal["Rain", "Water shortage", "Machine breakdown", "Access restriction", "Safety stand-down", "Other"] | None = None
+    exception_reason: WashingExceptionReason | None = None
     remarks: str | None = Field(default=None, max_length=4000)
     # Explicit extra cleaning (migration 048). Between-cycle re-cleaning uses this flag through
     # the Extra Cleaning action; the sheet also uses it for work after Cycle 3 completes that day.
@@ -250,7 +278,7 @@ class WashingReportUpdateRequest(BaseModel):
     table_start: int | None = Field(default=None, ge=1, le=5000)
     table_end: int | None = Field(default=None, ge=1, le=5000)
     table_numbers: list[int] | None = Field(default=None, max_length=5000)
-    exception_reason: Literal["Rain", "Water shortage", "Machine breakdown", "Access restriction", "Safety stand-down", "Other"] | None = None
+    exception_reason: WashingExceptionReason | None = None
     remarks: str | None = Field(default=None, max_length=4000)
     # Turn a marked "+ Extra cleaning" entry into an ordinary cleaning day, or back. Entries marked
     # extra never count towards compliance; cleaning done after the three cycles are complete is an

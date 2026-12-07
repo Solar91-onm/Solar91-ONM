@@ -331,15 +331,28 @@
                   </select>
                 </div>
                 <div data-date-range-view style="display:none;">
-                  <div class="ep-date-range">
+                  <div class="ep-date-mode" role="group" aria-label="Date selection mode">
+                    <button type="button" data-date-mode="range" class="is-active" aria-pressed="true">From–To</button>
+                    <button type="button" data-date-mode="single" aria-pressed="false">One day</button>
+                  </div>
+                  <div class="ep-date-range" data-date-range-inputs>
                     <label><span>From</span><input class="ep-filter__select ep-filter__select--compact" type="date" data-date-from aria-label="From date" /></label>
                     <span class="ep-date-sep">–</span>
                     <label><span>To</span><input class="ep-filter__select ep-filter__select--compact" type="date" data-date-to aria-label="To date" /></label>
+                  </div>
+                  <div class="ep-date-range" data-date-single-inputs style="display:none;">
+                    <label><span>On</span><input class="ep-filter__select ep-filter__select--compact" type="date" data-date-on aria-label="Single date" /></label>
                   </div>
                 </div>
               </div>
               <button type="button" class="ep-filter__select" data-overview-clear-view>Clear view</button>
             </div>
+            <!-- What the date filter is doing: loading, the period on screen, or why a chosen
+                 period was refused. overview.js has always written here (rangeStatus); the
+                 element was dropped when this filter bar was rebuilt, which left every one of
+                 those messages — including "the end date cannot be in the future" — with
+                 nowhere to appear, so a refused date looked like a filter that did nothing. -->
+            <p class="ep-overview-range-status" data-overview-range-status role="status" aria-live="polite"></p>
 
             <!-- Metric cards: operations metrics plus the empty Generation tile scaffold. -->
             <div class="ep-panel">

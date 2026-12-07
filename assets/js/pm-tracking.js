@@ -344,7 +344,7 @@
     form.querySelectorAll('[data-pmx-photo-btn][data-item-id]').forEach(b=>{
       const photo=pointSlot(a,b.dataset.itemId,b.dataset.phase,b.dataset.slot);
       const retryHere=pending&&retry.itemId===b.dataset.itemId&&Number(retry.slot)===Number(b.dataset.slot);
-      const waitingForBefore=b.dataset.phase==='after'&&!phaseComplete(a,b.dataset.itemId,'before')&&!photo;
+      const waitingForBefore=b.dataset.phase==='after'&&!phaseComplete(a,b.dataset.itemId,'before')&&!photo&&!photosWaived(a);
       const notOkAfter=form.matches('[data-pmx-submit-form]')&&b.dataset.phase==='after'&&
         b.closest('[data-pmx-check]')?.querySelector('select')?.value==='Not OK';
       b.disabled=!!s.photoBusy||(pending&&!retryHere)||(waitingForBefore&&!photo)||(notOkAfter&&!photo);
@@ -396,6 +396,11 @@
   const PM_SLOTS=2, PM_SLOT_LIST=Array.from({length:PM_SLOTS},(_,i)=>i+1);
   function phaseCount(a,id,phase){return PM_SLOT_LIST.filter(slot=>pointSlot(a,id,phase,slot)).length;}
   function phaseComplete(a,id,phase){return phaseCount(a,id,phase)===PM_SLOTS;}
+  /* The O&M Head may waive checkpoint photos for a range of PM dates (Manage PM schedule →
+     "Allow PM records without checkpoint photos"). The server then accepts an After photo with
+     no Before photo and a submission with neither, so the screen must stop blocking them too:
+     a waiver that the engineer cannot act on is not a waiver. */
+  function photosWaived(a){return !!a?.photo_waiver;}
   function photoEvidenceStats(a,form){
     let captured=0,required=0;
     (a.checklistItemIds||[]).forEach((id,index)=>{
@@ -423,10 +428,10 @@
       const required=phase==='before'?'OK / Not OK':'OK';
       const photos=PM_SLOT_LIST.map(slot=>{
         const photo=pointSlot(a,id,phase,slot);
-        const waits=phase==='after'&&!phaseComplete(a,id,'before')&&!photo;
+        const waits=phase==='after'&&!phaseComplete(a,id,'before')&&!photo&&!photosWaived(a);
         const notOkAfter=phase==='after'&&savedResult==='Not OK'&&!photo;
         const taken=photo&&stamp(photo.at);
-        return `<div class="s91pm-photo-slot"><small data-pmx-slot-state>Photo ${slot} · ${photo?(taken?'Captured '+e(taken):'Captured'):'Not captured'}</small><button type="button" class="s91pm-btn s91pm-outline" data-pmx-photo-btn data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}" aria-label="${photo?'View':'Add'} ${phase} photo ${slot}"${waits||notOkAfter?' disabled title="'+(notOkAfter?'Capture After photos only after rectification.':`Capture all ${PM_SLOTS} Before photos first`)+'"':''}>${waits?'Before photos first':notOkAfter?'After rectification':`${photo?'View':'Add'} ${slot}`}</button>${photo?.photo_id?`<button type="button" class="s91pm-btn s91pm-outline" data-pmx-retake data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}"${phase==='after'&&!phaseComplete(a,id,'before')?` disabled title="Capture all ${PM_SLOTS} Before photos first"`:''}>Retake ${phase} ${slot}</button>`:''}</div>`;
+        return `<div class="s91pm-photo-slot"><small data-pmx-slot-state>Photo ${slot} · ${photo?(taken?'Captured '+e(taken):'Captured'):'Not captured'}</small><button type="button" class="s91pm-btn s91pm-outline" data-pmx-photo-btn data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}" aria-label="${photo?'View':'Add'} ${phase} photo ${slot}"${waits||notOkAfter?' disabled title="'+(notOkAfter?'Capture After photos only after rectification.':`Capture all ${PM_SLOTS} Before photos first`)+'"':''}>${waits?'Before photos first':notOkAfter?'After rectification':`${photo?'View':'Add'} ${slot}`}</button>${photo?.photo_id?`<button type="button" class="s91pm-btn s91pm-outline" data-pmx-retake data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}"${phase==='after'&&!phaseComplete(a,id,'before')&&!photosWaived(a)?` disabled title="Capture all ${PM_SLOTS} Before photos first"`:''}>Retake ${phase} ${slot}</button>`:''}</div>`;
       }).join('');
       return `<div class="s91pm-photo-phase" data-pmx-photo-phase><strong>${phase==='before'?'Before':'After'} photos · <span data-pmx-phase-count>${phaseCount(a,id,phase)}/${PM_SLOTS}</span> · required for ${required}</strong><div class="s91pm-photo-grid">${photos}</div></div>`;
     }).join('');
@@ -496,6 +501,12 @@
     const d=document.createElement('dialog');d.className='s91pm-editor';d.setAttribute('aria-labelledby','pm-editor-title');
     document.body.append(d);const base='/api/pm-plan/schedules';let model=null,scope='future',draft={},preview=null,working=false,code='',period=s.month,seq=0,plantOptions=[];
     const bulkEnabled=s.data?.role==='O&M Head';let bulkRows=[],bulkPlants=[],bulkLoaded=false,bulkLoading=false,bulkError='',bulkMessage='',bulkOpen=false,bulkSearch='',bulkReason='',bulkPeriod=s.month,bulkSelected=new Set(),bulkSeq=0;
+    // Photo-evidence waivers: PM dates whose checkpoint photos may be missing. O&M Head only,
+    // same as the batch authorization above, and in the same dialog so there is one place the
+    // O&M Head goes when a record cannot be completed.
+    const wvBase='/api/pm-plan/tracking/photo-waivers';
+    let wvRows=[],wvLoaded=false,wvLoading=false,wvError='',wvMessage='',wvOpen=false,
+        wvFrom='',wvTo='',wvReason='',wvToday='',wvMax=0,wvMaxDays=0,wvSeq=0;
     const key=x=>x.equipment+'|'+(x.inverter_no||'');const label=x=>x.inverter_no?'Inverter '+x.inverter_no:x.equipment;
     const dirty=()=>Object.keys(draft).length>0;
     function close(){if(working)return;if(dirty()&&!global.confirm('Discard unsaved schedule changes?'))return;d.close();}
@@ -512,6 +523,26 @@
       });
       return `<details class="s91pm-editor-bulk" data-ed-bulk-panel ${bulkOpen?'open':''}><summary>Unlock multiple blocked activities</summary><p>O&amp;M Head one-time authorization for checked activities only. Dates and earlier activity statuses stay unchanged.</p><label>Activity month<input type="month" data-ed-bulk-period value="${e(bulkPeriod)}" ${working?'disabled':''}></label>${bulkError?`<p role="alert" class="s91pm-editor-message">${e(bulkError)} <button type="button" data-ed="bulk-retry">Refresh activities</button></p>`:''}${bulkMessage?`<p role="status" class="s91pm-editor-message">${e(bulkMessage)}</p>`:''}${bulkLoading?'<p role="status">Loading blocked activities…</p>':bulkLoaded?`<label>Search plant, code or equipment<input type="search" data-ed-bulk-search value="${e(bulkSearch)}" placeholder="Plant name, code or equipment"></label><p data-ed-bulk-count role="status">${shown.length} shown · ${candidates.length} eligible activities · ${bulkSelected.size} selected</p><div class="s91pm-editor-bulk-list">${shown.map(activity=>{const plant=byId.get(activity.plant_id),plantLabel=plant?`${plant.name} · ${plant.site_code}`:activity.plant_id;const searchText=[plantLabel,activity.equipment,activity.equipment_id,activity.date,activity.blocker.equipment_id,activity.blocker.date].join(' ').toLowerCase();return `<label class="s91pm-editor-bulk-row" data-ed-bulk-row data-search="${e(searchText)}"><input type="checkbox" data-ed-bulk-check value="${e(activity.id)}" ${bulkSelected.has(activity.id)?'checked':''} ${working?'disabled':''}><span><b>${e(plantLabel)} · ${e(activity.equipment_id)} · ${dlabel(activity.date)}</b><small>${e(activity.equipment)} · blocked by ${e(activity.blocker.equipment_id)} · ${dlabel(activity.blocker.date)}</small></span></label>`;}).join('')}</div><p class="s91pm-foot" data-ed-bulk-empty ${shown.length?'hidden':''}>No blocked activities match this search.</p><label>Reason for this batch<textarea data-ed-bulk-reason rows="3" maxlength="4000" placeholder="Why are these selected activities being authorized?">${e(bulkReason)}</textarea></label><p class="s91pm-foot" data-ed-bulk-limit hidden>Select no more than 200 activities per batch.</p><p class="s91pm-foot">Each authorization applies only to its selected activity.</p><button type="button" class="s91pm-primary" data-ed="bulk-grant" ${working||!bulkSelected.size||bulkSelected.size>200||!bulkReason.trim()?'disabled':''}>Authorize ${bulkSelected.size} selected activities</button><button type="button" data-ed="bulk-retry" ${working?'disabled':''}>Refresh activities</button>`:'<button type="button" data-ed="bulk-retry">Load blocked activities</button>'}</details>`;
     }
+    function renderWaivers(){
+      const rows=wvRows.map(w=>`<li class="s91pm-editor-waiver-row"><span><b>${e(dlabel(w.from))} – ${e(dlabel(w.to))}</b><small>${e(w.reason||'No reason recorded')}${w.set_by?' · '+e(w.set_by):''}${w.set_at?' · '+e(w.set_at):''}</small></span><button type="button" data-ed="wv-remove" data-wv-from="${e(w.from)}" data-wv-to="${e(w.to)}" ${working?'disabled':''}>Remove</button></li>`).join('');
+      const full=wvMax&&wvRows.length>=wvMax;
+      const ready=wvFrom&&wvTo&&wvFrom<=wvTo&&(!wvToday||wvTo<=wvToday)&&wvReason.trim();
+      return `<details class="s91pm-editor-waiver" data-ed-wv-panel ${wvOpen?'open':''}><summary>Allow PM records without checkpoint photos</summary>`+
+        `<p>For PM visits on the dates you choose, the record can be submitted even though its Before photos, its After photos, or both were never taken. Use it when the work was done but the photos were not.</p>`+
+        `<p class="s91pm-foot"><b>These records will carry no photo evidence.</b> The checklist results, inspection date and approval route are unchanged. Dates are the <b>PM visit dates</b>, not the days the photos are uploaded, and cannot run past ${e(wvToday||'today')} — a waiver only covers visits that have already happened. Every waiver, and every record submitted under one, is written to the audit log.</p>`+
+        (wvError?`<p role="alert" class="s91pm-editor-message">${e(wvError)} <button type="button" data-ed="wv-retry">Retry</button></p>`:'')+
+        (wvMessage?`<p role="status" class="s91pm-editor-message">${e(wvMessage)}</p>`:'')+
+        (wvLoading?'<p role="status">Loading waived dates…</p>':wvLoaded?
+          `${wvRows.length?`<ul class="s91pm-editor-waiver-list">${rows}</ul>`:'<p class="s91pm-foot" data-ed-wv-empty>No dates are waived. Every PM visit needs its full set of checkpoint photos.</p>'}`+
+          `<div class="s91pm-editor-waiver-add"><label>First PM date<input type="date" data-ed-wv-from value="${e(wvFrom)}" max="${e(wvToday)}" ${working||full?'disabled':''}></label>`+
+          `<label>Last PM date<input type="date" data-ed-wv-to value="${e(wvTo)}" max="${e(wvToday)}" ${working||full?'disabled':''}></label></div>`+
+          `<label>Reason<textarea data-ed-wv-reason rows="2" maxlength="500" placeholder="Why can these visits be completed without their photos?" ${working||full?'disabled':''}>${e(wvReason)}</textarea></label>`+
+          (full?`<p class="s91pm-foot">Keep to ${wvMax} waivers or fewer; remove one that is no longer needed first.</p>`:
+            `<p class="s91pm-foot">A waiver covers at most ${wvMaxDays} days. Add another window for a longer backlog.</p>`)+
+          `<button type="button" class="s91pm-primary" data-ed="wv-add" ${working||full||!ready?'disabled':''}>Waive photos for these PM dates</button>`
+        :'<button type="button" data-ed="wv-retry">Load waived dates</button>')+
+        `</details>`;
+    }
     function drawSchedule(message=''){
       if(!d.isConnected)return;
       const monthDays=new Date(Date.UTC(+period.slice(0,4),+period.slice(5,7),0)).getUTCDate();
@@ -526,7 +557,7 @@
       if(bulkEnabled){
         const panel=document.createElement('section');
         panel.className='s91pm-editor-bulk-wrap';
-        panel.innerHTML=renderBulk();
+        panel.innerHTML=renderBulk()+renderWaivers();
         d.querySelector('.s91pm-editor-body')?.append(panel);
       }
     }
@@ -543,6 +574,19 @@
         if(token===bulkSeq){bulkLoading=false;draw();}
       }
     }
+    async function readWaivers(){
+      const token=++wvSeq;wvLoading=true;wvError='';wvLoaded=false;draw();
+      try{
+        const result=await api().request(wvBase);
+        if(token!==wvSeq||!d.isConnected)return;
+        if(!Array.isArray(result.waivers))throw new Error('The waived dates could not be read. Retry.');
+        wvRows=result.waivers;wvToday=result.today||'';wvMax=result.maxWaivers||0;wvMaxDays=result.maxWindowDays||0;wvLoaded=true;
+      }catch(err){
+        if(token===wvSeq)wvError=err?.message||'The waived dates could not be loaded.';
+      }finally{
+        if(token===wvSeq){wvLoading=false;draw();}
+      }
+    }
     function syncBulkControls(){
       const count=d.querySelector('[data-ed-bulk-count]');
       if(count){
@@ -554,6 +598,15 @@
       if(limit)limit.hidden=bulkSelected.size<=200;
       const button=d.querySelector('[data-ed="bulk-grant"]');
       if(button){button.disabled=working||!bulkSelected.size||bulkSelected.size>200||!bulkReason.trim();button.textContent=`Authorize ${bulkSelected.size} selected activities`;}
+    }
+    function syncWaiverControls(){
+      // Enable/disable in place rather than redrawing: a redraw while someone is typing the
+      // reason or picking a date takes the focus out from under them.
+      const button=d.querySelector('[data-ed="wv-add"]');
+      if(!button)return;
+      const full=wvMax&&wvRows.length>=wvMax;
+      const ready=wvFrom&&wvTo&&wvFrom<=wvTo&&(!wvToday||wvTo<=wvToday)&&wvReason.trim();
+      button.disabled=!!(working||full||!ready);
     }
     function filterBulkRows(){
       const query=bulkSearch.trim().toLowerCase();let visible=0;
@@ -568,9 +621,11 @@
     async function read(){const token=++seq;model=null;draft={};preview=null;working=true;draw('Loading schedule…');try{if(code){const result=await api().request(base+'/'+encodeURIComponent(code)+'?month='+encodeURIComponent(period));if(token!==seq)return;model=result;scope='future';} }catch(err){if(token===seq){working=false;draw(err.message);return;}}if(token===seq){working=false;draw();}}
     function payload(){return {month:period,mode:model.exists?'edit':'create',scope,changes:model.items.filter(x=>Object.hasOwn(draft,key(x))&&draft[key(x)]!==(scope==='future'?x.rule_day:x.day)).map(x=>({equipment:x.equipment,inverter_no:x.inverter_no,day:draft[key(x)]}))};}
     d.addEventListener('toggle',ev=>{if(!bulkEnabled||!ev.target.matches?.('[data-ed-bulk-panel]'))return;bulkOpen=ev.target.open;if(bulkOpen&&!bulkLoaded&&!bulkLoading)readBulk();},true);
+    d.addEventListener('toggle',ev=>{if(!bulkEnabled||!ev.target.matches?.('[data-ed-wv-panel]'))return;wvOpen=ev.target.open;if(wvOpen&&!wvLoaded&&!wvLoading)readWaivers();},true);
     d.addEventListener('input',ev=>{
       if(ev.target.matches('[data-ed-bulk-search]')){bulkSearch=ev.target.value;filterBulkRows();return;}
-      if(ev.target.matches('[data-ed-bulk-reason]')){bulkReason=ev.target.value;syncBulkControls();}
+      if(ev.target.matches('[data-ed-bulk-reason]')){bulkReason=ev.target.value;syncBulkControls();return;}
+      if(ev.target.matches('[data-ed-wv-reason]')){wvReason=ev.target.value;syncWaiverControls();}
     });
     d.addEventListener('change',ev=>{
       const el=ev.target;
@@ -583,9 +638,36 @@
         if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(el.value)){bulkError='Choose a valid activity month.';draw();return;}
         bulkPeriod=el.value;bulkMessage='';readBulk();
       }
+      if(el.matches('[data-ed-wv-from]')){wvFrom=el.value;wvMessage='';syncWaiverControls();return;}
+      if(el.matches('[data-ed-wv-to]')){wvTo=el.value;wvMessage='';syncWaiverControls();}
     });
     d.addEventListener('click',async ev=>{
-      const action=ev.target.closest('[data-ed]')?.dataset.ed;
+      const node=ev.target.closest('[data-ed]');
+      const action=node?.dataset.ed;
+      if(action==='wv-retry'){if(!working&&!wvLoading)await readWaivers();return;}
+      if(action==='wv-remove'){
+        if(working)return;
+        const from=node.dataset.wvFrom,to=node.dataset.wvTo;
+        if(!global.confirm('Require checkpoint photos again for PM visits from '+from+' to '+to+'?'))return;
+        working=true;wvError='';wvMessage='';draw();
+        try{
+          const result=await api().request(wvBase+'?start='+encodeURIComponent(from)+'&end='+encodeURIComponent(to),{method:'DELETE'});
+          working=false;wvRows=result.waivers||[];
+          wvMessage='Checkpoint photos are required again for '+from+' to '+to+'.';
+        }catch(err){working=false;wvError=err?.message||'The waiver could not be removed.';}
+        draw();return;
+      }
+      if(action==='wv-add'){
+        if(working||!wvFrom||!wvTo||!wvReason.trim())return;
+        working=true;wvError='';wvMessage='';draw();
+        try{
+          const result=await api().request(wvBase,{method:'POST',body:{start:wvFrom,end:wvTo,reason:wvReason.trim()}});
+          working=false;wvRows=result.waivers||[];
+          wvMessage='PM visits from '+wvFrom+' to '+wvTo+' can now be completed without their checkpoint photos.';
+          wvFrom='';wvTo='';wvReason='';
+        }catch(err){working=false;wvError=err?.message||'The waiver could not be saved.';}
+        draw();return;
+      }
       if(action==='bulk-retry'){if(!working&&!bulkLoading)await readBulk();return;}
       if(action!=='bulk-grant')return;
       if(working)return;
@@ -794,7 +876,13 @@
         });
         const missingBefore=[],missingAfter=[];
         payload.checks.forEach((c,i)=>{if(c.result==='N/A')return;const id=c.item_id;if(!phaseComplete(a,id,'before'))missingBefore.push(i+1);if(c.result==='OK'&&!phaseComplete(a,id,'after'))missingAfter.push(i+1);});
-        if(missingBefore.length||missingAfter.length){global.Solar91PortalToast?.error('Checkpoint evidence required',[missingBefore.length?'Before: '+missingBefore.join(', '):'',missingAfter.length?'After: '+missingAfter.join(', '):''].filter(Boolean).join(' · '));return;}
+        // Same rule as the server: a waived PM date submits without its checkpoint photos. The
+        // engineer is told what is going on record, because this is the one screen where that
+        // is still their decision to reconsider.
+        if((missingBefore.length||missingAfter.length)&&photosWaived(a)){
+          const gaps=[missingBefore.length?'Before: '+missingBefore.join(', '):'',missingAfter.length?'After: '+missingAfter.join(', '):''].filter(Boolean).join(' · ');
+          if(!global.confirm('This PM date is waived, so this record will be submitted without these photos ('+gaps+').\n\nIt will be logged as submitted without checkpoint photos. Continue?'))return;
+        }else if(missingBefore.length||missingAfter.length){global.Solar91PortalToast?.error('Checkpoint evidence required',[missingBefore.length?'Before: '+missingBefore.join(', '):'',missingAfter.length?'After: '+missingAfter.join(', '):''].filter(Boolean).join(' · '));return;}
         if(invalidReading){global.Solar91PortalToast?.error('Incomplete measurement','Enter both a numeric value and unit, or clear the optional reading.');return;}
       }
       const errNode=document.createElement('p');errNode.className='s91pm-form-error';errNode.setAttribute('role','alert');form.querySelector('.s91pm-form-error')?.remove();

@@ -1797,7 +1797,10 @@
     return !row.report && !row.error && !row.full && (row.zero || row.numbers.length > 0);
   }
 
-  var NOT_DONE_REASONS = ["Rain", "Water shortage", "Machine breakdown", "Access restriction", "Safety stand-down", "Other"];
+  // The "Not done" reasons, in the order the O&M team reads them. Must stay identical to
+  // WashingExceptionReason in app/scheduled/schemas.py: a reason this list offers but that
+  // Literal does not is a 422 on save. "Other" stays last.
+  var NOT_DONE_REASONS = ["Rain", "Water shortage", "Water pipeline connection pending", "Water flexible pipe unavailable", "High water tanker rates", "MOP unavailable", "Water tank fitting pending", "Machine breakdown", "Access restriction", "Safety stand-down", "Other"];
 
   /** Inline editor for one saved day. Confirmed days stay confirmed: the server keeps the review, audits the change and
    *  moves the following days' table numbers and cycles to match. */
