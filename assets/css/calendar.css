@@ -1643,6 +1643,72 @@
   margin: 12px 10px;
 }
 
+/* The review decision: one row, Approve solid and Reject outlined, each with its own icon.
+   Sized for a thumb on a phone (40px) and kept on one line so the pair reads as a single choice. */
+.ep-calendar__review-actions {
+  align-items: center;
+  gap: 10px;
+}
+
+.ep-calendar__review-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 18px;
+  border: 1.5px solid transparent;
+  border-radius: 10px;
+  background: var(--ep-bg);
+  font: inherit;
+  font-size: var(--ep-fs-sm);
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ep-calendar__review-btn:disabled {
+  opacity: .6;
+  cursor: not-allowed;
+}
+
+.ep-calendar__review-btn:focus-visible {
+  outline: 2px solid var(--ep-accent-ring);
+  outline-offset: 2px;
+}
+
+.ep-calendar__review-btn--approve {
+  border-color: #157a2b;
+  background: #157a2b;
+  color: var(--ep-text-inverse);
+}
+
+.ep-calendar__review-btn--approve:not(:disabled):hover {
+  border-color: #0f5f21;
+  background: #0f5f21;
+}
+
+.ep-calendar__review-btn--reject {
+  border-color: #d92d20;
+  color: #d92d20;
+}
+
+.ep-calendar__review-btn--reject:not(:disabled):hover {
+  background: #fef3f2;
+}
+
+.ep-calendar__review-icon {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .ep-calendar__extra-delete-warning {
   margin: 12px 10px 6px;
   color: #b42318;
@@ -1761,6 +1827,19 @@
 }
 
 .ep-calendar__record-row--saved { background: var(--ep-bg-muted); }
+
+/* A saved row's second line: the status on the left, under Day, and the decision beside it.
+   Without this the actions land in the 72px Tables column and stack into a narrow pair. */
+.ep-calendar__record-row--saved > .ep-calendar__detail-note {
+  margin: 0;
+  align-self: center;
+  font-style: italic;
+}
+
+.ep-calendar__record-row--saved > .ep-calendar__review-actions {
+  grid-column: 2 / -1;
+  margin: 0;
+}
 .ep-calendar__record-row label strong { color: var(--ep-text-strong); }
 .ep-calendar__record-count { font-weight: 700; }
 .ep-calendar__record-range { display: flex; align-items: center; gap: 7px; }
@@ -1789,19 +1868,25 @@
 .ep-calendar__record-remark-cell { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .ep-calendar__record-remark-cell > span { min-width: 0; overflow-wrap: anywhere; }
 .ep-calendar__record-edit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   flex: none;
-  min-height: 30px;
-  padding: 0 12px;
-  border: 1px solid var(--ep-border);
-  border-radius: var(--ep-radius-sm);
+  min-height: 32px;
+  padding: 0 14px;
+  border: 1.5px solid #9fd3ad;
+  border-radius: 10px;
   background: var(--ep-bg);
   color: var(--ep-accent-strong);
   font: inherit;
   font-size: var(--ep-fs-xs);
   font-weight: 700;
+  line-height: 1;
   cursor: pointer;
 }
-.ep-calendar__record-edit:hover { background: var(--ep-bg-muted); }
+.ep-calendar__record-edit:hover { border-color: var(--ep-accent-strong); background: #f3faf5; }
+.ep-calendar__record-edit .ep-calendar__review-icon { width: 15px; height: 15px; }
 .ep-calendar__record-row--editing { background: var(--ep-bg-muted); border-color: var(--ep-accent-strong); }
 .ep-calendar__record-row--editing select {
   width: 100%;

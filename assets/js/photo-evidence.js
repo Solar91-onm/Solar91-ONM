@@ -2,9 +2,11 @@
   "use strict";
 
   var MAX_IMAGE_SIDE = 1600;
-  var TARGET_MAX_BYTES = 400 * 1024;
+  var TARGET_MAX_BYTES = 300 * 1024;
   var PHOTO_QUALITY = 0.8;
-  var MIN_PHOTO_QUALITY = 0.75;
+  // Walked only when the first encode overshoots the target. Each step is a full re-encode on a phone,
+  // so there are two of them, far enough apart to matter, and the floor keeps evidence readable.
+  var RETRY_QUALITIES = [0.62, 0.5];
 
   function submissionId() {
     if (global.crypto && typeof global.crypto.randomUUID === "function") return global.crypto.randomUUID();
@@ -79,14 +81,24 @@
     return (file.name || "photo").replace(/\.[^.]+$/, "") + extension;
   }
 
-  function smallerAtMinimumQuality(canvas, first, type, redraw) {
-    if (first.size <= TARGET_MAX_BYTES) return Promise.resolve(first);
-    if (redraw) redraw();
-    return canvasBlob(canvas, type, MIN_PHOTO_QUALITY).then(function (candidate) {
-      return candidate.type === type && candidate.size < first.size ? candidate : first;
-    }).catch(function () {
-      return first;
-    });
+  /**
+   * Bring the encode within the upload target, best effort.
+   *
+   * The quality steps run only while the photo is still over the target, and the smallest result wins even
+   * when none of them fits -- a photo that will not compress is still uploaded far smaller than it arrived,
+   * and the server applies its own storage budget to whatever lands there.
+   */
+  function withinTarget(canvas, first, type) {
+    return RETRY_QUALITIES.reduce(function (pending, quality) {
+      return pending.then(function (best) {
+        if (best.size <= TARGET_MAX_BYTES) return best;
+        return canvasBlob(canvas, type, quality).then(function (candidate) {
+          return candidate.type === type && candidate.size < best.size ? candidate : best;
+        }, function () {
+          return best;
+        });
+      });
+    }, Promise.resolve(first));
   }
 
   function compressPhoto(file) {
@@ -143,14 +155,14 @@
         draw(true);
         return canvasBlob(canvas, "image/jpeg", PHOTO_QUALITY).then(function (blob) {
           if (blob.type !== "image/jpeg") throw new Error("JPEG photo encoding is unavailable.");
-          return smallerAtMinimumQuality(canvas, blob, "image/jpeg").then(function (best) {
+          return withinTarget(canvas, blob, "image/jpeg").then(function (best) {
             return { blob: best, name: fileName(file, ".jpg") };
           });
         });
       }
       return canvasBlob(canvas, "image/webp", PHOTO_QUALITY).then(function (blob) {
         if (blob.type !== "image/webp") return encodeJpeg();
-        return smallerAtMinimumQuality(canvas, blob, "image/webp").then(function (best) {
+        return withinTarget(canvas, blob, "image/webp").then(function (best) {
           return { blob: best, name: fileName(file, ".webp") };
         });
       }, function () {
@@ -249,8 +261,69 @@
     });
   }
 
-  function loadThumbnail(image) {
-    image.dataset.photoLoading = "true";
+  /**
+   * Thumbnails load in one request, not one request each.
+   *
+   * A reviewer opening a day's work sees eight photos. One request per photo meant eight browser
+   * round trips, each waiting on its own Storage download before any picture appeared. The images
+   * that come into view together are collected over one frame and asked for together; the server
+   * fetches them from Storage in parallel and answers once. Anything the batch cannot serve falls
+   * back to the single-photo route, so a failure costs a slower load, never a missing photo.
+   */
+  var THUMBNAIL_URL = /^\/api\/photos\/([0-9a-fA-F-]{36})\/image\?size=thumb$/;
+  var THUMBNAIL_BATCH_LIMIT = 16;
+  var THUMBNAIL_BATCH_MS = 30;
+  var pendingThumbnails = [];
+  var thumbnailTimer = null;
+
+  function fetchJSON(url) {
+    if (typeof global.s91AuthToken !== "function") {
+      return Promise.reject(new Error("Solar91 sign-in is not ready. Reload the page."));
+    }
+    return global.s91AuthToken().then(function (token) {
+      var headers = {};
+      if (token) headers.Authorization = "Bearer " + token;
+      return fetch(url, { headers: headers });
+    }).then(function (response) {
+      if (!response.ok) throw new Error("Photos could not be loaded.");
+      return response.json();
+    });
+  }
+
+  function drawThumbnail(image, contentType, base64) {
+    if (!image.isConnected) return;
+    image.src = "data:" + (contentType || "image/webp") + ";base64," + base64;
+    image.dataset.photoLoaded = "true";
+  }
+
+  function flushThumbnails() {
+    if (thumbnailTimer) {
+      global.clearTimeout(thumbnailTimer);
+      thumbnailTimer = null;
+    }
+    var batch = pendingThumbnails.splice(0, THUMBNAIL_BATCH_LIMIT);
+    if (!batch.length) return;
+    if (pendingThumbnails.length) thumbnailTimer = global.setTimeout(flushThumbnails, 0);
+    if (batch.length === 1) {
+      loadThumbnailAlone(batch[0].image);
+      return;
+    }
+    fetchJSON("/api/photos/thumbnails?ids=" + batch.map(function (item) {
+      return encodeURIComponent(item.id);
+    }).join(",")).then(function (result) {
+      var byId = {};
+      (result && result.items || []).forEach(function (item) { byId[String(item.id)] = item; });
+      batch.forEach(function (entry) {
+        var item = byId[entry.id];
+        if (item && item.data) drawThumbnail(entry.image, item.contentType, item.data);
+        else loadThumbnailAlone(entry.image);
+      });
+    }).catch(function () {
+      batch.forEach(function (entry) { loadThumbnailAlone(entry.image); });
+    });
+  }
+
+  function loadThumbnailAlone(image) {
     fetchBlob(image.dataset.photoSrc).then(function (blob) {
       if (!image.isConnected) return;
       var url=global.URL.createObjectURL(blob);
@@ -262,6 +335,21 @@
     }).catch(function () {
       image.alt = "Photo preview unavailable";
     });
+  }
+
+  function loadThumbnail(image) {
+    image.dataset.photoLoading = "true";
+    var match = THUMBNAIL_URL.exec(image.dataset.photoSrc || "");
+    if (!match) {
+      loadThumbnailAlone(image);
+      return;
+    }
+    pendingThumbnails.push({ image: image, id: match[1] });
+    if (pendingThumbnails.length >= THUMBNAIL_BATCH_LIMIT) {
+      flushThumbnails();
+      return;
+    }
+    if (!thumbnailTimer) thumbnailTimer = global.setTimeout(flushThumbnails, THUMBNAIL_BATCH_MS);
   }
 
   function open(photo) {

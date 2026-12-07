@@ -7,6 +7,14 @@ phone already produced within those limits and without metadata is stored byte-f
 second time. PNG sources are encoded as *lossless* WebP: PNG is chosen for screenshots and drawings whose exact
 pixels matter. Reports, PDFs and other fidelity-critical files belong in document storage, which is never
 recompressed.
+
+A stored copy also has a byte budget (PhotoSettings.max_bytes, set by the upload route; 0 disables it, which
+is what the thumbnail backfill script wants). A photo over the budget is re-encoded down a short quality
+ladder, and only if it is still over does it lose a dimension step -- so one oversized photo costs a few
+hundred milliseconds of CPU instead of a permanent share of a bucket that is capped at under a gigabyte.
+The budget also applies to a WebP arriving from the browser: an oversized one is no longer kept
+byte-for-byte, and a lossless PNG copy that will not fit is encoded lossily rather than filling the bucket.
+A photo is never rejected for being large: evidence always saves.
 """
 from __future__ import annotations
 
@@ -35,6 +43,8 @@ class PhotoSettings:
     thumb_side: int = 640
     thumb_quality: int = 70
     method: int = 4
+    max_bytes: int = 0      # storage budget for one stored photo; 0 keeps the single encode at `quality`
+    min_quality: int = 45   # the budget never pushes a stored photo below this
 
 
 @dataclass
@@ -72,6 +82,38 @@ def _webp(img: Image.Image, *, quality: int, method: int, lossless: bool, icc: b
     return out.getvalue()
 
 
+def _fits(size: int, settings: PhotoSettings) -> bool:
+    return settings.max_bytes <= 0 or size <= settings.max_bytes
+
+
+def _quality_ladder(settings: PhotoSettings) -> list[int]:
+    """Two steps, not ten: each one is a full re-encode on a small instance."""
+    middle = (settings.quality + settings.min_quality) // 2
+    return [q for q in (middle, settings.min_quality) if q < settings.quality]
+
+
+def _encode_stored(img: Image.Image, *, settings: PhotoSettings, lossless: bool, icc: bytes | None) -> bytes:
+    """The stored display copy, brought within the byte budget. May shrink `img` as a last step."""
+    if lossless:
+        out = _webp(img, quality=settings.quality, method=settings.method, lossless=True, icc=icc)
+        if _fits(len(out), settings):
+            return out
+        # Exact pixels lost the argument to the bucket: fall through to the lossy ladder.
+    best = _webp(img, quality=settings.quality, method=settings.method, lossless=False, icc=icc)
+    if _fits(len(best), settings):
+        return best
+    for quality in _quality_ladder(settings):
+        candidate = _webp(img, quality=quality, method=settings.method, lossless=False, icc=icc)
+        if len(candidate) < len(best):
+            best = candidate
+        if _fits(len(best), settings):
+            return best
+    # Still over at the floor quality: one dimension step (three quarters of each side, ~56% of the pixels).
+    img.thumbnail((max(1, round(max(img.size) * 0.75)),) * 2, Image.Resampling.LANCZOS)
+    candidate = _webp(img, quality=settings.min_quality, method=settings.method, lossless=False, icc=icc)
+    return candidate if len(candidate) < len(best) else best
+
+
 def optimize_photo(data: bytes, mime: str, settings: PhotoSettings) -> OptimizedPhoto:
     if not header_matches(mime, data):
         raise HTTPException(415, "The selected file is not a valid JPEG, PNG, or WebP photo")
@@ -91,7 +133,7 @@ def optimize_photo(data: bytes, mime: str, settings: PhotoSettings) -> Optimized
             icc = src.info.get("icc_profile")
             orientation = src.getexif().get(0x0112, 1)
             keep = (mime == "image/webp" and max(src.size) <= settings.max_side and orientation in (0, 1)
-                    and not src.info.get("exif") and not src.info.get("xmp"))
+                    and not src.info.get("exif") and not src.info.get("xmp") and _fits(len(data), settings))
             if mime == "image/jpeg":
                 # decode at 1/2–1/8 scale when the photo is far larger than needed (much less memory and CPU)
                 src.draft("RGB", (settings.max_side, settings.max_side))
@@ -101,7 +143,7 @@ def optimize_photo(data: bytes, mime: str, settings: PhotoSettings) -> Optimized
             stored = data
         else:
             img.thumbnail((settings.max_side, settings.max_side), Image.Resampling.LANCZOS)  # never enlarges
-            stored = _webp(img, quality=settings.quality, method=settings.method, lossless=mime == "image/png", icc=icc)
+            stored = _encode_stored(img, settings=settings, lossless=mime == "image/png", icc=icc)
         width, height = img.size
         img.thumbnail((settings.thumb_side, settings.thumb_side), Image.Resampling.LANCZOS)
         thumb = _webp(img, quality=settings.thumb_quality, method=settings.method, lossless=False, icc=icc)

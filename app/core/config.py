@@ -57,6 +57,11 @@ class Settings(BaseSettings):
     photo_thumb_side: int = 640
     photo_thumb_quality: int = 70
     photo_webp_method: int = 4  # 0 fastest … 6 smallest; 4 balances CPU on the small Render instance
+    # Storage budget for one stored photo. The browser already aims under 300 KB; this is the backstop that
+    # keeps an oversized upload (Safari's JPEG fallback, an older app version, a direct API call) from
+    # taking a permanent share of a bucket blocked at under a gigabyte. 0 disables the ladder.
+    photo_max_bytes: int = 400_000
+    photo_min_quality: int = 45  # the budget never pushes a stored photo below this
     photo_retention_days: int = 30
     storage_warn_bytes: int = 800_000_000
     storage_block_bytes: int = 950_000_000

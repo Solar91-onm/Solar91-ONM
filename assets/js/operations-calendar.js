@@ -1893,6 +1893,13 @@
     });
   }
 
+  /** Is this slot's Before photo already saved on the server? The After photo waits for it. */
+  function draftBeforeSaved(state, row, slot) {
+    return (state.recordPhotos["draft:" + row.date] || []).some(function (item) {
+      return item.phase === "before" && Number(item.slot) === slot;
+    });
+  }
+
   function renderDraftPhotoSlot(state, row, phase, slot) {
     var draftId = "draft:" + row.date;
     var photos = state.recordPhotos[draftId] || [];
@@ -1903,55 +1910,49 @@
     var pending = state.recordPendingPhotos[key];
     var busy = state.recordPhotoBusy[key];
     var error = state.recordPhotoErrors[key] || "";
+    var label = phase === "before" ? "Before" : "After";
+    var waits = phase === "after" && !photo && !draftBeforeSaved(state, row, slot);
     var controls = "";
     if (photo) {
       controls = '<button type="button" class="ep-calendar__photo-preview" data-washing-photo-open="' +
-        escape(photo.id) + '" data-washing-report="' + escape(draftId) + '" aria-label="Open Before photo slot ' +
-        slot + '"><img data-photo-src="' + escape(photo.thumbnailUrl) +
+        escape(photo.id) + '" data-washing-report="' + escape(draftId) + '" aria-label="Open ' + label +
+        ' photo slot ' + slot + '"><img data-photo-src="' + escape(photo.thumbnailUrl) +
         '" loading="lazy" width="' + Math.max(1, Number(photo.width) || 480) +
         '" height="' + Math.max(1, Number(photo.height) || 360) +
-        '" alt="Before photo ' + slot + '" /></button>' +
+        '" alt="' + label + ' photo ' + slot + '" /></button>' +
         '<small class="ep-calendar__photo-file">Saved · ' + escape(photo.uploader || "Unknown uploader") +
         (photo.uploadedAt ? ' · ' + escape(new Date(photo.uploadedAt).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})) : "") +
         '</small><div class="ep-calendar__photo-actions">' +
-        draftPhotoSource(row, "before", slot, "Replace Before " + slot) +
+        draftPhotoSource(row, phase, slot, "Replace " + label + " " + slot) +
         '<button type="button" class="ep-calendar__photo-remove" data-record-draft-photo-saved-remove="' +
-        escape(photo.id) + '" data-date="' + escape(row.date) + '" data-slot="' + slot +
-        '">Remove</button></div>';
+        escape(photo.id) + '" data-date="' + escape(row.date) + '" data-phase="' + phase +
+        '" data-slot="' + slot + '">Remove</button></div>';
     } else if (pending) {
       controls = '<span class="ep-calendar__photo-chosen" title="' + escape(pending.name) + '">' +
         (/^image\//.test(pending.type || "")
           ? '<img class="ep-calendar__photo-thumb" src="' +
-            escape(draftPhotoPreview(state, key, pending)) + '" alt="Selected Before photo" />'
+            escape(draftPhotoPreview(state, key, pending)) + '" alt="Selected ' + label + ' photo" />'
           : '<span class="ep-calendar__photo-file">' + escape(pending.name) + '</span>') +
         '</span>';
-    } else if (phase === "before") {
-      controls = draftPhotoSource(row, phase, slot, "Take Before " + slot);
+    } else if (waits) {
+      // The pair is the point: an After photo with no saved Before proves nothing about the work.
+      controls = '<span class="ep-calendar__photo-empty">Save Before ' + slot + ' first</span>';
     } else {
-      controls = global.Solar91PhotoEvidence.sourceControl({
-        label: "Take After " + slot,
-        describe: "after photo",
-        cameraOnly: true,
-        attrs: 'data-record-draft-photo data-date="' + escape(row.date) +
-          '" data-phase="after" data-slot="' + slot + '"'
-      });
+      controls = draftPhotoSource(row, phase, slot, "Take " + label + " " + slot);
     }
     if (busy) {
       return '<div class="ep-calendar__photo-slot is-busy" role="status">' +
         escape(state.recordPhotoProgress[key] || "Preparing photo…") + '</div>';
     }
     return '<div class="ep-calendar__photo-slot">' +
-      '<small class="ep-calendar__photo-tag">' + (phase === "before" ? "Before" : "After") +
+      '<small class="ep-calendar__photo-tag">' + label +
         ' · ' + escape(photoDateLabel(row.date)) + '</small>' + controls +
       (pending && error
         ? '<button type="button" class="ep-calendar__photo-remove" data-record-draft-photo-retry="' +
           escape(row.date) + '" data-phase="' + phase + '" data-slot="' + slot + '">Retry upload</button>' +
           '<button type="button" class="ep-calendar__photo-remove" data-record-draft-photo-discard="' +
           escape(row.date) + '" data-phase="' + phase + '" data-slot="' + slot + '">Discard pending photo</button>'
-        : pending && phase === "after"
-          ? '<button type="button" class="ep-calendar__photo-remove" data-record-draft-photo-remove="' +
-            escape(row.date) + '" data-phase="after" data-slot="' + slot + '">Remove</button>'
-          : "") +
+        : "") +
       (error ? '<small class="ep-calendar__photo-error" role="alert">' + escape(error) + '</small>' : "") +
     '</div>';
   }
@@ -2001,10 +2002,16 @@
         (error ? '<small class="ep-calendar__photo-error" role="alert">' + escape(error) + '</small>' : "") +
       '</div>';
     }
+    // Same pairing rule as the day with no entry yet: the After photo waits for its Before photo.
+    var beforeSaved = phase !== "after" || photos.some(function (item) {
+      return item.phase === "before" && Number(item.slot) === slot;
+    });
     return '<div class="ep-calendar__photo-slot">' +
-      (report.can_add_evidence
-        ? photoSource(report.id, phase, slot, "Capture " + phase + " " + slot)
-        : '<span class="ep-calendar__photo-empty">Not captured</span>') +
+      (!report.can_add_evidence
+        ? '<span class="ep-calendar__photo-empty">Not captured</span>'
+        : !beforeSaved
+          ? '<span class="ep-calendar__photo-empty">Save Before ' + slot + ' first</span>'
+          : photoSource(report.id, phase, slot, "Capture " + phase + " " + slot)) +
       retryAction +
       (error ? '<small class="ep-calendar__photo-error" role="alert">' + escape(error) + '</small>' : "") +
     '</div>';
@@ -2027,15 +2034,19 @@
     var savedBefore = (state.recordPhotos[draftId] || []).filter(function (photo) {
       return photo.phase === "before";
     }).length;
-    var afterCount = [1, 2, 3, 4].filter(function (slot) {
-      return !!state.recordPendingPhotos[recordPhotoKey(draftId, "after", slot)];
+    var savedAfter = (state.recordPhotos[draftId] || []).filter(function (photo) {
+      return photo.phase === "after";
     }).length;
     var loading = state.recordPhotoLoading[draftId];
     var error = state.recordPhotoErrors[draftId];
+    // Today's row opens the step by default: the Before photos are taken before the work, which is
+    // before there is any reason to open the day's entry at all.
+    var today = state.washingDataToday || new Date().toISOString().slice(0, 10);
     return '<details class="ep-calendar__record-photos" data-record-draft-photos="' + escape(row.date) + '"' +
-      (opened ? " open" : "") + '><summary>Before photos · ' + savedBefore + '/4 saved · After photos · ' +
-      afterCount + '/4 selected</summary>' +
-      '<p class="ep-calendar__photo-message">Optional. Before photos save immediately and stay here until you save the entry. After photos upload with the entry; closing this sheet discards unsaved After photos.</p>' +
+      (opened || row.date === today || savedBefore || savedAfter ? " open" : "") +
+      '><summary>Before photos · ' + savedBefore + '/4 saved · After photos · ' +
+      savedAfter + '/4 saved</summary>' +
+      '<p class="ep-calendar__photo-message">Optional. Take the Before photos before the work starts and the After photos once it is done: each one saves the moment it is taken, and all of them move onto the day entry when you save it. An After photo needs its own Before photo saved first.</p>' +
       (loading ? '<p class="ep-calendar__photo-message" role="status">Loading saved Before photos…</p>' : "") +
       (error ? '<p class="ep-calendar__photo-error" role="alert">' + escape(error) +
         ' <button type="button" data-record-draft-photo-retry-load="' + escape(row.date) + '">Retry</button></p>' : "") +
@@ -2099,6 +2110,31 @@
     }
   }
 
+  /**
+   * Redraw one day's photo step, and nothing else.
+   *
+   * A full redraw of the record sheet rebuilds every row's <img data-photo-src>, which sends the
+   * thumbnails of every other day back through the loader. Upload progress ticks several times per
+   * photo, so that is the difference between one fetch and a dozen.
+   */
+  function updateDraftPhotoContent(host, state, reportDate) {
+    var node = host.querySelector('[data-record-draft-photos="' + reportDate + '"]');
+    var row = recordRows(state).find(function (item) {
+      return item.date === reportDate && !item.report;
+    });
+    if (!node || !row) {
+      renderView(host, state, active.context);
+      return;
+    }
+    var holder = global.document.createElement("div");
+    holder.innerHTML = renderDraftRecordPhotos(state, row);
+    var next = holder.firstElementChild;
+    if (!next) return;
+    next.open = node.open;   // never close the step under the engineer's hands
+    node.replaceWith(next);
+    if (global.Solar91PhotoEvidence) global.Solar91PhotoEvidence.watch(next);
+  }
+
   function loadRecordPhotos(host, state, reportId, retry) {
     if (!retry && state.recordPhotosLoaded[reportId]) {
       updateRecordPhotoContent(host, state, reportId);
@@ -2142,7 +2178,7 @@
     if (!retry && (state.recordPhotosLoaded[draftId] || state.recordPhotoLoading[draftId])) return;
     state.recordPhotoLoading[draftId] = true;
     delete state.recordPhotoErrors[draftId];
-    renderView(host, state, active.context);
+    updateDraftPhotoContent(host, state, reportDate);
     global.Solar91PortalAPI.request(
       "/api/photos?link=washing_draft&link_id=" +
       encodeURIComponent(state.washingPlant.plant_id + "|" + reportDate) +
@@ -2154,24 +2190,33 @@
       });
       state.recordPhotosLoaded[draftId] = true;
       state.recordPhotoLoading[draftId] = false;
-      renderView(host, state, active.context);
+      updateDraftPhotoContent(host, state, reportDate);
       if (global.Solar91PhotoEvidence) global.Solar91PhotoEvidence.watch(host);
     }).catch(function (error) {
       if (!active || active.host !== host || active.state !== state) return;
       state.recordPhotoLoading[draftId] = false;
       state.recordPhotoErrors[draftId] = error.message || "Saved Before photos could not be loaded.";
-      renderView(host, state, active.context);
+      updateDraftPhotoContent(host, state, reportDate);
     });
   }
 
-  function uploadDraftBeforePhoto(host, state, reportDate, slot, file) {
+  /**
+   * Save one draft photo for a day that has no entry yet.
+   *
+   * Both phases go to the server as they are taken, not at entry time: a Before photo taken in the
+   * morning is already saved when the engineer comes back to record the day, and the After photo
+   * carries the time the work actually finished. The server refuses an After photo whose Before
+   * photo is not saved, and `_attach_washing_photo_drafts` moves both onto the entry when it is made.
+   */
+  function uploadDraftPhoto(host, state, reportDate, phase, slot, file) {
     var draftId = "draft:" + reportDate;
-    var key = recordPhotoKey(draftId, "before", slot);
+    var key = recordPhotoKey(draftId, phase, slot);
+    var label = phase === "before" ? "Before" : "After";
     if (!file || state.recordPhotoBusy[key]) return Promise.resolve(false);
     if (!global.Solar91PhotoEvidence) {
       state.recordPendingPhotos[key] = file;
       state.recordPhotoErrors[key] = "Photo compression is unavailable. Reload and retry.";
-      renderView(host, state, active.context);
+      updateDraftPhotoContent(host, state, reportDate);
       return Promise.resolve(false);
     }
     state.recordPendingPhotos[key] = file;
@@ -2181,27 +2226,27 @@
       state.recordPhotoSubmissionIds.set(file, global.Solar91PhotoEvidence.submissionId());
     }
     delete state.recordPhotoErrors[key];
-    state.recordPhotoProgress[key] = "Preparing Before photo for upload…";
+    state.recordPhotoProgress[key] = "Preparing " + label + " photo for upload…";
     state.recordPhotoOpenId = draftId;
-    renderView(host, state, active.context);
+    updateDraftPhotoContent(host, state, reportDate);
     return global.Solar91PhotoEvidence.upload({
       plantId: state.washingPlant.plant_id,
       category: "washing",
       linkType: "washing_draft",
       linkId: state.washingPlant.plant_id + "|" + reportDate,
-      phase: "before",
+      phase: phase,
       slot: slot,
       files: [file],
       submissionId: state.recordPhotoSubmissionIds.get(file),
       onProgress: function (progress) {
         state.recordPhotoProgress[key] = progress.message;
-        if (active && active.host === host && active.state === state) renderView(host, state, active.context);
+        if (active && active.host === host && active.state === state) updateDraftPhotoContent(host, state, reportDate);
       }
     }).then(function (result) {
       if (!active || active.host !== host || active.state !== state) return false;
       var photo = result.records && result.records[0];
       state.recordPhotos[draftId] = (state.recordPhotos[draftId] || []).filter(function (item) {
-        return !(item.phase === "before" && Number(item.slot) === slot);
+        return !(item.phase === phase && Number(item.slot) === slot);
       });
       if (photo) state.recordPhotos[draftId].push(Object.assign({}, photo, { reportDate: reportDate }));
       state.recordPhotosLoaded[draftId] = true;
@@ -2210,15 +2255,15 @@
       delete state.recordPendingPhotos[key];
       delete state.recordPhotoErrors[key];
       if (result.storage_warning && isStorageAdministrator()) state.recordNotice = result.storage_warning;
-      renderView(host, state, active.context);
+      updateDraftPhotoContent(host, state, reportDate);
       if (global.Solar91PhotoEvidence) global.Solar91PhotoEvidence.watch(host);
       return true;
     }).catch(function (error) {
       if (!active || active.host !== host || active.state !== state) return false;
       state.recordPhotoBusy[key] = false;
       delete state.recordPhotoProgress[key];
-      state.recordPhotoErrors[key] = error.message || "Before photo upload failed. Retry or remove it.";
-      renderView(host, state, active.context);
+      state.recordPhotoErrors[key] = error.message || (label + " photo upload failed. Retry or remove it.");
+      updateDraftPhotoContent(host, state, reportDate);
       return false;
     });
   }
@@ -2354,7 +2399,7 @@
           escape(row.report.remarks || row.report.exception_reason || row.report.review_status) + '</span>' +
           (row.report.can_edit && !state.recordSaving
             ? '<button type="button" class="ep-calendar__record-edit" data-record-edit="' + escape(row.report.id) +
-              '" aria-label="Edit ' + escape(dateLabel) + '">Edit</button>'
+              '" aria-label="Edit ' + escape(dateLabel) + '">' + extras().icons.edit + '<span>Edit</span></button>'
             : "") + '</span>' +
           (row.report.review_status === "Pending"
             ? '<span class="ep-calendar__detail-note">Awaiting review</span>' : "") +
@@ -3109,7 +3154,7 @@
         var retryDraftKey = recordPhotoKey(
           "draft:" + retryDraftDate, retryDraftPhoto.dataset.phase, Number(retryDraftPhoto.dataset.slot)
         );
-        uploadDraftBeforePhoto(host, active.state, retryDraftDate,
+        uploadDraftPhoto(host, active.state, retryDraftDate, retryDraftPhoto.dataset.phase,
           Number(retryDraftPhoto.dataset.slot), active.state.recordPendingPhotos[retryDraftKey]);
         return;
       }
@@ -3170,7 +3215,8 @@
         var savedDraftDate = removeSavedDraftPhoto.dataset.date;
         var savedDraftId = removeSavedDraftPhoto.dataset.recordDraftPhotoSavedRemove;
         var savedDraftSlot = Number(removeSavedDraftPhoto.dataset.slot);
-        var savedDraftKey = recordPhotoKey("draft:" + savedDraftDate, "before", savedDraftSlot);
+        var savedDraftKey = recordPhotoKey("draft:" + savedDraftDate,
+          removeSavedDraftPhoto.dataset.phase || "before", savedDraftSlot);
         if (savedDraftState.recordPhotoBusy[savedDraftKey]) return;
         savedDraftState.recordPhotoBusy[savedDraftKey] = true;
         delete savedDraftState.recordPhotoErrors[savedDraftKey];
@@ -3706,12 +3752,7 @@
         });
         if (!draftRow || draftRow.full) return;
         draftState.recordPhotoOpenId = "draft:" + draftDate;
-        if (draftPhase === "before") {
-          uploadDraftBeforePhoto(host, draftState, draftDate, draftSlot, draftFile);
-        } else {
-          draftState.recordPendingPhotos[recordPhotoKey("draft:" + draftDate, draftPhase, draftSlot)] = draftFile;
-          renderView(host, draftState, active.context);
-        }
+        uploadDraftPhoto(host, draftState, draftDate, draftPhase, draftSlot, draftFile);
         return;
       }
       if (event.target.matches("[data-washing-photo-file]")) {

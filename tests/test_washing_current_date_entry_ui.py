@@ -84,10 +84,13 @@ def test_site_engineer_can_open_and_submit_missing_current_day_from_date_drawer(
         page.get_by_role("button", name="Record this date").click()
         row = page.locator(f'[data-record-date="{today}"]')
         photos = page.locator(f'[data-record-draft-photos="{today}"]')
-        photos.locator("summary").click()
-        assert "0/4 saved" in photos.locator("summary").inner_text()
+        # Today's step is open on arrival: the Before photos are taken before there is any reason
+        # to open the day's entry, so the engineer must not have to go looking for them.
+        assert photos.evaluate("node=>node.open") is True
+        assert "Before photos · 0/4 saved · After photos · 0/4 saved" in photos.locator("summary").inner_text()
         assert photos.locator('[data-record-draft-photo][data-phase="before"]').count() == 4
-        assert photos.locator('[data-record-draft-photo][data-phase="after"]').count() == 4
+        assert photos.locator('[data-record-draft-photo][data-phase="after"]').count() == 0,             "no After photo can be taken before its Before photo is saved"
+        assert photos.inner_text().count("Save Before") == 4
         photos.locator('[data-record-draft-photo][data-phase="before"][data-slot="1"]').set_input_files({
             "name": "before.jpg", "mimeType": "image/jpeg", "buffer": b"before-photo"
         })
@@ -106,16 +109,20 @@ def test_site_engineer_can_open_and_submit_missing_current_day_from_date_drawer(
         page.get_by_text("No Module Cleaning report recorded for this date.").wait_for()
         page.get_by_role("button", name="Record this date").click()
         photos = page.locator(f'[data-record-draft-photos="{today}"]')
-        photos.locator("summary").click()
         page.wait_for_function(
             "today=>document.querySelector('[data-record-draft-photos=\"'+today+'\"] summary').innerText.includes('1/4 saved')",
             arg=today,
         )
         assert page.evaluate("window.calls.filter(call=>call.url.includes('/api/photos?link=washing_draft')).length") >= 2
+        # The saved Before photo unlocks its own slot, and only its own.
+        assert photos.locator('[data-record-draft-photo][data-phase="after"]').count() == 1
+        assert photos.locator('[data-record-draft-photo][data-phase="after"][data-slot="1"]').count() == 1
         photos.locator('[data-record-draft-photo][data-phase="after"][data-slot="1"]').set_input_files({
             "name": "after.jpg", "mimeType": "image/jpeg", "buffer": b"after-photo"
         })
-        assert page.evaluate("window.uploaded.length") == 1
+        # The After photo saves when it is taken, not when the entry is written.
+        page.wait_for_function("window.uploaded.length===2")
+        assert "After photos · 1/4 saved" in photos.locator("summary").inner_text()
         row.locator("[data-record-list]").fill("1")
         assert "Before photos · 1/4 saved" in page.locator(
             f'[data-record-draft-photos="{today}"] summary'
@@ -125,8 +132,8 @@ def test_site_engineer_can_open_and_submit_missing_current_day_from_date_drawer(
         assert tags.count("Before · " + photo_date) == 4
         assert tags.count("After · " + photo_date) == 4
         page.locator('[data-calendar-action="save-record"]').click()
-        page.wait_for_function("window.uploaded.length===2")
         page.wait_for_timeout(250)
+        assert page.evaluate("window.uploaded.length") == 2, "both photos were already saved before the entry"
         assert page.evaluate("window.submitted && window.submitted.entries.length===1"), (
             page.locator("[data-calendar-record-modal]").inner_text() +
             " calls=" + str(page.evaluate("window.calls")) +
@@ -144,9 +151,11 @@ def test_site_engineer_can_open_and_submit_missing_current_day_from_date_drawer(
         assert page.evaluate("window.uploaded") == [
             {"phase": "before", "slot": 1}, {"phase": "after", "slot": 1}
         ]
+        # Both photos were saved against the day itself, each as it was taken. The entry adopts
+        # them server-side (_attach_washing_photo_drafts), so neither waits for it.
         assert page.evaluate("window.uploadRefs") == [
             {"linkType": "washing_draft", "linkId": "plant-1|" + today},
-            {"linkType": "washing", "linkId": "report-1"},
+            {"linkType": "washing_draft", "linkId": "plant-1|" + today},
         ]
     finally:
         page.close()
@@ -205,7 +214,7 @@ def test_om_head_can_confirm_pending_module_cleaning_report(chromium):
             f'[data-calendar-action="open-date"][data-date="{today}"]'
         ).click()
         page.locator("[data-calendar-event-index]").click()
-        page.get_by_role("button", name="Confirm entry").click()
+        page.get_by_role("button", name="Approve").click()
         page.wait_for_function("window.confirmed === true")
         assert page.evaluate("window.reviewRequest") == {
             "method": "POST",

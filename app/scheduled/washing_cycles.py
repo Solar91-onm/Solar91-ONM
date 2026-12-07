@@ -2008,7 +2008,7 @@ def _add_report(
         report.review_note = OM_ENTRY_NOTE
     db.add(report)
     db.flush()
-    _attach_washing_before_drafts(db, report)
+    _attach_washing_photo_drafts(db, report)
     # a back-filled day takes its place by date; the days after it move to the right cycle
     moved = [m for m in _resequence_month(db, plant.id, month, total_tables) if m["report_date"] != report_date.isoformat()]
     _audit_moves(db, user, plant, month, moved, f"{report_date.isoformat()} added")
@@ -2021,8 +2021,13 @@ def _add_report(
     return report, cycle_completed
 
 
-def _attach_washing_before_drafts(db: Session, report: WashingDailyReport) -> None:
-    """Move saved Before-photo drafts onto their report in the same transaction."""
+def _attach_washing_photo_drafts(db: Session, report: WashingDailyReport) -> None:
+    """Move the day's saved photo drafts onto their report in the same transaction.
+
+    Both phases are adopted. A Before photo is saved on its own before the work starts and an After
+    photo once the work is done, each the moment it is taken, so the entry that is created later
+    inherits evidence that already carries the times it was actually captured.
+    """
     from app.photos.washing_drafts import washing_draft_ref
 
     draft_ref = washing_draft_ref(report.plant_id, report.report_date)
@@ -2032,9 +2037,9 @@ def _attach_washing_before_drafts(db: Session, report: WashingDailyReport) -> No
             SitePhoto.plant_id == report.plant_id,
             SitePhoto.link_type == "washing_draft",
             SitePhoto.link_id == draft_ref,
-            SitePhoto.phase == "before",
+            SitePhoto.phase.in_(("before", "after")),
         )
-        .order_by(SitePhoto.slot, SitePhoto.created_at, SitePhoto.id)
+        .order_by(SitePhoto.phase.desc(), SitePhoto.slot, SitePhoto.created_at, SitePhoto.id)
         .with_for_update()
     ))
     if not photos:
@@ -2042,8 +2047,8 @@ def _attach_washing_before_drafts(db: Session, report: WashingDailyReport) -> No
     report.evidence = list(report.evidence or []) + [{
         "id": str(photo.id),
         "photo_id": str(photo.id),
-        "phase": "before",
-        "kind": "before",
+        "phase": photo.phase,
+        "kind": photo.phase,
         "slot": photo.slot,
         "at": photo.created_at.isoformat(),
         "by": photo.uploader_name,

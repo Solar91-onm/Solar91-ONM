@@ -6,6 +6,7 @@ all bytes are stored; on a partial failure, newly uploaded objects are cleaned u
 from __future__ import annotations
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 import json
 import re
@@ -837,6 +838,7 @@ def delete_photo(photo_id: uuid.UUID, db: Annotated[Session, Depends(get_db)],
     link_type, link_id = photo.link_type, photo.link_id
     if photo.link_type == "washing":
         report = _check_washing_photo_write(db, user, link_id)
+        _refuse_orphaning_after_photo(db, photo)
         report.evidence = [
             entry for entry in (report.evidence or [])
             if not isinstance(entry, dict) or (entry.get("photo_id") or entry.get("id")) != str(photo.id)
@@ -850,9 +852,10 @@ def delete_photo(photo_id: uuid.UUID, db: Annotated[Session, Depends(get_db)],
         ))
     elif photo.link_type == "washing_draft":
         _check_washing_draft_write(db, user, photo.plant_id, link_id)
+        _refuse_orphaning_after_photo(db, photo)
         db.add(AuditLog(
             user_id=user.id, actor_name=user.display_name,
-            action="Removed Module Cleaning Before photo draft", module="Washing",
+            action="Removed Module Cleaning photo draft", module="Washing",
             entity_type="washing_photo_draft", entity_id=str(link_id),
             metadata_json={"photo_id": str(photo.id), "plant_id": str(photo.plant_id),
                            "phase": photo.phase, "slot": photo.slot,
@@ -986,6 +989,75 @@ def link_pm_photo_to_checkpoint(photo_id: uuid.UUID, payload: PMCheckpointPhotoL
     return _row(photo, plant)
 
 
+# How many thumbnails one batched call will fetch, and how many of them are pulled from Storage at
+# once. A record under review shows eight; the pool is deliberately small, because each worker holds
+# a request slot (app/core/traffic.py) while it waits on Supabase.
+MAX_THUMBNAIL_BATCH = 16
+THUMBNAIL_FETCH_WORKERS = 6
+
+
+@router.get("/thumbnails")
+def thumbnails(ids: Annotated[str, Query(max_length=16 * 40)],
+               db: Annotated[Session, Depends(get_db)],
+               user: Annotated[User, Depends(get_current_user)]):
+    """Every thumbnail of one record, in one authenticated round trip.
+
+    Approving a day's work meant one request per photo: eight browser round trips, each of which
+    then waited on its own Supabase download while holding a request slot. The bytes are the same
+    bytes -- still private, still plant-scoped, never a public or signed URL -- but they are
+    fetched from Storage concurrently and answered together, so the reviewer waits once.
+    """
+    _role(user)
+    requested: list[uuid.UUID] = []
+    seen: set[uuid.UUID] = set()
+    for raw in ids.split(","):
+        raw = raw.strip()
+        if not raw:
+            continue
+        try:
+            photo_id = uuid.UUID(raw)
+        except ValueError:
+            raise HTTPException(422, "Invalid photo id") from None
+        if photo_id not in seen:
+            seen.add(photo_id)
+            requested.append(photo_id)
+    if not requested:
+        raise HTTPException(422, "Choose at least one photo")
+    if len(requested) > MAX_THUMBNAIL_BATCH:
+        raise HTTPException(422, f"Ask for at most {MAX_THUMBNAIL_BATCH} thumbnails at a time")
+    rows = {row.id: row for row in db.scalars(select(SitePhoto).where(SitePhoto.id.in_(requested)))}
+    if len(rows) != len(requested):
+        raise HTTPException(404, "Photo not found")
+    # One scope check per plant, not per photo, and the same check the single-photo route makes.
+    for plant_id in {row.plant_id for row in rows.values()}:
+        _plant(db, user, plant_id)
+    wanted = [(photo_id, rows[photo_id].thumbnail_path or rows[photo_id].storage_path)
+              for photo_id in requested]
+    missing = [str(photo_id) for photo_id, path in wanted if not path]
+    if missing:
+        raise HTTPException(404, "Photo not found")
+    release_connection(db)  # nothing below touches the database; the pooled connection goes back now
+
+    storage = SupabaseStorage()
+
+    def fetch(item):
+        # One object the batch cannot read must not cost the reviewer the other seven: it is left
+        # out, and the browser asks for that one on its own.
+        try:
+            return storage.download(item[1])
+        except HTTPException:
+            return None
+
+    with ThreadPoolExecutor(max_workers=min(THUMBNAIL_FETCH_WORKERS, len(wanted))) as pool:
+        fetched = list(pool.map(fetch, wanted))
+    return json_response({"items": [
+        {"id": str(photo_id), "contentType": result[1],
+         "data": base64.b64encode(result[0]).decode("ascii")}
+        for (photo_id, _path), result in zip(wanted, fetched) if result is not None
+    ]}, headers={"Cache-Control": "private, max-age=31536000, immutable",
+                 "X-Content-Type-Options": "nosniff"})
+
+
 @router.get("/{photo_id}")
 def detail(photo_id: uuid.UUID, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(get_current_user)]):
     _role(user)
@@ -1021,7 +1093,9 @@ def _photo_settings(category: str = "") -> PhotoSettings:
     return PhotoSettings(max_side=max(256, s.photo_max_side), quality=min(95, max(40, s.photo_webp_quality)),
                          thumb_side=480 if field_evidence else max(160, min(s.photo_thumb_side, s.photo_max_side)),
                          thumb_quality=65 if field_evidence else min(90, max(30, s.photo_thumb_quality)),
-                         method=min(6, max(0, s.photo_webp_method)))
+                         method=min(6, max(0, s.photo_webp_method)),
+                         max_bytes=max(0, s.photo_max_bytes),
+                         min_quality=min(75, max(30, s.photo_min_quality)))
 
 
 def _pdf_thumbnail(settings: PhotoSettings) -> bytes:
@@ -1091,6 +1165,33 @@ def _check_washing_draft_write(
     if existing_report is not None:
         raise HTTPException(409, "A Module Cleaning entry already exists for this date")
     return report_date
+
+
+def _refuse_orphaning_after_photo(db: Session, photo: SitePhoto) -> None:
+    """Removing a Before photo whose After photo exists would leave evidence that proves nothing."""
+    if photo.phase != "before" or photo.slot is None:
+        return
+    paired = db.scalar(select(SitePhoto.id).where(
+        SitePhoto.link_type == photo.link_type, SitePhoto.link_id == photo.link_id,
+        SitePhoto.phase == "after", SitePhoto.slot == photo.slot,
+    ).limit(1))
+    if paired is not None:
+        raise HTTPException(409, f"Remove After photo {photo.slot} first; it is the pair of this Before photo")
+
+
+def _require_saved_before_photo(db: Session, kind: str, ref: str, slot: int) -> None:
+    """Module Cleaning evidence is a pair: the After photo of a slot needs its Before photo saved first.
+
+    Before and After used to arrive together at the end of the day, which proved nothing about the state
+    of the modules before the work. The Before photo now has to be on the server -- as a draft on the day,
+    or on the entry once it exists -- before its After photo is accepted.
+    """
+    saved = db.scalar(select(SitePhoto.id).where(
+        SitePhoto.link_type == kind, SitePhoto.link_id == ref,
+        SitePhoto.phase == "before", SitePhoto.slot == slot,
+    ).limit(1))
+    if saved is None:
+        raise HTTPException(409, f"Capture and save Before photo {slot} before the After photo for that slot")
 
 
 def _sync_issue_photo_count(db: Session, ticket_no: str | None) -> int | None:
@@ -1197,16 +1298,20 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
             if len(files) != 1:
                 raise HTTPException(409, f"Upload one photo at a time to {phase} slot {slot}")
             washing_report = _check_washing_photo_write(db, user, ref)
+            if phase == "after":
+                _require_saved_before_photo(db, "washing", ref, slot)
         elif category == "other":
             # A generic attachment through the report evidence flow uses the same write scope.
             washing_report = _check_washing_photo_write(db, user, ref)
     elif kind == "washing_draft":
-        if category != "washing" or phase != "before" or slot not in {1, 2, 3, 4} or len(files) != 1:
-            raise HTTPException(422, "A Module Cleaning draft accepts one Before photo in slots 1 to 4")
+        if category != "washing" or phase not in {"before", "after"} or slot not in {1, 2, 3, 4} or len(files) != 1:
+            raise HTTPException(422, "A Module Cleaning draft accepts one Before or After photo in slots 1 to 4")
         washing_draft_date = _check_washing_draft_write(db, user, plant.id, ref)
+        if phase == "after":
+            _require_saved_before_photo(db, "washing_draft", ref, slot)
         occupied = db.scalar(select(SitePhoto).where(
             SitePhoto.link_type == "washing_draft", SitePhoto.link_id == ref,
-            SitePhoto.phase == "before", SitePhoto.slot == slot,
+            SitePhoto.phase == phase, SitePhoto.slot == slot,
         ))
         washing_draft_existing_id = occupied.id if occupied else None
     if pm_tracking_activity:
@@ -1514,11 +1619,15 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
             _check_washing_draft_write(db, user, plant.id, ref)
             current = db.scalar(select(SitePhoto).where(
                 SitePhoto.link_type == "washing_draft", SitePhoto.link_id == ref,
-                SitePhoto.phase == "before", SitePhoto.slot == slot,
+                SitePhoto.phase == phase, SitePhoto.slot == slot,
             ).with_for_update())
             current_id = current.id if current else None
             if current_id != washing_draft_existing_id:
-                raise HTTPException(409, "This Before photo slot changed during upload; refresh and retry")
+                raise HTTPException(409, f"This {phase.capitalize()} photo slot changed during upload; refresh and retry")
+            if phase == "after":
+                # Re-checked under the lock: the Before photo could have been removed while this
+                # photo was being compressed and sent to Storage.
+                _require_saved_before_photo(db, "washing_draft", ref, slot)
             if current is not None:
                 db.delete(current)
                 db.flush()
@@ -1531,6 +1640,8 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                 SitePhoto.link_type == "pm", SitePhoto.link_id == ref
             )) or 0
         if kind == "washing" and washing_report:
+            if phase == "after":
+                _require_saved_before_photo(db, "washing", ref, slot)
             retained = list(washing_report.evidence or [])
             if phase is not None:
                 retained = [
@@ -1566,7 +1677,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
         elif kind == "washing_draft":
             db.add(AuditLog(
                 user_id=user.id, actor_name=user.display_name,
-                action="Uploaded Module Cleaning Before photo draft", module="Washing",
+                action=f"Uploaded Module Cleaning {(phase or 'other').capitalize()} photo draft", module="Washing",
                 entity_type="washing_photo_draft", entity_id=str(ref),
                 metadata_json={
                     "photo_ids": [str(photo.id) for photo in records],

@@ -532,17 +532,23 @@ def tracking_month(db: Annotated[Session, Depends(get_db)], user: Annotated[User
         activity_ids = [str(row.id) for row in rows]
         for offset in range(0, len(activity_ids), 500):
             batch = activity_ids[offset:offset + 500]
-            for link_id, item_id, phase, slot, photo_id in db.execute(select(
+            for link_id, item_id, phase, slot, photo_id, captured_at in db.execute(select(
                     SitePhoto.link_id, SitePhoto.checklist_item_id, SitePhoto.phase,
-                    SitePhoto.slot, SitePhoto.id
+                    SitePhoto.slot, SitePhoto.id, SitePhoto.created_at
                 ).where(SitePhoto.link_type == "pm", SitePhoto.link_id.in_(batch))
                     .order_by(SitePhoto.created_at, SitePhoto.id)):
                 entry = photo_metadata.setdefault(link_id, {"count": 0, "slots": []})
                 entry["count"] += 1
                 if item_id is not None and slot is not None:
+                    # The capture time travels with the slot: a Before photo taken before the work
+                    # and an After photo taken once it was done have to be told apart on the screen
+                    # that records them, not only in the gallery.
+                    if captured_at is not None and captured_at.tzinfo is None:
+                        captured_at = captured_at.replace(tzinfo=timezone.utc)
                     entry["slots"].append({
                         "item_id": item_id, "phase": phase, "slot": slot,
                         "photo_id": str(photo_id),
+                        "at": captured_at.isoformat() if captured_at is not None else None,
                     })
     legacy = legacy_calendar(db, user, "pm", month, [p.id for p in portfolio_plants], limit=20001, scheduled_date=scheduled_date)
     legacy_truncated = len(legacy) > 20000

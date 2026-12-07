@@ -90,6 +90,60 @@ def test_webp_with_metadata_or_oversized_is_reencoded():
     assert max(decoded(optimize_photo(big, "image/webp", SETTINGS).data).size) == 2048
 
 
+BUDGET = PhotoSettings(max_bytes=120_000)
+
+
+def test_photo_over_the_budget_is_brought_under_it():
+    data = encode(photo_like(2600, 1950), "JPEG", quality=95)
+    unbudgeted = optimize_photo(data, "image/jpeg", SETTINGS)
+    out = optimize_photo(data, "image/jpeg", BUDGET)
+    assert len(unbudgeted.data) > BUDGET.max_bytes, "the sample has to be over budget for this to mean anything"
+    assert len(out.data) <= BUDGET.max_bytes
+    assert decoded(out.data).format == "WEBP" and out.reencoded
+
+
+def test_photo_within_the_budget_is_encoded_once_at_full_quality():
+    data = encode(photo_like(600, 400), "JPEG", quality=90)
+    assert optimize_photo(data, "image/jpeg", BUDGET).data == optimize_photo(data, "image/jpeg", SETTINGS).data
+
+
+def test_oversized_browser_webp_is_no_longer_kept_byte_for_byte():
+    data = encode(photo_like(1600, 1200), "WEBP", quality=80)
+    assert len(data) > BUDGET.max_bytes
+    assert optimize_photo(data, "image/webp", SETTINGS).data == data, "today's behaviour without a budget"
+    out = optimize_photo(data, "image/webp", BUDGET)
+    assert out.reencoded and len(out.data) <= BUDGET.max_bytes
+
+
+def test_budget_it_cannot_reach_still_saves_the_photo_one_step_smaller():
+    # Dense noise at this size does not reach 20 KB at any quality the pipeline will use.
+    tight = PhotoSettings(max_bytes=20_000, min_quality=45)
+    data = encode(photo_like(2000, 1500), "JPEG", quality=95)
+    out = optimize_photo(data, "image/jpeg", tight)
+    assert len(out.data) > tight.max_bytes, "an incompressible photo is saved over budget, not refused"
+    assert len(out.data) < len(optimize_photo(data, "image/jpeg", SETTINGS).data)
+    assert max(decoded(out.data).size) == round(2000 * 0.75), "the last step drops one dimension step, once"
+    assert (out.width, out.height) == decoded(out.data).size, "the row records the size that was stored"
+
+
+def test_lossless_png_over_the_budget_is_encoded_lossily_with_alpha_kept():
+    src = photo_like(1400, 1000).convert("RGBA")
+    src.putalpha(128)
+    data = encode(src, "PNG")
+    lossless = optimize_photo(data, "image/png", SETTINGS)
+    out = optimize_photo(data, "image/png", BUDGET)
+    assert len(lossless.data) > BUDGET.max_bytes
+    assert len(out.data) <= BUDGET.max_bytes
+    assert decoded(out.data).convert("RGBA").getpixel((10, 10))[3] == 128, "transparency survives the lossy step"
+
+
+def test_small_png_within_the_budget_stays_lossless():
+    src = Image.new("RGBA", (120, 80), (0, 0, 0, 0))
+    src.paste((200, 30, 30, 255), (10, 10, 60, 60))
+    out = optimize_photo(encode(src, "PNG"), "image/png", BUDGET)
+    assert decoded(out.data).convert("RGBA").getpixel((20, 20)) == (200, 30, 30, 255)
+
+
 @pytest.mark.parametrize("data,mime,code", [
     (b"notajpeg" * 10, "image/jpeg", 415),
     (encode(Image.new("RGB", (20, 20)), "PNG"), "image/jpeg", 415),        # bytes do not match declared type
@@ -179,10 +233,27 @@ def test_unsupported_type_rejected_before_anything_is_stored(client, db):
     assert r.status_code == 415 and not StorageStub.objects
 
 
+def test_api_applies_the_configured_storage_budget(client, db, monkeypatch):
+    from app.core import config
+
+    monkeypatch.setattr(config.get_settings(), "photo_max_bytes", 90_000, raising=False)
+    login_user(client, db); p = _plant(db)
+    jpeg = encode(photo_like(2600, 1950), "JPEG", quality=95)
+    r = _post(client, p, [("files", ("big.jpg", io.BytesIO(jpeg), "image/jpeg"))])
+    assert r.status_code == 201, r.text
+    row = db.query(SitePhoto).one()
+    assert row.size_bytes == len(StorageStub.objects[row.storage_path][0]) <= 90_000
+    assert (row.width, row.height) == decoded(StorageStub.objects[row.storage_path][0]).size
+
+
 def test_representative_byte_savings_are_reported(capsys):
     """Not a promise of a fixed saving: prints actual sizes for a few representative synthetic photos."""
+    budget = PhotoSettings(max_bytes=400_000)
     for w, h, q in ((4032, 3024, 92), (1920, 1080, 85), (1280, 960, 80)):
         jpeg = encode(photo_like(w, h), "JPEG", quality=q)
         out = optimize_photo(jpeg, "image/jpeg", SETTINGS)
-        print(f"{w}x{h} JPEG q{q}: {len(jpeg)} B -> WebP {len(out.data)} B, thumb {len(out.thumbnail)} B")
+        capped = optimize_photo(jpeg, "image/jpeg", budget)
+        print(f"{w}x{h} JPEG q{q}: {len(jpeg)} B -> WebP {len(out.data)} B "
+              f"(budgeted {len(capped.data)} B), thumb {len(out.thumbnail)} B")
         assert len(out.thumbnail) < len(out.data)
+        assert len(capped.data) <= len(out.data)

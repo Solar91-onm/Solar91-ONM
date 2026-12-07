@@ -2491,17 +2491,22 @@ def test_plant_washing_range_sheet_and_health_issue_wizard_are_wired():
     assert "ep-calendar__record-modal" in calendar_styles
     assert "function renderDraftRecordPhotos(state, row)" in calendar
     assert 'data-record-draft-photo data-date="' in calendar
-    # Before photos persist independently; After photos stay staged until the daily entry is saved.
+    # Both phases persist on their own, in order: an After slot stays shut until its Before photo
+    # is saved, and neither waits for the daily entry (tests/test_washing_current_date_entry_ui.py).
     assert "Before photos · " in calendar and "After photos · " in calendar
     assert 'linkType: "washing_draft"' in calendar
-    assert "Before photos save immediately" in calendar
+    assert "each one saves the moment it is taken" in calendar
+    assert "'<span class=\"ep-calendar__photo-empty\">Save Before ' + slot + ' first</span>'" in calendar
+    assert "function draftBeforeSaved(state, row, slot)" in calendar
     assert "'/8 captured' : '')" in calendar
     assert 'reportDate: report && report.report_date' in calendar
     assert "<summary>Photo gallery" in calendar
     # Before/after evidence is a live photo: one button straight to the camera, rendered by the
     # shared control in photo-evidence.js, so no accept list or capture attribute is written here.
     assert "Solar91PhotoEvidence.sourceControl({" in calendar
-    assert calendar.count("cameraOnly: true") == 3
+    # Two camera-only controls: the saved entry's slot and the draft row's, which now renders both
+    # phases through one builder instead of a separate block per phase.
+    assert calendar.count("cameraOnly: true") == 2
     assert 'photo.contentType === "application/pdf"' in (PORTAL_ASSETS / "js" / "photo-evidence.js").read_text(encoding="utf-8")
     assert "recordPendingPhotos[draftKey]" in calendar
     assert "Array.isArray(result.reports)" in calendar

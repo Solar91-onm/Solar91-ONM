@@ -13,6 +13,14 @@
   const roleName = a => a.role || "";
   const dlabel = v => v ? new Intl.DateTimeFormat("en-IN",{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"}).format(new Date(v.slice(0,10)+"T00:00:00Z")) : "—";
   const mlabel = v => new Intl.DateTimeFormat("en-IN",{month:"long",year:"numeric",timeZone:"UTC"}).format(new Date(v+"-01T00:00:00Z"));
+  /** When a photo was captured, in plant time. Before and After are only evidence if they are apart. */
+  const stamp = v => {
+    if(!v) return "";
+    const parsed = new Date(v);
+    return Number.isNaN(parsed.getTime()) ? "" : new Intl.DateTimeFormat("en-IN",{
+      timeZone:"Asia/Kolkata", day:"2-digit", month:"short", hour:"2-digit", minute:"2-digit"
+    }).format(parsed);
+  };
   const monthKey = v => v && /^\d{4}-\d{2}$/.test(v) ? v : "";
   const dateKey = (v, month) => {
     if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v) || v.slice(0, 7) !== month) return "";
@@ -348,7 +356,8 @@
       if(wrap){
         const group=wrap.closest('details');
         if(photo&&b.dataset.phase==='before'&&group)group.open=true;
-        wrap.querySelector('[data-pmx-slot-state]').textContent='Photo '+b.dataset.slot+' · '+(retryHere?(s.photoUploading?'Uploading':'Failed'):photo?'Captured':'Not captured');
+        const takenAt=photo&&stamp(photo.at);
+        wrap.querySelector('[data-pmx-slot-state]').textContent='Photo '+b.dataset.slot+' · '+(retryHere?(s.photoUploading?'Uploading':'Failed'):photo?(takenAt?'Captured '+takenAt:'Captured'):'Not captured');
         let retake=wrap.querySelector('[data-pmx-retake]');
         if(photo?.photo_id&&!retake){
           retake=b.cloneNode(true);retake.removeAttribute('data-pmx-photo-btn');
@@ -412,7 +421,8 @@
         const photo=pointSlot(a,id,phase,slot);
         const waits=phase==='after'&&!phaseComplete(a,id,'before')&&!photo;
         const notOkAfter=phase==='after'&&savedResult==='Not OK'&&!photo;
-        return `<div class="s91pm-photo-slot"><small data-pmx-slot-state>Photo ${slot} · ${photo?'Captured':'Not captured'}</small><button type="button" class="s91pm-btn s91pm-outline" data-pmx-photo-btn data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}"${waits||notOkAfter?' disabled title="'+(notOkAfter?'Capture After photos only after rectification.':`Capture all ${PM_SLOTS} Before photos first`)+'"':''}>${waits?'Before photos first':notOkAfter?'After rectification':`${photo?'View':'Capture'} ${phase} photo ${slot}`}</button>${photo?.photo_id?`<button type="button" class="s91pm-btn s91pm-outline" data-pmx-retake data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}"${phase==='after'&&!phaseComplete(a,id,'before')?` disabled title="Capture all ${PM_SLOTS} Before photos first"`:''}>Retake ${phase} ${slot}</button>`:''}</div>`;
+        const taken=photo&&stamp(photo.at);
+        return `<div class="s91pm-photo-slot"><small data-pmx-slot-state>Photo ${slot} · ${photo?(taken?'Captured '+e(taken):'Captured'):'Not captured'}</small><button type="button" class="s91pm-btn s91pm-outline" data-pmx-photo-btn data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}"${waits||notOkAfter?' disabled title="'+(notOkAfter?'Capture After photos only after rectification.':`Capture all ${PM_SLOTS} Before photos first`)+'"':''}>${waits?'Before photos first':notOkAfter?'After rectification':`${photo?'View':'Capture'} ${phase} photo ${slot}`}</button>${photo?.photo_id?`<button type="button" class="s91pm-btn s91pm-outline" data-pmx-retake data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}"${phase==='after'&&!phaseComplete(a,id,'before')?` disabled title="Capture all ${PM_SLOTS} Before photos first"`:''}>Retake ${phase} ${slot}</button>`:''}</div>`;
       }).join('');
       return `<div class="s91pm-photo-phase" data-pmx-photo-phase><strong>${phase==='before'?'Before':'After'} photos · <span data-pmx-phase-count>${phaseCount(a,id,phase)}/${PM_SLOTS}</span> · required for ${required}</strong><div class="s91pm-photo-grid">${photos}</div></div>`;
     }).join('');
@@ -654,7 +664,8 @@
                 if(p.phase===pending.phase&&Number(p.slot)===pending.slot)return false;
                 return !(pending.phase==='before'&&p.phase==='after');
               });
-              a.photo_slots.push({item_id:pending.itemId,phase:pending.phase,slot:pending.slot,photo_id:result.records?.[0]?.id});
+              a.photo_slots.push({item_id:pending.itemId,phase:pending.phase,slot:pending.slot,
+                photo_id:result.records?.[0]?.id,at:result.records?.[0]?.uploadedAt||new Date().toISOString()});
             }
             recent.clear();global.Solar91PortalData?.invalidate?.(true);
             s.host.querySelectorAll('[data-pmx-gallery]').forEach(node=>{if(node.dataset.pmxGallery!==a.id)return;node.querySelector('summary').textContent=`View PM Photos (${a.photo_count})`;if(node.open)loadGallery(node,a,true);else delete node._pmGallery;});

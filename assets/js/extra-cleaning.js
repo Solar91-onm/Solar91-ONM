@@ -293,7 +293,21 @@
   }
 
   /**
-   * Confirm / Reject, for an entry that is waiting on a decision and a viewer the server says may
+   * The decision row's icons. Inline SVG, drawn in `currentColor`, so each button carries its own
+   * meaning at a glance on a phone held in the sun, and so a decision cannot be mistaken for the
+   * ordinary buttons around it. They are decorative: every button still says what it does.
+   */
+  var ICONS = {
+    approve: '<svg class="ep-calendar__review-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+      '<path d="m4.5 12.5 5 5 10-11"/></svg>',
+    reject: '<svg class="ep-calendar__review-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+      '<circle cx="12" cy="12" r="8.5"/><path d="m9 9 6 6m0-6-6 6"/></svg>',
+    edit: '<svg class="ep-calendar__review-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+      '<path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m14 6 4 4"/></svg>'
+  };
+
+  /**
+   * Approve / Reject, for an entry that is waiting on a decision and a viewer the server says may
    * make it. Rejecting cannot be taken back -- the endpoint refuses a second decision -- so it
    * asks once more and offers the reason that goes back to whoever recorded the entry.
    */
@@ -318,16 +332,17 @@
             ACTIONS.cancelReject + '"' + (busy ? " disabled" : "") + '>Keep awaiting review</button>' +
           '<button type="button" class="ep-calendar__setup-submit ep-calendar__setup-submit--danger" ' +
             attr + '="' + ACTIONS.confirmReject + '" data-report-id="' + escape(reportId) + '"' +
-            (busy ? " disabled" : "") + '>' + (busy ? "Rejecting…" : "Reject entry") + '</button>' +
+            (busy ? " disabled" : "") + '>' + (busy ? "Rejecting…" : "Reject this entry") + '</button>' +
         '</div>' + error;
     }
-    return '<div class="ep-calendar__extra-detail-actions">' +
-      '<button type="button" class="ep-calendar__setup-submit" ' + attr + '="' +
+    return '<div class="ep-calendar__extra-detail-actions ep-calendar__review-actions">' +
+      '<button type="button" class="ep-calendar__review-btn ep-calendar__review-btn--approve" ' + attr + '="' +
         ACTIONS.confirmReview + '" data-report-id="' + escape(reportId) + '"' +
-        (busy ? " disabled" : "") + '>' + (busy ? "Confirming…" : "Confirm entry") + '</button>' +
-      '<button type="button" class="ep-calendar__close-button" ' + attr + '="' +
+        (busy ? " disabled" : "") + '>' + ICONS.approve + '<span>' +
+        (busy ? "Approving…" : "Approve") + '</span></button>' +
+      '<button type="button" class="ep-calendar__review-btn ep-calendar__review-btn--reject" ' + attr + '="' +
         ACTIONS.requestReject + '" data-report-id="' + escape(reportId) + '"' +
-        (busy ? " disabled" : "") + '>Reject entry</button>' +
+        (busy ? " disabled" : "") + '>' + ICONS.reject + '<span>Reject</span></button>' +
     '</div>' + error;
   }
 
@@ -743,6 +758,7 @@
     canReview: canReview,
     awaitingReview: awaitingReview,
     reviewHTML: reviewHTML,
+    icons: ICONS,
     formHTML: formHTML,
     syncForm: syncForm,
     refreshPreview: refreshPreview,

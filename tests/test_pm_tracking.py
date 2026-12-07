@@ -1,5 +1,7 @@
 """PM tracking security, independent inverter rows and approval sequence."""
 from datetime import date
+import uuid
+
 import pytest
 from sqlalchemy import select
 
@@ -68,6 +70,20 @@ def engineer(client,db,plant,email="se@example.com"):
     u=login_user(client,db,role="Site Engineer",email=email)
     db.add(UserPlantAssignment(user_id=u.id,plant_id=plant.id)); db.commit()
     return u
+
+
+def test_checkpoint_slots_report_when_each_photo_was_captured(client,db,monkeypatch):
+    """The recording screen has to show Before and After apart in time, not just that both exist."""
+    plant, _, rows = setup_rows(db,monkeypatch)
+    engineer(client,db,plant)
+    seed_pm_photos(db, rows[1])
+    slots = state(client)['INV-02']['photo_slots']
+    assert slots, "the activity carries its checkpoint slots"
+    assert all(entry.get('at') for entry in slots), "every slot says when its photo was captured"
+    for entry in slots:
+        photo = db.get(SitePhoto, uuid.UUID(entry['photo_id']))
+        assert entry['at'].startswith(photo.created_at.isoformat()[:19])
+        assert entry['at'].endswith(('+00:00', 'Z')), "an absolute time, so the browser can show plant time"
 
 
 def test_due_activities_unlock_without_earlier_approval(client,db,monkeypatch):

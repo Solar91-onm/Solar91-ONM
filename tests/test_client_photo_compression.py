@@ -170,10 +170,11 @@ def test_webp_encoding_falls_back_to_jpeg(chromium):
         page.close()
 
 
-def test_large_webp_attempts_minimum_quality_before_accepting_over_target(chromium):
+def _ladder_result(chromium, oversized_encodes):
+    """Run the compressor with the first `oversized_encodes` WebP encodes forced over the 300 KB target."""
     page = _page(chromium)
     try:
-        result = page.evaluate("""async () => {
+        return page.evaluate("""async oversized => {
           const sourceCanvas = document.createElement('canvas');
           sourceCanvas.width = 64;
           sourceCanvas.height = 48;
@@ -184,8 +185,9 @@ def test_large_webp_attempts_minimum_quality_before_accepting_over_target(chromi
           HTMLCanvasElement.prototype.toBlob = function (callback, type, quality) {
             if (type === 'image/webp') {
               qualities.push(quality);
-              if (qualities.length === 1) {
-                callback(new Blob([new Uint8Array(401 * 1024)], {type: 'image/webp'}));
+              if (qualities.length <= oversized) {
+                // each forced encode is smaller than the last, so "keep the smallest" is also exercised
+                callback(new Blob([new Uint8Array((900 - 100 * qualities.length) * 1024)], {type: 'image/webp'}));
                 return;
               }
             }
@@ -197,12 +199,31 @@ def test_large_webp_attempts_minimum_quality_before_accepting_over_target(chromi
           } finally {
             HTMLCanvasElement.prototype.toBlob = nativeToBlob;
           }
-        }""")
-        assert result["qualities"] == [0.8, 0.75]
-        assert result["type"] == "image/webp"
-        assert result["size"] < 400 * 1024
+        }""", oversized_encodes)
     finally:
         page.close()
+
+
+def test_photo_over_target_steps_down_the_quality_ladder_until_it_fits(chromium):
+    result = _ladder_result(chromium, 1)
+    assert result["qualities"] == [0.8, 0.62], "one step is enough once the photo fits the target"
+    assert result["type"] == "image/webp"
+    assert result["size"] < 300 * 1024
+
+
+def test_photo_still_over_target_walks_to_the_floor_quality(chromium):
+    result = _ladder_result(chromium, 2)
+    assert result["qualities"] == [0.8, 0.62, 0.5], "the ladder ends at the floor, it does not loop"
+    assert result["type"] == "image/webp"
+    assert result["size"] < 300 * 1024
+
+
+def test_photo_that_will_not_fit_the_target_uploads_the_smallest_encode(chromium):
+    # Every encode forced over the target: the smallest of them is uploaded, never the original.
+    result = _ladder_result(chromium, 3)
+    assert result["qualities"] == [0.8, 0.62, 0.5]
+    assert result["type"] == "image/webp"
+    assert result["size"] == 600 * 1024, "the third and smallest forced encode wins"
 
 
 def test_compression_failure_is_visible_and_never_uploads_original(chromium):

@@ -372,17 +372,79 @@ def test_washing_before_draft_persists_replaces_and_attaches_to_report(client, d
     assert upload().status_code == 409
 
 
-def test_washing_before_draft_rejects_after_phase_and_cross_plant_reference(client, db):
+def test_washing_draft_after_photo_waits_for_its_before_photo(client, db):
+    """A day with no entry yet takes both phases, in order: Before saves first, After only then."""
+    login_user(client, db, role="O&M Head", email="draft-phase-order@example.com")
+    p = plant(db, "Draft Order Plant")
+    db.add(WashingConfig(plant_id=p.id, tables_per_cycle=4))
+    db.commit()
+    ref = f"{p.id}|{business_today().isoformat()}"
+
+    def draft(phase, slot):
+        return client.post("/api/photos", data={
+            "plant_id": str(p.id), "category": "washing", "link_type": "washing_draft",
+            "link_id": ref, "phase": phase, "slot": str(slot),
+        }, files=[photo_file()])
+
+    early = draft("after", 1)
+    assert early.status_code == 409 and "Before photo 1" in early.text
+    assert draft("before", 1).status_code == 201, "the Before photo saves on its own, before any entry exists"
+    assert draft("after", 2).status_code == 409, "slot 2 has no Before photo of its own"
+    second = draft("after", 1)
+    assert second.status_code == 201, second.text
+    saved = db.query(SitePhoto).filter(SitePhoto.link_type == "washing_draft").all()
+    assert sorted((photo.phase, photo.slot) for photo in saved) == [("after", 1), ("before", 1)]
+    before_id = next(photo.id for photo in saved if photo.phase == "before")
+    paired = client.delete(f"/api/photos/{before_id}")
+    assert paired.status_code == 409 and "After photo 1 first" in paired.text
+
+
+def test_the_day_photos_saved_before_the_entry_exists_move_onto_it_with_their_own_times(client, db):
+    """The flow an engineer actually walks: Before in the morning, After when the work is done,
+    the day's entry recorded afterwards. Each photo is already saved when the entry is created."""
+    login_user(client, db, role="O&M Head", email="day-flow@example.com")
+    p = plant(db, "Day Flow Plant")
+    db.add(WashingConfig(plant_id=p.id, tables_per_cycle=4))
+    db.commit()
+    report_date = business_today()
+    draft_ref = f"{p.id}|{report_date.isoformat()}"
+
+    def draft(phase, slot):
+        return client.post("/api/photos", data={
+            "plant_id": str(p.id), "category": "washing", "link_type": "washing_draft",
+            "link_id": draft_ref, "phase": phase, "slot": str(slot),
+        }, files=[photo_file()])
+
+    before_ids = [draft("before", slot).json()["records"][0]["id"] for slot in (1, 2)]
+    after_ids = [draft("after", slot).json()["records"][0]["id"] for slot in (1, 2)]
+    assert all(before_ids) and all(after_ids)
+
+    saved = client.post("/api/scheduled/washing/daily-reports/sheet", json={
+        "plant_id": str(p.id),
+        "entries": [{"report_date": report_date.isoformat(), "job_status": "Done",
+                     "tables_cleaned": 1, "table_numbers": [1]}],
+    })
+    assert saved.status_code == 200, saved.text
+    report_id = saved.json()["reports"][0]["id"]
+    db.expire_all()
+    report = db.get(WashingDailyReport, uuid.UUID(report_id))
+    adopted = {entry["photo_id"]: entry for entry in report.evidence}
+    assert set(adopted) == set(before_ids + after_ids), "both phases move onto the entry"
+    assert all(adopted[pid]["kind"] == "before" for pid in before_ids)
+    assert all(adopted[pid]["kind"] == "after" for pid in after_ids)
+    for photo_id in before_ids + after_ids:
+        photo = db.get(SitePhoto, uuid.UUID(photo_id))
+        assert photo.link_type == "washing" and photo.link_id == report_id
+        # The recorded time is the capture time, not the time the entry was written.
+        assert adopted[photo_id]["at"] == photo.created_at.isoformat()
+
+
+def test_washing_draft_rejects_cross_plant_reference(client, db):
     login_user(client, db, role="O&M Head", email="before-draft-validation@example.com")
     p = plant(db, "Draft Validation Plant")
     other = plant(db, "Other Draft Plant")
     db.add(WashingConfig(plant_id=p.id, tables_per_cycle=4))
     db.commit()
-    ref = f"{p.id}|{business_today().isoformat()}"
-    assert client.post("/api/photos", data={
-        "plant_id": str(p.id), "category": "washing", "link_type": "washing_draft",
-        "link_id": ref, "phase": "after", "slot": "1",
-    }, files=[photo_file()]).status_code == 422
     assert client.post("/api/photos", data={
         "plant_id": str(p.id), "category": "washing", "link_type": "washing_draft",
         "link_id": f"{other.id}|{business_today().isoformat()}",
@@ -391,6 +453,74 @@ def test_washing_before_draft_rejects_after_phase_and_cross_plant_reference(clie
     assert client.get("/api/photos/links", params={
         "plant_id": str(p.id), "kind": "washing_draft",
     }).status_code == 422
+
+
+def test_a_record_under_review_loads_every_thumbnail_in_one_request(client, db):
+    """What a reviewer waits for: one authenticated call instead of one per photo."""
+    import base64
+
+    login_user(client, db)
+    p = plant(db, 'Review Speed Plant')
+    ids = []
+    for _ in range(8):
+        r = client.post('/api/photos', data={'plant_id': str(p.id), 'category': 'other'},
+                        files=[photo_file()])
+        assert r.status_code == 201, r.text
+        ids.append(r.json()['records'][0]['id'])
+
+    batched = client.get('/api/photos/thumbnails', params={'ids': ','.join(ids)})
+    assert batched.status_code == 200, batched.text
+    items = batched.json()['items']
+    assert [item['id'] for item in items] == ids, 'answered in the order asked for'
+    assert all(item['contentType'] == 'image/webp' for item in items)
+    for item, photo_id in zip(items, ids):
+        row = db.get(SitePhoto, uuid.UUID(photo_id))
+        assert base64.b64decode(item['data']) == StorageStub.objects[row.thumbnail_path][0]
+    assert batched.headers['Cache-Control'] == 'private, max-age=31536000, immutable'
+
+    # Repeats collapse, and the batch never grows past what one record needs.
+    assert len(client.get('/api/photos/thumbnails',
+                          params={'ids': ids[0] + ',' + ids[0]}).json()['items']) == 1
+    assert client.get('/api/photos/thumbnails',
+                      params={'ids': ','.join(ids * 3)}).status_code == 422
+    assert client.get('/api/photos/thumbnails', params={'ids': ''}).status_code == 422
+    assert client.get('/api/photos/thumbnails', params={'ids': 'not-a-uuid'}).status_code == 422
+    assert client.get('/api/photos/thumbnails',
+                      params={'ids': str(uuid.uuid4())}).status_code == 404
+    # The literal path is not read as a photo id by the /{photo_id} route next to it.
+    assert client.get('/api/photos/' + ids[0]).status_code == 200
+
+    # One object missing from Storage costs that photo a second request, not the whole batch.
+    lost = db.get(SitePhoto, uuid.UUID(ids[3]))
+    StorageStub.objects.pop(lost.thumbnail_path)
+    partial = client.get('/api/photos/thumbnails', params={'ids': ','.join(ids)})
+    assert partial.status_code == 200
+    assert [item['id'] for item in partial.json()['items']] == [x for x in ids if x != ids[3]]
+
+
+def test_batched_thumbnails_stay_inside_the_viewer_plant_scope(client, db):
+    from app.core.models import UserPlantAssignment
+
+    mine = plant(db, 'Scoped Mine')
+    theirs = plant(db, 'Scoped Theirs')
+    head = login_user(client, db, role='O&M Head', email='scope-head@example.com')
+    assert head
+    seeded = []
+    for target in (mine, theirs):
+        r = client.post('/api/photos', data={'plant_id': str(target.id), 'category': 'other'},
+                        files=[photo_file()])
+        assert r.status_code == 201, r.text
+        seeded.append(r.json()['records'][0]['id'])
+
+    engineer = login_user(client, db, role='Site Engineer', email='scope-engineer@example.com')
+    db.add(UserPlantAssignment(user_id=engineer.id, plant_id=mine.id))
+    db.commit()
+    assert client.get('/api/photos/thumbnails', params={'ids': seeded[0]}).status_code == 200
+    out_of_scope = client.get('/api/photos/thumbnails', params={'ids': seeded[1]})
+    assert out_of_scope.status_code in {403, 404}
+    mixed = client.get('/api/photos/thumbnails', params={'ids': ','.join(seeded)})
+    assert mixed.status_code in {403, 404}, 'one photo out of scope fails the whole batch'
+    assert b'data' not in mixed.content or mixed.status_code != 200
 
 
 def test_further_gallery_pages_return_rows_only_and_thumbnails_are_small_webp(client,db):
@@ -473,6 +603,48 @@ def test_recurring_pm_camera_evidence_slots_and_retry(client, db):
     assert post().status_code == 422
     payload.update(submission_id=str(uuid.uuid4()), checklist_item_id='invalid')
     assert post().status_code == 422
+
+
+def test_pm_before_photos_outlive_the_session_and_the_after_set_is_added_later(client, db):
+    """Before photos are evidence in their own right: taken before the work, kept without submitting
+    the checklist, and still there when the engineer returns to add the After set."""
+    from app.pmplan.tracking import PMTrackingActivity, CHECKLISTS, _checklist_item_id
+    from app.core.timeutil import business_today
+    engineer = login_user(client, db, role='Site Engineer', email='pm-two-visits@example.com')
+    p = plant(db, 'PM Two Visits')
+    db.add(UserPlantAssignment(user_id=engineer.id, plant_id=p.id))
+    a = PMTrackingActivity(plant_id=p.id, equipment='Inverter', equipment_id='INV 1',
+                           scheduled_on=business_today(), checklist=[], status='Scheduled')
+    db.add(a); db.commit()
+    item = _checklist_item_id(a.id, CHECKLISTS['Inverter'][0])
+
+    def shoot(phase, slot):
+        return client.post('/api/photos', data={
+            'plant_id': str(p.id), 'category': 'pm', 'link_type': 'pm', 'link_id': str(a.id),
+            'checklist_item_id': item, 'phase': phase, 'slot': str(slot),
+            'submission_id': str(uuid.uuid4()),
+        }, files=[photo_file()])
+
+    # Morning: the Before set only. Nothing about the checklist is answered or submitted.
+    for slot in PM_SLOTS:
+        assert shoot('before', slot).status_code == 201
+    db.refresh(a)
+    assert a.status == 'Scheduled' and all(not c.get('result') for c in a.checklist)
+
+    # The engineer comes back later: the Before photos are on the server, not in a lost tab.
+    listed = client.get('/api/photos', params={'link': 'pm', 'link_id': str(a.id),
+                                               'window': 'all', 'meta': 'false', 'limit': 10})
+    assert listed.status_code == 200
+    assert sorted(item_row['slot'] for item_row in listed.json()['items']) == sorted(PM_SLOTS)
+    assert all(item_row['phase'] == 'before' for item_row in listed.json()['items'])
+
+    # Afternoon: the work is done, so the After set is accepted now.
+    for slot in PM_SLOTS:
+        assert shoot('after', slot).status_code == 201
+    saved = db.query(SitePhoto).filter(SitePhoto.link_type == 'pm').all()
+    assert len(saved) == PM_CHECKPOINT_SLOTS * 2
+    assert min(x.created_at for x in saved if x.phase == 'after') >= max(
+        x.created_at for x in saved if x.phase == 'before'), "After photos carry the later time"
 
 
 def test_due_pm_activity_unlocks_and_wrong_role_is_rejected(client, db):
