@@ -344,6 +344,7 @@
 }
 .ep-wb__foot:has(.ep-wb__entry-note) { flex-wrap: wrap; }
 .ep-wb__entry-note--recorded { color: var(--ep-accent-strong, #15803d); }
+.ep-wb__entry-note--awaiting { color: var(--ep-warn-strong, #b54708); }
 .ep-wb__entry-note--paused { color: var(--ep-text-faint); }
 .ep-wb__pill {
   flex: 0 0 auto;

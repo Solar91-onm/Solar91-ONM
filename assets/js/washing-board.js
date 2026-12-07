@@ -173,6 +173,9 @@
   function entryStatusMatches(status, selection) {
     if (selection === "__all") return true;
     if (selection === "missing") return status === "not_reported";
+    // "Not approved": the Site Engineer recorded the day and nobody has decided on it yet. A
+    // rejected entry HAS been decided, so it is not waiting on anyone and is not listed here.
+    if (selection === "awaiting") return status === "awaiting";
     return selection === "recorded" &&
       ["confirmed", "awaiting", "not_done", "rejected"].indexOf(status) !== -1;
   }
@@ -676,6 +679,11 @@
       cycle.total ? cycle.confirmed + " of " + cycle.total + " tables" : "Table count not set";
     var entryNote = statusForDate === "not_reported"
       ? '<span class="ep-wb__entry-note">No entry · ' + escape(shortDate(ui.date)) + "</span>"
+      // Recorded but undecided is its own answer: the entry exists, so "Entry submitted" is true,
+      // but what the reviewer needs to know is that it is still sitting with them.
+      : statusForDate === "awaiting"
+        ? '<span class="ep-wb__entry-note ep-wb__entry-note--awaiting">Not approved · ' +
+          escape(shortDate(ui.date)) + "</span>"
       : ["confirmed", "awaiting", "not_done", "rejected"].indexOf(statusForDate) !== -1
         ? '<span class="ep-wb__entry-note ep-wb__entry-note--recorded">Entry submitted · ' +
           escape(shortDate(ui.date)) + "</span>"
@@ -868,6 +876,8 @@
           '<option value="__all">All statuses</option>' +
           '<option value="recorded"' + (ui.entryStatus === "recorded" ? " selected" : "") +
             (ui.date === "__all" ? " disabled" : "") + '>Entry submitted</option>' +
+          '<option value="awaiting"' + (ui.entryStatus === "awaiting" ? " selected" : "") +
+            (ui.date === "__all" ? " disabled" : "") + '>Not approved</option>' +
           '<option value="missing"' + (ui.entryStatus === "missing" ? " selected" : "") +
             (ui.date === "__all" ? " disabled" : "") + '>No entry</option>' +
           '<option value="extra"' + (ui.entryStatus === "extra" ? " selected" : "") +
@@ -909,6 +919,8 @@
         : '<div class="ep-pt__empty-card">' +
           (ui.entryStatus === "missing"
             ? "No plants are missing an entry for " + escape(shortDate(ui.date)) + "."
+            : ui.entryStatus === "awaiting"
+              ? "No plants are waiting for approval for " + escape(shortDate(ui.date)) + "."
             : ui.entryStatus === "recorded"
               ? "No plants have an entry for " + escape(shortDate(ui.date)) + "."
               : ui.entryStatus === "extra"

@@ -48,7 +48,7 @@ def test_pm_evidence_gallery_and_progress(chromium):
         assert progress.inner_text() == '2 / 2 checkpoints completed'
         after_button=form.locator('[data-item-id="id2"][data-phase="after"][data-slot="1"]')
         assert after_button.is_disabled()
-        assert after_button.get_attribute('title') == 'After photos are optional; capture only after rectification.'
+        assert after_button.get_attribute('title') == 'Capture After photos only after rectification.'
         form.locator('[data-item-id="id2"][data-phase="before"][data-slot="1"]').click()
         page.wait_for_function("window.sent && window.sent.phase==='before'")
         assert after_button.is_disabled()
@@ -93,7 +93,10 @@ def test_saved_before_opens_checkpoint_controls_and_after_photo_is_viewable(chro
         page.wait_for_function("window.sent && window.sent.phase==='after'")
         assert page.evaluate("sent.checklistItemId") == 'id1'
         assert page.evaluate("sent.slot") == 1
-        page.wait_for_function("document.querySelector('[data-item-id=\"id1\"][data-phase=\"after\"][data-slot=\"1\"]')?.textContent.includes('View after photo 1')")
+        # The button reads just "View 1": the "After photos" heading above the grid says the phase.
+        # The full wording stays on aria-label, which is what a screen reader announces.
+        page.wait_for_function("document.querySelector('[data-item-id=\"id1\"][data-phase=\"after\"][data-slot=\"1\"]')?.textContent.trim()==='View 1'")
+        assert after.get_attribute('aria-label') == 'View after photo 1'
         after.click()
         page.wait_for_function("window.opened && window.opened.phase==='after'")
         assert page.evaluate("opened.checkpoint") == 'Check cleanliness'

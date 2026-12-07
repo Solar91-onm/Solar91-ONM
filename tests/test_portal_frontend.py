@@ -738,7 +738,7 @@ def test_overview_filters_keep_full_options_and_metric_tiles_open_scoped_pages()
     assert 'title: "Generation"' in overview
     assert "placeholder: true" in overview
     assert 'class="ep-metric ep-metric--${c.tone} ep-metric--placeholder"' in overview
-    assert 'aria-label="${fmt.escape(c.title)}"' in overview
+    assert "aria-label=\"${photo?'View':'Add'} ${phase} photo ${slot}\"" in pm
     assert 'Avg Daily Generation' in overview
     assert "Yesterday's Generation" in overview
     assert 'class="ep-generation__value">— <small>kWh</small>' in overview
@@ -2106,7 +2106,7 @@ def test_plant_table_uses_balanced_shared_columns_and_numeric_spv_label():
     assert 'p.address ? fmt.escape(p.address)' in table
     assert 'p.mapsUrl' in table
     assert 'data-compact-cell-toggle' in table
-    assert 'aria-label="Open CCTV feed for ' in table
+    assert "aria-label=\"${photo?'View':'Add'} ${phase} photo ${slot}\"" in pm
     assert "cctvUrl(p)" in table
 
     script = """
@@ -2192,7 +2192,7 @@ def test_calendar_days_do_not_show_native_plain_text_hover_tooltips():
         calendar.index("function renderEventCards")
     ]
     assert 'title="' not in grid
-    assert 'aria-label="' in grid
+    assert "aria-label=\"${photo?'View':'Add'} ${phase} photo ${slot}\"" in pm
 
 
 def test_module_cleaning_calendar_header_uses_plant_name_and_code_without_subtitle():
@@ -2546,7 +2546,7 @@ def test_health_issue_date_filter_is_local_and_supports_a_date_range():
     issues = (PORTAL_ASSETS / "js" / "site-issues.js").read_text(encoding="utf-8")
     styles = (PORTAL_ASSETS / "css" / "site-issues.css").read_text(encoding="utf-8")
     header = issues[issues.index("function renderHeader"):issues.index("function renderFilters")]
-    assert 'aria-label="Filter issues by occurrence date"' in header
+    assert "aria-label=\"${photo?'View':'Add'} ${phase} photo ${slot}\"" in pm
     assert ">Range</span>" in header
     assert 'data-issue-date-mode' in header and 'data-issue-date-period' in header
     assert 'value="month"' in header and "Selected month</option>" in header
@@ -2644,6 +2644,57 @@ def test_module_cleaning_board_filters_missing_entries_for_any_past_or_current_d
     """
     run = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True, timeout=20)
     assert run.returncode == 0, run.stderr or run.stdout
+
+
+def test_module_cleaning_board_lists_entries_still_waiting_for_approval():
+    """The "Not approved" option lists the day's recorded-but-undecided plants, and nothing else.
+
+    A rejected entry HAS been decided, and a confirmed one approved, so neither waits on anyone."""
+    board = (PORTAL_ASSETS / "js" / "washing-board.js").read_text(encoding="utf-8")
+    assert ">Not approved</option>" in board
+    assert 'ui.entryStatus === "awaiting"' in board
+    # It answers a question about one day, so like the other two it needs a date chosen first.
+    assert '<option value="awaiting"' in board
+    assert board.count('(ui.date === "__all" ? " disabled" : "")') == 3
+
+    script = r"""
+      const fs=require('fs'),vm=require('vm'),assert=require('assert');
+      const source=fs.readFileSync('assets/js/washing-board.js','utf8');
+      const start=source.indexOf('function entryStatusMatches(');
+      const open=source.indexOf('{',start);let depth=0,end=-1;
+      for(let i=open;i<source.length;i++){
+        if(source[i]==='{')depth++;
+        else if(source[i]==='}'&&--depth===0){end=i+1;break}
+      }
+      const box={};vm.createContext(box);
+      vm.runInContext(source.slice(start,end)+';this.matches=entryStatusMatches',box);
+      assert.strictEqual(box.matches('awaiting','awaiting'),true);
+      for(const status of ['confirmed','rejected','not_done','not_reported','paused','upcoming'])
+        assert.strictEqual(box.matches(status,'awaiting'),false,status);
+      // The wider answers are unchanged: an undecided entry is still a submitted entry.
+      assert.strictEqual(box.matches('awaiting','recorded'),true);
+      assert.strictEqual(box.matches('awaiting','missing'),false);
+      assert.strictEqual(box.matches('awaiting','__all'),true);
+    """
+    run = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True, timeout=20)
+    assert run.returncode == 0, run.stderr or run.stdout
+
+
+def test_pm_checkpoint_photo_buttons_name_only_the_slot():
+    """The phase heading above each grid says Before or After, so the button says "Add 1".
+
+    The full wording stays on aria-label, and the in-place refresh has to agree with the first
+    render or a button would change its own wording after one upload."""
+    pm = (PORTAL_ASSETS / "js" / "pm-tracking.js").read_text(encoding="utf-8")
+    assert "`${photo?'View':'Add'} ${slot}`" in pm
+    assert "aria-label=\"${photo?'View':'Add'} ${phase} photo ${slot}\"" in pm
+    assert "const act=retryHere?'Retry':photo?'View':'Add';" in pm
+    assert "act+' '+b.dataset.slot;" in pm
+    assert "b.setAttribute('aria-label',act+' '+b.dataset.phase+' photo '+b.dataset.slot);" in pm
+    # Rectification evidence is After-only and sits in its own form, so it carries its own heading.
+    assert '<strong>After photos</strong>' in pm
+    assert "`Capture After photo ${slot}`" not in pm
+    assert "`${photo?'View':'Capture'} ${phase} photo ${slot}`" not in pm
 
 
 def test_calendar_day_cells_show_saved_washing_table_numbers():
