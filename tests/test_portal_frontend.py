@@ -778,6 +778,9 @@ def test_overview_filters_keep_full_options_and_metric_tiles_open_scoped_pages()
     # a plant with no SolarSmart mapping, or a day with no report, must not read as a zero.
     assert 'class="ep-generation__value">— <small>kWh</small>' in overview
     assert "generationFigures()" in overview
+    assert "generationStatus()" in overview
+    assert "No SolarSmart sites mapped; sync skipped." in overview
+    assert 'class="ep-generation__status" role="status"' in overview
     assert 'data.fetchGeneration()' in overview
     assert 'role="link" tabindex="0"' not in overview
     navigation = (PORTAL_ASSETS / "js" / "navigation.js").read_text(encoding="utf-8")

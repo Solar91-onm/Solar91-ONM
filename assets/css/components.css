@@ -211,6 +211,12 @@
   white-space: nowrap;
 }
 .ep-generation__value small { font-size: 0.65em; font-weight: 600; }
+.ep-generation__status {
+  margin: -4px 0 0;
+  color: var(--ep-text-muted);
+  font-size: var(--ep-fs-xs);
+  line-height: 1.35;
+}
 .ep-generation__chart {
   min-height: 34px;
   margin-top: auto;

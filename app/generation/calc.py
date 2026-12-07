@@ -80,6 +80,7 @@ class PlantGeneration:
 
     site_code: str
     plant_name: str
+    mapped: bool = False
     total: float = 0.0
     days: int = 0  # days inside the window that actually have a stored report
     yesterday: float | None = None

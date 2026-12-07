@@ -55,7 +55,11 @@ def generation_summary(
     if not plants:
         return _payload(window, [], mapped=0, scope="plant" if plant is not None else "portfolio")
 
-    by_id = {row.id: PlantGeneration(site_code=row.site_code, plant_name=row.plant_name)
+    by_id = {row.id: PlantGeneration(
+        site_code=row.site_code,
+        plant_name=row.plant_name,
+        mapped=row.solarsmart_site_id is not None,
+    )
              for row in plants}
     mapped = sum(1 for row in plants if row.solarsmart_site_id is not None)
 
@@ -113,6 +117,7 @@ def _payload(window, plants: list[PlantGeneration], *, mapped: int, scope: str) 
         "plants": [
             {
                 "siteCode": p.site_code,
+                "mapped": p.mapped,
                 "avgDaily": _round(p.avg_daily),
                 "yesterday": _round(p.yesterday),
                 "days": p.days,

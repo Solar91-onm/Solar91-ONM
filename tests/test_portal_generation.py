@@ -63,10 +63,13 @@ def test_generation_endpoint_returns_stored_values_and_plant_filter(client, db):
     rows = {row["siteCode"]: row for row in body["plants"]}
     assert rows[first.site_code]["avgDaily"] == expected_first_average
     assert rows[first.site_code]["yesterday"] == expected_first_yesterday
+    assert rows[first.site_code]["mapped"] is True
     assert rows[second.site_code]["avgDaily"] == 0
     assert rows[second.site_code]["yesterday"] == 0
+    assert rows[second.site_code]["mapped"] is True
     assert rows[unmapped.site_code]["avgDaily"] is None
     assert rows[unmapped.site_code]["yesterday"] is None
+    assert rows[unmapped.site_code]["mapped"] is False
 
     selected = client.get("/api/portal/generation", params={"plant": second.site_code})
     assert selected.status_code == 200, selected.text

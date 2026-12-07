@@ -13,7 +13,9 @@
   let strings   = { units: [], issues: [], loaded: false, unitsRestricted: false };
   // Daily generation, read once from /api/portal/generation. The answer carries a per-plant
   // breakdown as well as the portfolio totals, so following filters.plant costs no request.
-  let generation = { byPlant: {}, avgDaily: null, yesterday: null, loaded: false };
+  let generation = {
+    byPlant: {}, avgDaily: null, yesterday: null, coverage: null, error: false, loaded: false
+  };
 
   let state = null;      // { allRows, rows, totals, sort }
   let searchTerm = "";
@@ -554,9 +556,8 @@
   }
 
   /**
-   * One optional request for daily generation. The tile degrades to its em-dash on any
-   * failure — a missing API key, a role without the permission, a plant with no SolarSmart
-   * mapping — because "no generation data" is a normal state here, not an error to report.
+   * One optional request for daily generation. Missing data stays blank, while the tile explains
+   * whether mappings or reports are missing instead of making every empty state look identical.
    */
   function loadGeneration(force) {
     const api = global.Solar91PortalAPI;
@@ -569,11 +570,16 @@
       generation.yesterday = body.yesterday;
       generation.window = body.window || null;
       generation.unit = body.unit || "kWh";
+      generation.coverage = body.coverage || null;
+      generation.error = false;
       render();
     }).catch(() => {
       generation.byPlant = {};
       generation.avgDaily = null;
       generation.yesterday = null;
+      generation.coverage = null;
+      generation.error = true;
+      render();
     });
   }
 
@@ -592,6 +598,25 @@
       avgDaily: row.avgDaily == null ? null : row.avgDaily,
       yesterday: row.yesterday == null ? null : row.yesterday
     };
+  }
+
+  function generationStatus() {
+    if (generation.error) return "Generation data could not be loaded. Check server logs.";
+    const coverage = generation.coverage;
+    if (!coverage) return "";
+    if (filters.plant !== "__all") {
+      const row = generation.byPlant[filters.plant];
+      if (!row) return "";
+      if (!row.mapped) return "No SolarSmart site is mapped to this plant.";
+      if (row.days === 0) return "No daily report synced for this plant yet.";
+      return "";
+    }
+    if (coverage.plantsInScope === 0) return "No plants in your accessible scope.";
+    if (coverage.mappedPlants === 0) return "No SolarSmart sites mapped; sync skipped.";
+    if (coverage.plantsWithData === 0) {
+      return "No daily reports synced yet. Check generation sync logs.";
+    }
+    return "";
   }
 
   /** One request each for strings, both optional. */
@@ -873,7 +898,8 @@
         // Still a placeholder in the layout sense: it carries no meter, no legend and no
         // destination, and stays non-interactive by design. The figures below are real.
         placeholder: true,
-        generation: generationFigures()
+        generation: generationFigures(),
+        generationStatus: generationStatus()
       }
     ];
 
@@ -912,6 +938,9 @@
               ${generationStat("Avg Daily Generation", c.generation.avgDaily)}
               ${generationStat("Yesterday's Generation", c.generation.yesterday)}
             </div>
+            ${c.generationStatus
+              ? `<p class="ep-generation__status" role="status">${fmt.escape(c.generationStatus)}</p>`
+              : ""}
             <div class="ep-generation__chart" aria-hidden="true"></div>`
           : c.figure
           ? `<span class="ep-metric__figure"><span class="ep-metric__value">${fmt.escape(c.figure.value)}</span>` +
