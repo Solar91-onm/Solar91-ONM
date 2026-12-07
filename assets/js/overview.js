@@ -613,6 +613,9 @@
     }
     if (coverage.plantsInScope === 0) return "No plants in your accessible scope.";
     if (coverage.mappedPlants === 0) return "No SolarSmart sites mapped; sync skipped.";
+    if (coverage.mappedPlants < coverage.plantsInScope) {
+      return `Only ${coverage.mappedPlants} of ${coverage.plantsInScope} plants are mapped; totals include available daily reports only.`;
+    }
     if (coverage.plantsWithData === 0) {
       return "No daily reports synced yet. Check generation sync logs.";
     }
@@ -908,12 +911,12 @@
      * or a day the API has no report for, must never read as a zero — zero generation is a
      * fault worth paging someone about, and missing data is not.
      */
-    const generationStat = (label, value) => `
+    const generationStat = (label, value, unit) => `
       <div class="ep-generation__stat">
         <span class="ep-generation__label">${fmt.escape(label)}</span>
         ${value === null || value === undefined
-          ? `<strong class="ep-generation__value">— <small>kWh</small></strong>`
-          : `<strong class="ep-generation__value">${fmt.escape(fmt.formatNumber(Math.round(value)))} <small>kWh</small></strong>`}
+          ? `<strong class="ep-generation__value">— <small>${fmt.escape(unit)}</small></strong>`
+          : `<strong class="ep-generation__value">${fmt.escape(fmt.formatNumber(Math.round(value)))} <small>${fmt.escape(unit)}</small></strong>`}
       </div>`;
 
     const meterHTML = (segments) =>
@@ -935,8 +938,8 @@
         </span>
         ${c.placeholder
           ? `<div class="ep-generation">
-              ${generationStat("Avg Daily Generation", c.generation.avgDaily)}
-              ${generationStat("Yesterday's Generation", c.generation.yesterday)}
+              ${generationStat("Avg Daily Generation", c.generation.avgDaily, "kWh/day")}
+              ${generationStat("Yesterday's Total Generation", c.generation.yesterday, "kWh")}
             </div>
             ${c.generationStatus
               ? `<p class="ep-generation__status" role="status">${fmt.escape(c.generationStatus)}</p>`

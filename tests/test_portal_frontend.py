@@ -127,8 +127,8 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                         <div class="ep-metric ep-metric--accent ep-metric--placeholder" role="group" aria-label="Generation">
                           <span class="ep-metric__head"><span class="ep-metric__chip"></span><span class="ep-metric__title">Generation</span><span class="ep-metric__chevron"></span></span>
                           <div class="ep-generation">
-                            <div class="ep-generation__stat"><span class="ep-generation__label">Avg Daily Generation</span><strong class="ep-generation__value">— <small>kWh</small></strong></div>
-                            <div class="ep-generation__stat"><span class="ep-generation__label">Yesterday's Generation</span><strong class="ep-generation__value">— <small>kWh</small></strong></div>
+                            <div class="ep-generation__stat"><span class="ep-generation__label">Avg Daily Generation</span><strong class="ep-generation__value">— <small>kWh/day</small></strong></div>
+                            <div class="ep-generation__stat"><span class="ep-generation__label">Yesterday's Total Generation</span><strong class="ep-generation__value">— <small>kWh</small></strong></div>
                           </div>
                           <div class="ep-generation__chart" aria-hidden="true"></div>
                         </div>
@@ -772,14 +772,19 @@ def test_overview_filters_keep_full_options_and_metric_tiles_open_scoped_pages()
     assert "placeholder: true" in overview
     assert 'class="ep-metric ep-metric--${c.tone} ep-metric--placeholder"' in overview
     assert "aria-label=\"${photo?'View':'Add'} ${phase} photo ${slot}\"" in pm
-    assert 'Avg Daily Generation' in overview
-    assert "Yesterday's Generation" in overview
+    assert "Avg Daily Generation" in overview
+    assert "Yesterday's Total Generation" in overview
     # The em-dash stays the no-data state even though the tile now carries real figures:
     # a plant with no SolarSmart mapping, or a day with no report, must not read as a zero.
-    assert 'class="ep-generation__value">— <small>kWh</small>' in overview
+    assert 'class="ep-generation__value">— <small>${fmt.escape(unit)}</small>' in overview
+    assert 'fmt.formatNumber(Math.round(value))' in overview
+    assert 'generationStat("Avg Daily Generation", c.generation.avgDaily, "kWh/day")' in overview
+    assert 'generationStat("Yesterday\'s Total Generation", c.generation.yesterday, "kWh")' in overview
     assert "generationFigures()" in overview
     assert "generationStatus()" in overview
     assert "No SolarSmart sites mapped; sync skipped." in overview
+    assert "coverage.mappedPlants < coverage.plantsInScope" in overview
+    assert "totals include available daily reports only." in overview
     assert 'class="ep-generation__status" role="status"' in overview
     assert 'data.fetchGeneration()' in overview
     assert 'role="link" tabindex="0"' not in overview

@@ -77,6 +77,7 @@ def generation_summary(
         )
     ).all()
 
+    daily_totals: dict[date, float] = {}
     for plant_id, report_date, generation in rows:
         bucket = by_id.get(plant_id)
         if bucket is None:
@@ -84,15 +85,29 @@ def generation_summary(
         value = float(generation if isinstance(generation, Decimal) else generation)
         bucket.total += value
         bucket.days += 1
+        daily_totals[report_date] = daily_totals.get(report_date, 0.0) + value
         if report_date == window.end:
             bucket.yesterday = value
 
     scope = "plant" if plant is not None else ("plants" if allowed is not None else "portfolio")
-    return _payload(window, list(by_id.values()), mapped=mapped, scope=scope)
+    return _payload(
+        window,
+        list(by_id.values()),
+        mapped=mapped,
+        scope=scope,
+        daily_totals=daily_totals,
+    )
 
 
-def _payload(window, plants: list[PlantGeneration], *, mapped: int, scope: str) -> dict:
-    avg_daily, yesterday = portfolio_totals(plants)
+def _payload(
+    window,
+    plants: list[PlantGeneration],
+    *,
+    mapped: int,
+    scope: str,
+    daily_totals: dict[date, float] | None = None,
+) -> dict:
+    avg_daily, yesterday = portfolio_totals(plants, daily_totals or {})
     with_data = [p for p in plants if p.days > 0]
     return {
         "unit": GENERATION_UNIT,
@@ -105,8 +120,8 @@ def _payload(window, plants: list[PlantGeneration], *, mapped: int, scope: str) 
         },
         "avgDaily": _round(avg_daily),
         "yesterday": _round(yesterday),
-        # Elapsed days against days actually stored: the tile divides by days with data
-        # (app/generation/calc.PlantGeneration.avg_daily), so this is where a sync gap shows.
+        # Elapsed days against dates with data: the portfolio average uses dates with at least
+        # one reported generation value, so this is where a sync gap shows.
         "coverage": {
             "plantsInScope": len(plants),
             "mappedPlants": mapped,

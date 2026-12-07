@@ -109,19 +109,19 @@ class PlantGeneration:
         return self.total / self.days
 
 
-def portfolio_totals(plants: list[PlantGeneration]) -> tuple[float | None, float | None]:
-    """Portfolio ``(avg_daily, yesterday)``: the sum across plants, or ``None`` when blank.
+def portfolio_totals(
+    plants: list[PlantGeneration],
+    daily_totals: dict[date, float],
+) -> tuple[float | None, float | None]:
+    """Portfolio ``(avg_daily, yesterday)`` from daily plant totals.
 
-    Per-plant averages are summed rather than dividing one grand total by one day count:
-    coverage is ragged (plant A has 18 days, plant B has 16), and summing the per-plant
-    averages gives average daily portfolio output under that raggedness. Dividing a combined
-    total by a combined day count would not.
-
-    ``None`` means "no data" and must render as the tile's em-dash, never as a zero.
+    The average is the sum of each day's reported portfolio total divided by the number of
+    dates with generation data. This averages the full portfolio output per day instead of
+    summing separate per-plant averages, which can overweight plants with patchy coverage.
     """
-    averages = [p.avg_daily for p in plants if p.avg_daily is not None]
+    averages = list(daily_totals.values())
     yesterdays = [p.yesterday for p in plants if p.yesterday is not None]
     return (
-        sum(averages) if averages else None,
+        sum(averages) / len(averages) if averages else None,
         sum(yesterdays) if yesterdays else None,
     )

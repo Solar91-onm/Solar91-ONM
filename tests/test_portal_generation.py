@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
 from app.core.models import Plant, PlantDailyGeneration, UserPlantAssignment
 from app.core.timeutil import business_today
-from app.generation.calc import generation_window
+from app.generation.calc import Window, generation_window
 from tests.conftest import login_user
 
 
@@ -76,6 +76,33 @@ def test_generation_endpoint_returns_stored_values_and_plant_filter(client, db):
     assert selected.json()["scope"] == "plant"
     assert selected.json()["avgDaily"] == 0
     assert [row["siteCode"] for row in selected.json()["plants"]] == [second.site_code]
+
+
+def test_portfolio_average_is_daily_plant_total_divided_by_reported_days(
+    client, db, monkeypatch
+):
+    window = Window(
+        start=date(2026, 12, 1),
+        end=date(2026, 12, 2),
+        basis="test",
+    )
+    monkeypatch.setattr(
+        "app.generation.service.generation_window",
+        lambda _today=None: window,
+    )
+    first = _plant(db, "GEN-DAILY-A")
+    second = _plant(db, "GEN-DAILY-B")
+    _generation(db, first, window.start, "100")
+    _generation(db, second, window.start, "100")
+    _generation(db, first, window.end, "1000")
+    login_user(client, db, role="O&M Head", email="generation-daily-total@example.com")
+
+    response = client.get("/api/portal/generation")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["avgDaily"] == 600
+    assert body["yesterday"] == 1000
 
 
 def test_generation_endpoint_limits_site_engineer_to_assigned_plants(client, db):
