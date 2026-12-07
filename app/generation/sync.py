@@ -56,6 +56,20 @@ def sync_generation(
         return {"skipped": "not_configured"}
 
     today = today or business_today()
+
+    # Link any still-unmapped plants to SolarSmart sites (coordinates only, unambiguous only).
+    try:
+        from app.generation.automap import automap_plants
+        automap_client = client or SolarSmartClient()
+        try:
+            automap = automap_plants(db, automap_client)
+        finally:
+            if client is None:
+                automap_client.close()
+        logger.info("Generation automap: %s", automap)
+    except Exception as exc:  # automap must never stop the sync itself
+        logger.warning("Generation automap skipped: %s", exc)
+
     mapped = db.execute(
         select(Plant.id, Plant.site_code, Plant.solarsmart_site_id)
         .where(Plant.solarsmart_site_id.is_not(None))
@@ -63,6 +77,8 @@ def sync_generation(
         .limit(settings.generation_sync_max_plants)
     ).all()
     if not mapped:
+        logger.warning("Generation sync: no plant is mapped to a SolarSmart site and automap "
+                       "found no unambiguous coordinate match. Map plants by hand.")
         return {"skipped": "no_mapped_plants", "mappedPlants": 0}
 
     backfill = backfill_window(today, settings.generation_backfill_days)
