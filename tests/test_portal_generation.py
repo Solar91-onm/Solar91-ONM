@@ -78,6 +78,50 @@ def test_generation_endpoint_returns_stored_values_and_plant_filter(client, db):
     assert [row["siteCode"] for row in selected.json()["plants"]] == [second.site_code]
 
 
+def test_generation_endpoint_uses_selected_date_range(client, db):
+    start = date(2026, 12, 1)
+    end = date(2026, 12, 2)
+    first = _plant(db, "GEN-RANGE-A")
+    second = _plant(db, "GEN-RANGE-B")
+    unmapped = _plant(db, "GEN-RANGE-UNMAPPED", mapped=False)
+    _generation(db, first, start, "100")
+    _generation(db, second, start, "100")
+    _generation(db, unmapped, start, "90000")
+    _generation(db, first, end, "1000")
+    _generation(db, second, end - timedelta(days=2), "50000")
+    _generation(db, first, end + timedelta(days=1), "90000")
+    login_user(client, db, role="O&M Head", email="generation-range@example.com")
+
+    response = client.get(
+        "/api/portal/generation",
+        params={"start_date": start.isoformat(), "end_date": end.isoformat()},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["window"]["start"] == start.isoformat()
+    assert body["window"]["end"] == end.isoformat()
+    assert body["window"]["basis"] == "selected-range"
+    assert body["avgDaily"] == 600
+    assert body["yesterday"] == 1000
+    assert [row["date"] for row in body["series"]] == [start.isoformat(), end.isoformat()]
+    unmapped_row = next(row for row in body["plants"] if row["siteCode"] == unmapped.site_code)
+    assert unmapped_row["avgDaily"] is None
+
+
+def test_generation_endpoint_requires_both_valid_dates(client, db):
+    login_user(client, db, role="O&M Head", email="generation-range-validation@example.com")
+
+    assert client.get(
+        "/api/portal/generation",
+        params={"start_date": "2026-12-01"},
+    ).status_code == 422
+    assert client.get(
+        "/api/portal/generation",
+        params={"start_date": "2026-12-02", "end_date": "2026-12-01"},
+    ).status_code == 422
+
+
 def test_portfolio_average_is_daily_plant_total_divided_by_reported_days(
     client, db, monkeypatch
 ):

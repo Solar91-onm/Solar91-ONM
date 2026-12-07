@@ -20,6 +20,7 @@ from app.core.timeutil import business_today
 from app.generation.calc import (
     GENERATION_UNIT,
     PlantGeneration,
+    Window,
     generation_window,
     percent_change,
     portfolio_totals,
@@ -33,6 +34,8 @@ def generation_summary(
     *,
     plant: Plant | None = None,
     today: date | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
 ) -> dict:
     """Average daily and yesterday's generation for the caller's scope.
 
@@ -43,7 +46,10 @@ def generation_summary(
     Blank, not zero: a plant with no SolarSmart mapping and a day with no report contribute
     nothing and are not errors. ``null`` here renders as the tile's em-dash.
     """
-    window = generation_window(today)
+    if start_date is not None and end_date is not None:
+        window = Window(start=start_date, end=end_date, basis="selected-range")
+    else:
+        window = generation_window(today)
     earlier = previous_window(window)
     allowed = user_scoped_plant_ids(db, user)
 
@@ -66,10 +72,11 @@ def generation_summary(
     )
              for row in plants}
     mapped = sum(1 for row in plants if row.solarsmart_site_id is not None)
+    mapped_plant_ids = [row.id for row in plants if row.solarsmart_site_id is not None]
 
-    # One query, bounded by the plants in scope and by the window plus the window before it
-    # (62 days at most). The earlier half is read only to answer "against what?" for the two
-    # percentages; a second request for it would double the round trips for one small number.
+    # One query bounded by the selected dates and one equally long comparison window before it.
+    # The earlier half is read only to answer "against what?" for the two percentages; a second
+    # request for it would double the round trips for one small number.
     day_before = window.end - timedelta(days=1)
     rows = db.execute(
         select(
@@ -77,7 +84,7 @@ def generation_summary(
             PlantDailyGeneration.report_date,
             PlantDailyGeneration.generation_kwh,
         ).where(
-            PlantDailyGeneration.plant_id.in_(by_id.keys()),
+            PlantDailyGeneration.plant_id.in_(mapped_plant_ids),
             PlantDailyGeneration.report_date >= earlier.start,
             PlantDailyGeneration.report_date <= window.end,
             PlantDailyGeneration.generation_kwh.is_not(None),

@@ -798,7 +798,9 @@ def test_overview_filters_keep_full_options_and_metric_tiles_open_scoped_pages()
     assert 'if (percent === null || percent === undefined) return "";' in overview
     assert "const generationChart = (series) =>" in overview
     assert 'class="ep-generation__area"' in overview and 'class="ep-generation__line"' in overview
-    assert 'data.fetchGeneration()' in overview
+    assert "loadGeneration(false, startDate, endDate)" in overview
+    assert "data.fetchGeneration(startDate, endDate)" in overview
+    assert "generation.window.start === generation.window.end" in overview
     assert 'role="link" tabindex="0"' not in overview
     navigation = (PORTAL_ASSETS / "js" / "navigation.js").read_text(encoding="utf-8")
     assert "selectView: selectView" in navigation
@@ -869,6 +871,16 @@ def test_overview_range_and_trend_requests_are_cached_deduped_and_bounded():
         await d.fetchPortfolioRange('2026-10-01', '2026-10-31');
         await d.fetchPortfolioRange('2026-10-01', '2026-10-31');
         fail_if(calls !== 1, 'repeated range made ' + calls + ' requests, expected 1');
+        calls = 0;
+        urls.length = 0;
+        await d.fetchGeneration('2026-10-04', '2026-10-04');
+        await d.fetchGeneration('2026-10-04', '2026-10-04');
+        await d.fetchGeneration('2026-10-05', '2026-10-05');
+        fail_if(calls !== 2, 'generation date ranges were not cached by selection');
+        fail_if(!urls[0].includes('start_date=2026-10-04') ||
+                !urls[0].includes('end_date=2026-10-04') ||
+                !urls[1].includes('start_date=2026-10-05'),
+          'generation date selection was not sent to the API');
         calls = 0;
         urls.length = 0;
         await d.fetchPortfolioRange('2026-10-01', '2026-10-31', 'PM-NORTH');

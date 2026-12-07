@@ -454,16 +454,20 @@
   }
 
   /**
-   * Daily generation for the Overview tile: the server's month-to-date window plus a
-   * per-plant breakdown, so a plant-filter change costs no second request.
-   *
-   * The endpoint reads a local table the daily job fills; it never calls SolarSmart, so this
-   * is a cheap read. It is cached like the other portfolio reads and shares their TTL, because
-   * the underlying data changes once a day.
+   * Daily generation for the Overview tile, optionally for its selected date range. The endpoint
+   * reads the local daily-generation table and never calls SolarSmart.
    */
-  function fetchGeneration() {
-    return cached("generation", function () {
-      return api().request("/api/portal/generation").then(function (body) {
+  function fetchGeneration(startDate, endDate) {
+    if ((startDate && !endDate) || (!startDate && endDate)) {
+      return Promise.reject(new Error("Generation date range requires both start and end dates."));
+    }
+    const query = startDate
+      ? "start_date=" + encodeURIComponent(startDate) + "&end_date=" + encodeURIComponent(endDate)
+      : "";
+    const url = "/api/portal/generation" + (query ? "?" + query : "");
+    const key = "generation:" + (query || "default");
+    return cached(key, function () {
+      return api().request(url).then(function (body) {
         const byPlant = {};
         (body && body.plants || []).forEach(function (row) {
           if (row && row.siteCode) byPlant[row.siteCode] = row;

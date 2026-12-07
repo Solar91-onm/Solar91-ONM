@@ -119,6 +119,8 @@ def generation(
     db: DB,
     user: OverviewUser,
     plant: str | None = Query(default=None, max_length=80),
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
 ):
     """Average daily and yesterday's generation for the caller's plant scope.
 
@@ -129,11 +131,29 @@ def generation(
     ``plant`` is the Overview's ``filters.plant``: a site code, or absent/``__all`` for
     everything in scope. A plant outside the caller's scope reads as not found, like every
     other plant route here.
+
+    ``start_date`` and ``end_date`` optionally select a completed reporting period. Both must
+    be supplied together, and the same ten-year bound as the Overview range applies.
     """
+    if (start_date is None) != (end_date is None):
+        raise HTTPException(422, "Provide both start_date and end_date.")
+    if start_date is not None and end_date is not None:
+        if start_date > end_date:
+            raise HTTPException(422, "Start date must be on or before end date.")
+        if end_date > service.business_today():
+            raise HTTPException(422, "End date cannot be in the future.")
+        if (end_date - start_date).days > 3660:
+            raise HTTPException(422, "Generation date ranges cannot exceed 10 years.")
     selected = None
     if plant and plant != "__all":
         selected = _plant_or_404(db, user, plant)
-    return generation_service.generation_summary(db, user, plant=selected)
+    return generation_service.generation_summary(
+        db,
+        user,
+        plant=selected,
+        start_date=start_date,
+        end_date=end_date,
+    )
 
 
 @router.get("/plants/{site_code}")

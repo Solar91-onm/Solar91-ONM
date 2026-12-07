@@ -15,8 +15,9 @@
   // breakdown as well as the portfolio totals, so following filters.plant costs no request.
   let generation = {
     byPlant: {}, avgDaily: null, yesterday: null, coverage: null,
-    change: {}, series: [], error: false, loaded: false
+    change: {}, series: [], error: false, loading: false, loaded: false, requestKey: null
   };
+  let generationRequest = 0;
 
   let state = null;      // { allRows, rows, totals, sort }
   const filters = { plant: "__all", health: "__all", company: "__all", district: "__all" };
@@ -84,6 +85,7 @@
     }
     state.rangeStart = startDate;
     state.rangeEnd = endDate;
+    loadGeneration(false, startDate, endDate);
     loadRange(startDate, endDate);
   }
 
@@ -634,12 +636,26 @@
    * One optional request for daily generation. Missing data stays blank, while the tile explains
    * whether mappings or reports are missing instead of making every empty state look identical.
    */
-  function loadGeneration(force) {
+  function loadGeneration(force, startDate, endDate) {
     const api = global.Solar91PortalAPI;
     if (!api || !data || !data.fetchGeneration) return Promise.resolve();
-    if (generation.loaded && !force) return Promise.resolve();
+    const requestKey = startDate && endDate ? startDate + ":" + endDate : "default";
+    if (generation.loaded && !force && generation.requestKey === requestKey) {
+      return Promise.resolve();
+    }
+    const requestId = ++generationRequest;
     generation.loaded = true;
-    return data.fetchGeneration().then((body) => {
+    generation.requestKey = requestKey;
+    generation.loading = true;
+    generation.error = false;
+    generation.avgDaily = null;
+    generation.yesterday = null;
+    generation.coverage = null;
+    generation.change = {};
+    generation.series = [];
+    render();
+    return data.fetchGeneration(startDate, endDate).then((body) => {
+      if (requestId !== generationRequest) return;
       generation.byPlant = body.byPlant || {};
       generation.avgDaily = body.avgDaily;
       generation.yesterday = body.yesterday;
@@ -649,8 +665,10 @@
       generation.change = body.change || {};
       generation.series = body.series || [];
       generation.error = false;
+      generation.loading = false;
       render();
     }).catch(() => {
+      if (requestId !== generationRequest) return;
       generation.byPlant = {};
       generation.avgDaily = null;
       generation.yesterday = null;
@@ -658,8 +676,20 @@
       generation.change = {};
       generation.series = [];
       generation.error = true;
+      generation.loading = false;
+      generation.loaded = false;
+      generation.window = null;
       render();
     });
+  }
+
+  function generationEndLabel() {
+    if (!generation.window || generation.window.basis !== "selected-range") {
+      return "Yesterday's Generation";
+    }
+    return generation.window.start === generation.window.end
+      ? "Selected Day Generation"
+      : "End Date Generation";
   }
 
   /**
@@ -676,6 +706,7 @@
         series: generation.series || []
       };
     }
+
     const row = generation.byPlant[filters.plant];
     if (!row) return { avgDaily: null, yesterday: null, change: {}, series: [] };
     return {
@@ -688,6 +719,7 @@
 
   function generationStatus() {
     if (generation.error) return "Generation data could not be loaded. Check server logs.";
+    if (generation.loading) return "Loading generation for the selected dates…";
     const coverage = generation.coverage;
     if (!coverage) return "";
     if (filters.plant !== "__all") {
@@ -1062,7 +1094,7 @@
           ? `<div class="ep-generation">
               ${generationStat("Avg Daily Generation", c.generation.avgDaily, "MW/day",
                                (c.generation.change || {}).avgDaily)}
-              ${generationStat("Yesterday's Generation", c.generation.yesterday, "MW",
+              ${generationStat(generationEndLabel(), c.generation.yesterday, "MW",
                                (c.generation.change || {}).yesterday)}
             </div>
             ${c.generationStatus
