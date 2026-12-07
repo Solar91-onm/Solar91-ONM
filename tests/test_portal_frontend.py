@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+from app.core.config import get_settings
+
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / "frontend" / "templates" / "index.html"
 PORTAL_ASSETS = ROOT / "assets"
@@ -672,8 +674,38 @@ def test_homepage_does_not_embed_production_tokens(client):
     assert set(parsed) == {"authProvider", "supabaseUrl", "supabaseAnonKey"}
     assert parsed["authProvider"] == "supabase"
     # Only the anon (publishable) key may ever reach the browser.
-    for secret in ("sk_live", "sk_test", "service_role", "sb_secret_", "SUPABASE_SERVICE_ROLE_KEY", "DATABASE_URL"):
+    for secret in ("sk_live", "sk_test", "service_role", "sb_secret_", "SUPABASE_SERVICE_ROLE_KEY",
+                   "DATABASE_URL", "SOLARSMART_API_KEY", "solarsmart_api_key"):
         assert secret not in page
+
+
+def test_solarsmart_api_key_never_reaches_a_client_side_file(client):
+    """The generation key is server-only: it is a bearer token sent from app/generation/client.py.
+
+    The page is checked above; this walks every file the browser is served, because a key
+    pasted into a script or a stylesheet would be just as public as one in the HTML.
+    """
+    settings = get_settings()
+    page = _page(client)
+    assert settings.solarsmart_base_url  # the default is public and may appear; the key may not
+    served = [
+        path
+        for folder in (PORTAL_ASSETS, ROOT / "frontend" / "static", ROOT / "frontend" / "templates")
+        for path in folder.rglob("*")
+        if path.is_file() and path.suffix in {".js", ".css", ".html", ".json", ".map"}
+    ]
+    assert served, "no client-side files were found to scan"
+    for path in served:
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for secret in ("SOLARSMART_API_KEY", "solarsmart_api_key", "solarsmartApiKey"):
+            assert secret not in text, f"{path.name} mentions the SolarSmart key"
+
+    # The auth config endpoint is the one place the server deliberately publishes settings.
+    config = client.get("/api/auth/config")
+    body = config.text if config.status_code == 200 else ""
+    for secret in ("solarsmart", "SOLARSMART"):
+        assert secret not in body
+    assert "solarsmart" not in page.lower()
 
 
 def test_overview_area_filter_and_operational_trend_controls_are_wired(client):
@@ -723,6 +755,7 @@ def test_dashboard_last_month_selects_the_full_previous_calendar_month():
 def test_overview_filters_keep_full_options_and_metric_tiles_open_scoped_pages():
     overview = (PORTAL_ASSETS / "js" / "overview.js").read_text(encoding="utf-8")
     page = TEMPLATE.read_text(encoding="utf-8")
+    pm = (PORTAL_ASSETS / "js" / "pm-tracking.js").read_text(encoding="utf-8")
 
     assert "syncDependentOptions" not in overview
     assert "const matched = allRows.filter(({ plant }) =>" in overview
@@ -741,7 +774,11 @@ def test_overview_filters_keep_full_options_and_metric_tiles_open_scoped_pages()
     assert "aria-label=\"${photo?'View':'Add'} ${phase} photo ${slot}\"" in pm
     assert 'Avg Daily Generation' in overview
     assert "Yesterday's Generation" in overview
+    # The em-dash stays the no-data state even though the tile now carries real figures:
+    # a plant with no SolarSmart mapping, or a day with no report, must not read as a zero.
     assert 'class="ep-generation__value">— <small>kWh</small>' in overview
+    assert "generationFigures()" in overview
+    assert 'data.fetchGeneration()' in overview
     assert 'role="link" tabindex="0"' not in overview
     navigation = (PORTAL_ASSETS / "js" / "navigation.js").read_text(encoding="utf-8")
     assert "selectView: selectView" in navigation

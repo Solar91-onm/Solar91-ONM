@@ -57,6 +57,14 @@ class Plant(Base, TimestampMixin):
         ForeignKey("users.id", ondelete="SET NULL")
     )
     source: Mapped[str] = mapped_column(String(60), default="database")
+    # Which SolarSmart site this plant's daily generation comes from, or NULL for "not mapped".
+    # Nothing links a Solar91 plant to a SolarSmart site in either system, so this is review-and-
+    # apply data, not a derived value: scripts/propose_generation_mapping.py prints a proposal and
+    # a person applies it. Deliberately a typed column rather than a key in custom_fields, which
+    # the plant editor and the import API write freely (app/imports/schemas.py) — an accidental
+    # edit there would show one plant's generation under another plant's name. The partial unique
+    # index in migration 066 also stops two plants claiming the same site.
+    solarsmart_site_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
     custom_fields: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     legacy_payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
@@ -65,6 +73,13 @@ class Plant(Base, TimestampMixin):
             "ix_plants_supervisor_user_id",
             "supervisor_user_id",
             postgresql_where=text("supervisor_user_id IS NOT NULL"),
+        ),
+        Index(
+            "ux_plants_solarsmart_site_id",
+            "solarsmart_site_id",
+            unique=True,
+            postgresql_where=text("solarsmart_site_id IS NOT NULL"),
+            sqlite_where=text("solarsmart_site_id IS NOT NULL"),
         ),
     )
 
@@ -953,4 +968,48 @@ class EquipmentResponsibility(Base, TimestampMixin):
             postgresql_where=text("active AND position = 'primary'"),
             sqlite_where=text("active AND position = 'primary'"),
         ),
+    )
+
+
+class PlantDailyGeneration(Base):
+    """One SolarSmart daily generation report (DGR), per plant per IST calendar date.
+
+    The Generation tile and ``GET /api/portal/generation`` read only this table. The SolarSmart
+    API identifies sites one at a time, so a portfolio read against it would be one HTTP round
+    trip per plant on every page load; ``app/generation/sync.py`` fills this table once a day
+    instead and the portal never calls out.
+
+    * ``report_date``    — the DGR's own ``date`` field: a calendar date in Asia/Kolkata. Named
+      ``report_date`` rather than ``date`` so the column does not shadow the SQL type.
+    * ``generation_kwh`` — ``data.summary.total_generation.generation``: the site's total daily
+      inverter generation in kWh (see ``app/generation/calc.GENERATION_UNIT``). A real
+      zero-generation day is stored as 0; a day with no report is simply absent, which the tile
+      renders as an em-dash rather than a zero.
+    * ``cuf_gen``        — ``data.summary.day_summary.cuf_gen``: generation capacity utilisation
+      as a percentage. Nullable: the API may return it as null.
+    * ``solarsmart_site_id`` — the site the row came from, kept beside the plant so a re-mapped
+      plant's older rows stay traceable to where they were read.
+    * ``fetched_at``     — when the sync last read this day. A DGR can be corrected after the
+      fact (the API returns ``override`` and ``logs`` per report), so the daily job re-reads a
+      short trailing window and the unique index below turns the repeat into an update.
+
+    Unique on ``(plant_id, report_date)``: a re-sync updates the day instead of duplicating it.
+    """
+    __tablename__ = "plant_daily_generation"
+    id: Mapped[uuid.UUID] = uuid_pk()
+    plant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("plants.id", ondelete="CASCADE"), nullable=False
+    )
+    report_date: Mapped[date] = mapped_column(Date, nullable=False)
+    generation_kwh: Mapped[Decimal | None] = mapped_column(Numeric(14, 3))
+    cuf_gen: Mapped[Decimal | None] = mapped_column(Numeric(8, 4))
+    solarsmart_site_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
+    dgr_id: Mapped[str | None] = mapped_column(String(64))
+    fetched_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    __table_args__ = (
+        UniqueConstraint("plant_id", "report_date", name="uq_plant_daily_generation_day"),
+        # The tile always reads a date window across the plants in scope.
+        Index("ix_plant_daily_generation_date", "report_date"),
     )

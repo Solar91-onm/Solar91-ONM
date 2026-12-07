@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+from datetime import timedelta
+from decimal import Decimal
+from uuid import uuid4
+
+from app.core.models import Plant, PlantDailyGeneration, UserPlantAssignment
+from app.core.timeutil import business_today
+from app.generation.calc import generation_window
+from tests.conftest import login_user
+
+
+def _plant(db, code: str, *, mapped: bool = True) -> Plant:
+    plant = Plant(
+        site_code=code,
+        plant_name=f"Plant {code}",
+        solarsmart_site_id=uuid4() if mapped else None,
+    )
+    db.add(plant)
+    db.commit()
+    db.refresh(plant)
+    return plant
+
+
+def _generation(db, plant: Plant, report_date, value: str) -> None:
+    db.add(PlantDailyGeneration(
+        plant_id=plant.id,
+        report_date=report_date,
+        generation_kwh=Decimal(value),
+        solarsmart_site_id=plant.solarsmart_site_id,
+    ))
+    db.commit()
+
+
+def test_generation_endpoint_returns_stored_values_and_plant_filter(client, db):
+    window = generation_window(business_today())
+    first = _plant(db, "GEN-A")
+    second = _plant(db, "GEN-B")
+    unmapped = _plant(db, "GEN-C", mapped=False)
+    dates = [window.start]
+    if window.end != window.start:
+        dates.append(window.end)
+
+    _generation(db, first, dates[0], "100")
+    if len(dates) > 1:
+        _generation(db, first, dates[1], "200")
+    _generation(db, first, window.start - timedelta(days=1), "9999")
+    _generation(db, second, window.end, "0")
+    login_user(client, db, role="O&M Head", email="generation-head@example.com")
+
+    response = client.get("/api/portal/generation")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    expected_first_average = 150 if len(dates) > 1 else 100
+    expected_first_yesterday = 200 if len(dates) > 1 else 100
+    assert body["scope"] == "portfolio"
+    assert body["avgDaily"] == expected_first_average
+    assert body["yesterday"] == expected_first_yesterday
+    assert body["coverage"]["plantsInScope"] == 3
+    assert body["coverage"]["mappedPlants"] == 2
+    assert body["coverage"]["plantsWithData"] == 2
+
+    rows = {row["siteCode"]: row for row in body["plants"]}
+    assert rows[first.site_code]["avgDaily"] == expected_first_average
+    assert rows[first.site_code]["yesterday"] == expected_first_yesterday
+    assert rows[second.site_code]["avgDaily"] == 0
+    assert rows[second.site_code]["yesterday"] == 0
+    assert rows[unmapped.site_code]["avgDaily"] is None
+    assert rows[unmapped.site_code]["yesterday"] is None
+
+    selected = client.get("/api/portal/generation", params={"plant": second.site_code})
+    assert selected.status_code == 200, selected.text
+    assert selected.json()["scope"] == "plant"
+    assert selected.json()["avgDaily"] == 0
+    assert [row["siteCode"] for row in selected.json()["plants"]] == [second.site_code]
+
+
+def test_generation_endpoint_limits_site_engineer_to_assigned_plants(client, db):
+    assigned = _plant(db, "GEN-SCOPE-A")
+    other = _plant(db, "GEN-SCOPE-B")
+    yesterday = generation_window(business_today()).end
+    _generation(db, assigned, yesterday, "125")
+    _generation(db, other, yesterday, "900")
+    engineer = login_user(
+        client, db, role="Site Engineer", email="generation-engineer@example.com"
+    )
+    db.add(UserPlantAssignment(
+        user_id=engineer.id,
+        plant_id=assigned.id,
+        assignment_role="Site Engineer",
+    ))
+    db.commit()
+
+    response = client.get("/api/portal/generation")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["scope"] == "plants"
+    assert body["avgDaily"] == 125
+    assert [row["siteCode"] for row in body["plants"]] == [assigned.site_code]
+    assert client.get(
+        "/api/portal/generation", params={"plant": other.site_code}
+    ).status_code == 404
+
+
+def test_generation_endpoint_requires_plant_view_permission(client, db):
+    _plant(db, "GEN-VIEWER")
+    login_user(client, db, role="Viewer", email="generation-viewer@example.com")
+
+    assert client.get("/api/portal/generation").status_code == 403

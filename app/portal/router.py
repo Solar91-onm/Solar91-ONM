@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import Plant, User
 from app.core.security import get_current_user, require_permission, user_scoped_plant_ids
+from app.generation import service as generation_service
 from app.plants.codes import normalize_site_code
 from app.portal import service
 
@@ -111,6 +112,28 @@ def overview_trend(
     else:
         plant_ids = [plant.id for plant in plants]
     return service.portfolio_trend(db, plant_ids, start_date, end_date)
+
+
+@router.get("/generation")
+def generation(
+    db: DB,
+    user: OverviewUser,
+    plant: str | None = Query(default=None, max_length=80),
+):
+    """Average daily and yesterday's generation for the caller's plant scope.
+
+    Reads only the local ``plant_daily_generation`` table, which the daily job in
+    ``app/generation/sync.py`` fills — this never calls SolarSmart, because that API is
+    per-site and a portfolio read would be one round trip per plant on every page load.
+
+    ``plant`` is the Overview's ``filters.plant``: a site code, or absent/``__all`` for
+    everything in scope. A plant outside the caller's scope reads as not found, like every
+    other plant route here.
+    """
+    selected = None
+    if plant and plant != "__all":
+        selected = _plant_or_404(db, user, plant)
+    return generation_service.generation_summary(db, user, plant=selected)
 
 
 @router.get("/plants/{site_code}")

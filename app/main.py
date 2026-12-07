@@ -88,6 +88,12 @@ async def lifespan(app: FastAPI):
         app.state.photo_retention_job = asyncio.create_task(_start_photo_retention_daily_job())
     else:
         app.state.photo_retention_job = None
+    # Generation is read from SolarSmart once a day, never during a request. The job no-ops
+    # without a key, so it is safe to start wherever the integration is configured.
+    if settings.app_env != "test" and settings.generation_configured:
+        app.state.generation_job = asyncio.create_task(_start_generation_daily_job())
+    else:
+        app.state.generation_job = None
     # once per cycle-rule version: saved washing months are recounted so cycles, reports and compliance follow it
     app.state.washing_recount = asyncio.create_task(_washing_recount_once()) if settings.app_env != "test" else None
 
@@ -102,6 +108,7 @@ async def lifespan(app: FastAPI):
                 getattr(app.state, "pm_job", None),
                 getattr(app.state, "pm_recurring_job", None),
                 getattr(app.state, "photo_retention_job", None),
+                getattr(app.state, "generation_job", None),
                 getattr(app.state, "washing_recount", None),
             )
             if task is not None and not task.done()
@@ -370,6 +377,46 @@ async def _start_photo_retention_daily_job():
                 raise
             except Exception:
                 logging.getLogger("solar91.photos").exception("Daily photo retention failed")
+        await asyncio.sleep(3600)
+
+async def _start_generation_daily_job():
+    """Pull SolarSmart daily generation once a day into plant_daily_generation.
+
+    Same shape as the photo retention job above: check hourly, keep a per-IST-day marker so a
+    waking free-tier worker catches up on the next tick instead of skipping the day. The day is
+    taken in Asia/Kolkata because the API reports in IST and the job's window ends at IST
+    yesterday.
+
+    The work itself is bounded in app/generation/sync.py — one request per mapped plant, a
+    per-run plant cap, per-site retries — and it returns ``{"skipped": "not_configured"}``
+    without writing anything when SOLARSMART_API_KEY is absent, so a deployment with no key
+    degrades to the tile's em-dash rather than failing.
+    """
+    last_completed = None
+    def _run():
+        from app.core.database import SessionLocal
+        from app.generation.sync import sync_generation
+        if not settings.generation_configured:
+            return None
+        with SessionLocal() as db:
+            return sync_generation(db)
+
+    while True:
+        if not app.state.bootstrap_ready:
+            await asyncio.sleep(30)
+            continue
+        from app.core.timeutil import business_today
+        today = business_today()
+        if last_completed != today:
+            try:
+                result = await asyncio.to_thread(_run)
+                if result is not None:
+                    last_completed = today
+                    logger.info("Daily generation sync complete: %s", result)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # the job must never take the API down
+                logging.getLogger("solar91.generation").exception("Daily generation sync failed")
         await asyncio.sleep(3600)
 
 STATIC=BASE/"frontend"/"static"; TEMPLATES=BASE/"frontend"/"templates"

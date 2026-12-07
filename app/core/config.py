@@ -123,6 +123,26 @@ class Settings(BaseSettings):
     scada_api_token: str | None = None
     scada_timeout_seconds: float = 10.0
 
+    # SolarSmart Developer API (daily generation reports). Server-only: the key is a bearer
+    # token sent from app/generation/client.py and never reaches a response, a template or any
+    # client-side file. The API is per-site, so nothing here is called from a request handler —
+    # app/generation/sync.py fills plant_daily_generation once a day and the portal reads that.
+    # See docs/GENERATION_TILE.md.
+    solarsmart_base_url: str = "https://dashboard.solar91.com"
+    solarsmart_api_key: str = ""
+    solarsmart_timeout_seconds: float = 20.0
+    # Routine sync window. A DGR can be corrected after the fact (the API returns `override`
+    # and `logs` per report), so each run re-reads a short trailing window and upserts.
+    generation_sync_days: int = 7
+    # A plant with no stored day in the window is filled from this one instead. 30 days ending
+    # yesterday always covers the current month-to-date too: that window is never longer than
+    # 30 days (on the 31st it is the 1st..30th), so a cold start costs one request per plant.
+    generation_backfill_days: int = 30
+    # Runaway guard: how many mapped plants a single sync run may contact (43 plants today).
+    generation_sync_max_plants: int = 60
+    # Per-site retries for a timeout or a 500. A 401/403 stops the whole run instead.
+    generation_sync_retries: int = 2
+
     @field_validator("database_url", mode="before")
     @classmethod
     def _normalize_database_url(cls, value):
@@ -261,9 +281,42 @@ class Settings(BaseSettings):
     def auth_configured(self) -> bool:
         return self.supabase_auth_configured
 
+    @field_validator(
+        "generation_sync_days", "generation_backfill_days", "generation_sync_max_plants",
+    )
+    @classmethod
+    def _validate_positive_generation_limits(cls, value):
+        if value < 1:
+            raise ValueError("Generation sync windows and caps must be at least 1")
+        return value
+
+    @field_validator("generation_sync_retries")
+    @classmethod
+    def _validate_generation_retries(cls, value):
+        if value < 0:
+            raise ValueError("Generation sync retries cannot be negative")
+        return value
+
     @property
     def storage_configured(self) -> bool:
         return bool(self.supabase_url and self.supabase_service_role_key and self.supabase_storage_bucket)
+
+    @property
+    def generation_configured(self) -> bool:
+        """Whether the SolarSmart generation API can actually be called.
+
+        Both parts must be present: the base URL and the key secret. The URL must also be
+        HTTPS (or plain localhost, for a test double) so a misconfigured base URL can never
+        send the bearer token over an unencrypted connection. Everything that touches the
+        API checks this first and skips cleanly when it is false, so a deployment without a
+        key degrades to the tile's em-dash instead of failing.
+        """
+        key = (self.solarsmart_api_key or "").strip()
+        parsed = urlsplit((self.solarsmart_base_url or "").strip())
+        secure = parsed.scheme == "https" or (
+            parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+        )
+        return bool(key and parsed.hostname and secure)
 
 
 @lru_cache

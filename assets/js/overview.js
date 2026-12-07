@@ -11,6 +11,9 @@
   // have an open site issue against them. Both are read once; the filters narrow them here.
   let inverters = { units: [], issues: [], loaded: false, unitsRestricted: false };
   let strings   = { units: [], issues: [], loaded: false, unitsRestricted: false };
+  // Daily generation, read once from /api/portal/generation. The answer carries a per-plant
+  // breakdown as well as the portfolio totals, so following filters.plant costs no request.
+  let generation = { byPlant: {}, avgDaily: null, yesterday: null, loaded: false };
 
   let state = null;      // { allRows, rows, totals, sort }
   let searchTerm = "";
@@ -550,6 +553,47 @@
     nav.setPlantAlerts(alerts);
   }
 
+  /**
+   * One optional request for daily generation. The tile degrades to its em-dash on any
+   * failure — a missing API key, a role without the permission, a plant with no SolarSmart
+   * mapping — because "no generation data" is a normal state here, not an error to report.
+   */
+  function loadGeneration(force) {
+    const api = global.Solar91PortalAPI;
+    if (!api || !data || !data.fetchGeneration) return Promise.resolve();
+    if (generation.loaded && !force) return Promise.resolve();
+    generation.loaded = true;
+    return data.fetchGeneration().then((body) => {
+      generation.byPlant = body.byPlant || {};
+      generation.avgDaily = body.avgDaily;
+      generation.yesterday = body.yesterday;
+      generation.window = body.window || null;
+      generation.unit = body.unit || "kWh";
+      render();
+    }).catch(() => {
+      generation.byPlant = {};
+      generation.avgDaily = null;
+      generation.yesterday = null;
+    });
+  }
+
+  /**
+   * The two figures for the current filters.plant. "__all" is the portfolio total the server
+   * already computed; one plant selected reads that plant's row. A plant with no mapping or no
+   * stored day has no row, so both figures stay null and the tile shows its em-dash.
+   */
+  function generationFigures() {
+    if (filters.plant === "__all") {
+      return { avgDaily: generation.avgDaily, yesterday: generation.yesterday };
+    }
+    const row = generation.byPlant[filters.plant];
+    if (!row) return { avgDaily: null, yesterday: null };
+    return {
+      avgDaily: row.avgDaily == null ? null : row.avgDaily,
+      yesterday: row.yesterday == null ? null : row.yesterday
+    };
+  }
+
   /** One request each for strings, both optional. */
   function loadStrings(force) {
     const api = global.Solar91PortalAPI;
@@ -826,9 +870,25 @@
         title: "Generation",
         icon: ICON_GENERATION,
         tone: "accent",
-        placeholder: true
+        // Still a placeholder in the layout sense: it carries no meter, no legend and no
+        // destination, and stays non-interactive by design. The figures below are real.
+        placeholder: true,
+        generation: generationFigures()
       }
     ];
+
+    /**
+     * One generation figure. No data keeps the em-dash: a plant with no SolarSmart mapping,
+     * or a day the API has no report for, must never read as a zero — zero generation is a
+     * fault worth paging someone about, and missing data is not.
+     */
+    const generationStat = (label, value) => `
+      <div class="ep-generation__stat">
+        <span class="ep-generation__label">${fmt.escape(label)}</span>
+        ${value === null || value === undefined
+          ? `<strong class="ep-generation__value">— <small>kWh</small></strong>`
+          : `<strong class="ep-generation__value">${fmt.escape(fmt.formatNumber(Math.round(value)))} <small>kWh</small></strong>`}
+      </div>`;
 
     const meterHTML = (segments) =>
       `<span class="ep-meter" aria-hidden="true">${segments.map((segment) =>
@@ -849,14 +909,8 @@
         </span>
         ${c.placeholder
           ? `<div class="ep-generation">
-              <div class="ep-generation__stat">
-                <span class="ep-generation__label">Avg Daily Generation</span>
-                <strong class="ep-generation__value">— <small>kWh</small></strong>
-              </div>
-              <div class="ep-generation__stat">
-                <span class="ep-generation__label">Yesterday's Generation</span>
-                <strong class="ep-generation__value">— <small>kWh</small></strong>
-              </div>
+              ${generationStat("Avg Daily Generation", c.generation.avgDaily)}
+              ${generationStat("Yesterday's Generation", c.generation.yesterday)}
             </div>
             <div class="ep-generation__chart" aria-hidden="true"></div>`
           : c.figure
@@ -1434,6 +1488,7 @@
     loadPortfolio(false);
     loadInverters();
     loadStrings();
+    loadGeneration();
   }
 
   global.Solar91PortalOverview = {

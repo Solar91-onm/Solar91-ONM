@@ -453,6 +453,33 @@
     return totals;
   }
 
+  /**
+   * Daily generation for the Overview tile: the server's month-to-date window plus a
+   * per-plant breakdown, so a plant-filter change costs no second request.
+   *
+   * The endpoint reads a local table the daily job fills; it never calls SolarSmart, so this
+   * is a cheap read. It is cached like the other portfolio reads and shares their TTL, because
+   * the underlying data changes once a day.
+   */
+  function fetchGeneration() {
+    return cached("generation", function () {
+      return api().request("/api/portal/generation").then(function (body) {
+        const byPlant = {};
+        (body && body.plants || []).forEach(function (row) {
+          if (row && row.siteCode) byPlant[row.siteCode] = row;
+        });
+        return {
+          unit: (body && body.unit) || "kWh",
+          window: (body && body.window) || null,
+          coverage: (body && body.coverage) || null,
+          avgDaily: body && body.avgDaily != null ? body.avgDaily : null,
+          yesterday: body && body.yesterday != null ? body.yesterday : null,
+          byPlant: byPlant
+        };
+      });
+    });
+  }
+
   /** Drop caches after a write so the next read is fresh. */
   function invalidate(notifyDashboard) {
     portfolioPromise = null;
@@ -479,6 +506,7 @@
     fetchPortfolioRange,
     fetchPortfolioPeriod,
     fetchPortfolioTrend,
+    fetchGeneration,
     fetchOverviewVersion,
     aggregatePortfolio,
     classifyCondition,
