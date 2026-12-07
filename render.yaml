@@ -20,6 +20,8 @@ services:
       # Public by design: the browser needs it to start the Google sign-in flow.
       - key: SUPABASE_ANON_KEY
         sync: false
+      - key: SOLARSMART_API_KEY
+        sync: false
       - key: SUPABASE_JWT_ISSUER
         value: https://rzonysizyladirptllns.supabase.co/auth/v1
       - key: SUPABASE_STORAGE_BUCKET

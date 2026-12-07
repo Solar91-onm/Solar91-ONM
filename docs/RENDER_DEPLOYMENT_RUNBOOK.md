@@ -26,6 +26,7 @@ Configure these in the Render service environment. Never place secret values in 
 | `SUPABASE_STORAGE_BUCKET` | Private evidence bucket name; default is `scheduled-om-evidence`. |
 | `SUPABASE_ANON_KEY` | Supabase anon/publishable key; public by design and sent to the browser to start Google sign-in. Never the service-role key. |
 | `SUPABASE_JWT_ISSUER` | Exact issuer of Supabase access tokens, including the path: `https://<project-ref>.supabase.co/auth/v1`. The JWKS is read from `<issuer>/.well-known/jwks.json`; do not set a JWKS URL here. |
+| `SOLARSMART_API_KEY` | Server-only SolarSmart Developer API bearer key. Set its value in Render; never commit or expose it to browser code. |
 | `ALLOWED_ORIGINS` | Comma-separated exact HTTPS origins; include the Render URL and any active custom domain. |
 
 `PORT` is assigned by Render and must not be set manually. Other optional settings include `BOOTSTRAP_ADMIN_EMAILS`, `APP_PUBLIC_URL`, `RESEND_API_KEY`, `MAIL_FROM`, `MAX_UPLOAD_MB`, the `DB_POOL_*` variables, and the invitation limits below. `PM_DAILY_JOB` defaults to `0`.
@@ -47,6 +48,10 @@ Invitation sending uses shared PostgreSQL-backed hourly quotas and a resend cool
 Before deploying the invitation limiter, review and manually apply the additive `database/migrations/050_invite_rate_limits.sql` through the controlled migration process above. Application startup does not create these tables. A duplicate upload that is still marked `processing` returns HTTP 409; do not retry that file until its original request has finished or an operator has investigated the incomplete receipt.
 
 Before enabling Supervisor assignments, review and manually apply the additive `database/migrations/058_supervisor_user_assignment.sql` through the same controlled process. It adds an account reference to `plants`; it does not backfill the legacy free-text Supervisor names, which must be matched to accounts by an authorized manager.
+
+### Generation tile setup
+
+The browser reads stored daily values from `/api/portal/generation`; it does not call SolarSmart. The daily server job calls SolarSmart only when `SOLARSMART_API_KEY` is configured and at least one plant has a reviewed `solarsmart_site_id` mapping. Before enabling it, review and manually apply additive migration `database/migrations/066_plant_daily_generation.sql`, then review the proposals from `python scripts/propose_generation_mapping.py` and apply only verified plant-to-site IDs. The job starts after the service is configured and ready, then refreshes once per IST day. When no plants are mapped yet, it checks again hourly so a later mapping can be picked up without waiting for the next day. Startup and sync outcomes are recorded in the Render logs.
 
 ## Supabase Auth setup (Google sign-in)
 

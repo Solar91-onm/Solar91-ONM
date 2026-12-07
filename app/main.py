@@ -94,6 +94,8 @@ async def lifespan(app: FastAPI):
         app.state.generation_job = asyncio.create_task(_start_generation_daily_job())
     else:
         app.state.generation_job = None
+        if settings.app_env != "test":
+            logger.info("Daily generation sync disabled: SolarSmart API is not configured.")
     # once per cycle-rule version: saved washing months are recounted so cycles, reports and compliance follow it
     app.state.washing_recount = asyncio.create_task(_washing_recount_once()) if settings.app_env != "test" else None
 
@@ -411,7 +413,8 @@ async def _start_generation_daily_job():
             try:
                 result = await asyncio.to_thread(_run)
                 if result is not None:
-                    last_completed = today
+                    if result.get("skipped") not in {"no_mapped_plants", "client_unavailable"}:
+                        last_completed = today
                     logger.info("Daily generation sync complete: %s", result)
             except asyncio.CancelledError:
                 raise

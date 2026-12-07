@@ -59,3 +59,8 @@ def test_incomplete_supabase_database_url_is_detected_as_placeholder():
     from scripts.preflight import bad
     assert bad('postgresql+psycopg://<user>:<password>@<supabase-session-pooler-host>:5432/postgres?sslmode=require')
     assert not bad('postgresql+psycopg://example:example@localhost:5432/postgres?sslmode=require')
+
+
+def test_render_declares_solar_smart_key_as_an_unset_secret():
+    source = (ROOT / "render.yaml").read_text()
+    assert "      - key: SOLARSMART_API_KEY\n        sync: false" in source
