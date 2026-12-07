@@ -415,7 +415,10 @@ async def _start_generation_daily_job():
                 if result is not None:
                     if result.get("skipped") not in {"no_mapped_plants", "client_unavailable"}:
                         last_completed = today
-                    logger.info("Daily generation sync complete: %s", result)
+                    if result.get("skipped") == "no_mapped_plants":
+                        logger.warning("Daily generation sync skipped: %s", result)
+                    else:
+                        logger.info("Daily generation sync complete: %s", result)
             except asyncio.CancelledError:
                 raise
             except Exception:  # the job must never take the API down

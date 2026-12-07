@@ -53,6 +53,17 @@ Before enabling Supervisor assignments, review and manually apply the additive `
 
 The browser reads stored daily values from `/api/portal/generation`; it does not call SolarSmart. The daily server job calls SolarSmart only when `SOLARSMART_API_KEY` is configured and at least one plant has a reviewed `solarsmart_site_id` mapping. Before enabling it, review and manually apply additive migration `database/migrations/066_plant_daily_generation.sql`, then review the proposals from `python scripts/propose_generation_mapping.py` and apply only verified plant-to-site IDs. The job starts after the service is configured and ready, then refreshes once per IST day. When no plants are mapped yet, it checks again hourly so a later mapping can be picked up without waiting for the next day. Startup and sync outcomes are recorded in the Render logs.
 
+#### Mapping plants
+
+Run these commands in the Render shell, or locally with the intended `DATABASE_URL` and `SOLARSMART_API_KEY` configured. The first command is a dry run; `--apply` writes only high-confidence coordinate matches to currently unmapped plants, and `--sync` immediately pulls their DGR data:
+
+```sh
+python scripts/apply_generation_mapping.py
+python scripts/apply_generation_mapping.py --apply --sync
+```
+
+Set `SOLARSMART_API_KEY` manually in Render (`render.yaml` uses `sync: false`). Plants without coordinates will not reach high confidence and need an operator-reviewed mapping. The `.env` included in a local ZIP uses SQLite; mapping there does not change the Render/Supabase database. Hard-refresh the dashboard after syncing because its adapter caches generation data.
+
 ## Supabase Auth setup (Google sign-in)
 
 1. In **Supabase - Authentication - Providers**, enable **Google** with your own Google Cloud OAuth client ID and secret.
