@@ -25,11 +25,14 @@ def test_mapping_applies_only_unmapped_high_confidence_plants(db, monkeypatch, c
         plant_name="Existing Facility",
         solarsmart_site_id=existing_site_id,
     )
+    # Corroborating evidence only — capacity, commissioning date, a similar name and the same
+    # company — and no site code anywhere in the site name. It must stay a review item.
     low = Plant(
-        site_code="LOW-1",
+        site_code="ZZ-9",
         plant_name="Alpha Facility",
         dc_capacity_kw=1000,
         commissioned_on=date(2020, 1, 1),
+        project_company="Example Solar",
     )
     db.add_all([high, existing, low])
     db.commit()
@@ -47,8 +50,9 @@ def test_mapping_applies_only_unmapped_high_confidence_plants(db, monkeypatch, c
         },
         {
             "id": str(low_site_id),
-            "name": "LOW1 Alpha Facility",
+            "name": "Alpha Facility",
             "capacity": 1.0,
+            "company_name": "Example Solar",
             "commissioned_on": "1577836800",
         },
     ]
@@ -98,6 +102,6 @@ def test_mapping_applies_only_unmapped_high_confidence_plants(db, monkeypatch, c
     assert existing.solarsmart_site_id == existing_site_id
     assert low.solarsmart_site_id is None
     output = capsys.readouterr().out
-    assert "[REVIEW] LOW1" in output
+    assert "[REVIEW] ZZ9" in output
     assert "(low (check this one by hand)" in output
     assert "Wrote 1 mapping(s)." in output

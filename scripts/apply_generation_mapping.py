@@ -41,6 +41,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--min-score", type=float, default=DEFAULT_MIN_SCORE)
     args = parser.parse_args(argv)
 
+    # Windows consoles default to cp1252 and cannot print the characters this report uses, so
+    # it would die partway through. The report is read on a Windows laptop: make the stream
+    # UTF-8 instead of losing the output.
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):  # a redirected stream that cannot be reconfigured
+        pass
+
     if not get_settings().generation_configured:
         print("SolarSmart is not configured: set SOLARSMART_API_KEY (and SOLARSMART_BASE_URL).", file=sys.stderr)
         return 2

@@ -49,6 +49,7 @@ from app.core.config import get_settings
 from app.core.database import SessionLocal
 from app.core.models import Plant
 from app.generation.client import SolarSmartClient, SolarSmartError
+from app.plants.codes import normalize_site_code
 
 # A pairing at or above this total score is offered as a proposal; below it the site is only
 # listed as a near miss, so a weak name match never looks like a decision.
@@ -64,6 +65,7 @@ class Candidate:
     score: float = 0.0
     reasons: list[str] = field(default_factory=list)
     distance_km: float | None = None
+    code_match: bool = False
 
 
 def _norm(text: Any) -> str:
@@ -72,6 +74,32 @@ def _norm(text: Any) -> str:
     drop = {"solar", "plant", "power", "project", "energy", "pvt", "ltd", "limited",
             "private", "kwp", "mwp", "kw", "mw", "site", "the"}
     return " ".join(word for word in cleaned.split() if word not in drop)
+
+
+#: A code shorter than this is not distinctive enough to map a plant on its own.
+MIN_CODE_LENGTH = 3
+
+
+def _name_codes(name: Any) -> set[str]:
+    """Every run of consecutive words in a site name, put through the portal's canonicaliser.
+
+    ``"Abhaneri- ABH_01"`` gives ``{ABHANERI, ABH, 01, ABHANERIABH, ABH01, ABHANERIABH01}``.
+    Equality is decided by :func:`~app.plants.codes.normalize_site_code` on both sides, so
+    separators drop out and the recorded alias applies (Khorandi is ``KHO_01`` at SolarSmart
+    and ``KH001`` here). A plant code is compared to this set by equality and never as a
+    substring of the whole name: the portfolio holds ``RAM01`` next to a site called
+    ``"Ramnagar Rampura- RRP_01"``, and a loose substring test is how one plant comes to show
+    another plant's generation.
+    """
+    tokens = [t for t in "".join(
+        ch if ch.isalnum() else " " for ch in str(name or "")).split() if t]
+    runs: set[str] = set()
+    for start in range(len(tokens)):
+        joined = ""
+        for token in tokens[start:]:
+            joined += token.upper()
+            runs.add(normalize_site_code(joined))
+    return runs
 
 
 def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -88,9 +116,14 @@ def _coordinates(site: dict[str, Any]) -> tuple[float, float] | None:
     if not isinstance(raw, (list, tuple)) or len(raw) != 2:
         return None
     try:
-        return float(raw[0]), float(raw[1])
+        lat, lon = float(raw[0]), float(raw[1])
     except (TypeError, ValueError):
         return None
+    if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+        return None
+    if lat == 0.0 and lon == 0.0:
+        return None  # the unset default on these records, not a place off West Africa
+    return lat, lon
 
 
 def _commissioned(site: dict[str, Any]) -> date | None:
@@ -177,10 +210,15 @@ def score_pair(plant: Plant, site: dict[str, Any]) -> Candidate:
             candidate.score += 6.0
             candidate.reasons.append(f"name {ratio * 100:.0f}% similar")
 
-    code = (plant.site_code or "").lower()
-    if code and code in str(site.get("name") or "").lower():
-        candidate.score += 20.0
-        candidate.reasons.append(f"site code {plant.site_code} appears in the site name")
+    code = normalize_site_code(plant.site_code)
+    if len(code) >= MIN_CODE_LENGTH and code in _name_codes(site.get("name")):
+        # SolarSmart writes "Abhaneri- ABH_01" where plants stores "ABH01": the same code with
+        # the separators removed. Scored like agreeing coordinates, because it is an exact
+        # match on the operator's own identifier — and on this portfolio it is the only signal
+        # that works, most site coordinates being unset or shared between sites.
+        candidate.score += 60.0
+        candidate.code_match = True
+        candidate.reasons.append(f"site code {plant.site_code} matches the site name")
 
     company = _norm(plant.project_company)
     site_company = _norm(site.get("company_name"))
@@ -231,10 +269,16 @@ def build_proposal(plants: list[Plant], sites: list[dict[str, Any]], min_score: 
         else:
             near_misses.append(row)
 
+    # Why a plant stayed unmatched is the question this script is read for, so each unmatched
+    # plant carries its nearest site by distance. That separates "no site is anywhere near this
+    # plant" (nothing to map — ask the key owner whether the site is assigned) from "a site is
+    # 3 km away" (stored coordinates are off, or it is the neighbouring plant's site).
+    nearest_by_code = _nearest_sites(plants, sites)
     unmatched_plants = [
         {"siteCode": p.site_code, "plantName": p.plant_name,
          "dcCapacityKw": float(p.dc_capacity_kw) if p.dc_capacity_kw is not None else None,
-         "hasCoordinates": p.latitude is not None and p.longitude is not None}
+         "hasCoordinates": p.latitude is not None and p.longitude is not None,
+         **(nearest_by_code.get(p.site_code) or {"nearestSiteName": None, "nearestKm": None})}
         for p in plants if p.site_code not in taken_plants
     ]
     unmatched_sites = [
@@ -249,7 +293,11 @@ def build_proposal(plants: list[Plant], sites: list[dict[str, Any]], min_score: 
         "unmatchedSites": unmatched_sites,
         "counts": {
             "plants": len(plants),
+            "plantsWithCoordinates": sum(
+                1 for p in plants if p.latitude is not None and p.longitude is not None
+            ),
             "sites": len(sites),
+            "sitesWithCoordinates": sum(1 for s in sites if _coordinates(s)),
             "proposed": len(proposals),
             "unmatchedPlants": len(unmatched_plants),
             "unmatchedSites": len(unmatched_sites),
@@ -257,11 +305,38 @@ def build_proposal(plants: list[Plant], sites: list[dict[str, Any]], min_score: 
     }
 
 
+def _nearest_sites(
+    plants: list[Plant], sites: list[dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """Closest site to each plant that has coordinates on both sides. Read-only, no scoring."""
+    located = [(s, c) for s in sites if (c := _coordinates(s))]
+    nearest: dict[str, dict[str, Any]] = {}
+    if not located:
+        return nearest
+    for plant in plants:
+        if plant.latitude is None or plant.longitude is None:
+            continue
+        best = min(
+            (
+                (_haversine_km(float(plant.latitude), float(plant.longitude), *coords), site)
+                for site, coords in located
+            ),
+            key=lambda row: row[0],
+        )
+        nearest[plant.site_code] = {
+            "nearestSiteName": best[1].get("name"),
+            "nearestKm": round(best[0], 2),
+        }
+    return nearest
+
+
 def _confidence(score: float, candidate: Candidate) -> str:
     """How much of the score came from evidence that does not depend on naming."""
     positional = candidate.distance_km is not None and candidate.distance_km <= COORDINATE_MATCH_KM
-    if positional and score >= 80:
-        return "high (coordinates agree)"
+    if candidate.code_match and positional:
+        return "high (site code and coordinates agree)"
+    if candidate.code_match:
+        return "high (site code matches the site name)"
     if positional:
         return "high (coordinates agree)"
     if score >= 80:
@@ -276,6 +351,15 @@ def _print_report(report: dict[str, Any], min_score: float) -> None:
     print("SolarSmart ↔ Solar91 plant mapping proposal (nothing has been written)")
     print(f"  plants: {counts['plants']}   sites: {counts['sites']}   "
           f"proposed: {counts['proposed']}   min score: {min_score:g}")
+    # The two coverage numbers come first because they decide which problem this is: fewer
+    # sites than plants is an API-key assignment question, and missing coordinates on either
+    # side is a data question. Neither is fixed by re-running the matcher.
+    print(f"  plants with coordinates: {counts['plantsWithCoordinates']}/{counts['plants']}   "
+          f"sites with coordinates: {counts['sitesWithCoordinates']}/{counts['sites']}")
+    if counts["sites"] < counts["plants"]:
+        print(f"  NOTE: the key lists {counts['sites']} active site(s) for {counts['plants']} "
+              "plant(s). The plants with no site cannot be mapped from here — ask the "
+              "SolarSmart key owner to assign them.")
     print()
     print("PROPOSED MAPPINGS — review every line before applying")
     print("-" * 100)
@@ -298,6 +382,8 @@ def _print_report(report: dict[str, Any], min_score: float) -> None:
         flags = []
         if not row["hasCoordinates"]:
             flags.append("no coordinates stored")
+        elif row.get("nearestKm") is not None:
+            flags.append(f"nearest site {row['nearestSiteName']} is {row['nearestKm']:g} km away")
         if row["dcCapacityKw"] is None:
             flags.append("no DC capacity stored")
         print(f"  {row['siteCode']:<10} {str(row['plantName'])[:40]:<40} "
@@ -334,6 +420,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--min-score", type=float, default=DEFAULT_MIN_SCORE,
                         help=f"score needed before a pairing is proposed (default {DEFAULT_MIN_SCORE:g})")
     args = parser.parse_args(argv)
+
+    # Windows consoles default to cp1252 and cannot print the characters this report uses, so
+    # it would die partway through. The report is read on a Windows laptop: make the stream
+    # UTF-8 instead of losing the output.
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):  # a redirected stream that cannot be reconfigured
+        pass
 
     if not get_settings().generation_configured:
         print("SolarSmart is not configured: set SOLARSMART_API_KEY (and SOLARSMART_BASE_URL).",
