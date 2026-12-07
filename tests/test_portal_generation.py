@@ -137,3 +137,59 @@ def test_generation_endpoint_requires_plant_view_permission(client, db):
     login_user(client, db, role="Viewer", email="generation-viewer@example.com")
 
     assert client.get("/api/portal/generation").status_code == 403
+
+
+def test_the_tile_gets_its_trend_line_and_a_change_against_the_period_before(client, db):
+    """``series`` and ``change`` carry the two things the tile draws beside the figures.
+
+    The comparison window is the same length as the current one, immediately before it, so a
+    partial month is never measured against a whole one. Both percentages are null whenever
+    there is nothing to compare with — the tile shows no arrow rather than a misleading zero.
+    """
+    from app.generation.calc import previous_window
+
+    window = generation_window(business_today())
+    earlier = previous_window(window)
+    assert earlier.elapsed_days == window.elapsed_days
+    assert earlier.end == window.start - timedelta(days=1)
+
+    plant = _plant(db, "GEN-TREND")
+    bare = _plant(db, "GEN-BARE")          # current window only: nothing to compare against
+    for offset in range(window.elapsed_days):
+        _generation(db, plant, window.start + timedelta(days=offset), "100")
+        _generation(db, plant, earlier.start + timedelta(days=offset), "50")
+        _generation(db, bare, window.start + timedelta(days=offset), "10")
+    login_user(client, db, role="O&M Head", email="generation-trend@example.com")
+
+    body = client.get("/api/portal/generation").json()
+
+    # Oldest first, one entry per reported day, and only days inside the window.
+    assert [row["date"] for row in body["series"]] == [
+        (window.start + timedelta(days=offset)).isoformat()
+        for offset in range(window.elapsed_days)
+    ]
+    assert {row["value"] for row in body["series"]} == {110.0}
+
+    # 110 a day against 50 a day: the bare plant contributes to neither side of its own change.
+    assert body["change"]["avgDaily"] == 120.0
+    by_code = {row["siteCode"]: row for row in body["plants"]}
+    assert by_code["GENTREND"]["change"]["avgDaily"] == 100.0
+    assert by_code["GENBARE"]["change"]["avgDaily"] is None
+    assert len(by_code["GENTREND"]["series"]) == window.elapsed_days
+
+    # Yesterday against the day before it, which only exists once the window has two days.
+    expected = 0.0 if window.elapsed_days >= 2 else None
+    assert body["change"]["yesterday"] == expected
+    assert by_code["GENTREND"]["change"]["yesterday"] == expected
+
+
+def test_a_plant_with_no_report_has_no_trend_and_no_change(client, db):
+    _plant(db, "GEN-NONE")
+    login_user(client, db, role="O&M Head", email="generation-none@example.com")
+
+    body = client.get("/api/portal/generation").json()
+
+    assert body["series"] == []
+    assert body["change"] == {"avgDaily": None, "yesterday": None}
+    row = next(row for row in body["plants"] if row["siteCode"] == "GENNONE")
+    assert row["series"] == [] and row["change"] == {"avgDaily": None, "yesterday": None}

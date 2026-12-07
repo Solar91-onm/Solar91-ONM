@@ -474,7 +474,12 @@
       const host = getHost();
       if (!host || !panelState.open) return;
       const totals = healthTotals();
-      const plants = sortedPlantRows();
+      // Unit configuration lists every plant in scope, unfiltered. It used to read the plant
+      // breakdown table's rows, which is fine while that table carries a search box and an
+      // "Only plants with issues" checkbox. Both went when the breakdown table was removed,
+      // leaving the filter stuck on "only plants with issues" with no control to clear it --
+      // and a plant with no open ticket is exactly the one whose units are still unconfigured.
+      const plants = plantRows(totals);
       const filtered = filteredTickets();
       const hasCounts = !panelState.unitsRestricted && !panelState.unitsError;
       const severityCounts = { Critical: 0, High: 0, Medium: 0, Low: 0 };

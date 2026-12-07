@@ -180,12 +180,15 @@ def test_module_cleaning_pdf_rejects_oversize_bad_signature_and_non_slot_uploads
     plant = _plant(db, "BUD-PDF2", "PDF Limit Plant")
     report = _washing_day(db, plant, reported_by=head.display_name)
 
+    # A free Before slot, so the size and signature guards are what answers. An After
+    # slot is refused first for having no Before photo of its own - a real rule, but
+    # not the one under test here.
     oversized = b"%PDF-1.7\n" + b"x" * (10 * 1024 * 1024 - len(b"%PDF-1.7\n") + 1)
-    response = _post_pdf(client, plant, report, oversized, phase="after", slot=2)
+    response = _post_pdf(client, plant, report, oversized, phase="before", slot=2)
     assert response.status_code == 413
     assert "10 MB" in response.json()["detail"]
 
-    invalid = _post_pdf(client, plant, report, b"not a PDF document", phase="after", slot=2)
+    invalid = _post_pdf(client, plant, report, b"not a PDF document", phase="before", slot=2)
     assert invalid.status_code == 415
     assert _post_pdf(client, plant, report, b"%PDF-1.7\ninvalid", category="safety").status_code == 415
     assert db.query(SitePhoto).count() == 0

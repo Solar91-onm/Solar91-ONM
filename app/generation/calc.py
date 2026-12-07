@@ -6,7 +6,7 @@ IST and so do the people reading the tile, so "yesterday" is IST yesterday — n
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from app.core.timeutil import business_today
@@ -63,6 +63,30 @@ def generation_window(today: date | None = None) -> Window:
     return Window(start=first_of_month, end=end, basis=MONTH_TO_DATE)
 
 
+def previous_window(window: Window) -> Window:
+    """The same number of days, ending the day before ``window`` starts.
+
+    This is what the tile's percentage compares against: 1–18 December is measured against
+    13–30 November, not against "last month", so the two sides always cover the same number
+    of days and a change cannot be an artefact of comparing 18 days with 30.
+    """
+    length = window.elapsed_days
+    end = window.start - timedelta(days=1)
+    return Window(start=end - timedelta(days=length - 1), end=end, basis=window.basis)
+
+
+def percent_change(current: float | None, previous: float | None) -> float | None:
+    """Change from ``previous`` to ``current`` in percent, or ``None`` when it has no meaning.
+
+    ``None`` on either side means one of the two periods has no data at all, and a previous
+    value of zero has no percentage to give. The tile shows nothing rather than an arrow that
+    cannot be read.
+    """
+    if current is None or previous is None or previous <= 0:
+        return None
+    return round((current - previous) / previous * 100.0, 1)
+
+
 def backfill_window(today: date | None = None, days: int = 30) -> Window:
     """What a plant with no stored generation needs fetched: ``days`` ending yesterday.
 
@@ -84,6 +108,18 @@ class PlantGeneration:
     total: float = 0.0
     days: int = 0  # days inside the window that actually have a stored report
     yesterday: float | None = None
+    #: The day before ``yesterday``, and the matching window before this one. Both exist only
+    #: to answer "against what?" for the two percentages on the tile.
+    day_before: float | None = None
+    previous_total: float = 0.0
+    previous_days: int = 0
+    #: Reported value per date inside the window, for this plant's sparkline.
+    daily: dict[date, float] = field(default_factory=dict)
+
+    @property
+    def previous_avg_daily(self) -> float | None:
+        """The same average over the preceding window, on the same divisor rule."""
+        return None if self.previous_days <= 0 else self.previous_total / self.previous_days
 
     @property
     def avg_daily(self) -> float | None:

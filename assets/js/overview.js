@@ -14,7 +14,8 @@
   // Daily generation, read once from /api/portal/generation. The answer carries a per-plant
   // breakdown as well as the portfolio totals, so following filters.plant costs no request.
   let generation = {
-    byPlant: {}, avgDaily: null, yesterday: null, coverage: null, error: false, loaded: false
+    byPlant: {}, avgDaily: null, yesterday: null, coverage: null,
+    change: {}, series: [], error: false, loaded: false
   };
 
   let state = null;      // { allRows, rows, totals, sort }
@@ -571,6 +572,8 @@
       generation.window = body.window || null;
       generation.unit = body.unit || "kWh";
       generation.coverage = body.coverage || null;
+      generation.change = body.change || {};
+      generation.series = body.series || [];
       generation.error = false;
       render();
     }).catch(() => {
@@ -578,6 +581,8 @@
       generation.avgDaily = null;
       generation.yesterday = null;
       generation.coverage = null;
+      generation.change = {};
+      generation.series = [];
       generation.error = true;
       render();
     });
@@ -590,13 +595,20 @@
    */
   function generationFigures() {
     if (filters.plant === "__all") {
-      return { avgDaily: generation.avgDaily, yesterday: generation.yesterday };
+      return {
+        avgDaily: generation.avgDaily,
+        yesterday: generation.yesterday,
+        change: generation.change || {},
+        series: generation.series || []
+      };
     }
     const row = generation.byPlant[filters.plant];
-    if (!row) return { avgDaily: null, yesterday: null };
+    if (!row) return { avgDaily: null, yesterday: null, change: {}, series: [] };
     return {
       avgDaily: row.avgDaily == null ? null : row.avgDaily,
-      yesterday: row.yesterday == null ? null : row.yesterday
+      yesterday: row.yesterday == null ? null : row.yesterday,
+      change: row.change || {},
+      series: row.series || []
     };
   }
 
@@ -613,9 +625,9 @@
     }
     if (coverage.plantsInScope === 0) return "No plants in your accessible scope.";
     if (coverage.mappedPlants === 0) return "No SolarSmart sites mapped; sync skipped.";
-    if (coverage.mappedPlants < coverage.plantsInScope) {
-      return `Only ${coverage.mappedPlants} of ${coverage.plantsInScope} plants are mapped; totals include available daily reports only.`;
-    }
+    // A partly mapped portfolio says nothing here. It is the normal state — a plant with no
+    // SolarSmart site simply contributes nothing — and a permanent sentence under the figures
+    // reads as a fault. Coverage stays in the payload for anyone diagnosing the sync.
     if (coverage.plantsWithData === 0) {
       return "No daily reports synced yet. Check generation sync logs.";
     }
@@ -898,8 +910,9 @@
         title: "Generation",
         icon: ICON_GENERATION,
         tone: "accent",
-        // Still a placeholder in the layout sense: it carries no meter, no legend and no
-        // destination, and stays non-interactive by design. The figures below are real.
+        // "placeholder" is a layout flag, not a statement about the contents: the tile carries
+        // no meter, no legend and no destination, and stays non-interactive by design. The
+        // figures, the change against the period before and the trend line are all real.
         placeholder: true,
         generation: generationFigures(),
         generationStatus: generationStatus()
@@ -907,17 +920,88 @@
     ];
 
     /**
+     * Stored kWh shown as MWh. The portfolio reports hundreds of thousands of kWh a day, and
+     * "3,77,192" is read digit by digit; "377.19 MWh" is read at a glance. Two decimals keeps a
+     * single small plant legible (1,247 kWh is 1.25 MWh), one is enough past a hundred.
+     */
+    const megawattText = (kwh) => {
+      const mw = kwh / 1000;
+      return fmt.formatNumber(Number(mw.toFixed(Math.abs(mw) >= 100 ? 1 : 2)));
+    };
+
+    /**
+     * The change against the same figure one period earlier, as the server measured it.
+     * Null means one of the two periods had no data, and that shows as nothing at all — an
+     * arrow pointing at a number nobody has is worse than a blank.
+     */
+    const generationDelta = (percent) => {
+      if (percent === null || percent === undefined) return "";
+      const rising = percent >= 0;
+      const arrow = rising ? "↑" : "↓";
+      return `<span class="ep-generation__delta ${rising ? "is-up" : "is-down"}">
+        <span aria-hidden="true">${arrow}</span> ${rising ? "+" : ""}${fmt.escape(String(percent))}%</span>`;
+    };
+
+    /**
      * One generation figure. No data keeps the em-dash: a plant with no SolarSmart mapping,
      * or a day the API has no report for, must never read as a zero — zero generation is a
      * fault worth paging someone about, and missing data is not.
      */
-    const generationStat = (label, value, unit) => `
+    const generationStat = (label, value, unit, percent) => `
       <div class="ep-generation__stat">
         <span class="ep-generation__label">${fmt.escape(label)}</span>
         ${value === null || value === undefined
           ? `<strong class="ep-generation__value">— <small>${fmt.escape(unit)}</small></strong>`
-          : `<strong class="ep-generation__value">${fmt.escape(fmt.formatNumber(Math.round(value)))} <small>${fmt.escape(unit)}</small></strong>`}
+          : `<strong class="ep-generation__value">${fmt.escape(megawattText(value))} <small>${fmt.escape(unit)}</small></strong>`}
+        ${value === null || value === undefined ? "" : generationDelta(percent)}
       </div>`;
+
+    /**
+     * The window's reported days as one flowing line, scaled to its own range so the shape of
+     * the month is visible rather than a flat line near zero. Fewer than two reported days
+     * cannot describe a trend, so the tile keeps its plain band instead of drawing one.
+     */
+    const generationChart = (series) => {
+      const points = (series || []).filter((point) => point && typeof point.value === "number");
+      if (points.length < 2) return `<div class="ep-generation__chart" aria-hidden="true"></div>`;
+      // The curve is drawn across W, while the box runs a little wider so the marker on the
+      // last day is not sliced in half by the tile's edge. The fill still closes on the box,
+      // so there is no gap in the band.
+      const W = 100, BOX = 104, H = 36, TOP = 4, BOTTOM = 2;
+      const values = points.map((point) => point.value);
+      const low = Math.min.apply(null, values);
+      const span = Math.max.apply(null, values) - low || 1;
+      const xy = points.map((point, index) => [
+        index / (points.length - 1) * W,
+        H - BOTTOM - (point.value - low) / span * (H - TOP - BOTTOM)
+      ]);
+      // A cubic between each pair, with both control points on the midpoint x: the curve keeps
+      // every reported value exactly and still reads as a flow rather than a zigzag.
+      // The marker on the last day is placed in CSS, not as an SVG circle: the box is scaled
+      // to the tile's width with preserveAspectRatio="none", which would squash a circle into
+      // an ellipse. The stroke survives it because of vector-effect, a circle would not.
+      let line = "M" + xy[0][0].toFixed(2) + "," + xy[0][1].toFixed(2);
+      for (let i = 1; i < xy.length; i += 1) {
+        const previous = xy[i - 1], current = xy[i];
+        const mid = ((previous[0] + current[0]) / 2).toFixed(2);
+        line += " C" + mid + "," + previous[1].toFixed(2) + " " + mid + "," + current[1].toFixed(2) +
+                " " + current[0].toFixed(2) + "," + current[1].toFixed(2);
+      }
+      const last = xy[xy.length - 1];
+      return `<div class="ep-generation__chart">
+        <svg viewBox="0 0 ${BOX} ${H}" preserveAspectRatio="none" role="img"
+             aria-label="Daily generation trend for the period">
+          <defs><linearGradient id="ep-generation-fill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="var(--ep-accent)" stop-opacity="0.26"></stop>
+            <stop offset="100%" stop-color="var(--ep-accent)" stop-opacity="0"></stop>
+          </linearGradient></defs>
+          <path class="ep-generation__area" d="${line} L${BOX},${H} L0,${H} Z"></path>
+          <path class="ep-generation__line" d="${line}"></path>
+        </svg>
+        <span class="ep-generation__dot" aria-hidden="true" style="left:${
+          (last[0] / BOX * 100).toFixed(2)}%;top:${(last[1] / H * 100).toFixed(2)}%"></span>
+      </div>`;
+    };
 
     const meterHTML = (segments) =>
       `<span class="ep-meter" aria-hidden="true">${segments.map((segment) =>
@@ -938,13 +1022,15 @@
         </span>
         ${c.placeholder
           ? `<div class="ep-generation">
-              ${generationStat("Avg Daily Generation", c.generation.avgDaily, "kWh/day")}
-              ${generationStat("Yesterday's Total Generation", c.generation.yesterday, "kWh")}
+              ${generationStat("Avg Daily Generation", c.generation.avgDaily, "MWh/day",
+                               (c.generation.change || {}).avgDaily)}
+              ${generationStat("Yesterday's Generation", c.generation.yesterday, "MWh",
+                               (c.generation.change || {}).yesterday)}
             </div>
             ${c.generationStatus
               ? `<p class="ep-generation__status" role="status">${fmt.escape(c.generationStatus)}</p>`
               : ""}
-            <div class="ep-generation__chart" aria-hidden="true"></div>`
+            ${generationChart(c.generation.series)}`
           : c.figure
           ? `<span class="ep-metric__figure"><span class="ep-metric__value">${fmt.escape(c.figure.value)}</span>` +
             `${c.figure.unit ? `<span class="ep-metric__unit">${fmt.escape(c.figure.unit)}</span>` : ""}` +

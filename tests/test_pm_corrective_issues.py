@@ -229,7 +229,16 @@ def test_submitting_never_reaches_the_issue_bridge(client, db, monkeypatch):
 def test_invalid_preview_locked_and_out_of_scope_submissions(client, db, monkeypatch):
     plant, _, rows = setup_rows(db, monkeypatch)
     engineer(client, db, plant)
-    assert submit(client, rows[1], findings(rows[1])).status_code == 409
+    # Sequence lock: an activity still ahead of its own scheduled date is held behind the
+    # plant's first open one and says so. It stops applying once the activity's own date
+    # arrives -- same-day and overdue work is not sequenced -- which is why rows[1], due on
+    # 3 November, submits freely on the 25th.
+    monkeypatch.setattr('app.pmplan.tracking.business_today', lambda: date(2026, 11, 2))
+    locked = activity(client, rows[2])
+    assert locked['label'] == 'Locked'
+    assert locked['blocker']['equipment_id'] == rows[0].equipment_id
+    assert submit(client, rows[2], findings(rows[2])).status_code == 409
+    monkeypatch.setattr('app.pmplan.tracking.business_today', lambda: date(2026, 11, 25))
     assert submit(client, rows[4], findings(rows[4])).status_code == 404
     monkeypatch.setattr('app.pmplan.tracking.business_today', lambda: date(2026, 10, 31))
     assert submit(client, rows[0], findings(rows[0])).status_code == 409

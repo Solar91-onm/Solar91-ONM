@@ -127,8 +127,8 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                         <div class="ep-metric ep-metric--accent ep-metric--placeholder" role="group" aria-label="Generation">
                           <span class="ep-metric__head"><span class="ep-metric__chip"></span><span class="ep-metric__title">Generation</span><span class="ep-metric__chevron"></span></span>
                           <div class="ep-generation">
-                            <div class="ep-generation__stat"><span class="ep-generation__label">Avg Daily Generation</span><strong class="ep-generation__value">— <small>kWh/day</small></strong></div>
-                            <div class="ep-generation__stat"><span class="ep-generation__label">Yesterday's Total Generation</span><strong class="ep-generation__value">— <small>kWh</small></strong></div>
+                            <div class="ep-generation__stat"><span class="ep-generation__label">Avg Daily Generation</span><strong class="ep-generation__value">— <small>MWh/day</small></strong></div>
+                            <div class="ep-generation__stat"><span class="ep-generation__label">Yesterday's Generation</span><strong class="ep-generation__value">— <small>MWh</small></strong></div>
                           </div>
                           <div class="ep-generation__chart" aria-hidden="true"></div>
                         </div>
@@ -773,19 +773,30 @@ def test_overview_filters_keep_full_options_and_metric_tiles_open_scoped_pages()
     assert 'class="ep-metric ep-metric--${c.tone} ep-metric--placeholder"' in overview
     assert "aria-label=\"${photo?'View':'Add'} ${phase} photo ${slot}\"" in pm
     assert "Avg Daily Generation" in overview
-    assert "Yesterday's Total Generation" in overview
+    assert "Yesterday's Generation" in overview
     # The em-dash stays the no-data state even though the tile now carries real figures:
     # a plant with no SolarSmart mapping, or a day with no report, must not read as a zero.
     assert 'class="ep-generation__value">— <small>${fmt.escape(unit)}</small>' in overview
-    assert 'fmt.formatNumber(Math.round(value))' in overview
-    assert 'generationStat("Avg Daily Generation", c.generation.avgDaily, "kWh/day")' in overview
-    assert 'generationStat("Yesterday\'s Total Generation", c.generation.yesterday, "kWh")' in overview
+    # Figures are shown in MWh. The portfolio reports hundreds of thousands of kWh a day and
+    # the stored value stays kWh; only the tile divides.
+    assert "const mw = kwh / 1000;" in overview
+    assert 'c.generation.avgDaily, "MWh/day"' in overview
+    assert 'c.generation.yesterday, "MWh"' in overview
     assert "generationFigures()" in overview
     assert "generationStatus()" in overview
     assert "No SolarSmart sites mapped; sync skipped." in overview
-    assert "coverage.mappedPlants < coverage.plantsInScope" in overview
-    assert "totals include available daily reports only." in overview
+    # A partly mapped portfolio is normal and says nothing under the figures. The counts stay
+    # in the payload; the sentence that used to sit here does not.
+    assert "totals include available daily reports only." not in overview
+    assert "plants are mapped" not in overview
     assert 'class="ep-generation__status" role="status"' in overview
+    # Each figure carries its change against the period before, and the window's reported days
+    # are drawn as one line. Neither invents a value: a null change renders nothing, and fewer
+    # than two reported days keeps the plain band.
+    assert "const generationDelta = (percent) =>" in overview
+    assert 'if (percent === null || percent === undefined) return "";' in overview
+    assert "const generationChart = (series) =>" in overview
+    assert 'class="ep-generation__area"' in overview and 'class="ep-generation__line"' in overview
     assert 'data.fetchGeneration()' in overview
     assert 'role="link" tabindex="0"' not in overview
     navigation = (PORTAL_ASSETS / "js" / "navigation.js").read_text(encoding="utf-8")
@@ -2151,7 +2162,6 @@ def test_plant_table_uses_balanced_shared_columns_and_numeric_spv_label():
     assert 'p.address ? fmt.escape(p.address)' in table
     assert 'p.mapsUrl' in table
     assert 'data-compact-cell-toggle' in table
-    assert "aria-label=\"${photo?'View':'Add'} ${phase} photo ${slot}\"" in pm
     assert "cctvUrl(p)" in table
 
     script = """
@@ -2237,7 +2247,6 @@ def test_calendar_days_do_not_show_native_plain_text_hover_tooltips():
         calendar.index("function renderEventCards")
     ]
     assert 'title="' not in grid
-    assert "aria-label=\"${photo?'View':'Add'} ${phase} photo ${slot}\"" in pm
 
 
 def test_module_cleaning_calendar_header_uses_plant_name_and_code_without_subtitle():
@@ -2591,7 +2600,6 @@ def test_health_issue_date_filter_is_local_and_supports_a_date_range():
     issues = (PORTAL_ASSETS / "js" / "site-issues.js").read_text(encoding="utf-8")
     styles = (PORTAL_ASSETS / "css" / "site-issues.css").read_text(encoding="utf-8")
     header = issues[issues.index("function renderHeader"):issues.index("function renderFilters")]
-    assert "aria-label=\"${photo?'View':'Add'} ${phase} photo ${slot}\"" in pm
     assert ">Range</span>" in header
     assert 'data-issue-date-mode' in header and 'data-issue-date-period' in header
     assert 'value="month"' in header and "Selected month</option>" in header
@@ -3902,8 +3910,12 @@ def test_inverter_health_plant_table_is_sortable_and_aligned_like_the_register()
     assert 'global.Solar91Modules.load("table-sort").then(renderHealth)' in inverter_health
     assert '"table-sort": "/assets/js/table-sort.js"' in page
 
-    # One ordering feeds both the table and its export.
-    assert "const plants = sortedPlantRows();" in inverter_health
+    # The unit-configuration list is deliberately NOT the filtered plant ordering. The plant
+    # breakdown table and its "Only plants with issues" checkbox were removed from this panel,
+    # so reading the filtered rows here hid every plant with no open ticket - exactly the ones
+    # whose units still need entering. The export keeps the filtered ordering.
+    assert "const plants = plantRows(totals);" in inverter_health
+    assert "sortedPlantRows()" in inverter_health
     assert "const values = sortedPlantRows().map((row) => {" in inverter_health
     assert 'panelState.plantSort = { key: "", dir: "" };' in inverter_health # reset on reopen
 

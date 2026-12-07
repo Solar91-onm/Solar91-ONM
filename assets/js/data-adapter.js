@@ -474,6 +474,8 @@
           coverage: (body && body.coverage) || null,
           avgDaily: body && body.avgDaily != null ? body.avgDaily : null,
           yesterday: body && body.yesterday != null ? body.yesterday : null,
+          change: (body && body.change) || {},
+          series: (body && body.series) || [],
           byPlant: byPlant
         };
       });

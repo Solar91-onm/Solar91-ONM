@@ -217,11 +217,54 @@
   font-size: var(--ep-fs-xs);
   line-height: 1.35;
 }
+/* The change against the period before, beside nothing when the server could not measure it. */
+.ep-generation__delta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--ep-fs-sm);
+  font-weight: 650;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.ep-generation__delta.is-up { color: var(--ep-accent-strong); }
+.ep-generation__delta.is-down { color: var(--ep-red); }
+
+/* The trend line sits at the foot of the tile and stretches to its full width. Height is
+   fixed and the viewBox is drawn without aspect ratio, so the curve fills the band at any
+   tile width. With fewer than two reported days the band stays empty rather than flat. */
 .ep-generation__chart {
-  min-height: 34px;
+  position: relative;
+  min-height: 36px;
   margin-top: auto;
+  margin-inline: -22px;   /* .ep-metric padding: 20px 22px */
+  margin-bottom: -20px;
+  border-radius: 0 0 15px 15px;   /* 16px tile radius, less its 1px border */
+  overflow: hidden;
+}
+.ep-generation__chart:empty {
+  margin: auto 0 0;
   border-radius: 45% 45% 0 0 / 30% 30% 0 0;
   background: linear-gradient(180deg, #e5f6e9 0%, #f6fbf7 65%, transparent 100%);
+}
+.ep-generation__chart svg { display: block; width: 100%; height: 36px; }
+.ep-generation__area { fill: url(#ep-generation-fill); }
+.ep-generation__line {
+  fill: none;
+  stroke: var(--ep-accent);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.ep-generation__dot {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  margin: -3.5px 0 0 -3.5px;   /* centre it on the last point */
+  border-radius: 50%;
+  background: var(--ep-accent);
+  box-shadow: 0 0 0 2px var(--ep-bg);
 }
 
 /* Meter: the tile's own number, as a track with block-level fills. */

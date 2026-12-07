@@ -2,6 +2,7 @@
 notification read sync, and storage error mapping."""
 from __future__ import annotations
 
+import ast
 from datetime import date, datetime, timedelta, timezone
 import json
 from pathlib import Path
@@ -32,15 +33,37 @@ def test_business_timezone_is_india_standard_time():
     assert log_stamp().endswith("+05:30")
 
 
+#: Calls that read the server's own clock or calendar instead of the business timezone.
+#: ``datetime.now(timezone.utc)`` is fine and stays out of this set: it is explicit about
+#: which clock it reads, which is the whole point.
+_SERVER_LOCAL_CALLS = {("date", "today"), ("datetime", "now"), ("datetime", "utcnow")}
+
+
+def _server_local_date_calls(path: Path) -> list[str]:
+    """Names of no-argument clock calls actually made by this file.
+
+    Parsed, not grepped. A substring scan also matches the rule written down in a comment or
+    a docstring — ``app/generation/calc.py`` documents that the tile must never use
+    ``date.today()`` on a UTC server, and saying so is not the same as doing it.
+    """
+    found = []
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        owner = node.func.value
+        name = (owner.id if isinstance(owner, ast.Name)
+                else owner.attr if isinstance(owner, ast.Attribute) else None)
+        if (name, node.func.attr) in _SERVER_LOCAL_CALLS and not node.args and not node.keywords:
+            found.append(f"{name}.{node.func.attr}()")
+    return found
+
+
 def test_application_code_has_no_server_local_date_calls():
     offenders = []
     for path in (ROOT / "app").rglob("*.py"):
         if path.name == "timeutil.py":
             continue
-        text = path.read_text(encoding="utf-8")
-        for needle in ("date.today()", "datetime.now()", "datetime.utcnow()"):
-            if needle in text:
-                offenders.append(f"{path.relative_to(ROOT)}: {needle}")
+        offenders += [f"{path.relative_to(ROOT)}: {call}" for call in _server_local_date_calls(path)]
     assert offenders == []
 
 
