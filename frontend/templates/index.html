@@ -247,6 +247,11 @@
           <!-- Which plant this is. Filled from the session by assets/js/app.js and left empty
                for a portfolio-wide role, so it occupies no space for an O&M Head. -->
           <div class="ep-topbar__plant" data-topbar-plant hidden></div>
+          <!-- Every plant this account looks after, for an engineer assigned more than one.
+               Filled from the same scoped plant catalog the navigation loaded, so it can never
+               offer a plant the API would refuse; empty for a one-plant or portfolio scope. -->
+          <div class="ep-topbar__plant-tabs" data-topbar-plant-tabs role="group"
+            aria-label="Switch plant" hidden></div>
           <div class="ep-topbar__spacer"></div>
           <!-- Notification centre: unread count, recent notifications and Action Required -->
           <div class="ep-notify" data-notification-centre>

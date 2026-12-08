@@ -276,9 +276,50 @@ button { font: inherit; cursor: pointer; }
 }
 .ep-topbar__plant[hidden] { display: none; }
 
+/* The plant strip for an engineer who looks after more than one plant. A one-plant engineer is
+   told which plant they are on by the chip above; an engineer with two, three or four plants was
+   told only that there were several and had to open the navigation to switch. This puts each of
+   them one tap away on every page -- on a handset the sidebar is behind the Menu button. It
+   scrolls sideways rather than wrapping, so four plants never push the bell off the bar. */
+.ep-topbar__plant-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 46vw;
+  margin-right: var(--ep-s-4);
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.ep-topbar__plant-tabs::-webkit-scrollbar { height: 0; }
+.ep-topbar__plant-tabs[hidden] { display: none; }
+.ep-topbar__plant-tab {
+  flex: 0 0 auto;
+  padding: 4px 11px;
+  border: 1px solid var(--ep-border-soft);
+  border-radius: 999px;
+  background: var(--ep-bg);
+  color: var(--ep-text-muted);
+  font-size: var(--ep-fs-xs);
+  font-weight: 650;
+  line-height: 1.6;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ep-topbar__plant-tab:hover { border-color: var(--ep-accent); color: var(--ep-text); }
+.ep-topbar__plant-tab:focus-visible { outline: 2px solid var(--ep-accent-strong); outline-offset: 1px; }
+.ep-topbar__plant-tab.is-active {
+  background: var(--ep-accent-soft);
+  border-color: var(--ep-accent);
+  color: var(--ep-text-strong);
+}
+
 @media (max-width: 760px) {
   /* The page title gives way first: the plant is the more useful of the two on a handset. */
   .ep-topbar__plant { max-width: 56vw; margin-right: var(--ep-s-2, 6px); }
+  .ep-topbar__plant-tabs { max-width: 58vw; margin-right: var(--ep-s-2, 6px); }
 }
 
 .ep-topbar__spacer { flex: 1; }

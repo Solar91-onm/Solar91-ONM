@@ -59,6 +59,8 @@
   .ep-topbar__inner { padding: 5px 8px; gap: 6px; }
   .ep-topbar__title { margin: 0; min-width: 0; font-size: var(--ep-fs-base); overflow-wrap: anywhere; }
   .ep-topbar__meta { min-width: 0; flex-wrap: wrap; gap: 5px; }
+  /* A plant tab is how a multi-plant engineer changes site on a handset, so it is a full tap target. */
+  .ep-topbar__plant-tab { min-height: 44px; padding: 0 12px; font-size: var(--ep-fs-sm); }
   .ep-page { padding: 8px max(8px, env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); }
   .ep-page__inner, .ep-tab-view.is-visible { gap: 10px; }
   .ep-sidebar__scroll { min-height: 0; overflow-y: auto; }

@@ -101,6 +101,67 @@
     }
   }
 
+  var plantTabsWired = false;
+
+  /** Keep the strip's highlight on whichever plant the navigation currently has open. */
+  function markActivePlantTab() {
+    var host = document.querySelector("[data-topbar-plant-tabs]");
+    if (!host || host.hidden) return;
+    var nav = global.Solar91PortalNav;
+    var current = nav && typeof nav.getState === "function" ? (nav.getState().selectedPlant || "") : "";
+    Array.prototype.forEach.call(host.querySelectorAll("[data-plant-tab]"), function (tab) {
+      var isCurrent = tab.getAttribute("data-plant-tab") === current;
+      tab.classList.toggle("is-active", isCurrent);
+      if (isCurrent) tab.setAttribute("aria-current", "page");
+      else tab.removeAttribute("aria-current");
+    });
+  }
+
+  /**
+   * One tab per plant, for a site engineer who looks after more than one.
+   *
+   * A single-plant engineer is told which plant they are on by the chip; an engineer assigned two,
+   * three or four plants was told only "Multiple plants assigned" and had to open the navigation
+   * to move between them -- which on a handset is behind the Menu button, on every page. The strip
+   * replaces that dead-end text with the plants themselves.
+   *
+   * `plants` is the scoped catalog the navigation has already loaded: /api/portal/plants returns
+   * exactly the plants this account may see, so the strip can never offer one the API would refuse,
+   * and reading it from the same cached promise costs no extra request. The number of plants is
+   * whatever the assignments say -- nothing here caps it.
+   */
+  function showPlantTabs(plants, role, plantCount) {
+    var host = document.querySelector("[data-topbar-plant-tabs]");
+    if (!host) return;
+    if (role !== "Site Engineer" || !(Number(plantCount) > 1)) return;
+    var list = plants || [];
+    if (list.length < 2) return;        // one plant, or a catalog that did not load: leave the chip alone
+    var fmt = global.Solar91PortalFormat;
+    host.innerHTML = list.map(function (plant) {
+      var label = plant.displayCode || plant.siteCode;
+      var name = plant.displayName || plant.plantName || label;
+      return '<button class="ep-topbar__plant-tab" type="button" data-plant-tab="' +
+        fmt.escape(plant.siteCode) + '" title="' + fmt.escape(name + " · " + label) + '">' +
+        fmt.escape(label) + "</button>";
+    }).join("");
+    host.hidden = false;
+    // The strip names every plant, so the "Multiple plants assigned" chip would only repeat it.
+    var chip = document.querySelector("[data-topbar-plant]");
+    if (chip) chip.hidden = true;
+    if (!plantTabsWired) {
+      plantTabsWired = true;
+      host.addEventListener("click", function (ev) {
+        var tab = ev.target.closest("[data-plant-tab]");
+        if (!tab) return;
+        var nav = global.Solar91PortalNav;
+        if (nav && typeof nav.selectPlant === "function") nav.selectPlant(tab.getAttribute("data-plant-tab"));
+      });
+      // Every content-area switch dispatches this, whether it came from the strip or the sidebar.
+      document.addEventListener("portal:route-changed", markActivePlantTab);
+    }
+    markActivePlantTab();
+  }
+
   /**
    * Open a one-plant user on their own plant instead of the all-plants dashboard.
    *
@@ -174,6 +235,11 @@
     global.Solar91PortalNav.loadPlants().then(function () {
       // After the plant list exists, so selectPlant() can find the record it needs.
       if (!openLaunchRoute()) openOwnPlantOnLaunch(user.plant);
+      // The same cached catalog the navigation just read, so this adds no request.
+      if (!global.Solar91PortalAPI) return null;
+      return global.Solar91PortalAPI.plants().then(function (plants) {
+        showPlantTabs(plants, user.role, user.plant_count);
+      });
     }).catch(function () { /* the dashboard is a fine place to land if the list failed */ });
     global.Solar91PortalOverview.init();
 
