@@ -108,7 +108,7 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                       <div class="ep-metrics">
                         <button class="ep-metric">
                           <span class="ep-metric__head"><span class="ep-metric__chip"></span><span class="ep-metric__title">Preventive Maintenance</span><span class="ep-metric__chevron"></span></span>
-                          <span class="ep-metric__figure"><span class="ep-metric__value">0</span><span class="ep-metric__unit">%</span><span class="ep-metric__caption">of assigned checklists approved</span></span>
+                          <span class="ep-metric__figure"><span class="ep-metric__value">0</span><span class="ep-metric__unit">%</span></span>
                           <span class="ep-meter"><span class="ep-meter__seg ep-meter__seg--accent" style="width:0%"></span></span>
                           <span class="ep-metric__legend"><span class="ep-metric__stat"><span class="ep-metric__stat-label">Awaiting review</span><strong>727</strong></span></span>
                         </button>
@@ -2655,7 +2655,9 @@ def test_plant_washing_range_sheet_and_health_issue_wizard_are_wired():
     # is saved, and neither waits for the daily entry (tests/test_washing_current_date_entry_ui.py).
     assert "Before photos · " in calendar and "After photos · " in calendar
     assert 'linkType: "washing_draft"' in calendar
-    assert "each one saves the moment it is taken" in calendar
+    # The instruction paragraph that used to explain this was removed; the rule it described is
+    # still enforced in the markup below, which is what actually matters.
+    assert "each one saves the moment it is taken" not in calendar
     assert "'<span class=\"ep-calendar__photo-empty\">Save Before ' + slot + ' first</span>'" in calendar
     assert "function draftBeforeSaved(state, row, slot)" in calendar
     assert "'/8 captured' : '')" in calendar
@@ -2897,7 +2899,11 @@ def test_mobile_module_cleaning_keeps_calendar_and_marks_missing_reports():
     styles = (PORTAL_ASSETS / "css" / "calendar.css").read_text(encoding="utf-8")
     assert "renderCalendarGrid(state, events, hoverEnabled, hoverId, context)" in calendar
     assert "renderMobileAgenda" not in calendar
-    assert "var showNotRecorded = plainDay && !hasWashingReport(dayEvents);" in calendar
+    # A missing report is only missing once the day has passed: the chip is gated on the business
+    # date, never the browser clock, and never on a day outside the month being shown.
+    assert "var showNotRecorded = plainDay && inMonth && !hasWashingReport(dayEvents) &&" in calendar
+    assert "!!washingToday && date <= washingToday;" in calendar
+    assert 'var washingToday = state.washingDataToday || "";' in calendar
     assert '<span class="ep-calendar__not-recorded">Not recorded</span>' in calendar
     assert "No Module Cleaning report recorded for this date." in calendar
     assert ".ep-calendar__grid { display: none; }" not in styles
@@ -2921,6 +2927,68 @@ def test_mobile_module_cleaning_keeps_calendar_and_marks_missing_reports():
         'a cycle deadline must not count as a written daily report');
       assert.strictEqual(box.hasReport([{kind:'report',status:'Pending'}]),true,
         'a pending saved report is still recorded');
+    """
+    run = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True, timeout=20)
+    assert run.returncode == 0, run.stderr or run.stdout
+
+
+def test_a_module_cleaning_day_is_only_called_not_recorded_once_it_has_passed():
+    """A date still ahead has nothing missing yet.
+
+    The plant calendar marked every dateless day "Not recorded", so opening next month showed a
+    full grid of missing reports for days nobody could have worked yet. The grid is rendered here
+    for a real month and asked which days carry the mark.
+    """
+    script = r"""
+      const fs=require('fs'),vm=require('vm'),assert=require('assert');
+      const source=fs.readFileSync('assets/js/operations-calendar.js','utf8');
+      const start=source.indexOf('function renderCalendarGrid(');
+      assert(start>=0,'renderCalendarGrid missing');
+      const open=source.indexOf('{',start);let depth=0,end=-1;
+      for(let i=open;i<source.length;i++){
+        if(source[i]==='{')depth++;
+        else if(source[i]==='}'&&--depth===0){end=i+1;break}
+      }
+      const box={
+        WEEKDAYS:['S','M','T','W','T','F','S'],
+        pad2:n=>String(n).padStart(2,'0'),
+        monthParts:m=>({year:+m.slice(0,4),month:+m.slice(5,7)}),
+        monthKey:d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'),
+        dateFromKey:k=>new Date(k+'T00:00:00'),
+        pmDayProgress:()=>null, renderPMDayCount:()=>'', renderPMDayBar:()=>'',
+        renderCalendarEventChip:()=>'<i></i>', eventCellDescription:()=>'',
+        hasWashingReport:evts=>evts.some(e=>e.kind==='report'),
+        escape:v=>String(v), displayDate:d=>d, displayMonth:m=>m, displayWeek:w=>w,
+      };
+      vm.createContext(box);
+      vm.runInContext(source.slice(start,end)+';this.grid=renderCalendarGrid',box);
+
+      // The 8th is the business date; the 3rd already has a written report.
+      const state={month:'2026-12',span:'month',tooltips:{},liveWashing:true,
+                   washingPlant:{id:'p1'},washingDataToday:'2026-12-08'};
+      const html=box.grid(state,[{date:'2026-12-03',kind:'report',status:'Confirmed'}],
+                          false,'',{type:'washing'});
+      const marked=[...html.matchAll(/data-date="(\d{4}-\d{2}-\d{2})"[^]*?(?=<button|$)/g)]
+        .filter(m=>m[0].includes('ep-calendar__not-recorded')).map(m=>m[1]);
+      assert.deepStrictEqual(marked,
+        ['2026-12-01','2026-12-02','2026-12-04','2026-12-05','2026-12-06','2026-12-07','2026-12-08'],
+        'only days up to the business date, and not the one that has a report: '+marked.join(','));
+
+      // Days belonging to the neighbouring months are not this month's to report on.
+      const outside=html.split('<button').slice(1).filter(c=>c.includes('ep-calendar__day--outside'));
+      assert(outside.length>0,'the grid should have leading/trailing cells');
+      assert.strictEqual(outside.filter(c=>c.includes('not-recorded')).length,0,
+        'a greyed-out cell must not claim a missing report');
+
+      // A whole month ahead of the business date says nothing at all.
+      const ahead=box.grid({...state,month:'2027-01'},[],false,'',{type:'washing'});
+      assert.strictEqual((ahead.match(/not-recorded/g)||[]).length,0,
+        'a future month must carry no missing-report marks');
+
+      // Without a known business date the calendar claims nothing either.
+      const unknown=box.grid({...state,washingDataToday:''},[],false,'',{type:'washing'});
+      assert.strictEqual((unknown.match(/not-recorded/g)||[]).length,0,
+        'an unknown business date must not be read as "every day is missing"');
     """
     run = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True, timeout=20)
     assert run.returncode == 0, run.stderr or run.stdout

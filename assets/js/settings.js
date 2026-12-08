@@ -161,7 +161,6 @@
     return '<section class="ep-settings__panel ep-settings__plant-teams" aria-labelledby="settings-plant-teams-title">' +
       '<div class="ep-settings__panel-intro"><div class="ep-settings__team-title"><div class="ep-settings__team-copy">' +
       '<h2 id="settings-plant-teams-title">Plant team assignments</h2>' +
-      '<p>Assign one active Supervisor and multiple Site Engineers to each plant. Supervisor access is read-only and limited to assigned plants.</p>' +
       "</div></div></div>" +
       (plantTeams.message ? '<p class="ep-settings__message" role="status">' + escape(plantTeams.message) + "</p>" : "") +
       (plantTeams.error ? '<p class="ep-settings__form-error" role="alert">' + escape(plantTeams.error) + "</p>" : "") +
@@ -360,8 +359,7 @@
     var preview = retention.preview;
     return '<div class="ep-settings__retention">' +
       '<div class="ep-settings__retention-row">' +
-        '<label for="settings-retention-days">Keep full-size originals for' +
-          '<span>Applies only to the selected module and plant. Thumbnails, PDF reports and photo records stay.</span></label>' +
+        '<label for="settings-retention-days">Keep full-size originals for</label>' +
         '<div class="ep-settings__retention-controls">' +
           '<input id="settings-retention-days" type="number" inputmode="numeric" min="' + info.min_days +
             '" max="' + info.max_days + '" step="1" value="' + escape(days) + '" data-settings-retention-days />' +
@@ -456,8 +454,6 @@
     }
     return '<div class="ep-settings__clear" data-settings-clear>' +
       '<h3>Clear photos by date</h3>' +
-      '<p class="ep-settings__clear-intro">Choose a date range to see how many photos it holds and ' +
-        'how much space they take. Nothing is removed until you choose one of the two actions below.</p>' +
       '<div class="ep-settings__clear-filters">' +
         '<label for="settings-clear-from">From<input id="settings-clear-from" type="date" ' +
           'value="' + escape(clearPanel.from) + '" data-clear-field="from" /></label>' +
@@ -545,7 +541,7 @@
     var teamAccess = canManage
       ? '<section class="ep-settings__panel ep-settings__team" aria-labelledby="settings-team-title">' +
         '<div class="ep-settings__panel-intro ep-settings__team-intro"><div class="ep-settings__team-title"><div class="ep-settings__team-copy"><h2 id="settings-team-title">Team &amp; access</h2>' +
-          '<p>Assignees and O&amp;M Heads can work across all plants and equipment. Equipment responsibility routes site issues; PM responsibility is assigned plant-wise. Site Engineers can be assigned to multiple plants.</p></div>' +
+          '</div>' +
           '<button type="button" class="ep-settings__button ep-settings__button--primary ep-settings__routing-launch" data-settings-action="open-issue-routing" aria-haspopup="dialog">Site Issue Responsibility</button></div></div>' +
         renderRoleChips() +
         '<div class="ep-settings__toolbar">' +
@@ -1384,15 +1380,9 @@
   function renderEquipmentPanel(canManage) {
     if (!canManage) return "";
     var rows = equipment.categories.filter(matchesCategorySearch);
-    var configured = equipment.categories.filter(function (c) { return !!c.primary; }).length;
     return '<section class="ep-settings__panel ep-eqr" aria-labelledby="settings-equipment-title">' +
       '<div class="ep-settings__panel-intro"><h2 id="settings-equipment-title">Equipment responsibility</h2>' +
-        '<p>Who answers for one equipment category across every plant. A new site issue for that ' +
-        'equipment follows plant exceptions first, then the portfolio owner and backup. Saving an owner also assigns matching open, unassigned issues; existing owners are preserved. The ' +
-        'same people are notified about its Preventive Maintenance. Every Assignee may edit schedules for all equipment and plants. Approval authority ' +
-        'and sequence overrides are unchanged by this: they stay with the role and the plant ' +
-        'assignments above. ' + configured + ' of ' + equipment.categories.length +
-        ' categories configured.</p></div>' +
+        '</div>' +
       '<div class="ep-settings__toolbar">' +
         '<label class="ep-settings__sr-only" for="settings-equipment-search">Search equipment categories</label>' +
         '<input id="settings-equipment-search" type="search" placeholder="Search equipment or person" value="' +

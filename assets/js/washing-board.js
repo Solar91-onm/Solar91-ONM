@@ -841,14 +841,13 @@
       ? escape(selectedPlant.plant || selectedPlant.site_code) + " · " +
         escape(Number(selectedPlant.table_count) || 0) + " tables · " + escape(st.month) +
         " · open this plant's cleaning calendar"
-      : rows.length + (rows.length === 1 ? " plant · " : " plants · ") + escape(st.month) +
-        " · open a plant for its cleaning calendar";
+      : "";
     container.innerHTML = '<div class="ep-pt ep-wb">' +
       // Two columns above the cards: on the left the title, the status chips, month + search and
       // the filters; on the right the compliance card. The cards start right below both.
       '<div class="ep-wb__upper"><div class="ep-wb__lead">' +
       '<div class="ep-wb__title"><h1 class="ep-pt__title">Module Cleaning</h1>' +
-        '<p class="ep-pt__sub">' + subtitle + "</p></div>" +
+        (subtitle ? '<p class="ep-pt__sub">' + subtitle + "</p>" : "") + "</div>" +
       '<div class="ep-wb__tallies">' + countsHTML(rows) + "</div>" +
       '<div class="ep-wb__tools"><label class="ep-wb__month"><span>Month</span>' +
         '<input type="month" data-wb-month value="' + escape(st.selectedMonth) +

@@ -798,7 +798,14 @@
           : "No module cleaning report or cycle deadline recorded for this date."))
         : "";
       var plainDay = !!(state.liveWashing && state.washingPlant);
-      var showNotRecorded = plainDay && !hasWashingReport(dayEvents);
+      // "Not recorded" is a statement about a day that has been and gone: nothing is missing on a
+      // date that has not arrived yet, and saying so turns a whole empty month ahead into a wall
+      // of red. The cut-off is the same business date that decides whether a day can be recorded
+      // at all (see `recordSelectedDay`), not the browser's clock, and an unknown business date
+      // claims nothing. Days outside the shown month are not this month's to report on.
+      var washingToday = state.washingDataToday || "";
+      var showNotRecorded = plainDay && inMonth && !hasWashingReport(dayEvents) &&
+        !!washingToday && date <= washingToday;
 
       var classes = "ep-calendar__day";
       if (!inMonth) classes += " ep-calendar__day--outside";
@@ -2049,7 +2056,6 @@
       (opened || row.date === today || savedBefore || savedAfter ? " open" : "") +
       '><summary>Before photos · ' + savedBefore + '/4 saved · After photos · ' +
       savedAfter + '/4 saved</summary>' +
-      '<p class="ep-calendar__photo-message">Optional. Take the Before photos before the work starts and the After photos once it is done: each one saves the moment it is taken, and all of them move onto the day entry when you save it. An After photo needs its own Before photo saved first.</p>' +
       (loading ? '<p class="ep-calendar__photo-message" role="status">Loading saved Before photos…</p>' : "") +
       (error ? '<p class="ep-calendar__photo-error" role="alert">' + escape(error) +
         ' <button type="button" data-record-draft-photo-retry-load="' + escape(row.date) + '">Retry</button></p>' : "") +

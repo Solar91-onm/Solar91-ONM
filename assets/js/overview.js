@@ -109,9 +109,9 @@
       state.totals = data.aggregatePortfolio(filtered);
       state.dataVersion = portfolio.dataVersion || state.dataVersion;
       lastLoadedAt = Date.now();
-      rangeStatus(forOneDay
-        ? "Showing results for " + startDate + "."
-        : "Showing results from " + startDate + " to " + endDate + ".", false);
+      // The date control itself already says which dates are on screen; repeating it back
+      // added a line without adding a fact. Loading and error states still speak here.
+      rangeStatus("", false);
       render();
     }).catch((error) => {
       if (requestId !== rangeRequest) return;
@@ -858,7 +858,7 @@
         tone: pmEmpty ? "neutral" : toneOfPill(pmP),
         // Nothing scheduled is not 0% — a bare dash there reads as a broken tile.
         empty: pmEmpty ? "No activities this month" : "",
-        figure: pmEmpty ? null : { value: String(pmPct), unit: "%", caption: checklistPM ? "of assigned checklists approved" : "of legacy work orders completed" },
+        figure: pmEmpty ? null : { value: String(pmPct), unit: "%", caption: "" },
         subline: "",
         meter: pmEmpty ? [] : [
           { width: clamp(pmPct), tone: "accent" },
@@ -1107,7 +1107,7 @@
           : c.figure
           ? `<span class="ep-metric__figure"><span class="ep-metric__value">${fmt.escape(c.figure.value)}</span>` +
             `${c.figure.unit ? `<span class="ep-metric__unit">${fmt.escape(c.figure.unit)}</span>` : ""}` +
-            `<span class="ep-metric__caption">${fmt.escape(c.figure.caption)}</span></span>`
+            `${c.figure.caption ? `<span class="ep-metric__caption">${fmt.escape(c.figure.caption)}</span>` : ""}</span>`
           : `<span class="ep-metric__figure"><span class="ep-metric__empty">${fmt.escape(c.empty)}</span></span>`}
         ${c.placeholder ? "" : meterHTML(c.meter)}
         ${c.subline ? `<span class="ep-metric__subline">${fmt.escape(c.subline)}</span>` : ""}
@@ -1275,7 +1275,7 @@
       state.rangeEnd = portfolio.endDate;
       rangeKey = portfolio.startDate + ":" + portfolio.endDate;
       populateFilterOptions(portfolio.rows, first);
-      rangeStatus("Showing results from " + portfolio.startDate + " to " + portfolio.endDate + ".", false);
+      rangeStatus("", false);
       recomputeAndRender();
       stampDataTime(portfolio.asOf);
       showWarnings(portfolio.warnings);
