@@ -257,6 +257,58 @@
     }
   };
 
+  /* ── Refresh after a long idle ───────────────────────────────────────────────
+   * A portal left open overnight keeps showing yesterday's figures until somebody reloads it,
+   * and a reviewer who comes back to it acts on numbers that have moved. After two hours with
+   * no activity the page reloads itself, so what is on screen is what is in the database.
+   *
+   * It never reloads over work in progress. An open dialog or a focused field defers the reload
+   * to the next check a minute later, so a half-typed day's entry is not thrown away. A hidden
+   * tab has nothing to lose, so it reloads on the way back regardless -- which is also the check
+   * that matters, because browsers throttle timers in a tab nobody is looking at.
+   */
+  var IDLE_REFRESH_MS = 2 * 60 * 60 * 1000;
+  var IDLE_CHECK_MS = 60 * 1000;
+  var lastActivity = Date.now();
+
+  function noteActivity() { lastActivity = Date.now(); }
+
+  function busyWithWork() {
+    if (document.querySelector('[role="dialog"], [data-calendar-record-modal], [data-issue-overlay]')) {
+      return true;
+    }
+    var focused = document.activeElement;
+    return !!(focused && focused.matches && focused.matches("input, textarea, select"));
+  }
+
+  function idleRefreshTick() {
+    if (Date.now() - lastActivity < IDLE_REFRESH_MS) return false;
+    if (document.visibilityState === "visible" && busyWithWork()) return false;
+    global.Solar91IdleRefresh.reload();
+    return true;
+  }
+
+  ["pointerdown", "keydown", "wheel", "touchstart", "focus"].forEach(function (name) {
+    global.addEventListener(name, noteActivity, { capture: true, passive: true });
+  });
+  global.addEventListener("scroll", noteActivity, { capture: true, passive: true });
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState !== "visible") return;
+    if (!idleRefreshTick()) noteActivity();
+  });
+  global.setInterval(idleRefreshTick, IDLE_CHECK_MS);
+  // Named so the behaviour can be driven in a test without waiting two hours. `reload` is held
+  // here rather than called directly because a browser does not let a test replace location.
+  global.Solar91IdleRefresh = {
+    idleMs: IDLE_REFRESH_MS,
+    checkMs: IDLE_CHECK_MS,
+    idleFor: function () { return Date.now() - lastActivity; },
+    noteActivity: noteActivity,
+    busy: busyWithWork,
+    check: idleRefreshTick,
+    reload: function () { global.location.reload(); }
+  };
+
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", function () { global.startSolar91App(); });
   } else {

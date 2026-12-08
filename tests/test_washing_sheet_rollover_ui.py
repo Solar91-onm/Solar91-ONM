@@ -228,36 +228,44 @@ def test_same_day_next_cycle_uses_a_separate_explicit_entry():
     assert 'if (row.report.is_extra === true) numbers += " (extra cleaning)";' in calendar
 
 
-def test_same_day_candidate_requires_confirmation_and_an_unstarted_next_cycle():
-    candidate = _run("""
+CANDIDATE = """
       const state = {
         washingPlant: { cycles: [{ cycle_no: 1 }, { cycle_no: 2 }, { cycle_no: 3 }] },
+        washingDataToday: %s,
         washingReports: one
       };
       process.stdout.write(JSON.stringify(I.sameDayNextCycleCandidate(state)));
-    """, [_saved("2026-11-19", 1, range(1, 4), completed=True)])
+    """
+
+
+def test_same_day_candidate_requires_confirmation_and_an_unstarted_next_cycle():
+    candidate = _run(CANDIDATE % '"2026-11-19"',
+                     [_saved("2026-11-19", 1, range(1, 4), completed=True)])
     assert candidate == {"date": "2026-11-19", "previousCycle": 1, "nextCycle": 2}
 
-    pending = _run("""
-      const state = {
-        washingPlant: { cycles: [{ cycle_no: 1 }, { cycle_no: 2 }, { cycle_no: 3 }] },
-        washingReports: one
-      };
-      process.stdout.write(JSON.stringify(I.sameDayNextCycleCandidate(state)));
-    """, [_saved("2026-11-19", 1, range(1, 4), completed=True, status="Pending")])
+    pending = _run(CANDIDATE % '"2026-11-19"',
+                   [_saved("2026-11-19", 1, range(1, 4), completed=True, status="Pending")])
     assert pending is None
 
-    started = _run("""
-      const state = {
-        washingPlant: { cycles: [{ cycle_no: 1 }, { cycle_no: 2 }, { cycle_no: 3 }] },
-        washingReports: one
-      };
-      process.stdout.write(JSON.stringify(I.sameDayNextCycleCandidate(state)));
-    """, [
+    started = _run(CANDIDATE % '"2026-11-19"', [
         _saved("2026-11-19", 1, range(1, 4), completed=True),
         _saved("2026-11-20", 2, [1]),
     ])
     assert started is None
+
+
+def test_the_same_day_offer_is_not_carried_past_the_day_it_belongs_to():
+    """It offers to start the next cycle ON the completion date, which is only a decision while
+    that date is today. Standing until the next cycle's first entry -- days, sometimes -- it was
+    shown every time the sheet was opened and read as the ordinary way to begin a cycle."""
+    stale = _run(CANDIDATE % '"2026-11-21"',
+                 [_saved("2026-11-19", 1, range(1, 4), completed=True)])
+    assert stale is None, "a completion two days ago is not a same-day decision"
+
+    # The business date decides, never the browser's clock; without one, nothing is offered.
+    unknown = _run(CANDIDATE % '""',
+                   [_saved("2026-11-19", 1, range(1, 4), completed=True)])
+    assert unknown is None
 
     too_old = _run("""
       const state = {

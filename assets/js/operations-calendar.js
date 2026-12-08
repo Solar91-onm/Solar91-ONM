@@ -1494,10 +1494,18 @@
       return Number(b.cycle_no) - Number(a.cycle_no) ||
         (a.report_date < b.report_date ? 1 : a.report_date > b.report_date ? -1 : 0);
     });
+    // The offer is a SAME-DAY one: a cycle finished this morning and the next began after
+    // lunch, so the next cycle's first entry needs the date that is already taken. It is not
+    // carried forward. Left standing from the completion until the next cycle's first entry
+    // -- which can be days -- the sheet showed it every time it was opened, and it read as an
+    // ordinary way to start a cycle rather than the narrow case it is. A later start is
+    // recorded on its own day, like any other work, and needs no button.
+    var businessToday = state.washingDataToday || "";
     for (var i = 0; i < completions.length; i += 1) {
       var completion = completions[i];
       var previousCycle = Number(completion.cycle_no);
       var nextCycle = previousCycle + 1;
+      if (!businessToday || completion.report_date !== businessToday) continue;
       if (!canManageWashing() && completion.report_date < earliestRecordDate(state)) continue;
       var nextWorkExists = reports.some(function (report) {
         return !isExtraReport(report) &&

@@ -4,6 +4,7 @@ A cycle can fill and the next one start on the same date. The record sheet offer
 "Start Cycle N on <date>" in its header, beside Extra cleaning and the close button -- the
 row most likely to overflow on a narrow screen. This drives the real sheet at phone widths.
 """
+from datetime import timedelta
 from pathlib import Path
 
 from app.core.timeutil import business_today
@@ -47,14 +48,15 @@ STUB = r"""({today, month, done}) => {
 
 
 def _dates():
+    """The offer is a same-day one, so the cycle must have been completed TODAY."""
     today = business_today()
-    month = today.strftime("%Y-%m")
-    # A completion date inside the month and not in the future.
-    return today.isoformat(), month, f"{month}-0{min(today.day, 3)}" if today.day >= 3 else today.isoformat()
+    return today.isoformat(), today.strftime("%Y-%m"), today.isoformat()
 
 
-def _open_sheet(chromium, width):
+def _open_sheet(chromium, width, done_on_an_earlier_day=False):
     today, month, done = _dates()
+    if done_on_an_earlier_day:
+        done = (business_today() - timedelta(days=2)).isoformat()
     page = chromium.new_page(viewport={"width": width, "height": 860})
     page.set_default_timeout(5000)
     page.errors = []
@@ -114,6 +116,19 @@ def test_the_phone_can_actually_start_the_next_cycle_on_that_day(chromium):
         cancel = page.locator('[data-calendar-action="cancel-same-day-next-cycle"]')
         cancel.wait_for()
         assert _fits(page, '[data-calendar-action="cancel-same-day-next-cycle"]')
+        assert page.errors == []
+    finally:
+        page.close()
+
+
+def test_a_completion_from_an_earlier_day_offers_nothing(chromium):
+    """The button is for a cycle finished today whose successor starts this afternoon. Carried
+    forward it appeared every time the sheet was opened, which is not what it means."""
+    page = _open_sheet(chromium, 390, done_on_an_earlier_day=True)
+    try:
+        assert page.locator('[data-calendar-action="open-same-day-next-cycle"]').count() == 0
+        # The sheet itself still works; only the offer is gone.
+        assert page.locator('[data-calendar-action="open-extra"]').count() == 1
         assert page.errors == []
     finally:
         page.close()

@@ -2377,6 +2377,37 @@ def _assert_distinct_tables(db: Session, plant_id: UUID, months, total_tables: i
                 seen.setdefault((cycle_no, number), row)
 
 
+def _codes_already_in_cycle(db: Session, plant_id: UUID, month: str, total_tables: int,
+                            report: WashingDailyReport) -> list[str]:
+    """The codes on `report` that an EARLIER day of the same cycle already holds.
+
+    Mirrors `_assert_distinct_tables`, which keeps the first row for a (cycle, table) and refuses
+    the later one. Returned in the order the report lists them, so the caller can move that part
+    of the day's work onto its own entry instead of refusing the whole edit.
+    """
+    rows = list(db.scalars(select(WashingDailyReport).where(
+        WashingDailyReport.plant_id == plant_id, WashingDailyReport.cycle_month == month,
+    ).order_by(WashingDailyReport.report_date, WashingDailyReport.created_at)))
+    sequence = _cycle_sequence([_sequence_entry(row) for row in rows], total_tables)
+    owner: dict[tuple[int, int], UUID] = {}
+    repeated: set[int] = set()
+    for row, (cycle_no, extra) in zip(rows, sequence):
+        if extra or row.review_status not in ("Pending", "Confirmed"):
+            continue
+        for code in row.cleaned_table_codes or []:
+            number = _code_number(code)
+            if number is None:
+                continue
+            key = (cycle_no, number)
+            first = owner.get(key)
+            if first is None:
+                owner[key] = row.id
+            elif row.id == report.id and first != report.id:
+                repeated.add(number)
+    return [code for code in (report.cleaned_table_codes or [])
+            if _code_number(code) in repeated]
+
+
 def update_daily_report(db: Session, user: User, report_id: UUID, payload: WashingReportUpdateRequest) -> dict:
     report, plant, config, manager = _load_report_for_change(db, user, report_id)
     total_tables = _plant_table_count(db, plant.id, config)
@@ -2445,6 +2476,35 @@ def update_daily_report(db: Session, user: User, report_id: UUID, payload: Washi
     for month in dict.fromkeys((old_month, new_month)):
         moved = _resequence_month(db, plant.id, month, total_tables)
         _audit_moves(db, user, plant, month, moved, f"{before['report_date']} edited")
+    # Once the three cycles are full the plant keeps cleaning, and a day's work can list tables
+    # the cycle already holds. That is not a mistake to refuse: it is the next round, which the
+    # month is credited for. The cycle work stays on the entry being edited and the re-cleaned
+    # tables move to their own ordinary entry on the SAME date -- the shape the sheet already
+    # saves a new day in, and the one the sequencer derives as the last cycle's surplus. Both
+    # halves are written in this transaction, so the day is never left half saved.
+    #
+    # Only a mixed day is split. A day that is ALL repeats needs no help: with the cycles full
+    # before it, the sequencer already derives it as surplus and the duplicate check skips it.
+    # While a cycle is still running a repeat is a real mistake, and is still refused below.
+    surplus: list[str] = []
+    if (status == "Done" and codes and not report.is_extra
+            and _cycles_already_full(db, plant.id, new_date, total_tables)):
+        surplus = _codes_already_in_cycle(db, plant.id, new_month, total_tables, report)
+    if surplus and len(surplus) < len(codes):
+        kept = [code for code in codes if code not in surplus]
+        report.cleaned_table_codes = kept
+        report.tables_cleaned = len(kept)
+        db.add(report)
+        db.flush()
+        _add_report(
+            db, user, plant, manager, total_tables,
+            report_date=new_date, job_status="Done", tables_cleaned=len(surplus),
+            exception_reason=None, remarks=report.remarks, cleaned_codes=surplus,
+            is_extra=False, created_at=datetime.now(timezone.utc),
+            photo_required=washing_photo_policy(config),
+        )
+        for month in dict.fromkeys((old_month, new_month)):
+            _resequence_month(db, plant.id, month, total_tables)
     _assert_distinct_tables(db, plant.id, (old_month, new_month), total_tables, {report.id})
     cycle_no = report.cycle_no
     db.add(AuditLog(
