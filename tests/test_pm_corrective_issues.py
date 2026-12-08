@@ -349,10 +349,10 @@ def test_pm_assignee_reviews_and_raises_ticked_findings_in_one_go(chromium):
         page.locator('[data-pmx="close-recorded"]').first.click()
         assert page.locator('[data-pmx-raise-form] [data-pmx-raise-btn]').inner_text() == 'Raise 1 site issue'
         assert page.locator('[data-pmx-raise-form] input[name=item]').count() == 1  # only the one left
-        # The checklist no longer offers "Abnormality".
-        page.get_by_role('button', name='Open checklist (preview)').click()
-        options = page.locator('[data-pmx-submit-form] [name=result0] option').all_inner_texts()
-        assert options == ['Select result', 'OK', 'Not OK', 'N/A']
+        # A reviewer who cannot record is no longer offered a form-shaped copy of the checklist;
+        # the recorded one they just read is the whole of it. (That the result list no longer
+        # offers "Abnormality" is asserted against the source below, where it still holds.)
+        assert page.get_by_role('button', name='Open checklist (preview)').count() == 0
         assert not errors, errors
     finally:
         page.close()

@@ -118,7 +118,8 @@ class CheckResult(BaseModel):
 
 
 class TrackingAction(BaseModel):
-    action: Literal["submit", "approve", "approve_returned", "return", "request", "grant", "deny"]
+    action: Literal["submit", "approve", "approve_returned", "unapprove", "return", "request",
+                    "grant", "deny"]
     reason: str = Field(default="", max_length=4000)
     inspected_on: date | None = None
     checks: list[CheckResult] = Field(default_factory=list, max_length=64)
@@ -256,7 +257,11 @@ def _out(row, blocker, user, today, summary=False, raised=None, pm_owner_id=None
             "can_deny": user.role in {"O&M Head", "Assignee"} and bool(blocker)
                         and row.permission == "Requested",
             "can_review": user.role == "O&M Head" and status == "Pending approval",
-            "can_approve_returned": user.role == "O&M Head" and status == "Returned"}
+            "can_approve_returned": user.role == "O&M Head" and status == "Returned",
+            # Taking back an approval given by mistake. The Assignee is included because an
+            # Assignee's own recording is approved the moment it is submitted, so they are the
+            # one most likely to need it undone.
+            "can_unapprove": user.role in {"Assignee", "O&M Head"} and status == "Approved"}
 
 
 def _rows(db, plant_ids, first, last, summary=False):
@@ -282,13 +287,15 @@ def _rows(db, plant_ids, first, last, summary=False):
 _ACTION_TITLE = {
     "submit": "PM checklist submitted",
     "approve": "PM checklist approved",
+    "unapprove": "PM approval withdrawn",
     "return": "PM checklist returned for correction",
     "request": "PM sequence permission requested",
     "grant": "PM sequence permission granted",
     "deny": "PM sequence permission denied",
 }
 _ACTION_EVENT = {
-    "submit": "pm_submitted", "approve": "pm_approved", "return": "pm_returned",
+    "submit": "pm_submitted", "approve": "pm_approved", "unapprove": "pm_unapproved",
+    "return": "pm_returned",
     "request": "pm_permission_requested", "grant": "pm_permission_granted",
     "deny": "pm_permission_denied",
 }
@@ -305,7 +312,9 @@ def _notify_action(db: Session, row: PMTrackingActivity, plant: Plant, action: s
         # The dedupe key uses the timestamp THIS action wrote, so a repeat of the same step on
         # the same row (a second permission request after a denial, a resubmission after a
         # return) is a new notification, while a retry of one request is not.
+        # unapprove clears reviewed_at, so it keys off the row's own change stamp instead.
         stamps = {"submit": row.submitted_at, "approve": row.reviewed_at, "return": row.reviewed_at,
+                  "unapprove": row.updated_at,
                   "request": row.requested_at, "grant": row.authorised_at, "deny": row.authorised_at}
         stamp = (stamps.get(action) or datetime.now(timezone.utc)).isoformat()
         title = _ACTION_TITLE[action]
@@ -320,14 +329,18 @@ def _notify_action(db: Session, row: PMTrackingActivity, plant: Plant, action: s
                 title = f"PM checklist submitted · {faults} Not OK to review"
                 message += (f" {faults} Not OK finding{'' if faults == 1 else 's'} to review: open the record "
                             "to raise site issues.")
-        elif action in {"approve", "return"}:
+        elif action in {"approve", "unapprove", "return"}:
             engineer = db.get(User, row.submitted_by) if row.submitted_by else None
             users = [engineer] if engineer and engineer.id != actor.id else []
             users.extend(u for u in pm_plant_recipients(db, plant_id=row.plant_id, equipment=row.equipment)
                          if u.role == "Assignee" and u.id != actor.id)
             note = (row.review_note or "").strip()
-            message = f"{where} — {'approved' if action == 'approve' else 'returned'} by {actor.display_name}."
-            if action == "return" and note:
+            verb = {"approve": "approved", "unapprove": "approval withdrawn",
+                    "return": "returned"}[action]
+            message = f"{where} — {verb} by {actor.display_name}."
+            if action == "unapprove":
+                message += " It is waiting for approval again; the record and its photos are unchanged."
+            if action in {"return", "unapprove"} and note:
                 message += f" Reason: {note[:300]}"
             if action == "approve":
                 faults = len(findings(row))
@@ -784,11 +797,11 @@ def tracking_action(activity_id: uuid.UUID, payload: TrackingAction,
     action, reason = payload.action, payload.reason.strip()
     now = datetime.now(timezone.utc)
     required = {"submit": "can_submit", "approve": "can_review", "approve_returned": "can_approve_returned",
-                "return": "can_review",
+                "unapprove": "can_unapprove", "return": "can_review",
                 "request": "can_request", "grant": "can_grant", "deny": "can_deny"}
     if not caps[required[action]]:
         raise HTTPException(409, "Action not permitted for your role or current activity state. Refresh the page.")
-    if action in {"approve_returned", "return", "request", "grant", "deny"} and not reason:
+    if action in {"approve_returned", "unapprove", "return", "request", "grant", "deny"} and not reason:
         raise HTTPException(422, "A reason is required")
     corrective_issues = []
     if action == "submit":
@@ -867,6 +880,15 @@ def tracking_action(activity_id: uuid.UUID, payload: TrackingAction,
     elif action in {"approve", "approve_returned", "return"}:
         row.status = "Approved" if action in {"approve", "approve_returned"} else "Returned"
         row.reviewed_by, row.reviewed_name, row.reviewed_at, row.review_note = user.id, user.display_name, now, reason
+    elif action == "unapprove":
+        # An approval given by mistake is withdrawn, not undone. The submitted checklist, its
+        # readings and every photograph stay exactly as recorded and the activity goes back into
+        # the approval queue; returning it to the engineer instead would ask them to record work
+        # they already did. Who withdrew it and why is in the audit entry below, and the reason
+        # stays on the row so the next reviewer reads it before deciding again.
+        row.status = "Pending approval"
+        row.reviewed_by = row.reviewed_name = row.reviewed_at = None
+        row.review_note = reason
     elif action == "request":
         row.permission, row.permission_reason = "Requested", reason
         row.requested_by, row.requested_name, row.requested_at = user.id, user.display_name, now

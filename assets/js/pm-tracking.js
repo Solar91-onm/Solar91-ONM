@@ -307,11 +307,19 @@
     h+=(a.checklist?.some(c=>c.result)?"":gallery(a))+raiseSection(a,raised);
     if(a.can_capture_rectification){const faults=(a.checklist||[]).filter(c=>c.result==='Not OK'&&phaseComplete(a,c.id,'before'));if(faults.length)h+=`<form data-pmx-rectification><h3>Rectification evidence</h3><p>Capture After photos only after rectification; they do not change the inspection result.</p>${faults.map(c=>`<div class="s91pm-note"><b>${e(c.task)}</b><div class="s91pm-photo-phase"><strong>After photos</strong><div class="s91pm-check-photos">${PM_SLOT_LIST.map(slot=>{const photo=pointSlot(a,c.id,'after',slot);return `<div class="s91pm-photo-slot"><small>${photo?'Captured':'Awaiting rectification'}</small><button type="button" class="s91pm-btn" data-pmx-photo-btn data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(c.id)}" data-phase="after" data-slot="${slot}" aria-label="${photo?'View':'Add'} after photo ${slot}">${photo?'View':'Add'} ${slot}</button>${photo?.photo_id?`<button type="button" class="s91pm-btn s91pm-outline" data-pmx-retake data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(c.id)}" data-phase="after" data-slot="${slot}">Retake After ${slot}</button>`:''}</div>`;}).join('')}</div></div></div>`).join('')}</form>`;}
     if(a.equipment.startsWith('4 Pole'))h+='<p class="s91pm-foot">Four Pole, shared ACDB panel checks and Auxiliary Transformer. Each section must be reviewed.</p>';
+    // Record PM only, and only for somebody who may actually record it. The read-only
+    // "Open checklist (preview)" walkthrough that used to sit here was removed on request: the
+    // detail panel above already lists every check of an unrecorded activity, and a recorded one
+    // opens in "View checklist & photos", so nothing is hidden by dropping a second, form-shaped
+    // copy that could never be saved.
     if(a.can_submit)h+=btn("Record PM","record","",true);
-    else if(a.source==='tracking'&&a.checks?.length)h+=btn("Open checklist (preview)","record","",false,"s91pm-outline");
     if(s.data?.role==='O&M Head'&&a.can_approve_returned)h+=`<section class="s91pm-note"><b>Change the return decision</b><p>This approves the existing submission as-is; it does not change the checklist or its evidence.</p><form data-pmx-action-form><label>Reason for approving this returned activity<textarea name="reason" rows="3" maxlength="4000" required placeholder="Explain why the returned submission is being approved as-is."></textarea></label><button class="s91pm-btn s91pm-primary" name="action" value="approve_returned">Approve returned activity as-is</button></form></section>`;
     else if(a.can_request||a.can_grant&&a.permission==='Requested'||a.can_review){h+=`<form data-pmx-action-form><label>${a.can_request?'Reason for permission':a.can_grant?'Authorisation / denial reason':'Review note (required if returning)'}<textarea name="reason" rows="3" maxlength="4000" ${a.can_review?'':'required'} placeholder="Enter reason"></textarea></label><div class="s91pm-wrap">${a.can_request?`<button class="s91pm-btn s91pm-primary" name="action" value="request">Request permission</button>`:a.can_grant?`<button class="s91pm-btn s91pm-primary" name="action" value="grant">Grant permission</button><button class="s91pm-btn" name="action" value="deny">Deny</button>`:`<button class="s91pm-btn s91pm-primary" name="action" value="approve">Approve PM</button><button class="s91pm-btn s91pm-danger" name="action" value="return">Return for correction</button>`}</div></form>`;}
     if(a.status==='Approved')h+=`<div class="s91pm-note"><b>Approved by ${e(a.reviewed_name||'O&M Head')}</b><p>${dlabel(a.reviewed_at)}</p></div>`;
+    // Taking back an approval given by mistake. It is deliberately not a one-click control: a
+    // reason is required, the same as returning a checklist, and it is the written record of why
+    // a completed activity went back into the queue. Nothing recorded is touched.
+    if(a.can_unapprove)h+=`<section class="s91pm-note"><b>Approved by mistake?</b><p>Un-approving puts this activity back in the approval queue. The checklist, its readings and every photograph stay exactly as recorded.</p><form data-pmx-action-form><label>Reason for withdrawing this approval<textarea name="reason" rows="3" maxlength="4000" required placeholder="Explain why this approval is being withdrawn."></textarea></label><button class="s91pm-btn s91pm-danger" name="action" value="unapprove">Un-approve PM</button></form></section>`;
     if(a.status==='Pending approval'&&!a.can_review)h+='<p class="s91pm-foot">Awaiting O&M Head approval. This activity has not yet been counted as completed.</p>';
     return h;
   }
@@ -861,6 +869,15 @@
       }
       const fd=new FormData(form), action=submit?'submit':ev.submitter?.value;
       if(!action)return;
+      // Approving counts the activity as completed and moves the month's sequence on, and
+      // un-approving takes that back. Both are one button press away from a decision somebody
+      // else reads as final, so each one is confirmed before it is sent.
+      const confirmText={
+        approve:'Approve this PM record?\n\n'+a.equipment_id+' · '+dlabel(a.date)+'\n\nIt is counted as completed once approved.',
+        approve_returned:'Approve this returned PM as it stands?\n\n'+a.equipment_id+' · '+dlabel(a.date),
+        unapprove:'Withdraw the approval of this PM?\n\n'+a.equipment_id+' · '+dlabel(a.date)+'\n\nIt goes back to the approval queue. Nothing recorded is deleted.'
+      }[action];
+      if(confirmText&&!global.confirm(confirmText))return;
       const payload={action,reason:String(fd.get('reason')||'')};
       if(submit){
         payload.inspected_on=fd.get('inspected_on');
@@ -889,7 +906,7 @@
       }
       const errNode=document.createElement('p');errNode.className='s91pm-form-error';errNode.setAttribute('role','alert');form.querySelector('.s91pm-form-error')?.remove();
       s.saving=true;Array.from(form.querySelectorAll('button')).forEach(b=>b.disabled=true);
-      try{const saved=await api().request('/api/pm-plan/tracking/'+encodeURIComponent(a.id)+'/action',{method:'POST',body:payload});recent.clear();global.Solar91PortalData?.invalidate?.(true);if(submit)global.Solar91Drafts?.clear('pm-checklist:'+a.id);if(active!==s||!routeMatches(s))return;s.form='';s.notice=submit&&saved.status==='Approved'?'PM recorded and approved.':({submit:'Checklist submitted for O&M Head approval.',approve:'PM approved. Sequence recalculated.',approve_returned:'Returned PM approved as-is. The original submission and return history are preserved.',return:'PM returned for correction.',request:'Permission requested.',grant:'Permission granted for this activity only.',deny:'Permission denied.'}[action]);
+      try{const saved=await api().request('/api/pm-plan/tracking/'+encodeURIComponent(a.id)+'/action',{method:'POST',body:payload});recent.clear();global.Solar91PortalData?.invalidate?.(true);if(submit)global.Solar91Drafts?.clear('pm-checklist:'+a.id);if(active!==s||!routeMatches(s))return;s.form='';s.notice=submit&&saved.status==='Approved'?'PM recorded and approved.':({submit:'Checklist submitted for O&M Head approval.',approve:'PM approved. Sequence recalculated.',approve_returned:'Returned PM approved as-is. The original submission and return history are preserved.',unapprove:'Approval withdrawn. The record is back in the approval queue, unchanged.',return:'PM returned for correction.',request:'Permission requested.',grant:'Permission granted for this activity only.',deny:'Permission denied.'}[action]);
       const faults=submit?payload.checks.filter(c=>c.result==='Not OK').length:0;
       if(faults)s.notice+=` ${faults} Not OK finding${faults===1?' was':'s were'} sent to the plant's PM Assignee to review and raise as site issues.`;
       global.Solar91PortalToast?.success(s.notice,`${a.equipment_id} · ${dlabel(a.date)}`);

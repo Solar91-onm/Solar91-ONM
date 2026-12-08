@@ -164,8 +164,8 @@ _CATEGORY = {
               "issue_reopened", "issue_stepped_back", "issue_message", "issue_etc_changed",
               "issue_closure_requested", "ticket_assigned", "ticket_reassigned", "ticket_completed",
               "issue_unassigned"},
-    "pm": {"pm_daily_plan", "pm_submitted", "pm_approved", "pm_returned", "pm_overdue",
-           "pm_permission_requested", "pm_permission_granted", "pm_permission_denied"},
+    "pm": {"pm_daily_plan", "pm_submitted", "pm_approved", "pm_unapproved", "pm_returned",
+           "pm_overdue", "pm_permission_requested", "pm_permission_granted", "pm_permission_denied"},
     "washing": {"washing_overdue", "washing_cycle_completed", "washing_cycle_compliance_low",
                 "washing_daily_report", "washing_monthly_target_missed", "washing_report_reviewed"},
     "task": {"task_assigned", "task_reassigned", "task_completed", "task_reported", "task_anomaly",
@@ -174,7 +174,7 @@ _CATEGORY = {
 }
 _PRIORITY = {
     "critical": {"critical_issue", "washing_monthly_target_missed"},
-    "high": {"pm_overdue", "pm_returned", "issue_closure_requested", "washing_overdue",
+    "high": {"pm_overdue", "pm_returned", "pm_unapproved", "issue_closure_requested", "washing_overdue",
              "washing_cycle_compliance_low", "task_anomaly", "ptw_pending", "issue_reopened",
              "pm_permission_requested", "issue_unassigned"},
     "normal": set(),

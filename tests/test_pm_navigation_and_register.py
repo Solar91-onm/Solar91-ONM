@@ -428,8 +428,14 @@ def test_approved_is_the_only_completion_the_register_counts():
     assert 'if(n.pending)return "Pending approval";' in status
 
 
-def test_the_checklist_can_be_opened_for_a_walkthrough_but_never_records_an_entry():
-    """Showing the work is not doing the work: the form opens, and saving is impossible."""
+def test_no_walkthrough_is_offered_and_the_preview_form_still_cannot_record_an_entry():
+    """The read-only walkthrough is gone from the panel; opening it anyway still saves nothing.
+
+    "Open checklist (preview)" was removed on request. The checks of an unrecorded activity are
+    still listed in the detail panel, so nothing is hidden. Preview mode itself is kept and still
+    tested here: it is the safety net behind the Record PM button, and a form that could quietly
+    save would be far worse than one nobody can reach.
+    """
     _run(r"""
       (async () => {
         routeState = { activeView: 'plant-sub', selectedPlant: 'ABH01', selectedSubPage: 'pm', pmCalendarOpen: true };
@@ -438,9 +444,11 @@ def test_the_checklist_can_be_opened_for_a_walkthrough_but_never_records_an_entr
                                        initialMonth: '2026-11', parent: 'overview' });
         await settle();
 
-        // INV-04 is locked behind an earlier activity: this user may not record it.
+        // INV-04 is locked behind an earlier activity: this user may not record it, and is no
+        // longer offered a walkthrough of it either. Its checks are still named on the panel.
         fire(host, 'click', { pmx: 'select', id: 'inv4' });
-        assert(host.html.indexOf('Open checklist (preview)') !== -1, 'the checklist cannot be opened at all');
+        assert(host.html.indexOf('Open checklist (preview)') === -1, 'the preview button is still offered');
+        assert(host.html.indexOf('s91pm-check-preview') !== -1, 'the checks are no longer listed at all');
 
         fire(host, 'click', { pmx: 'record', id: 'inv4' });
         const html = host.html;
