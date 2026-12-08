@@ -491,6 +491,9 @@
   function serverTotals(context) {
     if (!state.statusCounts || !state.liveMode) return null;
     if (state.search.trim() || state.plantFilter || state.equipmentFilter) return null;
+    // The server counts every status for the scope; it knows nothing of the reporting
+    // grouping, which is applied here. Fall back to counting the rows, as above.
+    if (state.categoryGroupFilter) return null;
     if (state.selectedIssuePlantCode || state.deadlineFilter || state.trackingFilter) return null;
     var narrowedByColumn = Object.keys(state.columnFilters).some(function (key) {
       return key !== "status" && String(state.columnFilters[key] || "").trim();
@@ -642,7 +645,8 @@
   // Nothing to offer until Settings has grouped at least one equipment type.
   function categoryGroupFilterControl() {
     if (!GROUP_ORDER.length) return "";
-    return '<label class="ep-issues__select"><span class="ep-issues__sr-only">Filter by issue category</span>' +
+    return '<label class="ep-issues__select ep-issues__select--category">' +
+      '<span class="ep-issues__sr-only">Filter by issue category</span>' +
       '<select data-issue-filter="category"><option value="">All categories</option>' +
       GROUP_ORDER.map(function (group) {
         return '<option value="' + escape(group) + '"' +

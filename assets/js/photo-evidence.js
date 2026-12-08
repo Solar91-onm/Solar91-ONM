@@ -627,6 +627,10 @@
     cameraDialog.querySelector("[data-camera-use]").hidden = !hasCurrent;
     capture.hidden = hasCurrent || atLimit;
     capture.disabled = !cameraState.stream || cameraState.starting || atLimit;
+    // The camera is not running and nothing is waiting to be dealt with: the engineer needs a
+    // way to ask for it again, not just a sentence telling them it did not open.
+    cameraDialog.querySelector("[data-camera-allow]").hidden =
+      hasCurrent || atLimit || !!cameraState.stream || cameraState.starting;
     confirm.hidden = hasCurrent || cameraState.files.length === 0;
     confirm.disabled = hasCurrent || cameraState.confirming ||
       cameraState.files.length < cameraState.minFiles;
@@ -709,6 +713,7 @@
       '<p class="ep-camera-capture__review-hint" data-camera-review hidden>Review each capture. Tap Remove to discard it before upload.</p>' +
       '<footer class="ep-camera-capture__actions">' +
       '<button type="button" data-camera-capture>Capture Photo</button>' +
+      '<button type="button" data-camera-allow hidden>Allow camera &amp; retry</button>' +
       '<button type="button" data-camera-retake-current hidden>RETAKE PHOTO</button>' +
       '<button type="button" data-camera-use hidden>USE PHOTO</button>' +
       '<button type="button" data-camera-cancel>CANCEL</button>' +
@@ -721,6 +726,9 @@
         releaseCameraState(false);
       } else if (button.matches("[data-camera-capture]")) {
         captureCameraPhoto();
+      } else if (button.matches("[data-camera-allow]")) {
+        // Asking again is the only thing that can raise the permission prompt a second time.
+        startLiveCamera();
       } else if (button.matches("[data-camera-retake-current]")) {
         cameraState.currentFile = null;
         revokeCameraPreviews();
@@ -767,11 +775,25 @@
     if (!cameraState) return;
     var status = cameraDialog.querySelector("[data-camera-status]");
     var detail = error && error.name === "NotAllowedError"
-      ? "Allow camera access in your browser or device settings, then try again."
+      ? "Tap “Allow camera & retry” and choose Allow when your device asks."
       : error && error.name === "NotFoundError"
         ? "No camera was found on this device."
         : "Camera access requires a supported browser and a secure HTTPS connection (localhost is also supported).";
     status.textContent = "Camera unavailable. " + detail + " Photo gallery selection is not offered.";
+    if (!error || error.name !== "NotAllowedError") return;
+    // A refusal the device has remembered cannot be prompted for again: asking leads straight
+    // back here. Say where to turn it on instead of repeating "try again", which cannot work.
+    var permissions = global.navigator && global.navigator.permissions;
+    if (!permissions || typeof permissions.query !== "function") return;
+    var asked = cameraState;
+    try {
+      permissions.query({ name: "camera" }).then(function (result) {
+        if (cameraState !== asked || !result || result.state !== "denied") return;
+        status.textContent = "Camera blocked for this app. Open your device's app settings " +
+          "(or the site settings beside the address bar), turn Camera on for Solar91, then " +
+          "tap “Allow camera & retry”. Photo gallery selection is not offered.";
+      }).catch(function () { /* the browser does not report this permission */ });
+    } catch (ignored) { /* Firefox has no "camera" permission name */ }
   }
 
   function captureCameraPhoto() {

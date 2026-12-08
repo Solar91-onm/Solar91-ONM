@@ -1952,6 +1952,18 @@
   .ep-calendar__pm-setup-fields { grid-template-columns: minmax(0, 1fr); }
   .ep-calendar__record-modal { padding: 8px; }
   .ep-calendar__record-modal .ep-calendar__dialog { max-height: calc(100dvh - 16px); }
+  /* The record sheet's header carries up to three actions beside the plant's name: the
+     same-day next cycle, Extra cleaning and Close. On a phone that row does not fit, and
+     without wrapping the later ones are laid out past the edge of the dialog, where they
+     cannot be tapped. Let the actions drop to their own line instead of off the screen. */
+  .ep-calendar__record-modal .ep-calendar__dialog-head { flex-wrap: wrap; }
+  .ep-calendar__record-modal .ep-calendar__dialog-head > div:first-child { min-width: 0; }
+  .ep-calendar__record-modal .ep-calendar__dialog-head-actions {
+    min-width: 0;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
   .ep-calendar__record-progress,
   .ep-calendar__record-tabs { padding-right: 14px; padding-left: 14px; }
   .ep-calendar__record-body { padding: 12px 14px; }

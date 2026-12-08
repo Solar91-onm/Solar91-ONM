@@ -50,7 +50,8 @@ STUB = """(role) => {
                                 {dbId:'p2',siteCode:'GEN02',plantName:'Plant Two'}]),
     request:(url,opts)=>{
       if(url==='/api/categories'){window.categoryReads++;return Promise.resolve({categories:__CATEGORIES__});}
-      if(url.startsWith('/api/issues/status-counts'))return Promise.resolve({total:tickets.length,open:tickets.length,byStatus:{}});
+      if(url.startsWith('/api/issues/status-counts'))return Promise.resolve(
+        {total:tickets.length,open:tickets.length,byStatus:{Unhealthy:tickets.length}});
       if(url==='/api/issues/assignees')return Promise.resolve([{id:'a',name:'Owner A'}]);
       if(url.startsWith('/api/issues?'))return Promise.resolve(url.includes('mine=true')
         ? tickets.filter(x=>x.assigned_to==='a') : tickets);
@@ -94,18 +95,32 @@ def test_the_category_dropdown_is_built_from_the_api_in_sort_order(chromium):
         # One equipment type is ungrouped; it contributes no option and is not listed twice.
         assert page.eval_on_selector_all(
             '[data-issue-filter="category"] option', "nodes => nodes.length") == 6
-        # The dropdown carries the screen-reader label the other selects use.
+        # The dropdown carries the screen-reader label and the markup the other selects use,
+        # with a modifier that places it at the end of the row rather than among the chips.
         assert page.eval_on_selector(
             '[data-issue-filter="category"]',
-            "n => n.closest('label').className") == "ep-issues__select"
+            "n => n.closest('label').className"
+        ) == "ep-issues__select ep-issues__select--category"
         assert page.eval_on_selector(
             '[data-issue-filter="category"]',
             "n => n.closest('label').querySelector('.ep-issues__sr-only').textContent"
         ) == "Filter by issue category"
-        # It sits immediately before the clear-all button, inside the applied filters.
+        # It sits immediately before the clear-all button, inside the applied filters, and
+        # beside it on screen: both at the end of the row, with the chips to their left.
         assert page.eval_on_selector(
             '[data-issue-filter="category"]',
             "n => n.closest('label').nextElementSibling.dataset.issueAction") == "clear"
+        assert page.evaluate("""() => {
+          const label = document.querySelector('[data-issue-filter="category"]').closest('label');
+          const clear = label.nextElementSibling;
+          const row = label.closest('.ep-issues__active-filters');
+          const l = label.getBoundingClientRect(), c = clear.getBoundingClientRect();
+          const r = row.getBoundingClientRect();
+          const chip = row.querySelector('.ep-issues__applied-chip');
+          return {gap: Math.round(c.left - l.right),
+                  fromRight: Math.round(r.right - c.right),
+                  afterChips: !chip || l.left > chip.getBoundingClientRect().right};
+        }""") == {"gap": 6, "fromRight": 0, "afterChips": True}
         assert page.evaluate("window.categoryReads") == 1
         assert page.errors == []
     finally:
@@ -218,6 +233,38 @@ def test_an_assignees_my_issues_order_is_left_alone(chromium):
         page.locator("[data-issue-owner-view]").select_option("mine")
         page.locator('[data-issue-open="ISS-0003"]').wait_for(state="detached")
         assert _shown(page) == ["ISS-0001", "ISS-0002"]
+        assert page.errors == []
+    finally:
+        page.close()
+
+
+def _heading(page):
+    return page.eval_on_selector(
+        ".ep-issues__section-head h2 span", "node => Number(node.textContent.trim())")
+
+
+def test_the_open_issues_count_follows_the_chosen_category(chromium):
+    """The database counts the whole scope and knows nothing of the grouping, which is
+    applied in the page. Leaving the server's total up beside a narrowed table reads as if
+    the filter had not been applied."""
+    page = _page(chromium)
+    try:
+        # Unfiltered, the heading is the server's own count for the scope.
+        assert _heading(page) == 7
+        page.locator('[data-issue-filter="category"]').select_option("Communication Issue")
+        page.locator('[data-issue-open="ISS-0001"]').wait_for(state="detached")
+        assert _heading(page) == 1, "the heading still shows the whole scope"
+        # And it agrees with the table beside it.
+        assert len(_shown(page)) == 1
+        assert "1 visible" in page.eval_on_selector(
+            ".ep-issues__section-head", "node => node.innerText")
+        page.locator('[data-issue-filter="category"]').select_option("Generation Loss")
+        page.locator('[data-issue-open="ISS-0003"]').wait_for(state="detached")
+        assert _heading(page) == 2
+        # Clearing it hands the count back to the server.
+        page.locator('[data-issue-remove-filter="category"]').click()
+        page.locator('[data-issue-open="ISS-0003"]').wait_for()
+        assert _heading(page) == 7
         assert page.errors == []
     finally:
         page.close()

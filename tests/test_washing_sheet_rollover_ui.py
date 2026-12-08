@@ -212,7 +212,13 @@ def test_same_day_next_cycle_uses_a_separate_explicit_entry():
     assert 'data-calendar-action="open-same-day-next-cycle"' in calendar
     assert "Use + Extra cleaning to record re-cleaning (a calendar record only)." in calendar
     assert "If the same day finishes this cycle and the next round" not in calendar
-    assert "regularReportByDate[date] && !(isSameDayNextCycle && date === state.recordSameDayDate)" in calendar
+    # A date that already holds a regular entry is offered no second one, with two exceptions:
+    # the same-day roll-over into the next cycle, and -- once all three cycles are achieved --
+    # the day the last cycle filled on, which may carry the repeat pass started that afternoon.
+    assert "} else if (regularReportByDate[date] &&" in calendar
+    assert "!(isSameDayNextCycle && date === state.recordSameDayDate)) {" in calendar
+    assert "var sameDayRoundDate = post && isLastCycle && completedOn ? completedOn : \"\";" in calendar
+    assert "if (date !== sameDayRoundDate || sameDayRoundTaken) return;" in calendar
     # Saved reports are replaced by id: a date can now hold more than one entry.
     assert "savedIds.indexOf(item.id) === -1" in calendar
     assert not re.search(r"return item\.report_date !== report\.report_date;", calendar), \

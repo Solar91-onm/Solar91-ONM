@@ -1655,6 +1655,17 @@
       markUsed(savedUsed, total, report);
     });
     if (!post && isLastCycle && cycleFull()) post = { used: {}, round: 1 };
+    // The day the last cycle filled on can carry a further round: once all three cycles are
+    // achieved the plant often starts the next pass that same afternoon. That is ordinary
+    // cleaning the month is credited for -- the backend derives it as the last cycle's surplus
+    // (_cycle_sequence) and _assert_single_sheet_report_date lets the date hold it -- so the
+    // sheet keeps one open row on that date, under the entry that completed the cycle. One
+    // extra row only: a date already carrying its repeat pass is not offered a third.
+    var sameDayRoundDate = post && isLastCycle && completedOn ? completedOn : "";
+    var sameDayRoundTaken = sameDayRoundDate &&
+      (savedByDate[sameDayRoundDate] || []).filter(function (report) {
+        return !isExtraReport(report);
+      }).length >= 2;
     var rows = [];
     dates.forEach(function (date) {
       var saved = savedByDate[date] || [];
@@ -1662,9 +1673,11 @@
         saved.forEach(function (report) {
           rows.push({ date: date, report: report, numbers: tableNumbersOf(report) });
         });
+        if (date !== sameDayRoundDate || sameDayRoundTaken) return;
+      } else if (regularReportByDate[date] &&
+                 !(isSameDayNextCycle && date === state.recordSameDayDate)) {
         return;
       }
-      if (regularReportByDate[date] && !(isSameDayNextCycle && date === state.recordSameDayDate)) return;
       var draft = state.recordDrafts[date] || {};
       var plan = planDay(state, draft, used, total, post);
       if (plan.afterCycles) markRound(plan.numbers);
