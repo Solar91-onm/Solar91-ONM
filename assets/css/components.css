@@ -210,7 +210,7 @@
   line-height: 1.1;
   white-space: nowrap;
 }
-.ep-generation__value small { font-size: 0.65em; font-weight: 600; }
+.ep-generation__value small { display: block; margin-top: 2px; font-size: 0.5em; font-weight: 600; line-height: 1.2; }
 .ep-generation__status {
   margin: -4px 0 0;
   color: var(--ep-text-muted);

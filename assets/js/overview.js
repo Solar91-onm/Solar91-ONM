@@ -1024,8 +1024,8 @@
       <div class="ep-generation__stat">
         <span class="ep-generation__label">${fmt.escape(label)}</span>
         ${value === null || value === undefined
-          ? `<strong class="ep-generation__value">— <small>${fmt.escape(unit)}</small></strong>`
-          : `<strong class="ep-generation__value">${fmt.escape(kilowattText(value))} <small>${fmt.escape(unit)}</small></strong>`}
+          ? `<strong class="ep-generation__value">— <small>(${fmt.escape(unit)})</small></strong>`
+          : `<strong class="ep-generation__value">${fmt.escape(kilowattText(value))}<small>(${fmt.escape(unit)})</small></strong>`}
         ${value === null || value === undefined ? "" : generationDelta(percent)}
       </div>`;
 
