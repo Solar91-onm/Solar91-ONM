@@ -67,4 +67,4 @@ Enter one row for each physical inverter. The migration prohibits repeating the 
 
 ## December 2026 checklist catalogue v2
 
-See `docs/PM_CHECKLIST_V2_RELEASE.md` for the current 235-check catalogue, preservation rules and deployment order. The legacy scheduling examples earlier in this document are historical context; do not rerun existing loaders or migrations for this content upgrade.
+See `docs/PM_CHECKLIST_V3_RELEASE.md` for the current 219-check catalogue and revision details. `docs/PM_CHECKLIST_V2_RELEASE.md` is the historical v2 release record. The legacy scheduling examples earlier in this document are historical context; do not rerun existing loaders or migrations for this content update.

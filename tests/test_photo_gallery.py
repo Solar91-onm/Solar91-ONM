@@ -386,7 +386,7 @@ def test_pm_photo_gallery_tags_equipment_checkpoint_phase_and_activity_date(clie
     activity = _pm_activity(db, plant, equipment_id="INV 10")
     activity.scheduled_on = date(2026, 12, 1)
     activity.checklist = [{
-        "id": "checkpoint-1", "task": "Check inverter cleanliness", "result": "OK", "note": ""
+        "id": "checkpoint-1", "task": "Module cleanning robot inspection", "result": "OK", "note": ""
     }]
     photo = _linked_photo(db, plant, link_type="pm", link_id=activity.id, name="pm-after.jpg")
     photo.checklist_item_id = "checkpoint-1"
@@ -397,7 +397,7 @@ def test_pm_photo_gallery_tags_equipment_checkpoint_phase_and_activity_date(clie
     item = client.get("/api/photos/gallery", params={"source": "pm"}).json()["items"][0]
     assert item["pmEquipment"] == "Inverter"
     assert item["pmEquipmentId"] == "INV 10"
-    assert item["checkpoint"] == "Check inverter cleanliness"
+    assert item["checkpoint"] == "Module cleanning robot inspection"
     assert item["phase"] == "after"
     assert item["pmDate"] == "2026-12-01"
     assert item["pmDateLabel"] == "Scheduled date"

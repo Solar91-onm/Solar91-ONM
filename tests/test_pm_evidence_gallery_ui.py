@@ -115,9 +115,9 @@ def test_recorded_checklist_opens_overlay_and_legacy_photos_can_be_assigned(chro
           window.Solar91PortalFormat={escape:v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')};
           window.Solar91PortalNav={getState:()=>({activeView:'plant-sub',selectedPlant:'P1',selectedSubPage:'pm',pmCalendarOpen:true})};
           const a={id:'a1',plant_id:'p1',equipment:'Inverter',equipment_id:'INV 1',date:'2026-12-01',status:'Approved',label:'Approved',can_submit:false,photo_count:5,checklist:[
-            {id:'id1',task:'Check inverter cleanliness',result:'OK',note:'Cleaned'},
+            {id:'id1',task:'Module cleanning robot inspection',result:'OK',note:'Cleaned'},
             {id:'id2',task:'Check AC termination',result:'Not OK',note:'Loose termination'}
-          ],checklistItemIds:['id1','id2'],checks:['Check inverter cleanliness','Check AC termination'],permission:'None',submitted_name:'Engineer',inspected_on:'2026-12-01'};
+          ],checklistItemIds:['id1','id2'],checks:['Module cleanning robot inspection','Check AC termination'],permission:'None',submitted_name:'Engineer',inspected_on:'2026-12-01'};
           const body={month:'2026-12',today:'2026-12-02',role:'O&M Head',plants:[{id:'p1',site_code:'P1',name:'Test plant',configured:true}],activities:[a],templates:{Inverter:['Check inverter cleanliness','Check AC termination']},legacy:[],categories:['Inverter'],covered:['Inverter']};
           window.pmPhotos=[
             {id:'linked-after-1',thumbnailUrl:'/private/after-1',uploader:'Engineer',checklistItemId:'id1',phase:'after',slot:1},
@@ -162,7 +162,7 @@ def test_recorded_checklist_opens_overlay_and_legacy_photos_can_be_assigned(chro
             box.right <= window.innerWidth && box.bottom <= window.innerHeight;
         }''')
         page.set_viewport_size({'width': 430, 'height': 900})
-        dialog.locator('.s91pm-recorded-point b').filter(has_text='Check inverter cleanliness').wait_for()
+        dialog.locator('.s91pm-recorded-point b').filter(has_text='Module cleanning robot inspection').wait_for()
         dialog.locator('[data-pmx-point="id1"] [data-pmx-recorded-photo="linked-before-1"]').wait_for()
         dialog.locator('[data-pmx-point="id1"] [data-pmx-recorded-photo="linked-after-1"]').wait_for()
         displayed = dialog.locator('[data-pmx-point="id1"] [data-pmx-recorded-photo]').evaluate_all(
@@ -175,7 +175,7 @@ def test_recorded_checklist_opens_overlay_and_legacy_photos_can_be_assigned(chro
         assert dialog.locator('[data-pmx-point="id1"] [data-pmx-recorded-photo]').count()==2
         dialog.locator('[data-pmx-point="id1"] [data-pmx-recorded-photo="linked-after-1"]').click()
         assert page.evaluate('opened.phase') == 'after'
-        assert page.evaluate('opened.checkpoint') == 'Check inverter cleanliness'
+        assert page.evaluate('opened.checkpoint') == 'Module cleanning robot inspection'
         assert page.evaluate('opened.pmEquipment') == 'Inverter'
         assert page.evaluate('opened.pmEquipmentId') == 'INV 1'
         assert page.evaluate('opened.pmDate') == '2026-12-01'
@@ -184,7 +184,7 @@ def test_recorded_checklist_opens_overlay_and_legacy_photos_can_be_assigned(chro
         after_caption = after_card.locator('figcaption').inner_text()
         assert 'After' in after_caption
         assert 'Equipment: Inverter · INV 1' in after_caption
-        assert 'Checkpoint: Check inverter cleanliness' in after_caption
+        assert 'Checkpoint: Module cleanning robot inspection' in after_caption
         assert 'Inspection date:' in after_caption
         dialog.locator('[data-pmx-recorded-stage]').select_option('before')
         assert dialog.locator('[data-pmx-point="id1"] [data-pmx-recorded-photo]').count()==2

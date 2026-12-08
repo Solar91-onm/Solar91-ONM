@@ -40,7 +40,7 @@ STUB = '''() => {
     photo('ph-pm', 'pm', true,
           {sourceLabel: 'Preventive Maintenance', recordRef: 'INV 1', recordStatus: 'Approved',
            pmEquipment: 'Inverter', pmEquipmentId: 'INV 1',
-           checkpoint: 'Check inverter cleanliness', pmDate: '2026-12-01',
+           checkpoint: 'Module cleanning robot inspection', pmDate: '2026-12-01',
            pmDateLabel: 'Inspection date',
            deleteAfterAt: '2099-12-31T06:30:00+00:00'})
   ];
@@ -105,7 +105,7 @@ def test_gallery_shows_all_three_sources_with_their_own_record_reference(chromiu
         assert 'BEFORE' in wash and 'CLEANING DATE:' in wash
         pm = page.locator('[data-gallery-tile="ph-pm"]').inner_text().upper()
         assert 'PREVENTIVE MAINTENANCE' in pm and 'INV 1' in pm and 'APPROVED' in pm
-        assert 'BEFORE' in pm and 'CHECKPOINT: CHECK INVERTER CLEANLINESS' in pm
+        assert 'BEFORE' in pm and 'CHECKPOINT: MODULE CLEANNING ROBOT INSPECTION' in pm
         assert 'EQUIPMENT: INVERTER' in pm and 'INSPECTION DATE' in pm
         assert 'Showing 3 of 4 photographs' in page.locator('[data-gallery-subtitle]').inner_text()
     finally:

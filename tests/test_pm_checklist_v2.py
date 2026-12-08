@@ -6,27 +6,61 @@ import pytest
 from sqlalchemy import select, event
 from app.core.models import Issue, SitePhoto
 from app.pmplan import tracking
-from app.pmplan.checklist_templates import CHECKLISTS, LEGACY_CHECKLISTS, guidance_for
+from app.pmplan.checklist_templates import CHECKLISTS, GUIDANCE, LEGACY_CHECKLISTS, guidance_for
 from tests.conftest import login_user
 from tests.test_pm_tracking import setup_rows, engineer, submit, act, BASE, state, seed_pm_photos
 from tests.test_site_issue_responsibility_dialog import chromium
 
-COUNTS = {'Inverter':22, 'ACCB':28, 'IDT Transformer':28, 'VCB':22,
-          '4 Pole + ACDB + Aux. TX':54, 'Transmission line':27, 'GSS visit':49,
+COUNTS = {'Inverter':17, 'ACCB':23, 'IDT Transformer':25, 'VCB':22,
+          '4 Pole + ACDB + Aux. TX':51, 'Transmission line':27, 'GSS visit':49,
           'Earth pit':1, 'Miscellaneous':4}
+RETIRED_CHECKS = {
+    'Inverter': [
+        'Check/visually inspect the inverter-side MC4. Ensure all MC4 connectors are properly locked. '
+        'Perform a string check to identify any cuts in the DC cable.',
+        'Module cleanning robot inspection',
+        'Modules physical inspection- For any Damage',
+        'MMS check ( rusting, wending nut bolts lossing)',
+        'Cleaning of fan filter units',
+    ],
+    'ACCB': [
+        'Check Fan is working',
+        'Check Door lock & Door working',
+        'Check for any unwanted opening or Hole',
+        'Check ACCB Rotary Switch is in ON condition',
+        'Inspect MCBs, DPs, fuses, relays, and timers for abnormalities, burns, or overheating',
+    ],
+    'IDT Transformer': [
+        'Check MOG Alarm',
+        'Check IR Values of HT nad LT Winding',
+        'Check WTI Alarm and Trip',
+    ],
+    '4 Pole + ACDB + Aux. TX': [
+        'Auxiliary Transformer — Check MOG Alarm',
+        'Auxiliary Transformer — Check IR Values of HT nad LT Winding',
+        'Auxiliary Transformer — Check WTI Alarm and Trip',
+    ],
+}
 
 
-def test_catalogue_retains_stable_legacy_keys_and_workbook_guidance():
+def test_catalogue_uses_updated_sheet_and_drops_legacy_only_items():
     assert {k:len(v) for k,v in CHECKLISTS.items()} == COUNTS
-    assert sum(COUNTS.values()) == 235
+    assert sum(COUNTS.values()) == 219
     for equipment, tasks in CHECKLISTS.items():
         assert len(tasks) == len(set(tasks)) <= 64
-        assert set(LEGACY_CHECKLISTS[equipment]) <= set(tasks)
+        assert set(LEGACY_CHECKLISTS[equipment]) - set(RETIRED_CHECKS.get(equipment, ())) <= set(tasks)
         assert set(guidance_for(equipment)) <= set(tasks)
-    assert [len(guidance_for(e)) for e in COUNTS] == [18,27,23,22,47,24,49,0,0]
+    # ACCB keeps guidance for all 23 surviving items: of its five retired checks only four
+    # carried guidance ('Inspect MCBs, DPs, fuses...' never had any).
+    assert [len(guidance_for(e)) for e in COUNTS] == [17,23,22,22,46,24,49,0,0]
+    for equipment, retired in RETIRED_CHECKS.items():
+        assert set(retired) <= set(LEGACY_CHECKLISTS[equipment])
+        assert set(retired).isdisjoint(CHECKLISTS[equipment])
+        assert set(retired).isdisjoint(GUIDANCE.get(equipment, {}))
+        assert set(retired).isdisjoint(guidance_for(equipment))
     assert guidance_for('Inverter')['Check inverter cleanliness']['parameters'] == 'Surface and vent cleanliness'
     assert guidance_for('Inverter')['Check inverter cleanliness']['source_item'] == 1
-    assert 'Check IR Values of HT nad LT Winding' in CHECKLISTS['IDT Transformer']
+    assert 'Check IR Values of HT nad LT Winding' not in CHECKLISTS['IDT Transformer']
     assert 'Check OTI Alarm and Trip' in CHECKLISTS['IDT Transformer']
     assert all(t.startswith(('Four Pole — ', 'ACDB — ', 'Auxiliary Transformer — ')) for t in CHECKLISTS['4 Pole + ACDB + Aux. TX'])
     assert all(t.startswith('GSS-side ') for t in CHECKLISTS['GSS visit'])
@@ -37,7 +71,8 @@ def test_guidance_is_role_gated_and_not_in_calendar_payload(client, db, monkeypa
     engineer(client,db,plant)
     url = BASE + '/guidance/' + quote('4 Pole + ACDB + Aux. TX',safe='')
     resp=client.get(url);assert resp.status_code==200,resp.text
-    assert len(resp.json()['items']) == 47
+    # One fewer than before: the Aux. TX MOG Alarm check and its guidance are both retired.
+    assert len(resp.json()['items']) == 46
     assert len(resp.content)<30_000
     assert client.get(BASE+'/guidance/not-a-category').status_code==404
     regular=client.get(BASE,params={'month':'2026-11','site_code':plant.site_code})

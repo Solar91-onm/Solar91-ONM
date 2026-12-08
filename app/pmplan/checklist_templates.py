@@ -1,12 +1,12 @@
-"""Version 2 of monthly inspection templates (PM check sheet Updated.xls).
+"""Version 3 of monthly inspection templates (updated PM check sheet).
 
 Workbook guidance is reference material, not approved operating limits or permission
 for electrical work. Existing task strings are stable identifiers for evidence and
-corrective issues. Equivalent workbook items enrich those strings rather than replace
-them; distinct legacy checks are retained. Combined visits remain single activities.
+corrective issues. The updated check sheet is authoritative; legacy-only items have been
+dropped from active templates. Combined visits remain single activities.
 """
 
-TEMPLATE_VERSION = "2026-12-v2"
+TEMPLATE_VERSION = "2026-12-v3"
 
 LEGACY_CHECKLISTS = {'Inverter': ['Check inverter cleanliness',
               'Check tourqing of AC Termination',
@@ -155,8 +155,6 @@ CHECKLISTS = {'Inverter': ['Check inverter cleanliness',
               'Check Inverter Heat Sink Cleanliness',
               'String testig to be done - And Make String Report',
               'Check any abnormilities (Cable puncher,crack in cable insulation)',
-              'Check/visually inspect the inverter-side MC4. Ensure all MC4 connectors are properly locked. '
-              'Perform a string check to identify any cuts in the DC cable.',
               'Check Inverter Communication with RMS/COM100',
               'ERT of All DC Earthing Pits',
               'Check DC On/Off Switch',
@@ -165,15 +163,10 @@ CHECKLISTS = {'Inverter': ['Check inverter cleanliness',
               'Grass/bushes status below inverter',
               'Gravel condition in inverter area',
               'Check Inverter Error / Fault History',
-              'Check AC and DC supply on condition after PM',
-              'Module cleanning robot inspection',
-              'Modules physical inspection- For any Damage',
-              'MMS check ( rusting, wending nut bolts lossing)',
-              'Cleaning of fan filter units'],
+              'Check AC and DC supply on condition after PM'],
  'ACCB': ['Check ACCB cleanliness',
           'Check Bus Bar Sleeve',
           'Check Bus Bar Bolt, Lug, Washer for Heat Up & Looseness',
-          'Check Fan is working',
           'Check Power cable lug',
           'Check ACCB fuse base',
           'Check Fuse base connection tightness',
@@ -182,11 +175,8 @@ CHECKLISTS = {'Inverter': ['Check inverter cleanliness',
           'Check Acrylic sheet mounting',
           'Check Air filter & fan filter for cleanliness',
           'Check Cable dressing',
-          'Check Door lock & Door working',
           'Check LED Indication',
-          'Check for any unwanted opening or Hole',
           'Check Enclosure Rusting',
-          'Check ACCB Rotary Switch is in ON condition',
           'Check main ACB/MCCB condition and operation (if installed)',
           'Check ACB/MCCB terminal connections (if installed)',
           'Check CT condition and secondary connections',
@@ -196,8 +186,7 @@ CHECKLISTS = {'Inverter': ['Check inverter cleanliness',
           'Measure phase-wise current',
           'Check energy meter and display',
           'Check protection relay and trip circuit (if installed)',
-          'Thermal scan of busbars, fuse bases, breaker terminals and cable lugs',
-          'Inspect MCBs, DPs, fuses, relays, and timers for abnormalities, burns, or overheating'],
+          'Thermal scan of busbars, fuse bases, breaker terminals and cable lugs'],
  'IDT Transformer': ["Isolation, LOTO and permit to work for all 'Shutdown' items below",
                      'Clean Complete Body of transformer',
                      'Check Oil Leakage from Transformer ( Radiator,Conservator, Tank and Air Release & Oil '
@@ -209,7 +198,6 @@ CHECKLISTS = {'Inverter': ['Check inverter cleanliness',
                      'Check OTI reading and alarm/trip indication (visual)',
                      'Check WTI reading and alarm/trip indication (visual)',
                      'Check Buchholz relay (visual)',
-                     'Check MOG Alarm',
                      'Check and release Air Vent in Buholz relay',
                      'Check earthing connections of transformer (visual)',
                      'Visual check for any crack on Insulator',
@@ -222,9 +210,7 @@ CHECKLISTS = {'Inverter': ['Check inverter cleanliness',
                      'Radiators, valves and cooling',
                      'Marshalling box and drive box condition',
                      'Nameplate, diagram, tap chart and labels',
-                     'Check IR Values of HT nad LT Winding',
                      'Check OTI Alarm and Trip',
-                     'Check WTI Alarm and Trip',
                      'Check Buchholz alarm and Trip',
                      'Check Earth resistanse of Transformer Earthing'],
  'VCB': ['Isolation, LOTO, permit to work, earthing and voltage-free proving before any intrusive check',
@@ -290,7 +276,6 @@ CHECKLISTS = {'Inverter': ['Check inverter cleanliness',
                              'Auxiliary Transformer — Check OTI reading and alarm/trip indication (visual)',
                              'Auxiliary Transformer — Check WTI reading and alarm/trip indication (visual)',
                              'Auxiliary Transformer — Check Buchholz relay (visual)',
-                             'Auxiliary Transformer — Check MOG Alarm',
                              'Auxiliary Transformer — Check and release Air Vent in Buholz relay',
                              'Auxiliary Transformer — Check earthing connections of transformer (visual)',
                              'Auxiliary Transformer — Visual check for any crack on Insulator',
@@ -305,9 +290,7 @@ CHECKLISTS = {'Inverter': ['Check inverter cleanliness',
                              'Auxiliary Transformer — Radiators, valves and cooling',
                              'Auxiliary Transformer — Marshalling box and drive box condition',
                              'Auxiliary Transformer — Nameplate, diagram, tap chart and labels',
-                             'Auxiliary Transformer — Check IR Values of HT nad LT Winding',
                              'Auxiliary Transformer — Check OTI Alarm and Trip',
-                             'Auxiliary Transformer — Check WTI Alarm and Trip',
                              'Auxiliary Transformer — Check Buchholz alarm and Trip',
                              'Auxiliary Transformer — Check Earth resistanse of Transformer Earthing'],
  'Transmission line': ['Patrol safety, PPE and permit for rectification',
@@ -490,39 +473,6 @@ GUIDANCE = {'Inverter': {'Check inverter cleanliness': {'description': 'Check in
                                                                                                           'cables.',
                                                                                     'source_sheet': 'Inverter',
                                                                                     'source_item': 8},
-              'Check/visually inspect the inverter-side MC4. Ensure all MC4 connectors are properly locked. Perform a string check to identify any cuts in the DC cable.': {'description': 'Check '
-                                                                                                                                                                                           'DC '
-                                                                                                                                                                                           'Cable '
-                                                                                                                                                                                           'Connectors '
-                                                                                                                                                                                           '(MC4',
-                                                                                                                                                                            'parameters': 'Connector '
-                                                                                                                                                                                          'locking, '
-                                                                                                                                                                                          'compatibility, '
-                                                                                                                                                                                          'physical '
-                                                                                                                                                                                          'condition '
-                                                                                                                                                                                          'and '
-                                                                                                                                                                                          'heating',
-                                                                                                                                                                            'abnormalities': 'Loose '
-                                                                                                                                                                                             'connectors, '
-                                                                                                                                                                                             'cracks, '
-                                                                                                                                                                                             'discoloration, '
-                                                                                                                                                                                             'water '
-                                                                                                                                                                                             'ingress '
-                                                                                                                                                                                             'or '
-                                                                                                                                                                                             'melting',
-                                                                                                                                                                            'corrective_actions': 'Replace '
-                                                                                                                                                                                                  'damaged '
-                                                                                                                                                                                                  'connectors '
-                                                                                                                                                                                                  'with '
-                                                                                                                                                                                                  'compatible '
-                                                                                                                                                                                                  'OEM-approved '
-                                                                                                                                                                                                  'connectors '
-                                                                                                                                                                                                  'and '
-                                                                                                                                                                                                  'ensure '
-                                                                                                                                                                                                  'proper '
-                                                                                                                                                                                                  'crimping.',
-                                                                                                                                                                            'source_sheet': 'Inverter',
-                                                                                                                                                                            'source_item': 9},
               'Check Inverter Communication with RMS/COM100': {'description': 'Check Inverter Communication with '
                                                                               'RMS',
                                                                'parameters': 'Check Data on portal',
@@ -634,13 +584,6 @@ GUIDANCE = {'Inverter': {'Check inverter cleanliness': {'description': 'Check in
                                                                                             'hardware/components.',
                                                                       'source_sheet': 'ACCB',
                                                                       'source_item': 3},
-          'Check Fan is working': {'description': 'Check cooling fan operation',
-                                   'parameters': 'Fan rotation, airflow, noise and operation',
-                                   'abnormalities': 'Fan not running, slow rotation, unusual noise, low airflow',
-                                   'corrective_actions': 'Clean or replace defective fan; verify supply and '
-                                                         'control circuit.',
-                                   'source_sheet': 'ACCB',
-                                   'source_item': 4},
           'Check Power cable lug': {'description': 'Check power cable lugs and terminations',
                                     'parameters': 'Lug condition, crimping, insulation, tightness and '
                                                   'discoloration',
@@ -714,16 +657,6 @@ GUIDANCE = {'Inverter': {'Check inverter cleanliness': {'description': 'Check in
                                                          'and maintain required segregation.',
                                    'source_sheet': 'ACCB',
                                    'source_item': 12},
-          'Check Door lock & Door working': {'description': 'Check door, hinges, gasket and locking arrangement',
-                                             'parameters': 'Door alignment, hinges, gasket/seal and lock '
-                                                           'operation',
-                                             'abnormalities': 'Misalignment, damaged gasket, loose hinges or '
-                                                              'faulty lock',
-                                             'corrective_actions': 'Adjust/repair hinges and lock; replace '
-                                                                   'damaged gasket to maintain enclosure IP '
-                                                                   'protection.',
-                                             'source_sheet': 'ACCB',
-                                             'source_item': 13},
           'Check LED Indication': {'description': 'Check LED indications',
                                    'parameters': 'Phase/healthy/trip indications, auxiliary supply and indication '
                                                  'wiring',
@@ -732,16 +665,6 @@ GUIDANCE = {'Inverter': {'Check inverter cleanliness': {'description': 'Check in
                                                          'rectify or replace defective parts.',
                                    'source_sheet': 'ACCB',
                                    'source_item': 14},
-          'Check for any unwanted opening or Hole': {'description': 'Check cable entry openings and gland sealing',
-                                                     'parameters': 'Cable glands, unused openings, PU '
-                                                                   'foam/sealing and ingress protection',
-                                                     'abnormalities': 'Missing glands, open holes, water/dust '
-                                                                      'ingress, rodent/insect entry',
-                                                     'corrective_actions': 'Fit suitable cable glands and '
-                                                                           'approved sealing material; maintain '
-                                                                           'enclosure IP rating.',
-                                                     'source_sheet': 'ACCB',
-                                                     'source_item': 15},
           'Check Enclosure Rusting': {'description': 'Check enclosure rusting and corrosion',
                                       'parameters': 'Body, base, hinges, fasteners and coating',
                                       'abnormalities': 'Rust, oxidation, paint damage or corrosion',
@@ -749,19 +672,6 @@ GUIDANCE = {'Inverter': {'Check inverter cleanliness': {'description': 'Check in
                                                             'anti-corrosion primer/paint; replace weakened parts.',
                                       'source_sheet': 'ACCB',
                                       'source_item': 16},
-          'Check ACCB Rotary Switch is in ON condition': {'description': 'Check rotary isolator/switch condition '
-                                                                         'and position',
-                                                          'parameters': 'ON/OFF indication, mechanical condition, '
-                                                                        'terminals and interlock (if provided)',
-                                                          'abnormalities': 'Jamming, damaged handle, loose '
-                                                                           'terminals, abnormal heating or '
-                                                                           'mismatch of indication',
-                                                          'corrective_actions': 'Inspect and rectify under '
-                                                                                'isolation; operate only within '
-                                                                                'device rating and approved '
-                                                                                'procedure.',
-                                                          'source_sheet': 'ACCB',
-                                                          'source_item': 17},
           'Check main ACB/MCCB condition and operation (if installed)': {'description': 'Check main ACB/MCCB '
                                                                                         'condition and operation '
                                                                                         '(if installed)',
@@ -1191,13 +1101,6 @@ GUIDANCE = {'Inverter': {'Check inverter cleanliness': {'description': 'Check in
                                                                              'item).',
                                                        'source_sheet': 'IDT',
                                                        'source_item': 10},
-                     'Check MOG Alarm': {'description': 'Check MOG alarm and level indication',
-                                         'parameters': 'Magnetic oil gauge level vs oil-temperature curve; '
-                                                       'pointer free movement; no low-level alarm flag',
-                                         'abnormalities': 'Low level, stuck pointer, low-level alarm',
-                                         'corrective_actions': 'Contact supplier.',
-                                         'source_sheet': 'IDT',
-                                         'source_item': 11},
                      'Check and release Air Vent in Buholz relay': {'description': 'Check and release air vent in '
                                                                                    'Buchholz relay',
                                                                     'parameters': 'Check venting; if gas is '

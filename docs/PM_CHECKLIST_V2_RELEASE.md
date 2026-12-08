@@ -1,4 +1,6 @@
-# Monthly PM checklist v2 — December 2026
+# Historical release: Monthly PM checklist v2 — December 2026
+
+This document records the v2 release and its deployment history. The current checklist is v3; see [PM_CHECKLIST_V3_RELEASE.md](./PM_CHECKLIST_V3_RELEASE.md).
 
 ## Scope
 
