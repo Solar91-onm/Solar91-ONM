@@ -801,6 +801,8 @@ def test_overview_filters_keep_full_options_and_metric_tiles_open_scoped_pages()
     assert "loadGeneration(false, startDate, endDate)" in overview
     assert "data.fetchGeneration(startDate, endDate)" in overview
     assert "generation.window.start === generation.window.end" in overview
+    assert "coverage.mappedPlants < coverage.plantsInScope" in overview
+    assert "generation totals include mapped plants only." in overview
     assert 'role="link" tabindex="0"' not in overview
     navigation = (PORTAL_ASSETS / "js" / "navigation.js").read_text(encoding="utf-8")
     assert "selectView: selectView" in navigation

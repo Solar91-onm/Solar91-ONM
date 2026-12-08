@@ -731,9 +731,9 @@
     }
     if (coverage.plantsInScope === 0) return "No plants in your accessible scope.";
     if (coverage.mappedPlants === 0) return "No SolarSmart sites mapped; sync skipped.";
-    // A partly mapped portfolio says nothing here. It is the normal state — a plant with no
-    // SolarSmart site simply contributes nothing — and a permanent sentence under the figures
-    // reads as a fault. Coverage stays in the payload for anyone diagnosing the sync.
+    if (coverage.mappedPlants < coverage.plantsInScope) {
+      return `${coverage.mappedPlants} of ${coverage.plantsInScope} plants mapped; generation totals include mapped plants only.`;
+    }
     if (coverage.plantsWithData === 0) {
       return "No daily reports synced yet. Check generation sync logs.";
     }
