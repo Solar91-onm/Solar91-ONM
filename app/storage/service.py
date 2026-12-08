@@ -81,6 +81,39 @@ class SupabaseStorage:
             raise HTTPException(502, "Photo storage is temporarily unavailable. Please try again.")
         return response.content, response.headers.get("content-type", "application/octet-stream")
 
+    def signed_url(self, path: str, expires_in: int) -> str:
+        """Return a short-lived URL the browser can read one private object with, directly.
+
+        The object-sign endpoint is called with the service-role key here, server side; what comes
+        back is a signature over this one path and nothing else. The key itself never leaves this
+        process, so handing the URL to the browser grants exactly one object for ``expires_in``
+        seconds. Missing objects and outages are told apart exactly as ``download`` tells them
+        apart, because the callers answer them the same way.
+        """
+        url = f"{self.base}/object/sign/{quote(self.bucket, safe='')}/{quote(path, safe='/')}"
+        try:
+            response = get_storage_http_client().post(
+                url,
+                headers={**self.headers, "Content-Type": "application/json"},
+                json={"expiresIn": expires_in},
+            )
+        except httpx.HTTPError as exc:
+            # Timeouts and connection failures are an outage, not missing evidence.
+            raise HTTPException(502, "Photo storage is temporarily unavailable. Please try again.") from exc
+        if response.status_code in {400, 404}:
+            # Supabase Storage answers a missing object with 400 or 404.
+            raise HTTPException(404, "Photo evidence was not found")
+        if response.status_code >= 400:
+            raise HTTPException(502, "Photo storage is temporarily unavailable. Please try again.")
+        try:
+            signed = response.json()["signedURL"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise HTTPException(502, "Photo storage is temporarily unavailable. Please try again.") from exc
+        if not isinstance(signed, str) or not signed.startswith("/"):
+            raise HTTPException(502, "Photo storage is temporarily unavailable. Please try again.")
+        # Supabase returns the signed path relative to the Storage API root.
+        return self.base + signed
+
     def remove(self, paths: list[str]) -> None:
         if not paths:
             return

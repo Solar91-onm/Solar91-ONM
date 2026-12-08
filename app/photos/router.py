@@ -6,7 +6,6 @@ all bytes are stored; on a partial failure, newly uploaded objects are cleaned u
 from __future__ import annotations
 
 import base64
-from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 import json
 import re
@@ -989,23 +988,30 @@ def link_pm_photo_to_checkpoint(photo_id: uuid.UUID, payload: PMCheckpointPhotoL
     return _row(photo, plant)
 
 
-# How many thumbnails one batched call will fetch, and how many of them are pulled from Storage at
-# once. A record under review shows eight; the pool is deliberately small, because each worker holds
-# a request slot (app/core/traffic.py) while it waits on Supabase.
+# How many thumbnails one batched call will answer for. A record under review shows eight.
 MAX_THUMBNAIL_BATCH = 16
-THUMBNAIL_FETCH_WORKERS = 6
+# How long each thumbnail URL stays valid. Long enough that a reviewer working through a record
+# does not hit expiry part-way, short enough that a URL that leaks out of a browser is not a
+# lasting hole: it grants one thumbnail, and only for the rest of the hour.
+THUMBNAIL_URL_TTL_SECONDS = 3600
 
 
 @router.get("/thumbnails")
 def thumbnails(ids: Annotated[str, Query(max_length=16 * 40)],
                db: Annotated[Session, Depends(get_db)],
                user: Annotated[User, Depends(get_current_user)]):
-    """Every thumbnail of one record, in one authenticated round trip.
+    """Where to read every thumbnail of one record, in one authenticated round trip.
 
     Approving a day's work meant one request per photo: eight browser round trips, each of which
-    then waited on its own Supabase download while holding a request slot. The bytes are the same
-    bytes -- still private, still plant-scoped, never a public or signed URL -- but they are
-    fetched from Storage concurrently and answered together, so the reviewer waits once.
+    then waited on its own Supabase download while holding a request slot. Worse, the bytes came
+    back through this process -- read from Storage, base64-inflated by a third, and re-encoded
+    into JSON -- so the reviewer paid for every photo twice over the wire.
+
+    The access check is unchanged and still happens here: the role, and plant scope for every
+    plant the batch touches. What is handed back is no longer the bytes but a short-lived signed
+    URL per photo, so the browser reads each object from Storage directly and in parallel, and
+    can cache it. The objects stay private and the service-role key stays on the server; a signed
+    URL grants one thumbnail until it expires.
     """
     _role(user)
     requested: list[uuid.UUID] = []
@@ -1039,23 +1045,20 @@ def thumbnails(ids: Annotated[str, Query(max_length=16 * 40)],
     release_connection(db)  # nothing below touches the database; the pooled connection goes back now
 
     storage = SupabaseStorage()
-
-    def fetch(item):
-        # One object the batch cannot read must not cost the reviewer the other seven: it is left
-        # out, and the browser asks for that one on its own.
+    items = []
+    for photo_id, path in wanted:
         try:
-            return storage.download(item[1])
+            url = storage.signed_url(path, THUMBNAIL_URL_TTL_SECONDS)
         except HTTPException:
-            return None
-
-    with ThreadPoolExecutor(max_workers=min(THUMBNAIL_FETCH_WORKERS, len(wanted))) as pool:
-        fetched = list(pool.map(fetch, wanted))
-    return json_response({"items": [
-        {"id": str(photo_id), "contentType": result[1],
-         "data": base64.b64encode(result[0]).decode("ascii")}
-        for (photo_id, _path), result in zip(wanted, fetched) if result is not None
-    ]}, headers={"Cache-Control": "private, max-age=31536000, immutable",
-                 "X-Content-Type-Options": "nosniff"})
+            # One object the batch cannot sign must not cost the reviewer the other seven: it is
+            # left out, and the browser asks for that one on its own.
+            continue
+        items.append({"id": str(photo_id), "url": url})
+    # The URLs expire, so this list must never be cached or replayed; the images they point at
+    # are still immutable and cacheable, in the browser, from Storage.
+    return json_response({"items": items, "expiresIn": THUMBNAIL_URL_TTL_SECONDS},
+                         headers={"Cache-Control": "no-store",
+                                  "X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/{photo_id}")

@@ -27,12 +27,40 @@ def test_local_css_js_and_brand_assets_exist():
     assert len(js) >= 10
 
 
+SECRET_MARKERS = ('sk_live', 'sk_test', 'service_role', 'sb_secret_', 'SUPABASE_SERVICE_ROLE_KEY')
+
+
 def test_homepage_does_not_embed_production_tokens():
     page = PAGE.read_text(encoding='utf8')
     assert 'SUPABASE_SERVICE_ROLE_KEY' not in page
     assert 'database_url' not in page.lower()
-    for secret in ('sk_live', 'sk_test', 'service_role', 'sb_secret_'):
+    for secret in SECRET_MARKERS:
         assert secret not in page
+
+
+def test_nothing_shipped_to_the_browser_carries_or_builds_a_storage_credential():
+    """Thumbnails are read straight from Storage now, with a signed URL the server produced.
+
+    That URL is the whole credential, and it is the only one the browser may ever hold: no file
+    served to a browser may carry a key, and none may try to sign or authenticate a Storage read
+    for itself.
+    """
+    shipped = sorted((ROOT / 'assets/js').rglob('*.js')) + sorted((ROOT / 'frontend/static/js').rglob('*.js'))
+    assert shipped
+    for path in shipped:
+        source = path.read_text(encoding='utf8')
+        for secret in SECRET_MARKERS:
+            assert secret not in source, f'{path.name} ships {secret}'
+
+    evidence = (ROOT / 'assets/js/photo-evidence.js').read_text(encoding='utf8')
+    # The signed URL is handed to an <img>; it is never fetched with a key or a header of ours,
+    # and the page never builds a Storage URL or signature itself.
+    assert 'image.src = url;' in evidence
+    assert 'apikey' not in evidence
+    assert 'object/sign' not in evidence and 'createSignedUrl' not in evidence
+    # The batch endpoint answers with URLs; the bytes no longer travel as base64 in that JSON.
+    assert 'item.url' in evidence
+    assert ';base64,' not in evidence
 
 
 def test_boot_splash_has_no_empty_form_label():

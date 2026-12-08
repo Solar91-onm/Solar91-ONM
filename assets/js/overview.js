@@ -731,13 +731,21 @@
     }
     if (coverage.plantsInScope === 0) return "No plants in your accessible scope.";
     if (coverage.mappedPlants === 0) return "No SolarSmart sites mapped; sync skipped.";
-    if (coverage.mappedPlants < coverage.plantsInScope) {
-      return `${coverage.mappedPlants} of ${coverage.plantsInScope} plants mapped; generation totals include mapped plants only.`;
-    }
     if (coverage.plantsWithData === 0) {
       return "No daily reports synced yet. Check generation sync logs.";
     }
     return "";
+  }
+
+  /**
+   * What the generation figures are of, as "41/43": plants with a SolarSmart mapping, out of
+   * every plant in view. It sits in the tile's heading, where a sentence under the figures used
+   * to say the same thing. Blank while one plant is selected, where a ratio means nothing.
+   */
+  function generationCoverageLabel() {
+    const coverage = generation.coverage;
+    if (!coverage || filters.plant !== "__all" || !coverage.plantsInScope) return "";
+    return `${coverage.mappedPlants}/${coverage.plantsInScope}`;
   }
 
   /** One request each for strings, both optional. */
@@ -840,6 +848,7 @@
     const pmEmpty = pmPct === null || pmScheduled === 0;
     const issueUnsolved = totals.unsolvedIssues;
     const clamp = (value) => Math.max(0, Math.min(100, Number(value) || 0));
+    const generationCoverage = generationCoverageLabel();
 
     const cards = [
       {
@@ -973,7 +982,7 @@
         ]
       },
       {
-        title: "Generation",
+        title: generationCoverage ? `Generation (${generationCoverage})` : "Generation",
         icon: ICON_GENERATION,
         tone: "accent",
         // "placeholder" is a layout flag, not a statement about the contents: the tile carries
@@ -986,18 +995,12 @@
     ];
 
     /**
-     * Stored kWh shown in megawatts. The portfolio reports hundreds of thousands of kWh a
-     * day, and "3,77,192" is read digit by digit; "377.19" is read at a glance. Two decimals
-     * keeps a single small plant legible (1,247 kWh is 1.25), one is enough past a hundred.
-     *
-     * The label is "MW", which is what the O&M team asked for and what they say on site. The
-     * figure is a day's energy, so the strictly correct unit is MWh; the number itself is the
-     * same either way, only the suffix differs.
+     * The stored kWh figure, shown as it is and labelled kW, which is what the O&M team reads
+     * and says on site. Whole kilowatts past a hundred -- nobody reads the decimals of 377,192
+     * -- and one decimal below, so a single small plant stays legible.
      */
-    const megawattText = (kwh) => {
-      const mw = kwh / 1000;
-      return fmt.formatNumber(Number(mw.toFixed(Math.abs(mw) >= 100 ? 1 : 2)));
-    };
+    const kilowattText = (kwh) =>
+      fmt.formatNumber(Number(kwh.toFixed(Math.abs(kwh) >= 100 ? 0 : 1)));
 
     /**
      * The change against the same figure one period earlier, as the server measured it.
@@ -1022,7 +1025,7 @@
         <span class="ep-generation__label">${fmt.escape(label)}</span>
         ${value === null || value === undefined
           ? `<strong class="ep-generation__value">— <small>${fmt.escape(unit)}</small></strong>`
-          : `<strong class="ep-generation__value">${fmt.escape(megawattText(value))} <small>${fmt.escape(unit)}</small></strong>`}
+          : `<strong class="ep-generation__value">${fmt.escape(kilowattText(value))} <small>${fmt.escape(unit)}</small></strong>`}
         ${value === null || value === undefined ? "" : generationDelta(percent)}
       </div>`;
 
@@ -1092,9 +1095,9 @@
         </span>
         ${c.placeholder
           ? `<div class="ep-generation">
-              ${generationStat("Avg Daily Generation", c.generation.avgDaily, "MW/day",
+              ${generationStat("Avg Daily Generation", c.generation.avgDaily, "kW/day",
                                (c.generation.change || {}).avgDaily)}
-              ${generationStat(generationEndLabel(), c.generation.yesterday, "MW",
+              ${generationStat(generationEndLabel(), c.generation.yesterday, "kW",
                                (c.generation.change || {}).yesterday)}
             </div>
             ${c.generationStatus

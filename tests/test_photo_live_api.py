@@ -20,6 +20,7 @@ from tests.conftest import login_user
 
 class StorageStub:
     objects = {}
+    signed = []
     fail_after = 0
     base = 'https://storage.test'
     bucket = 'photos'
@@ -31,6 +32,10 @@ class StorageStub:
     def download(self, path):
         if path not in self.objects: raise HTTPException(404, 'Not found')
         return self.objects[path]
+    def signed_url(self, path, expires_in):
+        if path not in self.objects: raise HTTPException(404, 'Not found')
+        self.signed.append((path, expires_in))
+        return '%s/object/sign/%s/%s?token=signature-for-%s' % (self.base, self.bucket, path, path)
     def remove(self, paths):
         for path in paths: self.objects.pop(path, None)
     def remove_strict(self, paths):
@@ -43,6 +48,7 @@ class StorageStub:
 def fake_storage(monkeypatch):
     from app.storage.usage import clear_bucket_usage_cache
     StorageStub.objects = {}
+    StorageStub.signed = []
     StorageStub.fail_after = 0
     monkeypatch.setattr('app.photos.router.SupabaseStorage', StorageStub)
     clear_bucket_usage_cache()
@@ -456,8 +462,9 @@ def test_washing_draft_rejects_cross_plant_reference(client, db):
 
 
 def test_a_record_under_review_loads_every_thumbnail_in_one_request(client, db):
-    """What a reviewer waits for: one authenticated call instead of one per photo."""
-    import base64
+    """What a reviewer waits for: one authenticated call instead of one per photo, and the
+    pictures themselves read from Storage instead of copied through this process."""
+    from app.photos.router import THUMBNAIL_URL_TTL_SECONDS
 
     login_user(client, db)
     p = plant(db, 'Review Speed Plant')
@@ -472,11 +479,19 @@ def test_a_record_under_review_loads_every_thumbnail_in_one_request(client, db):
     assert batched.status_code == 200, batched.text
     items = batched.json()['items']
     assert [item['id'] for item in items] == ids, 'answered in the order asked for'
-    assert all(item['contentType'] == 'image/webp' for item in items)
+    # A URL per photo, pointing at that photo's own thumbnail object, and no bytes at all.
     for item, photo_id in zip(items, ids):
         row = db.get(SitePhoto, uuid.UUID(photo_id))
-        assert base64.b64decode(item['data']) == StorageStub.objects[row.thumbnail_path][0]
-    assert batched.headers['Cache-Control'] == 'private, max-age=31536000, immutable'
+        assert item['url'] == '%s/object/sign/%s/%s?token=signature-for-%s' % (
+            StorageStub.base, StorageStub.bucket, row.thumbnail_path, row.thumbnail_path)
+        assert 'data' not in item, 'the thumbnail bytes no longer come through the application'
+    assert StorageStub.signed == [
+        (db.get(SitePhoto, uuid.UUID(photo_id)).thumbnail_path, THUMBNAIL_URL_TTL_SECONDS)
+        for photo_id in ids
+    ], 'each thumbnail is signed once, for the stated lifetime'
+    # The URL list is short-lived and must not be cached or replayed.
+    assert batched.headers['Cache-Control'] == 'no-store'
+    assert batched.json()['expiresIn'] == THUMBNAIL_URL_TTL_SECONDS
 
     # Repeats collapse, and the batch never grows past what one record needs.
     assert len(client.get('/api/photos/thumbnails',
@@ -520,7 +535,64 @@ def test_batched_thumbnails_stay_inside_the_viewer_plant_scope(client, db):
     assert out_of_scope.status_code in {403, 404}
     mixed = client.get('/api/photos/thumbnails', params={'ids': ','.join(seeded)})
     assert mixed.status_code in {403, 404}, 'one photo out of scope fails the whole batch'
-    assert b'data' not in mixed.content or mixed.status_code != 200
+    # A refusal must issue no URL at all: not for the photo out of scope, and not for the one
+    # inside it either. Nothing in the refusal can be fetched from Storage.
+    for refusal in (out_of_scope, mixed):
+        body = refusal.text
+        assert 'token=' not in body and 'object/sign' not in body, body
+        assert '"url"' not in body and '"items"' not in body, body
+    their_row = db.get(SitePhoto, uuid.UUID(seeded[1]))
+    assert all(path != their_row.thumbnail_path for path, _expires in StorageStub.signed), (
+        'the out-of-scope object was never even signed')
+
+
+def test_a_thumbnail_url_is_signed_here_and_the_service_role_key_stays_here(client, db, monkeypatch):
+    """The browser is handed a signature. The key that produced it never leaves this process."""
+    from app.core.config import Settings
+    import app.storage.service as storage_service
+
+    secret = "sb_secret_service_role_value"
+    login_user(client, db)
+    p = plant(db, 'Signed URL Plant')
+    created = client.post('/api/photos', data={'plant_id': str(p.id), 'category': 'other'},
+                          files=[photo_file()])
+    assert created.status_code == 201, created.text
+    photo_id = created.json()['records'][0]['id']
+    path = db.get(SitePhoto, uuid.UUID(photo_id)).thumbnail_path
+
+    sent = []
+
+    class _Signed:
+        status_code = 200
+
+        def json(self):
+            return {'signedURL': '/object/sign/evidence/%s?token=a.signature.value' % path}
+
+    class _Client:
+        def post(self, url, **kwargs):
+            sent.append((url, kwargs.get('headers') or {}, kwargs.get('json')))
+            return _Signed()
+
+    settings = Settings(supabase_url='https://project.supabase.co',
+                        supabase_service_role_key=secret,
+                        supabase_storage_bucket='evidence', database_url='sqlite://')
+    monkeypatch.setattr(storage_mod, 'get_storage_http_client', lambda: _Client())
+    monkeypatch.setattr('app.photos.router.SupabaseStorage',
+                        lambda: storage_mod.SupabaseStorage(settings))
+
+    response = client.get('/api/photos/thumbnails', params={'ids': photo_id})
+    assert response.status_code == 200, response.text
+    assert response.json()['items'][0]['url'] == (
+        'https://project.supabase.co/storage/v1/object/sign/evidence/%s?token=a.signature.value' % path)
+    # The key signed the URL, over HTTPS, from this process...
+    assert sent[0][0].startswith('https://project.supabase.co/storage/v1/object/sign/evidence/')
+    assert sent[0][1]['Authorization'] == 'Bearer ' + secret and sent[0][1]['apikey'] == secret
+    assert sent[0][2] == {'expiresIn': 3600}
+    # ...and nothing a browser receives carries it, or any other private marker.
+    for also in (response, client.get('/api/photos/' + photo_id), client.get('/api/photos')):
+        body = also.text
+        assert secret not in body and 'service_role' not in body, body
+        assert secret not in str(dict(also.headers))
 
 
 def test_further_gallery_pages_return_rows_only_and_thumbnails_are_small_webp(client,db):

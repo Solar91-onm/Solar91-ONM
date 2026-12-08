@@ -220,10 +220,16 @@ def test_bootstrap_folds_duplicates_created_by_the_old_sync(client, db):
 # ---------------------------------------------------------------- storage errors
 
 class _Resp:
-    def __init__(self, status, body=b"img"):
+    def __init__(self, status, body=b"img", payload=None):
         self.status_code = status
         self.content = body
         self.headers = {"content-type": "image/png"}
+        self._payload = payload
+
+    def json(self):
+        if self._payload is None:
+            raise ValueError("no JSON body")
+        return self._payload
 
 
 class _Client:
@@ -234,6 +240,9 @@ class _Client:
         if isinstance(self.outcome, Exception):
             raise self.outcome
         return self.outcome
+
+    def post(self, *args, **kwargs):
+        return self.get(*args, **kwargs)
 
 
 @pytest.mark.parametrize("outcome,status", [
@@ -257,6 +266,42 @@ def test_storage_download_distinguishes_missing_from_outage(monkeypatch, outcome
         return
     with pytest.raises(HTTPException) as caught:
         storage.download("a/b.png")
+    assert caught.value.status_code == status
+
+
+def _signing_storage(monkeypatch, outcome):
+    from app.core.config import Settings
+    import app.storage.service as storage_service
+
+    monkeypatch.setattr(storage_service, "get_storage_http_client", lambda: _Client(outcome))
+    return storage_service.SupabaseStorage(Settings(
+        supabase_url="https://example.supabase.co", supabase_service_role_key="test-key",
+        supabase_storage_bucket="bucket", database_url="sqlite://",
+    ))
+
+
+def test_a_signed_thumbnail_url_is_absolute_and_carries_no_credential(monkeypatch):
+    """Supabase signs relative to the Storage root; the browser needs the whole URL."""
+    signed = _signing_storage(monkeypatch, _Resp(
+        200, payload={"signedURL": "/object/sign/bucket/a/b.png?token=a.signature"},
+    )).signed_url("a/b.png", 3600)
+    assert signed == "https://example.supabase.co/storage/v1/object/sign/bucket/a/b.png?token=a.signature"
+    assert "test-key" not in signed and "apikey" not in signed
+
+
+@pytest.mark.parametrize("outcome,status", [
+    (_Resp(404), 404),
+    (_Resp(400), 404),
+    (_Resp(503), 502),
+    (httpx.ConnectTimeout("timed out"), 502),
+    (_Resp(200, payload={"message": "no url here"}), 502),
+    (_Resp(200, payload={"signedURL": "https://elsewhere.example/leak"}), 502),
+    (_Resp(200), 502),
+])
+def test_storage_signing_distinguishes_missing_from_outage(monkeypatch, outcome, status):
+    """The same split download() makes, plus: an answer this cannot trust is an outage, never a URL."""
+    with pytest.raises(HTTPException) as caught:
+        _signing_storage(monkeypatch, outcome).signed_url("a/b.png", 3600)
     assert caught.value.status_code == status
 
 

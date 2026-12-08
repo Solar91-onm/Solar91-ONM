@@ -125,11 +125,11 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                           <span class="ep-meter"><span class="ep-meter__seg ep-meter__seg--accent" style="width:100%"></span></span>
                           <span class="ep-metric__legend"><span class="ep-metric__stat"><span class="ep-metric__stat-label">Total inverters</span><strong>383</strong></span></span>
                         </button>
-                        <div class="ep-metric ep-metric--accent ep-metric--placeholder" role="group" aria-label="Generation">
-                          <span class="ep-metric__head"><span class="ep-metric__chip"></span><span class="ep-metric__title">Generation</span><span class="ep-metric__chevron"></span></span>
+                        <div class="ep-metric ep-metric--accent ep-metric--placeholder" role="group" aria-label="Generation (41/43)">
+                          <span class="ep-metric__head"><span class="ep-metric__chip"></span><span class="ep-metric__title">Generation (41/43)</span><span class="ep-metric__chevron"></span></span>
                           <div class="ep-generation">
-                            <div class="ep-generation__stat"><span class="ep-generation__label">Avg Daily Generation</span><strong class="ep-generation__value">— <small>MW/day</small></strong></div>
-                            <div class="ep-generation__stat"><span class="ep-generation__label">Yesterday's Generation</span><strong class="ep-generation__value">— <small>MW</small></strong></div>
+                            <div class="ep-generation__stat"><span class="ep-generation__label">Avg Daily Generation</span><strong class="ep-generation__value">— <small>kW/day</small></strong></div>
+                            <div class="ep-generation__stat"><span class="ep-generation__label">Yesterday's Generation</span><strong class="ep-generation__value">— <small>kW</small></strong></div>
                           </div>
                           <div class="ep-generation__chart" aria-hidden="true"></div>
                         </div>
@@ -667,6 +667,10 @@ def test_assets_are_content_hashed_for_cache_busting(client):
         assert re.search(re.escape(asset) + r"\?v=[0-9a-f]{12}", page), f"{asset} is not content-hashed"
 
 
+SECRET_MARKERS = ("sk_live", "sk_test", "service_role", "sb_secret_", "SUPABASE_SERVICE_ROLE_KEY",
+                  "DATABASE_URL", "SOLARSMART_API_KEY", "solarsmart_api_key")
+
+
 def test_homepage_does_not_embed_production_tokens(client):
     page = _page(client)
     config = re.search(r'<script id="s91-config"[^>]*>(.*?)</script>', page, re.S)
@@ -675,9 +679,53 @@ def test_homepage_does_not_embed_production_tokens(client):
     assert set(parsed) == {"authProvider", "supabaseUrl", "supabaseAnonKey"}
     assert parsed["authProvider"] == "supabase"
     # Only the anon (publishable) key may ever reach the browser.
-    for secret in ("sk_live", "sk_test", "service_role", "sb_secret_", "SUPABASE_SERVICE_ROLE_KEY",
-                   "DATABASE_URL", "SOLARSMART_API_KEY", "solarsmart_api_key"):
+    for secret in SECRET_MARKERS:
         assert secret not in page
+
+
+def test_a_signed_thumbnail_response_embeds_no_production_token(client, db, monkeypatch):
+    """Thumbnails are now fetched by the browser from Storage, so the URL list is scanned too:
+    a signed URL is a signature over one object and must carry nothing else."""
+    import app.storage.service as storage_service
+    from app.core.config import Settings
+    from app.core.models import Plant, SitePhoto
+    from tests.conftest import login_user
+
+    login_user(client, db, role="O&M Head", email="signed-url-scan@example.com")
+    site = Plant(site_code="SIGN01", plant_name="Signed URL Scan Plant")
+    db.add(site)
+    db.commit()
+    photo = SitePhoto(plant_id=site.id, uploader_name="Scan", category="other",
+                      storage_path="site-photos/a.webp", thumbnail_path="site-photo-thumbnails/a.webp",
+                      file_name="a.webp", content_type="image/webp", size_bytes=1024)
+    db.add(photo)
+    db.commit()
+
+    key = "sb_secret_service_role_scan_key"
+
+    class _Signed:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {"signedURL": "/object/sign/evidence/site-photo-thumbnails/a.webp?token=sig"}
+
+    monkeypatch.setattr(storage_service, "get_storage_http_client",
+                        lambda: type("C", (), {"post": lambda self, *a, **k: _Signed()})())
+    monkeypatch.setattr("app.photos.router.SupabaseStorage", lambda: storage_service.SupabaseStorage(
+        Settings(supabase_url="https://project.supabase.co", supabase_service_role_key=key,
+                 supabase_storage_bucket="evidence", database_url="sqlite://")))
+
+    response = client.get("/api/photos/thumbnails", params={"ids": str(photo.id)})
+    assert response.status_code == 200, response.text
+    body = response.text
+    assert "token=sig" in body, "the browser does get the signature it needs"
+    assert key not in body
+    for secret in SECRET_MARKERS:
+        assert secret not in body, secret
+    assert key not in str(dict(response.headers))
+    # And the URL list itself must not be stored anywhere: it stops working.
+    assert response.headers["Cache-Control"] == "no-store"
 
 
 def test_solarsmart_api_key_never_reaches_a_client_side_file(client):
@@ -769,7 +817,7 @@ def test_overview_filters_keep_full_options_and_metric_tiles_open_scoped_pages()
     assert "global.Solar91PortalNav.selectPlantPage(filters.plant, destination, dateRange, row.plant)" in overview
     # Action tiles are real buttons; the placeholder is intentionally static.
     assert '<button type="button" class="ep-metric ep-metric--${c.tone}"' in overview
-    assert 'title: "Generation"' in overview
+    assert 'title: generationCoverage ? `Generation (${generationCoverage})` : "Generation",' in overview
     assert "placeholder: true" in overview
     assert 'class="ep-metric ep-metric--${c.tone} ep-metric--placeholder"' in overview
     assert "aria-label=\"${photo?'View':'Add'} ${phase} photo ${slot}\"" in pm
@@ -778,11 +826,12 @@ def test_overview_filters_keep_full_options_and_metric_tiles_open_scoped_pages()
     # The em-dash stays the no-data state even though the tile now carries real figures:
     # a plant with no SolarSmart mapping, or a day with no report, must not read as a zero.
     assert 'class="ep-generation__value">— <small>${fmt.escape(unit)}</small>' in overview
-    # Figures are shown in megawatts, labelled MW at the O&M team's request. The stored
-    # value stays kWh; only the tile divides.
-    assert "const mw = kwh / 1000;" in overview
-    assert 'c.generation.avgDaily, "MW/day"' in overview
-    assert 'c.generation.yesterday, "MW"' in overview
+    # Figures are shown as the stored kWh reading, labelled kW at the O&M team's request:
+    # the tile scales nothing, so what is read here is what was reported.
+    assert "const kilowattText = (kwh) =>" in overview
+    assert "kwh / 1000" not in overview
+    assert 'c.generation.avgDaily, "kW/day"' in overview
+    assert 'c.generation.yesterday, "kW"' in overview
     assert "generationFigures()" in overview
     assert "generationStatus()" in overview
     assert "No SolarSmart sites mapped; sync skipped." in overview
@@ -801,8 +850,13 @@ def test_overview_filters_keep_full_options_and_metric_tiles_open_scoped_pages()
     assert "loadGeneration(false, startDate, endDate)" in overview
     assert "data.fetchGeneration(startDate, endDate)" in overview
     assert "generation.window.start === generation.window.end" in overview
-    assert "coverage.mappedPlants < coverage.plantsInScope" in overview
-    assert "generation totals include mapped plants only." in overview
+    # A partly mapped portfolio is told in the heading -- "Generation (41/43)" -- and no longer
+    # in a sentence under the figures, which is the one thing on the tile nobody needed to read.
+    assert "generationCoverageLabel()" in overview
+    assert "`Generation (${generationCoverage})`" in overview
+    assert "return `${coverage.mappedPlants}/${coverage.plantsInScope}`;" in overview
+    assert "generation totals include mapped plants only." not in overview
+    assert "plants mapped;" not in overview
     assert 'role="link" tabindex="0"' not in overview
     navigation = (PORTAL_ASSETS / "js" / "navigation.js").read_text(encoding="utf-8")
     assert "selectView: selectView" in navigation

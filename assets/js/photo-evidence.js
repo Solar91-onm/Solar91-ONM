@@ -262,13 +262,18 @@
   }
 
   /**
-   * Thumbnails load in one request, not one request each.
+   * Thumbnails load in one request, not one request each, and their bytes never come through the
+   * application.
    *
    * A reviewer opening a day's work sees eight photos. One request per photo meant eight browser
    * round trips, each waiting on its own Storage download before any picture appeared. The images
-   * that come into view together are collected over one frame and asked for together; the server
-   * fetches them from Storage in parallel and answers once. Anything the batch cannot serve falls
-   * back to the single-photo route, so a failure costs a slower load, never a missing photo.
+   * that come into view together are collected over one frame and asked for together; that one
+   * authenticated call answers with a short-lived signed URL per photo, and the browser then reads
+   * the objects straight from Storage, in parallel, and caches them.
+   *
+   * Anything the batch cannot serve falls back to the single-photo route, so a failure costs a
+   * slower load, never a missing photo. A URL that has expired fails at the <img>; that batch is
+   * asked for once more, and only once, before the photo shows its error state.
    */
   var THUMBNAIL_URL = /^\/api\/photos\/([0-9a-fA-F-]{36})\/image\?size=thumb$/;
   var THUMBNAIL_BATCH_LIMIT = 16;
@@ -290,10 +295,53 @@
     });
   }
 
-  function drawThumbnail(image, contentType, base64) {
+  function showThumbnail(group, entry, url) {
+    var image = entry.image;
     if (!image.isConnected) return;
-    image.src = "data:" + (contentType || "image/webp") + ";base64," + base64;
+    image.addEventListener("load", function () { entry.loaded = true; }, { once: true });
+    image.addEventListener("error", function () { thumbnailFailed(group, entry); }, { once: true });
+    image.src = url;
     image.dataset.photoLoaded = "true";
+  }
+
+  /**
+   * A signed URL can expire while a reviewer reads, or be refused by Storage. The URLs of one
+   * batch are issued together and expire together, so the first image to fail asks for the whole
+   * batch again -- once, for every photo in it that is not already showing. Each image accepts
+   * one fresh URL and no more: a photo Storage will not serve ends in the error state, never in
+   * a loop of requests.
+   */
+  function thumbnailFailed(group, entry) {
+    if (entry.retried) {
+      entry.image.alt = "Photo preview unavailable";
+      delete entry.image.dataset.photoLoaded;
+      return;
+    }
+    entry.retried = true;
+    if (group.retried) return;  // the re-request already on its way carries this photo too
+    group.retried = true;
+    requestThumbnailBatch(group);
+  }
+
+  function requestThumbnailBatch(group) {
+    var entries = group.entries.filter(function (entry) { return !entry.loaded; });
+    if (!entries.length) return;
+    fetchJSON("/api/photos/thumbnails?ids=" + entries.map(function (item) {
+      return encodeURIComponent(item.id);
+    }).join(",")).then(function (result) {
+      var byId = {};
+      (result && result.items || []).forEach(function (item) { byId[String(item.id)] = item; });
+      entries.forEach(function (entry) {
+        if (entry.loaded) return;  // it arrived while this answer was in flight; leave it alone
+        var item = byId[entry.id];
+        if (item && item.url) showThumbnail(group, entry, item.url);
+        else loadThumbnailAlone(entry.image);
+      });
+    }).catch(function () {
+      entries.forEach(function (entry) {
+        if (!entry.loaded) loadThumbnailAlone(entry.image);
+      });
+    });
   }
 
   function flushThumbnails() {
@@ -308,19 +356,7 @@
       loadThumbnailAlone(batch[0].image);
       return;
     }
-    fetchJSON("/api/photos/thumbnails?ids=" + batch.map(function (item) {
-      return encodeURIComponent(item.id);
-    }).join(",")).then(function (result) {
-      var byId = {};
-      (result && result.items || []).forEach(function (item) { byId[String(item.id)] = item; });
-      batch.forEach(function (entry) {
-        var item = byId[entry.id];
-        if (item && item.data) drawThumbnail(entry.image, item.contentType, item.data);
-        else loadThumbnailAlone(entry.image);
-      });
-    }).catch(function () {
-      batch.forEach(function (entry) { loadThumbnailAlone(entry.image); });
-    });
+    requestThumbnailBatch({ entries: batch, retried: false });
   }
 
   function loadThumbnailAlone(image) {
