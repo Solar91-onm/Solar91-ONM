@@ -21,6 +21,10 @@
   .s91pm-inline-photos figcaption,
   .s91pm-inline-photos figcaption small,
   .ep-issues__action-summary small,
+  /* The unit beside a dashboard figure ("(kWh/day)") and the PM cell's status line were
+     hard-coded at 10px and 0.65rem, under the floor this section exists to set. */
+  .ep-generation__value small,
+  .s91pm-cell .s91pm-segment-label,
   .ep-issues__table th { font-size: 12.5px; line-height: 1.4; }
 
   .s91pm-compact-legend,
@@ -56,8 +60,12 @@
     font-weight: 650;
     background: var(--ep-accent-soft, #E6F4E7);
   }
-  /* keep "Checkpoint photos" on one line and the count beside it */
-  .s91pm-point-controls > summary { white-space: nowrap; }
+  /* "Checkpoint photos" and its count each stay unbroken, but the pair needs more room than
+     a phone has once the group shrinks to the body width: 270px of summary at 320px, 310px at
+     360px. Without the wrap the count was clipped by this card's own `overflow: hidden` at
+     320px (measured: its right edge at 351px on a 320px viewport). Wrapping puts the count on
+     its own line on a phone and keeps it beside the label from 768px up. */
+  .s91pm-point-controls > summary { white-space: nowrap; flex-wrap: wrap; }
   .s91pm-point-controls > summary [data-pmx-point-count] {
     font-variant-numeric: tabular-nums;
     color: var(--ep-accent-strong, #007A0D);
@@ -145,7 +153,156 @@
   .s91pm-modal-head h2,
   .s91pm-recorded-meta,
   .ep-issues__action-summary { overflow-wrap: anywhere; }
+
+  /* ---- 7. two controls measured off the edge of a phone ----------------- */
+
+  /* A table converted to cards must give up the width it had as a table.
+     mobile-density.css turns `table.ep-responsive-cards` into a stack of cards and
+     sets `width: 100%`, but a module that sizes its own table by column count beats
+     that on specificity -- `.ep-pt__table.ep-ma__table` carries
+     `width: calc(code + total + columns * 120px)`. The portfolio Movable Assets table
+     therefore laid out 510px wide inside a 360px card while already in card mode, and
+     because the same conversion sets `overflow: visible !important` on the scroller
+     that used to carry it sideways, the surplus was clipped by `.ep-pt__card` instead
+     of scrolling: at 320px the Total column and every row's Edit control were simply
+     unreachable. Measured, not assumed -- see tests/test_mobile_responsive.py.
+     !important here matches the rule it sits beside; the conversion already needs it
+     for min-width and for the scroller's overflow. */
+  table.ep-responsive-cards { width: 100% !important; }
+
+  /* The Module Cleaning month bar is one flex row carrying three things: the month
+     navigation (two 36px arrows around a label with `min-width: 170px`), the
+     Week/Month switcher (118px) and Today (57px). Measured, that is 413px of content
+     at its narrowest -- more than any phone's content box -- so Today was squeezed
+     past the right edge and at 320px sat entirely off screen (left: 320px, width:
+     30px), inside a `.ep-page` that clips rather than scrolls.
+
+     On a phone the bar becomes two rows instead: the month navigation takes a row of
+     its own and spreads across it, and the switcher and Today share the row below,
+     one at each end. Nothing is clipped at any width, and every control keeps its
+     44px tap target. */
+  .ep-calendar__monthbar { flex-wrap: wrap; row-gap: var(--ep-s-2, 8px); }
+  .ep-calendar__month-nav { flex: 1 1 100%; min-width: 0; justify-content: space-between; }
+  .ep-calendar__month-nav h2 { flex: 1 1 auto; min-width: 0; }
+
+  /* ---- 8. controls on the Record sheet a thumb can actually hit ---------- */
+
+  /* Measured at 32-34px in the Module Cleaning Record sheet, which is the screen a site
+     engineer works from with one hand: the cycle tabs, Edit on a day's row, + Extra
+     cleaning and the dialog's close ×. Section 4 above already holds every PM control to
+     44px; these are the same rule applied to the sheet beside it. Only the touch target
+     grows -- type size, colour and spacing are untouched. */
+  .ep-calendar__record-tabs button,
+  .ep-calendar__extra-open,
+  .ep-calendar__close,
+  .ep-calendar__close-button,
+  .ep-calendar__record-edit,
+  .ep-calendar__today,
+  .ep-calendar__month-nav button { min-height: 44px; }
+  .ep-calendar__close { min-width: 44px; }
+
+  /* Design/MDL, Liasoning and BOM can only be reached through this chevron, and it was
+     24px wide. The row beside it keeps its own tap target; this only widens the chevron. */
+  .ep-nav-chevron { min-width: 44px; min-height: 44px; }
+
+  /* ---- 10. the registers' own controls, measured under 44px -------------------
+   *
+   * Sections 4 and 8 hold the PM and Module Cleaning controls to 44px. A sweep of every route
+   * at six phone widths found the same problem on the registers beside them: 27 distinct
+   * controls between 20px and 39px tall, on screens a site engineer uses one-handed. They are
+   * named individually rather than caught by a blanket `button` rule, because a blanket rule
+   * would also stretch the inline controls inside table cells and change the desktop density
+   * that the same markup carries. Only the touch target grows; type, colour and spacing do not.
+   */
+
+  /* exports, pagination, view switches and status filters on a register */
+  .ep-pt__export,
+  .ep-sheet-io__button,
+  .ep-wb__export-btn,
+  .ep-wb__view-toggle,
+  .ep-wb__tally,
+  .ep-issues__button,
+  .ep-filter__select,
+  .ep-pd__details-toggle,
+  .ep-calendar__extra-open,
+  .ep-calendar__span button,
+  .ep-compact-cell__toggle,
+  .s91pm-cell-link { min-height: 44px; }
+
+  /* a record's own link out of a register row: the way an issue or ticket is opened */
+  .ep-issues__ticket-link { min-height: 44px; display: inline-flex; align-items: center; }
+
+  /* a disclosure is a control too, and these were 23px tall */
+  .s91pm-modal-form summary,
+  .s91pm-gallery > summary,
+  .ep-calendar__record-photos summary,
+  .ep-issues__drawer summary { min-height: 44px; display: flex; align-items: center; }
+
+  /* icon-only controls. The filter funnel sits in a header chip that wraps, so widening the
+     chip costs nothing and overlaps nothing. */
+  .ep-issues__filter-toggle { flex: 0 0 auto; width: auto; min-width: 44px; min-height: 44px; }
+  .ep-issues__drawer-x { min-width: 44px; min-height: 44px; }
+
+  /* These two are absolutely positioned inside a row, so growing the box would cover the text
+     beside them. The hit area grows instead and nothing moves on screen. */
+  .ep-ma__remove,
+  .ep-issues__edit-icon,
+  .ep-requirements__edit-button { position: relative; }
+  .ep-ma__remove::after,
+  .ep-issues__edit-icon::after,
+  .ep-requirements__edit-button::after {
+    content: '';
+    position: absolute;
+    inset: -8px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* A native checkbox is 13px. 24px is still the platform control, just reachable -- and the
+     label around it is what a thumb actually lands on, so that is the row held to 44px. */
+  .ep-main input[type="checkbox"],
+  .ep-main input[type="radio"] { width: 24px; height: 24px; }
+  .ep-main label:has(> input[type="checkbox"]),
+  .ep-main label:has(> input[type="radio"]) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+  }
+
+  /* Two controls that a module re-states at higher specificity, so the rules above cannot
+     reach them. Matched here at the same specificity; only the height changes. */
+  .ep-wb__filters .ep-calendar__extra-open,
+  .ep-requirements__pagination .ep-issues__button { min-height: 44px; }
+
+  /* The Requirements status tabs (Active / Completed) and the Module Cleaning photo-policy
+     disclosure, both measured in the low 30s and low 20s. */
+  .ep-requirements__tabs button,
+  .ep-wb__photo-policy > summary { min-height: 44px; display: inline-flex; align-items: center; }
 }
+
+/* ---- 9. an open overlay must be the only thing that scrolls --------------
+ *
+ * Measured on a 390x844 phone with the Module Cleaning Record sheet open: window.scrollBy
+ * still moved the page behind it by 262px. The sheet is a fixed overlay with its own inner
+ * scroller, so a drag that starts on its backdrop -- or just past the edge of the dialog --
+ * scrolled the register underneath instead of doing nothing, and closing the sheet left the
+ * engineer somewhere else on the page.
+ *
+ * `:has()` keeps this to CSS: no overlay has to remember to lock and unlock anything, so
+ * none can leave the page locked after an error. Every selector below is either removed
+ * from the document when it closes, or a <dialog> matched only while [open] -- the camera
+ * and the install prompt both stay in the DOM once created.
+ *
+ * Not inside a width media query: a desktop overlay should not scroll the page behind it
+ * either, and the overlays listed are the same elements on both.
+ */
+html:has(.ep-calendar__modal),
+html:has(.ep-issues__overlay),
+html:has(.s91pm-modal),
+html:has(.ep-photo-viewer),
+html:has(dialog.ep-camera-capture[open]),
+html:has(dialog.ep-pwa-dialog[open]) { overflow: hidden; }
 
 /* A very small phone still has to work; only the spacing tightens. */
 @media (max-width: 560px) {

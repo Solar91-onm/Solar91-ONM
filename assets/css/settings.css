@@ -661,7 +661,11 @@
 /* ── Equipment responsibility (Login access) ──────────────────────────────────
    One row per equipment category: who answers for it on every plant. Same
    surfaces, spacing and tones as the Team & access table above it. */
-.ep-eqr__table { display: flex; flex-direction: column; border: 1px solid var(--ep-border, #e6e8e7); border-radius: 10px; overflow: hidden auto; }
+/* `overflow: hidden auto` clipped the horizontal surplus with no gesture to reach it: between
+   roughly 800px and 1100px the Active toggle, the status and the Edit/Save controls of each
+   equipment row sat 49-323px outside this box and could not be used at all. Scrolling sideways
+   inside the container is the pattern the rest of the portal's wide registers already use. */
+.ep-eqr__table { display: flex; flex-direction: column; border: 1px solid var(--ep-border, #e6e8e7); border-radius: 10px; overflow: auto; }
 .ep-eqr__head, .ep-eqr__row {
   display: grid; align-items: center; gap: 10px;
   grid-template-columns: minmax(170px, 1.5fr) minmax(150px, 1.2fr) minmax(150px, 1.2fr) 92px 140px 84px;

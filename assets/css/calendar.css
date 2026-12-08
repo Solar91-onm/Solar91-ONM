@@ -1314,7 +1314,11 @@
 
 .ep-calendar__drawer {
   display: flex;
-  width: min(440px, 100vw);
+  /* 100vw is the whole window, but this panel sits inside `.ep-page`, which has side padding
+     and `overflow-x: clip`. On a phone that made the drawer 16px wider than the box holding it
+     and the right edge -- including the close control's padding -- was clipped away. 100%
+     is the box it is actually in; on a desktop `min()` still stops at 440px either way. */
+  width: min(440px, 100%);
   max-height: 100vh;
   max-height: 100dvh;
   flex-direction: column;

@@ -402,8 +402,9 @@
   }
   function pointSlot(a,id,phase,slot){return (a.photo_slots||[]).find(p=>p.item_id===id&&p.phase===phase&&Number(p.slot)===Number(slot));}
   // Before/After photos per PM checkpoint. Must match PM_CHECKPOINT_SLOTS
-  // in app/photos/router.py, which enforces it server-side.
-  const PM_SLOTS=2, PM_SLOT_LIST=Array.from({length:PM_SLOTS},(_,i)=>i+1);
+  // in app/photos/router.py, which enforces it server-side, and the highest PM slot the
+  // site_photos_slot_check constraint permits (migration 060).
+  const PM_SLOTS=3, PM_SLOT_LIST=Array.from({length:PM_SLOTS},(_,i)=>i+1);
   function phaseCount(a,id,phase){return PM_SLOT_LIST.filter(slot=>pointSlot(a,id,phase,slot)).length;}
   function phaseComplete(a,id,phase){return phaseCount(a,id,phase)===PM_SLOTS;}
   /* The O&M Head may waive checkpoint photos for a range of PM dates (Manage PM schedule →
@@ -488,7 +489,11 @@
   }
   let pollTimer=null;
   const recent=new Map();
-  const cacheKey=s=>`${s.siteCode||"portfolio"}|${s.month}|${s.view}|${s.selectedDate||""}|${s.compliance||""}`;
+  // The cache is keyed by the request itself. Keying it by screen state instead made the plant
+  // PM page and its calendar two different keys for one identical URL, so opening the calendar
+  // refetched the payload the page had just loaded. Measured: see tests/test_pm_request_cache.py.
+  function trackingUrl(s){let url='/api/pm-plan/tracking?month='+encodeURIComponent(s.month)+(s.siteCode?'&site_code='+encodeURIComponent(s.siteCode)+'&compact=true':'&summary=true');if(!s.siteCode&&s.view==="overview"){if(s.selectedDate)url+='&date='+encodeURIComponent(s.selectedDate);if(s.compliance)url+='&compliance='+encodeURIComponent(s.compliance);}return url;}
+  const cacheKey=s=>trackingUrl(s);
   function remember(s){const k=cacheKey(s);recent.delete(k);recent.set(k,{at:Date.now(),data:s.data});while(recent.size>12)recent.delete(recent.keys().next().value);}
   function routeMatches(s){const n=nav()?.getState?.();if(!n)return true;return (n.activeView==='plant-sub'?n.selectedSubPage==='pm'&&n.selectedPlant===s.siteCode:n.activeView==='view-sub'&&n.selectedViewPage==='pm'&&!s.siteCode)&&!!n.pmCalendarOpen===(s.view==='calendar');}
   function visible(s){return active===s&&routeMatches(s)&&s.host.isConnected&&s.host.offsetParent!==null&&document.visibilityState==='visible'&&!!s.host.querySelector('.s91pm');}
@@ -496,7 +501,7 @@
   function planPoll(s){clearTimeout(pollTimer);if(!visible(s))return;const slow=global.navigator?.connection?.saveData||/2g|3g/.test(global.navigator?.connection?.effectiveType||'');pollTimer=setTimeout(()=>{if(visible(s)&&!busy(s)&&global.navigator?.onLine!==false&&!s.loading)load(s,true);else if(visible(s))planPoll(s);},Math.max(s.backoff||60000,slow?120000:60000)+Math.random()*5000);}
   async function load(s,background=false) {
     const token=++s.token,hadError=!!s.error;s.loading=true;s.error="";if(!s.data)render(s);
-    try{let url='/api/pm-plan/tracking?month='+encodeURIComponent(s.month)+(s.siteCode?'&site_code='+encodeURIComponent(s.siteCode)+'&compact=true':'&summary=true');if(!s.siteCode&&s.view==="overview"){if(s.selectedDate)url+='&date='+encodeURIComponent(s.selectedDate);if(s.compliance)url+='&compliance='+encodeURIComponent(s.compliance);}const data=await api().request(url);if(active!==s||s.token!==token||!routeMatches(s))return;
+    try{const url=trackingUrl(s);const data=await api().request(url);if(active!==s||s.token!==token||!routeMatches(s))return;
       if(background&&(!visible(s)||busy(s))){s.loading=false;planPoll(s);return;}
       const same=background&&!hadError&&s.data&&JSON.stringify({...s.data,as_of:null})===JSON.stringify({...data,as_of:null});s.data=data;enrich(s);remember(s);s.loading=false;s.backoff=60000;if(!same)render(s);else {const stamp=s.host.querySelector("[data-pmx-updated]");if(stamp)stamp.textContent=updatedLabel(s); }
     }catch(err){if(active!==s||s.token!==token||!routeMatches(s))return;s.loading=false;s.error=err?.message||'Could not load PM tracking.';s.backoff=Math.min(300000,(s.backoff||60000)*2);if(!background||visible(s)&&!busy(s))render(s);}

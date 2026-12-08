@@ -1,0 +1,134 @@
+# Mobile layout audit, PM photo count, and the Module Cleaning draft slot constraint
+
+Three pieces of work, all driven by measurement against the running portal rather than by
+reading stylesheets. Nothing here changes a business rule, a permission, an API response shape
+or a retention policy. One database migration is required and is **not applied**.
+
+## 1. Module Cleaning photographs failed from the third one on
+
+- `site_photos.slot` is governed by one CHECK constraint, `site_photos_slot_check`. Migration
+  `061_washing_four_photo_slots.sql` widened it to slots 3–4 for `link_type = 'washing'` only.
+  The Record Module Cleaning sheet saves a day's Before and After photos as `washing_draft`
+  until the entry itself is created, so slots 3 and 4 were refused by the constraint on **every**
+  database, not only on one missing a migration. That is the reported "database error after
+  about three photographs".
+- `database/migrations/068_washing_draft_four_photo_slots.sql` widens the constraint to
+  `link_type IN ('washing', 'washing_draft')`. It carries the read-only inspection query, a
+  pre-check that must return 0, rollback notes and a `NOT VALID` + `VALIDATE CONSTRAINT`
+  variant that takes no long lock. **STATUS: NOT APPLIED.** Apply it in the Supabase SQL editor
+  after taking the usual backup; nothing in this repository applies it.
+- `scripts/check_photo_slot_constraint.py` is read-only and reports whether a live database
+  accepts every slot the portal writes. It checks washing and `washing_draft` slots 3–4 and PM
+  slot 3 separately, because every database carrying 061 contains the string `'washing'` while
+  only 068 names `washing_draft`. Run it against Supabase before and after applying 068:
+  `SOLAR91_CHECK_DB_URL=postgresql+psycopg://... python scripts/check_photo_slot_constraint.py`
+  (exit 0 = covered, 1 = a migration is missing, 2 = could not inspect).
+- A failed upload answers with a six-character reference and logs the reference, SQLSTATE,
+  constraint name, upload type, plant, record reference, phase and slot — never image bytes,
+  credentials or personal data. When the cause is this constraint the engineer is told that
+  retrying will not help and that an administrator must apply the named migration.
+
+## 2. PM checkpoint photographs: the count is three
+
+The repository held three different answers — `PM_CHECKPOINT_SLOTS = 2` in the API, `PM_SLOTS = 2`
+in the browser, "two Before and two After" in the documentation, and a constraint (migration 060)
+permitting a third PM slot. **The approved requirement is three**, so three is now the single
+answer, sourced from `PM_CHECKPOINT_SLOTS` in `app/photos/router.py`:
+
+| Layer | Where |
+| --- | --- |
+| API validation and upload limit | `app/photos/router.py` (`PM_CHECKPOINT_SLOTS`, `PM_SLOT_SET`, `MAX_CHECKPOINT_PHOTOS`) |
+| Submission gate | `app/pmplan/tracking.py`, which derives its slots from that constant |
+| Browser slot grid and progress | `assets/js/pm-tracking.js` (`PM_SLOTS`) |
+| Database constraint | `database/migrations/060_pm_checkpoint_photo_sets.sql` (already permits slot 3) |
+| Documentation | `docs/PM_CHECKLIST_TRACKING.md` |
+| Regression tests | `tests/test_photo_slot_constraint_contract.py` asserts the browser's number equals the API's |
+
+An OK checkpoint therefore needs three Before and three After photos; a Not OK checkpoint needs
+three Before, with After photos captured after rectification. No requirement was reduced to make
+submission pass.
+
+## 3. Mobile layout
+
+Measured with Playwright against the real portal under uvicorn, on an isolated database with
+Storage stubbed: 29 surfaces (every `[data-nav]` route the sidebar offers, plus the record
+sheets, day detail, week span, PM calendar, PM record checklist, recorded PM history, PM
+filters, the Site Issue raise form and its actions drawer) at 11 viewports — 320, 360, 375,
+390, 414, 430, 768, 1024, 1366, 1920 and 844×390 landscape. 275 checks.
+
+Across all of them: **no page-level horizontal scrolling, no overlapping text, no JavaScript
+errors.** What the sweep did find, and what each fix was:
+
+| Surface | Measured | Cause | Fix |
+| --- | --- | --- | --- |
+| PM Record checklist | the After button's "Before photos first" label 4–18px outside its column, clipped, at every phone width | `.s91pm-photo-slot{align-items:flex-start}` lets a slot's controls size to their own text, escaping the `minmax(0,1fr)` grid column | `max-width:100%` on those buttons, so the label wraps (`assets/css/pm-tracking.css`) |
+| Module Cleaning day detail | the drawer 10px wider than the box that clips it | `width: min(440px, 100vw)` measures the window; the drawer sits inside `.ep-page`, which has side padding and `overflow-x: clip` | `min(440px, 100%)` (`assets/css/calendar.css`) |
+| Settings → equipment responsibility | Active, status and Edit/Save 49–323px outside the table, unreachable, between roughly 800px and 1100px | `overflow: hidden auto` clipped the surplus with no gesture to reach it | `overflow: auto`, the pattern the portal's other wide registers use (`assets/css/settings.css`) |
+| Design / MDL | "Not added" 8–20px outside its numeric cell | `white-space: nowrap` on a two-word label | that one variant wraps (`assets/css/design.css`) |
+| 27 controls across the registers | tap targets 20–39px tall, two of them 13–14px wide | the 44px floor in `mobile-density.css` and `mobile-polish.css` named the PM and calendar controls, not the registers beside them | `mobile-polish.css` section 10 names each measured control; two icon controls pinned inside a row grow their hit area through an `::after` instead of their box, so nothing moves on screen |
+| PM Record checklist, 320px | the three After slot buttons 34px past the right edge of a 320px screen, reachable only by scrolling the modal body sideways | a `fieldset` defaults to `min-inline-size: min-content`, so the record form's groups refused to shrink below 363px; the side panel's fieldsets already carry the reset, the modal's did not | `.s91pm-modal-body fieldset{min-width:0}` (`assets/css/pm-tracking.css`); the slot columns then measure 80px each and the grid ends 35px inside the edge |
+| PM Record checklist, checkpoint header | after that reset, the "0/3 Before · 0/3 After" count reached 351px on a 320px screen and was clipped by the group card's own `overflow: hidden` | the label and the count are both unbreakable and together need more room than the narrowed group gives (270px at 320px, 310px at 360px) | the pair wraps on a phone and stays on one line from 768px up (`assets/css/mobile-polish.css`) |
+| Dashboard unit label, PM cell status line | 10px and 10.4px, under the 11px floor section 1 sets | hard-coded sizes that escape the token scale | raised to 12.5px (`assets/css/mobile-polish.css`) |
+| App shell and sidebar | `height: 100vh` is taller than the visible viewport while a mobile browser shows its toolbars | a fixed viewport unit | paired `100vh` then `100dvh`, the convention the mobile drawer already uses (`assets/css/layout.css`) |
+
+Several findings were **not** defects, and are recorded here so they are not "fixed" later.
+The probe in `tests/mobile_portal.py` was taught each one, because a measurement that reports
+correct behaviour as a fault is worse than no measurement:
+
+- the single-plant details table's `thead` is deliberately screen-reader-only — each row renders
+  as a labelled card — so its headers sitting outside its 1px box is the pattern working;
+- a sticky bar covering content that has scrolled under it is what a sticky bar is for, so that
+  check now runs only with the document scrolled to the top;
+- `font-size: 0` is how a Settings badge hides its words and keeps its icon: invisible by
+  intent, not text too small to read;
+- an element whose surplus is already hidden by a nearer ancestor is not reaching past the page.
+  The welcome splash's animated sweep slides inside a 96px mask with `overflow: hidden`; its box
+  crosses the viewport edge mid-animation while nothing of it is ever drawn there. The check now
+  measures the visible edge, not the box;
+- a checkbox is tapped through its label, so the label's row is the target that is measured;
+- an icon control pinned inside a row grows its hit area through an `::after` rather than its
+  box, which `getBoundingClientRect` cannot see; the check now counts a declared expansion.
+
+The tap-target and type-size checks apply below 768px only, matching where the portal's own 44px
+rules apply and where the pointer is a thumb.
+
+Desktop was re-measured at 1024, 1366 and 1920 after every change: no clipping, no overlap, no
+overflow. No desktop column, calculation, workflow, permission or chart was changed.
+
+### Tests
+
+- `tests/mobile_portal.py` — the browser harness: viewport matrix, a non-writable Supabase stub
+  so the CDN bundle cannot replace it, every off-origin request aborted, and the layout probe
+  (document overflow, clipping past a non-scrolling ancestor, sibling text overlap, scroll
+  traps, type size, tap targets including a declared hit-area expansion, sticky overlap).
+- `tests/test_mobile_responsive.py` — the sweep at every viewport, the role tests (a role is
+  offered exactly its own routes; permissions are never widened to simplify navigation), the
+  drawer, browser back and forward, the photo-capture surfaces, overlay scroll lock, and the
+  deep surfaces above held to the whole layout contract at 360px and 390px.
+- `tests/test_washing_photo_round_trip.py` — each of the four Before and four After slots on its
+  own, the Before-before-After rule, an idempotent resend, replacement leaving one row and no
+  orphan object, a database failure leaving no row and no orphan followed by a successful retry,
+  and the day's eight drafts moving onto the saved entry and reading back from it.
+- `tests/test_photo_slot_constraint_contract.py` — the newest migration's CHECK expression is
+  extracted from `database/migrations/` and exercised with every combination the portal writes.
+- `tests/test_pm_request_cache.py` — see below.
+
+## 4. One duplicate API request
+
+Measured by recording every request the portal makes while walking 19 navigations: no endpoint
+was called twice for one navigation, second visits to a page cost zero requests, and no screen
+pulled more than 9.5 KB. One real duplicate: opening a plant's PM calendar refetched
+`GET /api/pm-plan/tracking?month=…&site_code=…&compact=true`, byte-identical to the request the
+plant's PM page had made seconds earlier. The module does cache the payload, but keyed the cache
+by screen state — plant, month, view, selected date, compliance — while a plant-scoped request
+depends only on month and plant. Overview and calendar were two keys for one request.
+
+The cache is now keyed by the request URL itself (`assets/js/pm-tracking.js`), so the key cannot
+drift from the request again. Measured after: that navigation costs 0 requests instead of 1 and
+8.5 KB; the whole journey 30 requests instead of 31. `tests/test_pm_request_cache.py` holds it,
+and also holds the two cases that must stay separate requests.
+
+No N+1 was found: with the portfolio grown from 2 plants to 12, the SQL statement count of each
+of the eleven hottest endpoints was unchanged. Query counts and timings were taken on SQLite
+test data — the statement counts are the real numbers the ORM issues, the milliseconds are not
+production latency.

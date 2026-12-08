@@ -60,7 +60,9 @@ a.ep-dsn__code:focus-visible, .ep-dsn__codelink:focus-visible { outline: 2px sol
 /* Present / Not added. */
 .ep-dsn__tick { display: inline-flex; align-items: center; gap: 4px; font-size: var(--ep-fs-xs); font-weight: 600; white-space: nowrap; }
 .ep-dsn__tick.is-present { color: var(--ep-accent-strong); }
-.ep-dsn__tick.is-absent { color: var(--ep-text-faint); font-weight: 400; }
+/* The present tick is a glyph and stays on one line; "Not added" is two words and was 8-20px
+   wider than the numeric cell, which clips. Letting this one variant wrap keeps it inside. */
+.ep-dsn__tick.is-absent { color: var(--ep-text-faint); font-weight: 400; white-space: normal; }
 .ep-dsn__table.is-portfolio .ep-dsn__tick.is-present { font-size: var(--ep-fs-md); }
 
 /* Portfolio table: sticky plant column, columns sized to content, horizontal scroll is fine. */

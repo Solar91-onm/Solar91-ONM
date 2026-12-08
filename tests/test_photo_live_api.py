@@ -660,8 +660,10 @@ def test_recurring_pm_camera_evidence_slots_and_retry(client, db):
     assert post().status_code == 409
     payload.update(phase='after', slot='1', submission_id=str(uuid.uuid4()))
     assert post().status_code == 409
-    payload.update(phase='before', slot=str(PM_SLOTS[-1]), submission_id=str(uuid.uuid4()))
-    assert post().status_code == 201
+    # Slot 1 is already stored; fill the rest of the Before set one slot at a time.
+    for slot in PM_SLOTS[1:]:
+        payload.update(phase='before', slot=str(slot), submission_id=str(uuid.uuid4()))
+        assert post().status_code == 201
     # One slot past the rule has no place to go.
     payload.update(slot=str(PM_CHECKPOINT_SLOTS + 1), submission_id=str(uuid.uuid4()))
     assert post().status_code == 422

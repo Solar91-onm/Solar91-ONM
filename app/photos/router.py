@@ -102,10 +102,18 @@ MAX_FILES = 10
 MAX_ISSUE_PHOTOS = 4   # one ticket's evidence; the Raise issue form offers the same four
 # How many Before and After photos a single PM checkpoint takes. This one number is the rule;
 # the slot checks, the per-checkpoint ceiling and the submission gate in app/pmplan/tracking.py
-# all derive from it, so the three can never again disagree.
-PM_CHECKPOINT_SLOTS = 2
+# all derive from it, so the three can never again disagree. It is also the number PM_SLOTS in
+# assets/js/pm-tracking.js must carry, and the highest PM slot the site_photos_slot_check
+# constraint permits (database/migrations/060_pm_checkpoint_photo_sets.sql).
+PM_CHECKPOINT_SLOTS = 3
 PM_SLOT_SET = frozenset(range(1, PM_CHECKPOINT_SLOTS + 1))
+PM_SLOT_TUPLE = tuple(sorted(PM_SLOT_SET))
 MAX_CHECKPOINT_PHOTOS = PM_CHECKPOINT_SLOTS * 2   # one Before and one After set per checkpoint
+# How many Before and After photos one Module Cleaning day takes, in each phase. The same rule:
+# one number, and the highest washing slot site_photos_slot_check permits
+# (database/migrations/061_washing_four_photo_slots.sql).
+WASHING_SLOTS = 4
+WASHING_SLOT_SET = frozenset(range(1, WASHING_SLOTS + 1))
 MAX_SIZE = 15 * 1024 * 1024
 MAX_WASHING_PDF_SIZE = 10 * 1024 * 1024
 PHOTO_STORAGE_FULL = "Photo storage is full — contact an administrator."
@@ -1297,6 +1305,48 @@ def _existing_submission(db: Session, user: User, submission: uuid.UUID, plant: 
     return [_row(r, plant) for r in rows]
 
 
+# A photo slot the application writes but the live database refuses. The CHECK constraint on
+# site_photos.slot is widened by a migration, and migrations here are applied by hand in Supabase,
+# so the code can reach production ahead of its migration. When that happens the fourth Before
+# photo -- or the third -- fails for every engineer, on every plant, for ever: a retry cannot
+# help, so it must not be offered one. Keyed by the slot the upload was aimed at, because that is
+# what says which migration is missing.
+_SLOT_CONSTRAINT = "site_photos_slot_check"
+_SLOT_MIGRATIONS = {
+    "washing": "061_washing_four_photo_slots.sql",
+    "washing_draft": "068_washing_draft_four_photo_slots.sql",
+    "pm": "060_pm_checkpoint_photo_sets.sql",
+}
+
+
+def _constraint_name(error: Exception) -> str | None:
+    orig = getattr(error, "orig", None)
+    name = getattr(getattr(orig, "diag", None), "constraint_name", None)
+    if name:
+        return name
+    # SQLite and some drivers only put the constraint's name in the message text.
+    text = str(orig or error)
+    return _SLOT_CONSTRAINT if _SLOT_CONSTRAINT in text else None
+
+
+def _slot_not_permitted_by_database(error: Exception, kind: str | None, slot: int | None) -> str | None:
+    """The message for a slot the database's own CHECK constraint rejects, or None.
+
+    Named rather than guessed: only the constraint that governs ``slot`` produces this answer, so
+    an unrelated check violation still goes down the reference path.
+    """
+    if _constraint_name(error) != _SLOT_CONSTRAINT:
+        return None
+    migration = _SLOT_MIGRATIONS.get(kind or "")
+    if migration is None:
+        return None
+    return (
+        f"Photo slot {slot} is not enabled in this database yet, so this photo cannot be saved and "
+        "retrying will not help. Give your O&M Head reference {reference}: an administrator must "
+        f"apply database/migrations/{migration} in Supabase."
+    )
+
+
 def _photo_database_failure(error: Exception, *, user: User, plant: Plant, kind: str | None,
                             ref: str | None, phase: str | None, slot: int | None) -> HTTPException:
     """Name a photo-upload database failure so it can be found afterwards.
@@ -1318,6 +1368,9 @@ def _photo_database_failure(error: Exception, *, user: User, plant: Plant, kind:
         "plant=%s link_type=%s link_id=%s phase=%s slot=%s",
         reference, sqlstate, constraint, user.id, user.role, plant.site_code, kind, ref, phase, slot,
     )
+    pending_migration = _slot_not_permitted_by_database(error, kind, slot)
+    if pending_migration is not None:
+        return HTTPException(503, pending_migration.format(reference=reference))
     return HTTPException(503, "This photo could not be saved. Try it again; if it keeps failing, "
                               f"give your O&M Head reference {reference}.")
 
@@ -1375,13 +1428,13 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
         if phase is not None or slot is not None:
             if category != "washing" or phase not in {"before", "after"} or slot is None:
                 raise HTTPException(422, "Module cleaning photos require category, phase and slot")
-            if slot not in {1, 2, 3, 4}:
+            if slot not in WASHING_SLOT_SET:
                 occupied = sorted(db.scalars(select(SitePhoto.slot).where(
                     SitePhoto.link_type == "washing", SitePhoto.link_id == ref,
                     SitePhoto.phase == phase, SitePhoto.slot.is_not(None)
                 )))
                 used = ", ".join(str(value) for value in occupied) or "none"
-                raise HTTPException(409, f"Only slots 1 to 4 are available for {phase}; occupied slots: {used}")
+                raise HTTPException(409, f"Only slots 1 to {WASHING_SLOTS} are available for {phase}; occupied slots: {used}")
             if len(files) != 1:
                 raise HTTPException(409, f"Upload one photo at a time to {phase} slot {slot}")
             washing_report = _check_washing_photo_write(db, user, ref)
@@ -1391,8 +1444,8 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
             # A generic attachment through the report evidence flow uses the same write scope.
             washing_report = _check_washing_photo_write(db, user, ref)
     elif kind == "washing_draft":
-        if category != "washing" or phase not in {"before", "after"} or slot not in {1, 2, 3, 4} or len(files) != 1:
-            raise HTTPException(422, "A Module Cleaning draft accepts one Before or After photo in slots 1 to 4")
+        if category != "washing" or phase not in {"before", "after"} or slot not in WASHING_SLOT_SET or len(files) != 1:
+            raise HTTPException(422, f"A Module Cleaning draft accepts one Before or After photo in slots 1 to {WASHING_SLOTS}")
         washing_draft_date = _check_washing_draft_write(db, user, plant.id, ref)
         if phase == "after":
             _require_saved_before_photo(db, "washing_draft", ref, slot)
@@ -1483,7 +1536,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                 before_slots = set(db.scalars(select(SitePhoto.slot).where(
                     SitePhoto.link_type == "pm", SitePhoto.link_id == ref, SitePhoto.plant_id == plant.id,
                     SitePhoto.checklist_item_id == checklist_item_id, SitePhoto.phase == "before",
-                    SitePhoto.slot.in_(tuple(sorted(PM_SLOT_SET))))))
+                    SitePhoto.slot.in_(PM_SLOT_TUPLE))))
                 # The Before photos of a checkpoint must be saved before either After photo,
                 # unless the O&M Head has waived that for this activity's PM date. The waiver
                 # is keyed to scheduled_on, so it only ever covers a visit already made.
@@ -1516,7 +1569,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
             pm_before_photo_ids = set(db.scalars(select(SitePhoto.id).where(
                 SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
                 SitePhoto.checklist_item_id == checklist_item_id, SitePhoto.phase == "before",
-                SitePhoto.slot.in_((1, 2, 3)),
+                SitePhoto.slot.in_(PM_SLOT_TUPLE),
             )))
         if checklist_item_id:
             # The configured slot limit applies to each Before and After checkpoint set.
@@ -1539,7 +1592,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
         mime = (file.content_type or "").lower()
         size = _upload_size(file)
         if mime == "application/pdf":
-            if category != "washing" or phase not in {"before", "after"} or slot not in {1, 2, 3, 4}:
+            if category != "washing" or phase not in {"before", "after"} or slot not in WASHING_SLOT_SET:
                 raise HTTPException(415, "PDF files are only allowed in module cleaning Before/After slots")
             if size > MAX_WASHING_PDF_SIZE:
                 raise HTTPException(413, "Each module cleaning PDF must be 10 MB or smaller")
@@ -1652,7 +1705,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                 current_before_ids = set(db.scalars(select(SitePhoto.id).where(
                     SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
                     SitePhoto.checklist_item_id == checklist_item_id, SitePhoto.phase == "before",
-                    SitePhoto.slot.in_((1, 2, 3)),
+                    SitePhoto.slot.in_(PM_SLOT_TUPLE),
                 )))
                 if current_before_ids != pm_before_photo_ids:
                     raise HTTPException(409, "Before photos changed during upload; refresh and retry")

@@ -18,7 +18,11 @@ button { font: inherit; cursor: pointer; }
 .ep-shell {
   display: grid;
   grid-template-columns: var(--ep-sidebar-w) 1fr;
+  /* dvh follows the browser's own chrome as it shows and hides; the vh line above it is the
+     fallback for a browser without dvh, and on a desktop the two are the same number. The
+     mobile drawer in mobile-density.css already pairs them this way. */
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--ep-bg);
 }
 .ep-shell.is-sidebar-collapsed {
@@ -29,7 +33,10 @@ button { font: inherit; cursor: pointer; }
 .ep-sidebar {
   position: sticky;
   top: 0;
+  /* A fixed 100vh is taller than the visible viewport while a mobile or tablet browser shows
+     its toolbars, which pushed the bottom of the nav (and its scrollbar) off screen. */
   height: 100vh;
+  height: 100dvh;
   background: var(--ep-sidebar-bg);
   border-right: 1px solid var(--ep-border);
   display: flex;

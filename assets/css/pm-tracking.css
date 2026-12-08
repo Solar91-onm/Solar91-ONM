@@ -224,8 +224,19 @@
 
 /* Recorded results grow naturally inside the existing detail scroll area. */
 .s91pm-detail>.s91pm-results[data-pmx-recorded-photos]{flex:0 0 auto;min-height:min-content;max-height:none;overflow:visible}.s91pm-detail>*{flex-shrink:0}.s91pm-no-point-photo{font-size:11px;color:var(--ep-text-muted,#65736a)}.s91pm-results[data-pmx-recorded-photos] fieldset{min-width:0;width:100%;box-sizing:border-box}.s91pm-modal-form[data-pmx-preview] .s91pm-results{border:0;padding:0;background:transparent}.s91pm-modal-form[data-pmx-preview] .s91pm-check-progress{position:static}.s91pm-check-photos button:disabled{opacity:1;cursor:default}
+/* A fieldset defaults to min-inline-size:min-content, so the record form's groups
+   refused to shrink below 363px and pushed the three After slot buttons past a 320px
+   screen (measured: grid right edge 354 on a 320px viewport). The side panel's own
+   fieldsets already carry this reset; the modal's did not. */
+.s91pm-modal-body fieldset{min-width:0}
 
-.s91pm-cell-link{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-width:54px;padding:6px 8px;border:1px solid transparent;border-radius:6px;background:transparent;color:inherit;cursor:pointer;font:inherit}.s91pm-cell-link:hover,.s91pm-cell-link:focus-visible{border-color:currentColor}.s91pm-compact-dot{width:8px;height:8px;border-radius:50%;background:#8795a3;display:inline-block}.s91pm-compact-dot.s91pm-accent-green{background:#16804a}.s91pm-compact-dot.s91pm-accent-red{background:#c33434}.s91pm-compact-dot.s91pm-accent-amber{background:#c78a14}.s91pm-compact-dot.s91pm-accent-blue{background:#4388bf}.s91pm-matrix-unit{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid #dfe5eb}.s91pm-point-controls summary{cursor:pointer;padding:8px 0}.s91pm-photo-slot{display:flex;flex-direction:column;gap:5px;align-items:flex-start}.s91pm-photo-slot button{min-height:36px}.s91pm-matrix-detail{margin-top:12px}
+.s91pm-cell-link{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-width:54px;padding:6px 8px;border:1px solid transparent;border-radius:6px;background:transparent;color:inherit;cursor:pointer;font:inherit}.s91pm-cell-link:hover,.s91pm-cell-link:focus-visible{border-color:currentColor}.s91pm-compact-dot{width:8px;height:8px;border-radius:50%;background:#8795a3;display:inline-block}.s91pm-compact-dot.s91pm-accent-green{background:#16804a}.s91pm-compact-dot.s91pm-accent-red{background:#c33434}.s91pm-compact-dot.s91pm-accent-amber{background:#c78a14}.s91pm-compact-dot.s91pm-accent-blue{background:#4388bf}.s91pm-matrix-unit{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid #dfe5eb}.s91pm-point-controls summary{cursor:pointer;padding:8px 0}.s91pm-photo-slot{display:flex;flex-direction:column;gap:5px;align-items:flex-start}
+/* `align-items:flex-start` lets a slot's controls size to their own text instead of stretching
+   to the column, so the longest label -- the disabled After button's "Before photos first" --
+   was 4-18px wider than its `minmax(0,1fr)` grid column and the <details> around it clipped the
+   surplus. Measured on every phone width. `max-width:100%` holds it to the column and the
+   `overflow-wrap:anywhere` already on these buttons wraps the label instead. */
+.s91pm-photo-slot button{min-height:36px;max-width:100%}.s91pm-matrix-detail{margin-top:12px}
 
 
 /* Recorded PM checklist: open in a dedicated overlay so the narrow calendar detail panel stays compact. */

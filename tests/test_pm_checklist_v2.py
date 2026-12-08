@@ -222,11 +222,11 @@ def test_returned_engineer_can_resubmit_after_all_required_checkpoint_photos(chr
             {id:'id2',task:'Check cooling fan',result:'Not OK',note:'Fan noise recorded'}
           ];
           const activity={id:'a1',plant_id:'p1',equipment:'Inverter',equipment_id:'INV 1',date:'2026-12-01',
-            status:'Returned',label:'Returned',can_submit:true,photo_count:5,permission:'None',
+            status:'Returned',label:'Returned',can_submit:true,photo_count:8,permission:'None',
             checklist,checks:checklist.map(c=>c.task),checklistItemIds:['id1','id2'],
             inspected_on:'2026-12-01',photo_slots:[
-              ...['before','after'].flatMap(phase=>[1,2].map(slot=>({item_id:'id1',phase,slot,photo_id:`id1-${phase}-${slot}`}))),
-              {item_id:'id2',phase:'before',slot:1,photo_id:'id2-before-1'}
+              ...['before','after'].flatMap(phase=>[1,2,3].map(slot=>({item_id:'id1',phase,slot,photo_id:`id1-${phase}-${slot}`}))),
+              ...[1,2].map(slot=>({item_id:'id2',phase:'before',slot,photo_id:`id2-before-${slot}`}))
             ]};
           window.body={month:'2026-12',today:'2026-12-03',role:'Site Engineer',
             plants:[{id:'p1',site_code:'P1',name:'Test plant',configured:true}],
@@ -257,12 +257,12 @@ def test_returned_engineer_can_resubmit_after_all_required_checkpoint_photos(chr
         submit_button=form.get_by_role('button',name='Submit for approval')
         assert submit_button.is_disabled()
         progress=form.locator('[data-pmx-photo-progress]')
-        assert '5/6' in progress.inner_text()
+        assert '8/9' in progress.inner_text()
 
-        missing=form.locator('[data-item-id="id2"][data-phase="before"][data-slot="2"][data-pmx-photo-btn]')
+        missing=form.locator('[data-item-id="id2"][data-phase="before"][data-slot="3"][data-pmx-photo-btn]')
         missing.click()
         page.wait_for_function('uploads.length===1')
-        page.wait_for_function("document.querySelector('[data-pmx-photo-progress]').textContent.includes('6/6')")
+        page.wait_for_function("document.querySelector('[data-pmx-photo-progress]').textContent.includes('9/9')")
         assert submit_button.is_enabled()
         form.get_by_role('button',name='Submit for approval').click()
         page.wait_for_function('saved.length===1')
