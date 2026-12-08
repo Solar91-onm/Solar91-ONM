@@ -1758,6 +1758,19 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                     SitePhoto.checklist_item_id == checklist_item_id,
                     SitePhoto.phase == phase, SitePhoto.slot == slot).limit(1)):
                 raise HTTPException(409, "This PM checkpoint photo slot is already occupied")
+        # Same for a Module Cleaning slot. The slot is re-checked under a row lock before the
+        # insert, but a lock takes nothing when the row does not exist yet, so two uploads aimed
+        # at the same Before or After slot can both pass that check and collide on the unique
+        # index. The one that loses told the engineer only "The database operation could not be
+        # completed."; it now names the slot and says the photo is already there.
+        if saved is None and kind in {"washing", "washing_draft"} and phase and slot:
+            if db.scalar(select(SitePhoto.id).where(
+                    SitePhoto.link_type == kind, SitePhoto.link_id == ref,
+                    SitePhoto.phase == phase, SitePhoto.slot == slot).limit(1)):
+                raise HTTPException(
+                    409,
+                    f"{phase.capitalize()} photo {slot} was already saved by another upload; "
+                    "reopen the day to see it")
         if saved is None: raise
         response = {"records": saved, "persisted": True, "duplicate": True}
         if pm_tracking_activity:

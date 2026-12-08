@@ -995,8 +995,10 @@
     ];
 
     /**
-     * The stored kWh figure, shown as it is and labelled kW, which is what the O&M team reads
-     * and says on site. Whole kilowatts past a hundred -- nobody reads the decimals of 377,192
+     * The stored kWh figure, shown as it is: nothing here scales it, so what is read on the tile
+     * is what was reported. The daily average is labelled kWh/day to match that reading;
+     * Yesterday's Generation keeps the kW label the O&M team reads and says on site.
+     * Whole kilowatts past a hundred -- nobody reads the decimals of 377,192
      * -- and one decimal below, so a single small plant stays legible.
      */
     const kilowattText = (kwh) =>
@@ -1095,7 +1097,7 @@
         </span>
         ${c.placeholder
           ? `<div class="ep-generation">
-              ${generationStat("Avg Daily Generation", c.generation.avgDaily, "kW/day",
+              ${generationStat("Avg Daily Generation", c.generation.avgDaily, "kWh/day",
                                (c.generation.change || {}).avgDaily)}
               ${generationStat(generationEndLabel(), c.generation.yesterday, "kW",
                                (c.generation.change || {}).yesterday)}

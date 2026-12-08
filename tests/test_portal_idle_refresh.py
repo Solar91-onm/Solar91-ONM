@@ -112,3 +112,51 @@ def test_a_hidden_tab_is_reloaded_on_the_way_back(page):
     _age(page, 5)
     page.evaluate("Solar91IdleRefresh.check()")
     assert page.evaluate("window.reloads") == 1, "nothing on screen to lose while hidden"
+
+
+# ─── Reopening the portal ──────────────────────────────────────────────────────
+# A portal put down and picked up again is the other way stale figures reach somebody. Coming
+# back after five minutes away reloads on the way in; a quick hop to the camera and back does not.
+
+def _away(page, minutes):
+    """Put the portal in the background for `minutes`, then bring it back."""
+    page.evaluate(
+        "minutes => { Solar91IdleRefresh.markHidden(Date.now() - minutes * 60000); }", minutes)
+    page.evaluate("""() => {
+      Object.defineProperty(document, 'visibilityState', {value: 'visible', configurable: true});
+      document.dispatchEvent(new Event('visibilitychange'));
+    }""")
+
+
+def test_five_minutes_is_the_reopen_threshold(page):
+    assert page.evaluate("Solar91IdleRefresh.awayMs") == 5 * 60 * 1000
+
+
+def test_reopening_after_five_minutes_away_reloads(page):
+    _away(page, 6)
+    assert page.evaluate("window.reloads") == 1
+
+
+def test_a_quick_hop_to_the_camera_and_back_does_not_reload(page):
+    _away(page, 1)
+    assert page.evaluate("window.reloads") == 0, "a short trip out of the app costs no reload"
+    assert page.evaluate("Solar91IdleRefresh.idleFor()") < 1000, "coming back counts as activity"
+
+
+def test_reopening_never_reloads_over_an_open_record_sheet(page):
+    page.evaluate("""() => {
+      const sheet = document.createElement('div');
+      sheet.setAttribute('data-calendar-record-modal', '');
+      document.body.appendChild(sheet);
+    }""")
+    _away(page, 30)
+    assert page.evaluate("window.reloads") == 0
+
+
+def test_reopening_never_reloads_over_a_photo_still_uploading(page):
+    page.evaluate("() => { window.Solar91PhotoEvidence = { busy: () => true }; }")
+    _away(page, 30)
+    assert page.evaluate("window.reloads") == 0, "a photo on its way must not be thrown away"
+    page.evaluate("() => { window.Solar91PhotoEvidence = { busy: () => false }; }")
+    _away(page, 30)
+    assert page.evaluate("window.reloads") == 1, "once it has landed, the reload goes ahead"

@@ -335,7 +335,14 @@
    */
   var IDLE_REFRESH_MS = 2 * 60 * 60 * 1000;
   var IDLE_CHECK_MS = 60 * 1000;
+  // Reopening the portal is itself a reason to refresh. An installed app resumed from the home
+  // screen or the app switcher shows whatever was on screen when it was put down, which for a
+  // site engineer can be yesterday's sheet. Coming back after this long reloads on the way in,
+  // so the first thing they see is current. A quick hop to the camera or the gallery and back
+  // is well under it, and never costs them a reload.
+  var AWAY_REFRESH_MS = 5 * 60 * 1000;
   var lastActivity = Date.now();
+  var hiddenSince = 0;
 
   function noteActivity() { lastActivity = Date.now(); }
 
@@ -343,8 +350,17 @@
     if (document.querySelector('[role="dialog"], [data-calendar-record-modal], [data-issue-overlay]')) {
       return true;
     }
+    // A photo on its way to the server is work in progress too, and the one a reload would be
+    // most expensive to lose: the engineer is told it is uploading and has no way to get it back.
+    var evidence = global.Solar91PhotoEvidence;
+    if (evidence && typeof evidence.busy === "function" && evidence.busy()) return true;
     var focused = document.activeElement;
     return !!(focused && focused.matches && focused.matches("input, textarea, select"));
+  }
+
+  /** Was the portal away long enough that reopening it should bring back fresh figures? */
+  function awayLongEnough() {
+    return hiddenSince > 0 && Date.now() - hiddenSince >= AWAY_REFRESH_MS;
   }
 
   function idleRefreshTick() {
@@ -359,8 +375,17 @@
   });
   global.addEventListener("scroll", noteActivity, { capture: true, passive: true });
   document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState !== "visible") return;
-    if (!idleRefreshTick()) noteActivity();
+    if (document.visibilityState !== "visible") { hiddenSince = Date.now(); return; }
+    var reopened = awayLongEnough();
+    // The two-hour rule first: it also covers a portal that was left in the foreground.
+    if (idleRefreshTick()) { hiddenSince = 0; return; }
+    if (reopened && !busyWithWork()) {
+      hiddenSince = 0;
+      global.Solar91IdleRefresh.reload();
+      return;
+    }
+    hiddenSince = 0;
+    noteActivity();
   });
   global.setInterval(idleRefreshTick, IDLE_CHECK_MS);
   // Named so the behaviour can be driven in a test without waiting two hours. `reload` is held
@@ -368,7 +393,11 @@
   global.Solar91IdleRefresh = {
     idleMs: IDLE_REFRESH_MS,
     checkMs: IDLE_CHECK_MS,
+    awayMs: AWAY_REFRESH_MS,
     idleFor: function () { return Date.now() - lastActivity; },
+    hiddenFor: function () { return hiddenSince ? Date.now() - hiddenSince : 0; },
+    markHidden: function (at) { hiddenSince = at === undefined ? Date.now() : at; },
+    reopened: awayLongEnough,
     noteActivity: noteActivity,
     busy: busyWithWork,
     check: idleRefreshTick,

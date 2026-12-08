@@ -128,7 +128,7 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                         <div class="ep-metric ep-metric--accent ep-metric--placeholder" role="group" aria-label="Generation (41/43)">
                           <span class="ep-metric__head"><span class="ep-metric__chip"></span><span class="ep-metric__title">Generation (41/43)</span><span class="ep-metric__chevron"></span></span>
                           <div class="ep-generation">
-                            <div class="ep-generation__stat"><span class="ep-generation__label">Avg Daily Generation</span><strong class="ep-generation__value">— <small>(kW/day)</small></strong></div>
+                            <div class="ep-generation__stat"><span class="ep-generation__label">Avg Daily Generation</span><strong class="ep-generation__value">— <small>(kWh/day)</small></strong></div>
                             <div class="ep-generation__stat"><span class="ep-generation__label">Yesterday's Generation</span><strong class="ep-generation__value">— <small>(kW)</small></strong></div>
                           </div>
                           <div class="ep-generation__chart" aria-hidden="true"></div>
@@ -827,11 +827,12 @@ def test_overview_filters_keep_full_options_and_metric_tiles_open_scoped_pages()
     # a plant with no SolarSmart mapping, or a day with no report, must not read as a zero.
     assert 'class="ep-generation__value">— <small>(${fmt.escape(unit)})</small>' in overview
     assert 'class="ep-generation__value">${fmt.escape(kilowattText(value))}<small>(${fmt.escape(unit)})</small>' in overview
-    # Figures are shown as the stored kWh reading, labelled kW at the O&M team's request:
-    # the tile scales nothing, so what is read here is what was reported.
+    # Figures are shown as the stored kWh reading and the tile scales nothing, so what is read
+    # here is what was reported. The daily average is labelled kWh/day to match that reading;
+    # Yesterday's Generation still carries the kW label the O&M team asked for.
     assert "const kilowattText = (kwh) =>" in overview
     assert "kwh / 1000" not in overview
-    assert 'c.generation.avgDaily, "kW/day"' in overview
+    assert 'c.generation.avgDaily, "kWh/day"' in overview
     assert 'c.generation.yesterday, "kW"' in overview
     assert "generationFigures()" in overview
     assert "generationStatus()" in overview

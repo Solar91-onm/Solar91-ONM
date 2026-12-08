@@ -188,8 +188,14 @@
     if (typeof onProgress === "function") onProgress(progress);
   }
 
+  // How many photos are being compressed or sent right now. Nothing may reload the page over
+  // them: a site engineer on a weak site connection can wait a long time for one photo, and a
+  // reload at that moment throws away work they believe is already on its way.
+  var inFlight = 0;
+
   function upload(options) {
     options = options || {};
+    inFlight += 1;
     return prepare(options.files, options.onProgress).then(function (files) {
       emitProgress(options.onProgress, {
         stage: "uploading",
@@ -217,8 +223,17 @@
         message: "Photos uploaded."
       });
       return result;
+    }).then(function (result) {
+      inFlight = Math.max(0, inFlight - 1);
+      return result;
+    }, function (error) {
+      inFlight = Math.max(0, inFlight - 1);
+      throw error;
     });
   }
+
+  /** True while any photo is still being compressed or sent. */
+  function busy() { return inFlight > 0; }
 
   function fetchBlob(url) {
     if (typeof global.s91AuthToken !== "function") {
@@ -1007,6 +1022,7 @@
 
   global.Solar91PhotoEvidence = {
     submissionId: submissionId,
+    busy: busy,
     prepare: prepare,
     upload: upload,
     watch: watch,
