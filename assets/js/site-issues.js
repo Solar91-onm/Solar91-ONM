@@ -30,6 +30,7 @@
     if (categoriesPromise) return categoriesPromise;
     categoriesPromise = global.Solar91PortalAPI.request("/api/categories").then(function (body) {
       CATEGORIES = body.categories || [];
+      indexCategoryGroups();
       return CATEGORIES;
     }).catch(function (error) {
       categoriesPromise = null;
@@ -37,6 +38,65 @@
     });
     return categoriesPromise;
   }
+
+  /**
+   * The reporting grouping the register is read by: Generation Loss, Future Generation
+   * Loss, Communication Issue, Irrigation Issue, Non Generation Related Issue.
+   *
+   * Both the groups and which equipment is in them come from work_categories.issue_group
+   * via /api/categories, never from a list in here, so Settings can re-group equipment
+   * without a deploy. This is NOT the escalation taxonomy that sets deadlines
+   * (app/issues/priority.py); the two deliberately disagree.
+   */
+  var GROUP_BY_EQUIPMENT = {};
+  var GROUP_ORDER = [];
+
+  function indexCategoryGroups() {
+    GROUP_BY_EQUIPMENT = {};
+    var ranks = {};
+    CATEGORIES.forEach(function (row, index) {
+      var group = String((row && row.issue_group) || "").trim();
+      if (!group) return;
+      GROUP_BY_EQUIPMENT[String(row.name || "").trim().toLowerCase()] = group;
+      // A group ranks where its first equipment ranks in Settings. Equipment with no
+      // sort_order falls in after everything that has one, in list order.
+      var rank = typeof row.sort_order === "number" ? row.sort_order : 1000 + index;
+      if (!(group in ranks) || rank < ranks[group]) ranks[group] = rank;
+    });
+    GROUP_ORDER = Object.keys(ranks).sort(function (a, b) {
+      return ranks[a] - ranks[b] || a.localeCompare(b);
+    });
+  }
+
+  function issueGroupOf(issue) {
+    var name = String((issue && issue.equipment) || "").trim().toLowerCase();
+    return GROUP_BY_EQUIPMENT[name] || "";
+  }
+
+  /** Where an issue's category sorts. Ungrouped equipment goes last, and is never hidden. */
+  function issueGroupRank(issue) {
+    var at = GROUP_ORDER.indexOf(issueGroupOf(issue));
+    return at === -1 ? GROUP_ORDER.length : at;
+  }
+
+  var categoryGroupsPrimed = false;
+
+  /**
+   * Prime the category list for the register, so the group dropdown has its options.
+   * Fire and forget: a failure leaves the register working with no grouping offered,
+   * and the wizard is free to retry the same fetch with its own error state.
+   */
+  function primeCategoryGroups(host) {
+    if (categoryGroupsPrimed || GROUP_ORDER.length) return;
+    categoryGroupsPrimed = true;
+    try {
+      loadCategories().then(function () {
+        if (!active || active.host !== host || !GROUP_ORDER.length) return;
+        renderView();
+      }).catch(function () {});
+    } catch (error) { categoriesPromise = null; }
+  }
+
   function isStringEquipment(equipment) {
     var lower = String(equipment || "").trim().toLowerCase();
     return lower === "string";
@@ -142,6 +202,7 @@
     // Keep the register focused on actionable tickets; the Status column can fetch any status.
     statusFilter: "Active",
     equipmentFilter: "",
+    categoryGroupFilter: "",
     deadlineFilter: "",
     trackingFilter: "",
     sort: "priority",
@@ -375,6 +436,7 @@
       if (state.trackingFilter && trackingState(issue) !== state.trackingFilter) return false;
       if (state.equipmentFilter &&
           String(issue.equipment || "").toLowerCase() !== state.equipmentFilter.toLowerCase()) return false;
+      if (state.categoryGroupFilter && issueGroupOf(issue) !== state.categoryGroupFilter) return false;
       if (Object.keys(state.columnFilters).some(function (key) {
         var term = String(state.columnFilters[key] || "").trim().toLowerCase();
         if (!term) return false;
@@ -403,9 +465,21 @@
       return (state.sort === "priority" ? (a.equipmentRank || 4) - (b.equipmentRank || 4) : 0) || dateOrder || STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || a.id.localeCompare(b.id);
     });
     // A column heading, once clicked, orders the register instead of the date.
-    return state.columnSort.key
+    rows = state.columnSort.key
       ? global.Solar91PortalSort.apply(rows, state.columnSort, COLUMNS)
       : rows;
+    // The whole register then reads category by category, with ungrouped equipment last.
+    // This is an outer grouping only: inside a category the order above is untouched,
+    // so the sort dropdown and the column headings still do what they did. An assignee
+    // looking at My Issues keeps their own queue in its existing order.
+    if (!state.isAssignee || state.issueOwnerView === "all") {
+      rows = rows.map(function (issue, index) { return { issue: issue, index: index }; })
+        .sort(function (a, b) {
+          return issueGroupRank(a.issue) - issueGroupRank(b.issue) || a.index - b.index;
+        })
+        .map(function (entry) { return entry.issue; });
+    }
+    return rows;
   }
 
   /**
@@ -549,6 +623,7 @@
     add("plant", "Plant", state.plantFilter);
     add("row-plant", "Selected plant", state.selectedIssuePlantCode);
     add("equipment", "Equipment", state.equipmentFilter);
+    add("category", "Category", state.categoryGroupFilter);
     add("deadline", "Deadline", state.deadlineFilter);
     add("tracking", "Work tracking", state.trackingFilter);
     if (state.issueDateStart || state.issueDateEnd) add("dates", "Occurred", (state.issueDateStart || "Any date") + " – " + (state.issueDateEnd || "Any date"));
@@ -560,7 +635,19 @@
     return '<div class="ep-issues__active-filters" aria-label="Applied filters"><strong>Applied filters (' + filters.length + ')</strong>' +
       filters.map(function (f) { return '<button type="button" class="ep-issues__applied-chip" data-issue-remove-filter="' + escape(f.key) + '" aria-label="Remove ' + escape(f.label) + '"><span>' + escape(f.label) + '</span><span aria-hidden="true">×</span></button>'; }).join("") +
       (!filters.length ? '<span class="ep-issues__filter-hint">No filters applied</span>' : '') +
+      categoryGroupFilterControl() +
       '<button type="button" class="ep-issues__button ep-issues__clear-all" data-issue-action="clear">Clear all filters</button></div>';
+  }
+
+  // Nothing to offer until Settings has grouped at least one equipment type.
+  function categoryGroupFilterControl() {
+    if (!GROUP_ORDER.length) return "";
+    return '<label class="ep-issues__select"><span class="ep-issues__sr-only">Filter by issue category</span>' +
+      '<select data-issue-filter="category"><option value="">All categories</option>' +
+      GROUP_ORDER.map(function (group) {
+        return '<option value="' + escape(group) + '"' +
+          (state.categoryGroupFilter === group ? " selected" : "") + ">" + escape(group) + "</option>";
+      }).join("") + '</select></label>';
   }
 
   function clearIssueDates() {
@@ -1707,7 +1794,7 @@
     var u = global.Solar91PortalAPI?.currentUser?.();
     return String(u?.id || u?.email || "session") + ":" + String(context.plantCode || "portfolio");
   }
-  var registerFilterKeys = ["plantFilter", "selectedIssuePlantCode", "search", "equipmentFilter", "deadlineFilter", "trackingFilter", "columnFilters", "columnSort", "sort", "statusFilter", "issueDateStart", "issueDateEnd", "issueDatePeriod", "issueMonth", "issueDateRangeMode", "issueDateDraftStart", "issueDateDraftEnd"];
+  var registerFilterKeys = ["plantFilter", "selectedIssuePlantCode", "search", "equipmentFilter", "categoryGroupFilter", "deadlineFilter", "trackingFilter", "columnFilters", "columnSort", "sort", "statusFilter", "issueDateStart", "issueDateEnd", "issueDatePeriod", "issueMonth", "issueDateRangeMode", "issueDateDraftStart", "issueDateDraftEnd"];
   function saveRegisterFilters(context) {
     registerFilterMemo.set(filterMemoKey(context), JSON.parse(JSON.stringify(Object.fromEntries(registerFilterKeys.map(k=>[k,state[k]])))));
   }
@@ -1926,6 +2013,8 @@
   function renderIssuesView() {
     if (!active) return;
     var host = active.host;
+    // The category dropdown needs the grouping; one fetch, and only if it is not in hand.
+    primeCategoryGroups(host);
     var context = active.context;
     saveRegisterFilters(context);
     var rows = rowsFor(context);
@@ -2483,6 +2572,7 @@
       if (filter === "plant") { state.plantFilter = event.target.value; state.selectedIssuePlantCode = ""; }
       else if (filter === "sort") { state.sort = event.target.value; state.columnSort = {key:"", dir:"asc"}; }
       else if (filter === "equipment") state.equipmentFilter = event.target.value;
+      else if (filter === "category") state.categoryGroupFilter = event.target.value;
       else if (filter === "deadline") state.deadlineFilter = event.target.value;
       else if (filter === "tracking") state.trackingFilter = event.target.value;
       else if (filter && filter.indexOf("column:") === 0) state.columnFilters[filter.slice(7)] = event.target.value;
@@ -2741,6 +2831,7 @@
         else if (key === "plant") state.plantFilter = "";
         else if (key === "row-plant") state.selectedIssuePlantCode = "";
         else if (key === "equipment") state.equipmentFilter = "";
+        else if (key === "category") state.categoryGroupFilter = "";
         else if (key === "deadline") state.deadlineFilter = "";
         else if (key === "tracking") state.trackingFilter = "";
         else if (key.indexOf("column:") === 0) delete state.columnFilters[key.slice(7)];
@@ -2843,7 +2934,8 @@
         return;
       } else if (action === "clear") {
         state.search = ""; state.plantFilter = ""; state.selectedIssuePlantCode = "";
-        state.equipmentFilter = ""; state.deadlineFilter = ""; state.trackingFilter = "";
+        state.equipmentFilter = ""; state.categoryGroupFilter = "";
+        state.deadlineFilter = ""; state.trackingFilter = "";
         state.columnFilters = {}; state.statusFilter = "Active";
         state.sort = "priority"; state.columnSort = {key:"", dir:"asc"};
         clearIssueDates();

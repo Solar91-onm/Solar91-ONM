@@ -44,7 +44,11 @@ def test_issue_editor_and_personal_register(chromium,role,width):
             page.wait_for_function("n=>calls.filter(c=>c[0].startsWith('/api/issues?')).length===n",arg=reads+1)
             page.locator('[data-issue-open="ISS-0001"]').wait_for(timeout=5000)
         else:
-            assert page.evaluate("calls.filter(c=>c[0]==='/api/categories'||c[0]==='/api/issues/assignees').length") == 0
+            # Assignees are still only read when the drawer needs them. Categories are read
+            # once, because the register's category filter is built from issue_group; the
+            # list is cached for the page, so opening the drawer does not read it again.
+            assert page.evaluate("calls.filter(c=>c[0]==='/api/issues/assignees').length") == 0
+            assert page.evaluate("calls.filter(c=>c[0]==='/api/categories').length") == 1
             page.locator('[data-issue-edit="ISS-0001"]').click()
             page.locator('[name=equipment] option[value=CCTV]').wait_for(state='attached',timeout=5000)
             page.locator('[name=equipment]').select_option('CCTV')

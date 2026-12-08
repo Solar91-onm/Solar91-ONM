@@ -441,8 +441,10 @@
   /**
    * Send the decision. A confirmation can complete a cycle -- the server re-sequences the month
    * behind it -- so the host re-reads afterwards rather than patching a figure locally. The
-   * server's own refusals come straight back: it declines a confirmation without the required
-   * cleaning photos, and it refuses a decision from whoever submitted the entry.
+   * host keeps the day sheet open across that re-read (as removing an entry already does):
+   * a month's entries are reviewed one after another, and closing the sheet on each decision
+   * would mean reopening it for every date. Each decision is still sent and persisted on its
+   * own; nothing is held back for a later save.
    */
   function review(reportId, decision, state, ctx) {
     if (state.extraReviewing || !canManage()) return;
@@ -460,7 +462,7 @@
       state.extraReviewing = "";
       state.extraRejectConfirmId = "";
       state.extraReviewError = "";
-      ctx.reload(false);
+      ctx.reload(true);
     }).catch(function (error) {
       if (!alive(ctx)) return;
       state.extraReviewing = "";

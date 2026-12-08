@@ -135,6 +135,9 @@ def _out(row: WorkCategory, used: dict[str, int] | None = None) -> dict:
         "pm_parts": row.pm_parts or [],
         "default_units": row.default_units,
         "area": row.area,
+        # The reporting grouping the Site Issues register filters and orders by. Separate
+        # from the escalation buckets in app/issues/priority.py; see WorkCategory.
+        "issue_group": row.issue_group,
         "notes": row.notes,
         "sort_order": row.sort_order,
         "active": row.active,

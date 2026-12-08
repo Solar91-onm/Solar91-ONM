@@ -2355,16 +2355,26 @@ def test_calendar_days_do_not_show_native_plain_text_hover_tooltips():
     assert 'title="' not in grid
 
 
-def test_module_cleaning_calendar_header_uses_plant_name_and_code_without_subtitle():
+def test_module_cleaning_calendar_header_carries_the_plant_code_alone():
+    """One plant's own month: the code names it, and nothing in the header repeats that.
+
+    The plant name and the "Module Cleaning" title said what the navigation and the plant
+    chip already say. The heading stays in the document, off screen, so the page keeps one.
+    """
     calendar = (PORTAL_ASSETS / "js" / "operations-calendar.js").read_text(encoding="utf-8")
     styles = (PORTAL_ASSETS / "css" / "calendar.css").read_text(encoding="utf-8")
-    assert 'context.type === "washing" && context.plantCode' in calendar
-    assert 'class="ep-calendar__plant-name"' in calendar
+    assert 'var isWashingPlant = context.type === "washing" && !!context.plantCode;' in calendar
     assert 'class="ep-calendar__plant-code"' in calendar
+    assert 'class="ep-calendar__plant-name"' not in calendar
+    assert ".ep-calendar__plant-name" not in styles
+    assert 'ep-calendar__head-title--quiet' in calendar
+    assert ".ep-calendar__head h1.ep-calendar__head-title--quiet {" in styles
+    assert "clip: rect(0, 0, 0, 0);" in styles
     assert 'var subtitleMarkup = context.type === "washing" ? ""' in calendar
-    assert ".ep-calendar__plant-name { color: var(--ep-text-strong); }" in styles
     assert ".ep-calendar__plant-code { color: var(--ep-accent-strong); }" in styles
     assert "font-size: 22px;" in styles
+    # Plant calendar / Search / Status: nothing to scope or search in one plant's month.
+    assert '(context.type === "washing" ? "" : renderToolbar(state, context))' in calendar
 
 
 def test_operations_calendar_month_dates_fit_one_responsive_frame():
@@ -3251,7 +3261,7 @@ def test_record_sheet_saves_a_not_done_day_with_its_reason():
     # Reasons are added, never removed: the column also holds free text from before the list
     # existed, and a dropped value would fail validation the next time such a record is edited.
     for reason in ("Rain", "Water shortage", "Machine breakdown", "Access restriction",
-                   "Safety stand-down", "Other"):
+                   "Safety stand-down", "Cycle Gap", "Other"):
         assert reason in offered, reason
     assert 'job_status: "Not done",' in calendar and "exception_reason: row.draft.reason," in calendar
     assert "tables_cleaned: 0," in calendar

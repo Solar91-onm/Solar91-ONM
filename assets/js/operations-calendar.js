@@ -1807,7 +1807,7 @@
   // The "Not done" reasons, in the order the O&M team reads them. Must stay identical to
   // WashingExceptionReason in app/scheduled/schemas.py: a reason this list offers but that
   // Literal does not is a 422 on save. "Other" stays last.
-  var NOT_DONE_REASONS = ["Rain", "Water shortage", "Water pipeline connection pending", "Water flexible pipe unavailable", "High water tanker rates", "MOP unavailable", "Water tank fitting pending", "Machine breakdown", "Access restriction", "Safety stand-down", "Other"];
+  var NOT_DONE_REASONS = ["Rain", "Water shortage", "Water pipeline connection pending", "Water flexible pipe unavailable", "High water tanker rates", "MOP unavailable", "Water tank fitting pending", "Machine breakdown", "Access restriction", "Safety stand-down", "Cycle Gap", "Other"];
 
   /** Inline editor for one saved day. Confirmed days stay confirmed: the server keeps the review, audits the change and
    *  moves the following days' table numbers and cycles to match. */
@@ -2654,10 +2654,9 @@
     var plant = context.plantCode && state.plants.find(function (item) {
       return item.siteCode === context.plantCode;
     });
-    var headerEyebrow = context.type === "washing" && context.plantCode
+    var isWashingPlant = context.type === "washing" && !!context.plantCode;
+    var headerEyebrow = isWashingPlant
       ? '<p class="ep-calendar__eyebrow ep-calendar__eyebrow--plant">' +
-        '<span class="ep-calendar__plant-name">' +
-          escape(plant && (plant.plantName || plant.displayName) || context.plantCode) + '</span>' +
         '<span class="ep-calendar__plant-code">' + escape(context.plantCode) + '</span></p>'
       : '<p class="ep-calendar__eyebrow">' + (context.plantCode ? "Plant view" : "Views") + '</p>';
     var subtitle = "";
@@ -2705,7 +2704,8 @@
         " Entries are saved records on their scheduled date.</p>";
     host.innerHTML = '<div class="ep-calendar">' +
       '<header class="ep-calendar__head"><div>' + headerEyebrow +
-        '<h1>' + escape(typeLabel) + '</h1>' + subtitleMarkup + '</div>' +
+        '<h1' + (isWashingPlant ? ' class="ep-calendar__head-title--quiet"' : '') + '>' +
+          escape(typeLabel) + '</h1>' + subtitleMarkup + '</div>' +
         '<div class="ep-calendar__head-actions">' +
         (context.fromPmOverview
           ? '<button type="button" class="ep-calendar__setup-button" data-calendar-action="return-to-pm-overview">Back to Preventive Maintenance</button>'
@@ -2725,7 +2725,7 @@
             ? global.Solar91RegisterIO.controls("pm", { canImport: canManagePMSetup() })
             : "") +
         '</div></header>' +
-        renderToolbar(state, context) +
+        (context.type === "washing" ? "" : renderToolbar(state, context)) +
         '<div class="ep-calendar__monthbar">' +
         '<div class="ep-calendar__month-nav"><button type="button" data-calendar-action="previous" aria-label="' +
           (state.span === "week" ? "Previous week" : "Previous month") + '">‹</button>' +
@@ -2946,10 +2946,14 @@
   }
 
   function loadEvents(host, state, context, keepRecord) {
-    state.loading = true;
-    state.loaded = false;
+    // A reload that keeps the day sheet open refreshes in place: the sheet and the month
+    // behind it stay on screen with the data they already have until the new data lands.
+    // Blanking them first takes the sheet off the screen and puts it back, which is what
+    // made a reviewer reopen it for every date they approved.
+    var quiet = keepRecord === true && state.loaded && !!state.washingPlant;
+    state.loading = !quiet;
+    state.loaded = quiet;
     state.error = "";
-    state.events = [];
     state.truncated = 0;
     state.liveWashing = !!(
       context.type === "washing" &&
@@ -2957,10 +2961,13 @@
       global.Solar91PortalAPI &&
       global.Solar91PortalAPI.isPortalRoute()
     );
-    state.washingPlant = null;
+    if (!quiet) {
+      state.events = [];
+      state.washingPlant = null;
+      state.washingReports = [];
+      state.washingSetup = null;
+    }
     state.washingNotConfigured = false;
-    state.washingReports = [];
-    state.washingSetup = null;
     state.extraOpen = false;
     state.extraEditId = "";
     state.extraDeleteConfirmId = "";
@@ -2978,8 +2985,10 @@
       state.recordDrafts = {};
       state.recordEdit = null;
     }
-    state.washingDataToday = "";
-    state.tooltips = {};
+    if (!quiet) {
+      state.washingDataToday = "";
+      state.tooltips = {};
+    }
     state.requestId += 1;
     var requestId = state.requestId;
     renderView(host, state, context);

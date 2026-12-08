@@ -82,7 +82,6 @@
   font-size: 22px;
   letter-spacing: 0.04em;
 }
-.ep-calendar__plant-name { color: var(--ep-text-strong); }
 .ep-calendar__plant-code { color: var(--ep-accent-strong); }
 
 .ep-calendar__head h1 {
@@ -90,6 +89,19 @@
   color: var(--ep-text-strong);
   font-size: var(--ep-fs-2xl);
   line-height: var(--ep-lh-tight);
+}
+
+/* The Module Cleaning plant calendar shows the plant code alone. The heading stays in the
+   document for screen readers and the page outline, off screen. */
+.ep-calendar__head h1.ep-calendar__head-title--quiet {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .ep-calendar__subtitle {

@@ -43,6 +43,7 @@ WashingExceptionReason = Literal[
     "Machine breakdown",
     "Access restriction",
     "Safety stand-down",
+    "Cycle Gap",
     "Other",
 ]
 

@@ -776,6 +776,15 @@ class WorkCategory(Base, TimestampMixin):
     * ``default_units`` — how many of these a plant typically has. Only a default for the
                           per-plant unit configuration (``pm_unit_config``), never a limit.
     * ``code``          — your own identifier for the category, if you use one.
+    * ``issue_group``   — the reporting grouping the CEO's register is read by: Generation Loss,
+                          Future Generation Loss, Communication Issue, Irrigation Issue or Non
+                          Generation Related Issue. This is NOT the escalation taxonomy in
+                          ``app/issues/priority.py``; the two deliberately disagree (Modules
+                          cleaning escalates as LOW_EQUIPMENT but reports as Generation Loss,
+                          CCTV escalates as MANUAL_EQUIPMENT but reports as Communication Issue).
+                          Changing one must never be done by editing the other: priority.py sets
+                          SLA deadlines on every open issue. NULL = not grouped, which is a normal
+                          state; the register still shows the issue under "All categories".
     """
     __tablename__ = "work_categories"
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -789,6 +798,8 @@ class WorkCategory(Base, TimestampMixin):
     pm_parts: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
     default_units: Mapped[int | None] = mapped_column(Integer)
     area: Mapped[str | None] = mapped_column(String(60))      # "Plant side" / "GSS side", for the PM cycle
+    # Reporting grouping only; see the class docstring. Migration 067.
+    issue_group: Mapped[str | None] = mapped_column(String(60))
     notes: Mapped[str | None] = mapped_column(Text)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
