@@ -869,12 +869,14 @@
       }
       const fd=new FormData(form), action=submit?'submit':ev.submitter?.value;
       if(!action)return;
-      // Approving counts the activity as completed and moves the month's sequence on, and
-      // un-approving takes that back. Both are one button press away from a decision somebody
-      // else reads as final, so each one is confirmed before it is sent.
+      // Approve PM is the one button here that acts on a single press: its reason field is
+      // optional, and the press counts the activity as completed and moves the month's
+      // sequence on. So it asks first. Return and "Approve returned as-is" are not asked
+      // about -- each already makes you type a reason, which no mis-click gets past.
+      // Un-approving asks because the answer carries something worth reading at that
+      // moment: nothing recorded is lost.
       const confirmText={
         approve:'Approve this PM record?\n\n'+a.equipment_id+' · '+dlabel(a.date)+'\n\nIt is counted as completed once approved.',
-        approve_returned:'Approve this returned PM as it stands?\n\n'+a.equipment_id+' · '+dlabel(a.date),
         unapprove:'Withdraw the approval of this PM?\n\n'+a.equipment_id+' · '+dlabel(a.date)+'\n\nIt goes back to the approval queue. Nothing recorded is deleted.'
       }[action];
       if(confirmText&&!global.confirm(confirmText))return;

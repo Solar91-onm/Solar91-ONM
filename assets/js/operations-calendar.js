@@ -2212,7 +2212,10 @@
     global.Solar91PortalAPI.request(
       "/api/photos?link=washing_draft&link_id=" +
       encodeURIComponent(state.washingPlant.plant_id + "|" + reportDate) +
-      "&phase_slots=true&window=all&limit=4&meta=false"
+      // Four Before and four After, the same eight a saved entry carries. Asking for four
+      // returned the four newest, so once the After set started the Before photos dropped out
+      // of the sheet and read as never saved.
+      "&phase_slots=true&window=all&limit=8&meta=false"
     ).then(function (result) {
       if (!active || active.host !== host || active.state !== state) return;
       state.recordPhotos[draftId] = (result.items || []).map(function (photo) {

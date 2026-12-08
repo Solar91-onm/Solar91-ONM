@@ -75,7 +75,11 @@ def test_declining_the_question_sends_nothing(chromium):
 
 
 def test_returning_for_correction_is_not_gated_by_the_question(chromium):
-    """Returning already demands a written reason; a second prompt would only be in the way."""
+    """A button you must write a sentence to reach cannot be mis-clicked, so it is not asked about.
+
+    The same holds for "Approve returned activity as-is", which is covered where it lives, in
+    tests/test_pm_checklist_v2.py. Only Approve PM acts on a single press: its reason is optional.
+    """
     page = _panel(chromium, status="Pending approval", role="O&M Head", can_review=True)
     try:
         page.fill("[data-pmx-action-form] textarea", "Photographs do not match the checkpoint")

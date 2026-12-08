@@ -8,18 +8,20 @@ from __future__ import annotations
 import base64
 from io import BytesIO
 import json
+import logging
 import re
 from sqlalchemy import Text
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi.routing import APIRoute
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from PIL import Image, ImageDraw
 from sqlalchemy import and_, case, cast, func, or_, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError, TimeoutError as DBPoolTimeout
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -35,7 +37,64 @@ from app.photos.retention import (
 from app.storage.service import SupabaseStorage
 from app.storage.usage import adjust_bucket_usage, bucket_usage_bytes
 
-router = APIRouter(prefix="/api/photos", tags=["Photo Intelligence"])
+def _reference() -> str:
+    """Six characters the engineer can read out and the log can be searched for."""
+    return uuid.uuid4().hex[:6].upper()
+
+
+def _handled_elsewhere(error: Exception) -> bool:
+    """Database faults that already have a better answer than anything written here.
+
+    A missing table or column is an administrator's problem and the portal names the migration
+    to run; an exhausted pool is a "retry shortly". Both come from app.main's handler, so they
+    are left to it. Imported inside the call because app.main imports this module.
+    """
+    if isinstance(error, DBPoolTimeout):
+        return True
+    from app.main import _is_missing_core_table, _missing_schema_object
+
+    text = str(getattr(error, "orig", error)).lower()
+    return _is_missing_core_table(text) or _missing_schema_object(text) is not None
+
+
+class _PhotoRoute(APIRoute):
+    """No photo action ever answers "The database operation could not be completed."
+
+    That sentence is app.main's catch-all for any unrecognised database error. On a photo it is
+    the worst possible answer: the site engineer is holding evidence they cannot save, the words
+    suggest the whole portal is broken, and afterwards nothing connects what they saw to a line
+    in the server log. Every route on this router -- uploading, deleting, relinking a checkpoint,
+    clearing storage -- instead logs the driver's own error against a short reference and gives
+    the engineer that reference. The faults that already have a better answer are left alone.
+    """
+
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+
+        async def guarded(request: Request):
+            try:
+                return await handle(request)
+            except SQLAlchemyError as error:
+                if _handled_elsewhere(error):
+                    raise
+                reference = _reference()
+                logging.getLogger("solar91.photos").exception(
+                    "Photo database failure ref=%s sqlstate=%s constraint=%s method=%s path=%s",
+                    reference, getattr(getattr(error, "orig", None), "sqlstate", None)
+                    or getattr(getattr(error, "orig", None), "pgcode", None),
+                    getattr(getattr(getattr(error, "orig", None), "diag", None), "constraint_name", None),
+                    request.method, request.url.path,
+                )
+                raise HTTPException(
+                    503,
+                    "This photo action could not be completed. Try it again; if it keeps failing, "
+                    f"give your O&M Head reference {reference}.",
+                ) from error
+
+        return guarded
+
+
+router = APIRouter(prefix="/api/photos", tags=["Photo Intelligence"], route_class=_PhotoRoute)
 CATEGORIES = {"issue", "pm", "washing", "inventory", "safety", "other"}
 LINK_TYPES = {"issue", "pm", "washing", "washing_draft", "inventory"}
 EXTENSIONS = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
@@ -1238,6 +1297,31 @@ def _existing_submission(db: Session, user: User, submission: uuid.UUID, plant: 
     return [_row(r, plant) for r in rows]
 
 
+def _photo_database_failure(error: Exception, *, user: User, plant: Plant, kind: str | None,
+                            ref: str | None, phase: str | None, slot: int | None) -> HTTPException:
+    """Name a photo-upload database failure so it can be found afterwards.
+
+    The portal's global SQLAlchemy handler answers every database error with one sentence --
+    "The database operation could not be completed." -- which tells the site engineer nothing and
+    leaves nobody able to say afterwards which upload it was. The driver's own error code, the
+    constraint it tripped and the upload's details go to the log against a short reference, and
+    the engineer is given that reference. One failed photo then names one log line.
+
+    Only identifiers go to the log: no photo, no file contents, no email address.
+    """
+    reference = _reference()
+    orig = getattr(error, "orig", None)
+    sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    constraint = getattr(getattr(orig, "diag", None), "constraint_name", None)
+    logging.getLogger("solar91.photos").exception(
+        "Photo upload database failure ref=%s sqlstate=%s constraint=%s user_id=%s role=%s "
+        "plant=%s link_type=%s link_id=%s phase=%s slot=%s",
+        reference, sqlstate, constraint, user.id, user.role, plant.site_code, kind, ref, phase, slot,
+    )
+    return HTTPException(503, "This photo could not be saved. Try it again; if it keeps failing, "
+                              f"give your O&M Head reference {reference}.")
+
+
 @router.post("", status_code=201, dependencies=[Depends(require_csrf)])
 def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(get_current_user)],
                   plant_id: uuid.UUID = Form(...), category: str = Form(...), description: str = Form(""),
@@ -1744,7 +1828,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
         if cleared_after_ids:
             response["cleared_photo_ids"] = cleared_after_ids
         return response
-    except IntegrityError:
+    except IntegrityError as error:
         # the same submission finished first in a parallel request: keep that one, discard this copy
         db.rollback()
         storage.remove(uploaded)
@@ -1771,7 +1855,9 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                     409,
                     f"{phase.capitalize()} photo {slot} was already saved by another upload; "
                     "reopen the day to see it")
-        if saved is None: raise
+        if saved is None:
+            raise _photo_database_failure(error, user=user, plant=plant, kind=kind, ref=ref,
+                                          phase=phase, slot=slot) from error
         response = {"records": saved, "persisted": True, "duplicate": True}
         if pm_tracking_activity:
             response["pm_photo_count"] = int(db.scalar(select(func.count(SitePhoto.id)).where(
@@ -1783,6 +1869,13 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                     entry for entry in (issue.legacy_payload or {}).get("evidence", []) if isinstance(entry, dict)
                 ]) if issue else 0)
         return JSONResponse(response, status_code=200)
+    except SQLAlchemyError as error:
+        # Any other database failure during the final write. Same treatment: the cause is logged
+        # with the upload's details, and the engineer gets a reference rather than a dead end.
+        db.rollback()
+        storage.remove(uploaded)
+        raise _photo_database_failure(error, user=user, plant=plant, kind=kind, ref=ref,
+                                      phase=phase, slot=slot) from error
     except Exception:
         db.rollback()
         storage.remove(uploaded)
