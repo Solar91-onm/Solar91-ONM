@@ -8,6 +8,11 @@ PM_CHECKPOINT_SLOTS and WASHING_SLOTS. Nothing connected the two, so raising a c
 shipping ahead of a migration) produced an upload that every engineer could start and no
 engineer could finish.
 
+Since 2026-12-09 both constants are 2, and the constraint (042 plus 060, 061 and 068, all
+applied) is deliberately wider than that: rows recorded while three or four slots were offered
+must stay valid. So the direction that matters is one-way -- the constraint must accept every
+slot the application writes, and the application must never write a slot above it.
+
 These tests build a table carrying the constraint exactly as the newest migration defines it and
 try the inserts the application actually makes, so they fail on the mismatch rather than on a
 sentence in a file. SQLite enforces CHECK constraints, which is what makes this possible without
@@ -78,12 +83,23 @@ ACCEPTED = (
     + [("issue", None, None, None), ("pm", None, None, None), ("inventory", None, None, None)]
 )
 
-# Slots nothing may write. A ceiling that only the form applies is not a ceiling.
+# The widest slot any migration has ever permitted. The constraint is deliberately wider than
+# the configured sets: PM took three photographs per phase and Module Cleaning four for a
+# period, and those rows are evidence that must stay valid and readable. The ceiling the portal
+# applies today is the API's -- PM_CHECKPOINT_SLOTS and WASHING_SLOTS -- not the constraint's;
+# tests/test_photo_storage_budget.py proves the API refuses a slot above the set.
+HISTORICAL_CEILING = 4
+
+# Slots no database may accept, whatever the configured sets are: above every allowance any
+# migration has granted, below the first slot, or a PM slot above 2 with no checkpoint named.
 REFUSED = [
-    ("washing", "before", WASHING_SLOTS + 1, None),
-    ("washing_draft", "after", WASHING_SLOTS + 1, None),
-    ("pm", "before", PM_CHECKPOINT_SLOTS + 1, "item-1"),
+    ("washing", "before", HISTORICAL_CEILING + 1, None),
+    ("washing_draft", "after", HISTORICAL_CEILING + 1, None),
+    ("pm", "before", HISTORICAL_CEILING, "item-1"),
     ("washing", "before", 0, None),
+    ("washing", "before", -1, None),
+    ("issue", "before", 3, None),
+    ("inventory", "before", 3, None),
 ]
 
 PROBE = """
@@ -146,10 +162,23 @@ def test_the_constraint_accepts_every_slot_the_portal_writes(sqlite_probe):
     )
 
 
-def test_the_constraint_refuses_a_slot_beyond_the_configured_sets(sqlite_probe):
+def test_the_constraint_refuses_a_slot_beyond_every_allowance_any_migration_granted(sqlite_probe):
     outcome = dict(_probe(sqlite_probe))
     allowed = [combination for combination in REFUSED if outcome[combination]]
-    assert not allowed, f"{SOURCE} permits slots the application never writes: {allowed}"
+    assert not allowed, f"{SOURCE} permits slots no migration ever granted: {allowed}"
+
+
+def test_the_configured_sets_stay_within_what_the_constraint_permits():
+    """The app may narrow the slot sets; it may never widen past the live constraint.
+
+    The constraint is the outer limit and only a migration moves it. Raising a constant above
+    it produces an upload every engineer can start and no engineer can finish, which is the
+    failure this file exists for.
+    """
+    assert PM_CHECKPOINT_SLOTS <= HISTORICAL_CEILING, (
+        "raising PM_CHECKPOINT_SLOTS needs a migration widening site_photos_slot_check first")
+    assert WASHING_SLOTS <= HISTORICAL_CEILING, (
+        "raising WASHING_SLOTS needs a migration widening site_photos_slot_check first")
 
 
 def test_pm_checkpoint_slots_need_their_checkpoint_id(sqlite_probe):
@@ -178,11 +207,24 @@ def test_the_number_the_browser_uses_is_the_number_the_api_enforces():
 
 
 def test_the_module_cleaning_sheet_offers_exactly_the_slots_the_api_accepts():
+    """WASHING_SLOTS in operations-calendar.js is the same rule as WASHING_SLOTS, written twice.
+
+    The sheet draws its slots from one list built from that number, for the draft and for the
+    saved record alike. A literal slot list in either grid is what this refuses: the sheet
+    offering a slot the upload API rejects is a cleaning day no engineer can finish.
+    """
     source = (ROOT / "assets" / "js" / "operations-calendar.js").read_text(encoding="utf-8")
-    expected = "[" + ", ".join(str(slot) for slot in range(1, WASHING_SLOTS + 1)) + "]"
-    assert source.count(expected + ".map(function (slot)") == 2, (
-        f"the Record sheet must draw slots {expected} for both the draft and the saved record"
+    match = re.search(r"var WASHING_SLOTS = (\d+);", source)
+    assert match, "operations-calendar.js must declare WASHING_SLOTS"
+    assert int(match.group(1)) == WASHING_SLOTS, (
+        "the Record sheet offers a different number of photo slots than the upload API accepts; "
+        "a cleaning day becomes impossible to complete for whichever is larger"
     )
+    assert source.count("WASHING_SLOT_LIST.map(function (slot)") == 2, (
+        "both grids -- the draft and the saved record -- must draw WASHING_SLOT_LIST"
+    )
+    for literal in ("[1, 2].map(function (slot)", "[1, 2, 3, 4].map(function (slot)"):
+        assert literal not in source, f"a literal slot list is a second rule: {literal}"
 
 
 PG_URL = os.environ.get("SOLAR91_PG_TEST_URL", "")

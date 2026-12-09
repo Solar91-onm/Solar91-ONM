@@ -4,6 +4,11 @@ Three pieces of work, all driven by measurement against the running portal rathe
 reading stylesheets. Nothing here changes a business rule, a permission, an API response shape
 or a retention policy. One database migration is required and is **not applied**.
 
+> **Superseded on 2026-12-09, photo counts only.** The approved requirement is now **two** Before
+> and **two** After photographs for a PM checkpoint and for a Module Cleaning day — see
+> "Photograph counts reduced to two" at the end of this file. Everything else here still stands.
+> Sections 1 and 2 below record the state of the code before that change.
+
 ## 1. Module Cleaning photographs failed from the third one on
 
 - `site_photos.slot` is governed by one CHECK constraint, `site_photos_slot_check`. Migration
@@ -66,8 +71,8 @@ errors.** What the sweep did find, and what each fix was:
 | Settings → equipment responsibility | Active, status and Edit/Save 49–323px outside the table, unreachable, between roughly 800px and 1100px | `overflow: hidden auto` clipped the surplus with no gesture to reach it | `overflow: auto`, the pattern the portal's other wide registers use (`assets/css/settings.css`) |
 | Design / MDL | "Not added" 8–20px outside its numeric cell | `white-space: nowrap` on a two-word label | that one variant wraps (`assets/css/design.css`) |
 | 27 controls across the registers | tap targets 20–39px tall, two of them 13–14px wide | the 44px floor in `mobile-density.css` and `mobile-polish.css` named the PM and calendar controls, not the registers beside them | `mobile-polish.css` section 10 names each measured control; two icon controls pinned inside a row grow their hit area through an `::after` instead of their box, so nothing moves on screen |
-| PM Record checklist, 320px | the three After slot buttons 34px past the right edge of a 320px screen, reachable only by scrolling the modal body sideways | a `fieldset` defaults to `min-inline-size: min-content`, so the record form's groups refused to shrink below 363px; the side panel's fieldsets already carry the reset, the modal's did not | `.s91pm-modal-body fieldset{min-width:0}` (`assets/css/pm-tracking.css`); the slot columns then measure 80px each and the grid ends 35px inside the edge |
-| PM Record checklist, checkpoint header | after that reset, the "0/3 Before · 0/3 After" count reached 351px on a 320px screen and was clipped by the group card's own `overflow: hidden` | the label and the count are both unbreakable and together need more room than the narrowed group gives (270px at 320px, 310px at 360px) | the pair wraps on a phone and stays on one line from 768px up (`assets/css/mobile-polish.css`) |
+| PM Record checklist, 320px | the After slot buttons 34px past the right edge of a 320px screen, reachable only by scrolling the modal body sideways | a `fieldset` defaults to `min-inline-size: min-content`, so the record form's groups refused to shrink below 363px; the side panel's fieldsets already carry the reset, the modal's did not | `.s91pm-modal-body fieldset{min-width:0}` (`assets/css/pm-tracking.css`); the slot columns then measure 80px each and the grid ends 35px inside the edge |
+| PM Record checklist, checkpoint header | after that reset, the "0/3 Before · 0/3 After" count (two slots per phase today) reached 351px on a 320px screen and was clipped by the group card's own `overflow: hidden` | the label and the count are both unbreakable and together need more room than the narrowed group gives (270px at 320px, 310px at 360px) | the pair wraps on a phone and stays on one line from 768px up (`assets/css/mobile-polish.css`) |
 | Dashboard unit label, PM cell status line | 10px and 10.4px, under the 11px floor section 1 sets | hard-coded sizes that escape the token scale | raised to 12.5px (`assets/css/mobile-polish.css`) |
 | App shell and sidebar | `height: 100vh` is taller than the visible viewport while a mobile browser shows its toolbars | a fixed viewport unit | paired `100vh` then `100dvh`, the convention the mobile drawer already uses (`assets/css/layout.css`) |
 
@@ -105,10 +110,11 @@ overflow. No desktop column, calculation, workflow, permission or chart was chan
   offered exactly its own routes; permissions are never widened to simplify navigation), the
   drawer, browser back and forward, the photo-capture surfaces, overlay scroll lock, and the
   deep surfaces above held to the whole layout contract at 360px and 390px.
-- `tests/test_washing_photo_round_trip.py` — each of the four Before and four After slots on its
-  own, the Before-before-After rule, an idempotent resend, replacement leaving one row and no
-  orphan object, a database failure leaving no row and no orphan followed by a successful retry,
-  and the day's eight drafts moving onto the saved entry and reading back from it.
+- `tests/test_washing_photo_round_trip.py` — each Before and each After slot of a cleaning day on
+  its own, parametrised over `WASHING_SLOTS`; the Before-before-After rule, an idempotent resend,
+  replacement leaving one row and no orphan object, a database failure leaving no row and no
+  orphan followed by a successful retry, and the day's drafts moving onto the saved entry and
+  reading back from it.
 - `tests/test_photo_slot_constraint_contract.py` — the newest migration's CHECK expression is
   extracted from `database/migrations/` and exercised with every combination the portal writes.
 - `tests/test_pm_request_cache.py` — see below.
@@ -132,3 +138,42 @@ No N+1 was found: with the portfolio grown from 2 plants to 12, the SQL statemen
 of the eleven hottest endpoints was unchanged. Query counts and timings were taken on SQLite
 test data — the statement counts are the real numbers the ORM issues, the milliseconds are not
 production latency.
+
+## Photograph counts reduced to two (2026-12-09)
+
+The approved requirement changed: a PM checkpoint takes **two** Before and **two** After
+photographs, and a Module Cleaning day takes **two** Before and **two** After. Section 2 above
+recorded three for PM, and section 1 four per phase for cleaning; both are superseded.
+
+Still one number per workflow, in the same two places as before:
+
+| Workflow | Number | Read by |
+| --- | --- | --- |
+| PM checkpoint | `PM_CHECKPOINT_SLOTS = 2` in `app/photos/router.py` | the upload API, the per-checkpoint ceiling, the submission gate in `app/pmplan/tracking.py`, and `PM_SLOTS` in `assets/js/pm-tracking.js` |
+| Module Cleaning day | `WASHING_SLOTS = 2` in `app/photos/router.py` | the upload API, the auto-slot picker in `app/scheduled/router.py`, the missing-evidence list in `app/scheduled/washing_cycles.py`, and `WASHING_SLOTS` in `assets/js/operations-calendar.js` |
+
+What this does **not** do:
+
+- **No migration, and none needed.** Slots 1 and 2 are what migration 042 already permits on
+  every database, so lowering the counts cannot be refused by the CHECK constraint. Migrations
+  060, 061 and 068 widened it to slots 3 and 4; 068 was applied by hand on 2026-12-09, just
+  before this change. It stays applied and stays harmless: the predicate only widens, every row
+  the portal writes today passes it, and rows recorded under the earlier requirement remain
+  valid because of it. **Do not roll it back** to narrow the column to slots 1-2 — any row
+  already in slot 3 or 4 would make the constraint invalid. `scripts/check_photo_slot_constraint.py`
+  now reads the configured sets, so it reports a two-slot portal as covered on any database
+  carrying 042.
+- **No evidence is hidden or deleted.** A PM checkpoint photographed in slot 3 still appears in
+  the recorded-PM gallery, which lists saved photographs rather than slots. A cleaning day
+  recorded with three or four per phase shows the surplus on the Record sheet under
+  "Before · earlier" / "After · earlier", read-only: no Replace, no Remove, no capture control.
+  The sheet still requests eight photographs per day (`WASHING_PHOTO_FETCH`) so an older day
+  loads in full.
+- **No retention, permission or workflow rule changes.**
+
+`MAX_CHECKPOINT_PHOTOS` is `PM_CHECKPOINT_SLOTS * 2`, now four, and a checkpoint recorded while
+three slots per phase were offered carries six. That ceiling therefore forbids **growth**, never
+replacement: it is never lower than what the checkpoint held when the request arrived, so a
+retake of one of those six photographs is accepted and a seventh is not. Without that, an older
+record would have become uneditable because the rule changed under it. Submission is unaffected
+either way: the gate asks for two Before and two After, which such a checkpoint already has.

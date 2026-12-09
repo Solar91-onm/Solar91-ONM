@@ -808,14 +808,70 @@ def test_pm_retake_before_clears_after_slot(client, db):
     assert len(StorageStub.objects) == PM_CHECKPOINT_SLOTS * 2
 
 
-def test_cleaning_confirmation_requires_eight_slots_when_photo_policy_applies():
+def test_a_checkpoint_recorded_under_the_old_count_can_still_be_retaken(client, db):
+    """An older PM record keeps its photographs and stays editable; it just cannot grow.
+
+    PM took three photographs per phase for a period, so a checkpoint from then carries six
+    while the rule is now four. Holding it to four would refuse a retake of one of its own
+    photographs and make an older record uneditable because the rule changed under it. The
+    ceiling forbids growth, not replacement.
+    """
+    from app.pmplan.tracking import PMTrackingActivity, CHECKLISTS, _checklist_item_id
+    from app.core.timeutil import business_today
+    from app.photos.router import MAX_CHECKPOINT_PHOTOS
+
+    login_user(client, db, role='O&M Head')
+    p = plant(db, 'Older count')
+    a = PMTrackingActivity(plant_id=p.id, equipment='Inverter', equipment_id='INV 1',
+                           scheduled_on=business_today())
+    db.add(a); db.commit()
+    item = _checklist_item_id(a.id, CHECKLISTS['Inverter'][0])
+
+    # Six rows in slots 1-3 of both phases, written straight to the table: the API refuses slot
+    # 3 now, which is the point -- this is a row only the earlier rule could have produced.
+    legacy = {}
+    for phase in ('before', 'after'):
+        for slot in (1, 2, 3):
+            row = SitePhoto(plant_id=p.id, link_type='pm', link_id=str(a.id), category='pm',
+                            checklist_item_id=item, phase=phase, slot=slot,
+                            storage_path=f'legacy/{phase}-{slot}.jpg',
+                            thumbnail_path=f'legacy/{phase}-{slot}-thumb.jpg',
+                            uploader_name='Earlier Engineer', file_name=f'{phase}-{slot}.jpg',
+                            content_type='image/jpeg', size_bytes=1000, thumbnail_size_bytes=100,
+                            width=480, height=360)
+            db.add(row); db.flush()
+            legacy[(phase, slot)] = str(row.id)
+    db.commit()
+    assert db.query(SitePhoto).count() == 6 > MAX_CHECKPOINT_PHOTOS
+
+    payload = {'plant_id': str(p.id), 'category': 'pm', 'link_type': 'pm', 'link_id': str(a.id),
+               'checklist_item_id': item, 'phase': 'after', 'slot': '1'}
+
+    # A retake of its own After slot 1 is allowed: the count does not grow.
+    retake = client.post('/api/photos', data={**payload, 'replace_photo_id': legacy[('after', 1)]},
+                         files=[photo_file()])
+    assert retake.status_code == 201, retake.text
+    assert retake.json()['records'][0]['id'] != legacy[('after', 1)]
+    assert db.query(SitePhoto).count() == 6, 'a replacement must not add a row'
+    # The photographs in slot 3 are untouched: older records stay as they are.
+    assert db.query(SitePhoto).filter(SitePhoto.slot == 3).count() == 2
+
+    # Growth is still refused. Every configured slot is occupied, so a further photograph has
+    # nowhere to go, and the ceiling refuses it before the slot does.
+    extra = client.post('/api/photos', data=payload, files=[photo_file()])
+    assert extra.status_code == 409, extra.text
+    assert db.query(SitePhoto).count() == 6
+
+
+def test_cleaning_confirmation_requires_every_slot_when_photo_policy_applies():
+    from app.photos.router import WASHING_SLOT_TUPLE, WASHING_SLOTS
     from app.scheduled.washing_cycles import _missing_photo_kinds
     from datetime import datetime, timedelta, timezone
     from types import SimpleNamespace
     report = SimpleNamespace(job_status='Done', tables_cleaned=10, is_extra=False, created_at=datetime.now(timezone.utc), report_date=datetime.now(timezone.utc).date(), evidence=[])
     assert _missing_photo_kinds(report, 10) == []
-    assert len(_missing_photo_kinds(report, 10, True)) == 8
-    report.evidence = [{'kind':phase,'slot':slot,'photo_id':str(uuid.uuid4())} for phase in ('before','after') for slot in (1,2,3,4)]
+    assert len(_missing_photo_kinds(report, 10, True)) == WASHING_SLOTS * 2
+    report.evidence = [{'kind':phase,'slot':slot,'photo_id':str(uuid.uuid4())} for phase in ('before','after') for slot in WASHING_SLOT_TUPLE]
     assert _missing_photo_kinds(report, 10, True) == []
     report.report_date -= timedelta(days=4)
     assert _missing_photo_kinds(report, 10, True) == []

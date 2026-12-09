@@ -1,6 +1,20 @@
 -- Migration 068: Module Cleaning DRAFT photos need the same four slots as a saved entry.
 --
--- STATUS: NOT APPLIED. Nothing in this repository applies it automatically — scripts/migrate.py
+-- STATUS: APPLIED by hand on 2026-12-09, and no longer needed by the application from the same
+-- day. The approved requirement became two Before and two After photographs for a Module
+-- Cleaning day, so WASHING_SLOTS = 2 in app/photos/router.py and nothing writes slot 3 or 4 at
+-- all. Slots 1 and 2 are what migration 042 already permits, so the defect described below can
+-- no longer occur.
+--
+-- Leaving this applied is correct and costs nothing: the predicate only WIDENS what the column
+-- accepts, so every row the portal writes today still passes it, and days recorded while four
+-- slots were offered stay valid rows that the Record sheet still shows (read-only, under
+-- "Before · earlier" / "After · earlier"). DO NOT roll it back to narrow the column to slots
+-- 1-2: any row already in slot 3 or 4 would make the constraint invalid. If the four-photo
+-- requirement is ever restored, nothing has to be applied again.
+-- See docs/MOBILE_LAYOUT_AND_PHOTO_SLOT_AUDIT.md, "Photograph counts reduced to two".
+--
+-- Nothing in this repository applies it automatically — scripts/migrate.py
 -- refuses to run against a populated database, and no deploy step runs migrations. Apply it by
 -- hand on a backed-up staging database first, per docs/RENDER_DEPLOYMENT_RUNBOOK.md
 -- ("Database migration safety").

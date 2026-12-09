@@ -1,12 +1,13 @@
 from datetime import date, timedelta
 
+from app.photos.router import WASHING_SLOTS
 from tests import conftest
 from tests.test_washing_cycles import BASE, _plant, _setup_cycle_users
 from tests.test_washing_day_evidence import _engineer, _photo
 from tests.test_washing_cycles import _stub_washing_storage
 
 
-def test_plant_photo_policy_is_optional_and_when_enabled_requires_eight_slots(client, db, monkeypatch):
+def test_plant_photo_policy_is_optional_and_when_enabled_requires_every_slot(client, db, monkeypatch):
     _stub_washing_storage(monkeypatch)
     plant = _plant(db)
     head, assignee = _setup_cycle_users(client, db, plant)
@@ -24,12 +25,12 @@ def test_plant_photo_policy_is_optional_and_when_enabled_requires_eight_slots(cl
     assert report.status_code == 200, report.text
     row = report.json()
     assert row["photos_required"] is True
-    assert len(row["missing_photo_slots"]) == 8
+    assert len(row["missing_photo_slots"]) == WASHING_SLOTS * 2
     conftest._CURRENT_USER = head
     review = f"{BASE}/daily-reports/{row['id']}/review"
     assert client.post(review, json={"decision": "Confirm"}).status_code == 409
     for kind in ("before", "after"):
-        for _ in range(4):
+        for _ in range(WASHING_SLOTS):
             assert _photo(client, row["id"], kind).status_code == 200
     assert client.post(review, json={"decision": "Confirm"}).status_code == 200
     assert client.put(url, json={"required": False}).status_code == 200

@@ -402,9 +402,12 @@
   }
   function pointSlot(a,id,phase,slot){return (a.photo_slots||[]).find(p=>p.item_id===id&&p.phase===phase&&Number(p.slot)===Number(slot));}
   // Before/After photos per PM checkpoint. Must match PM_CHECKPOINT_SLOTS
-  // in app/photos/router.py, which enforces it server-side, and the highest PM slot the
-  // site_photos_slot_check constraint permits (migration 060).
-  const PM_SLOTS=3, PM_SLOT_LIST=Array.from({length:PM_SLOTS},(_,i)=>i+1);
+  // in app/photos/router.py, which enforces it server-side, and must not exceed the highest PM
+  // slot the site_photos_slot_check constraint permits (migration 042 allows 1-2).
+  // TWO: a checkpoint takes two Before and two After photographs. A checkpoint recorded while a
+  // third slot was offered keeps that photograph; it is shown in the recorded-PM gallery, which
+  // lists every saved photograph rather than the slot grid.
+  const PM_SLOTS=2, PM_SLOT_LIST=Array.from({length:PM_SLOTS},(_,i)=>i+1);
   function phaseCount(a,id,phase){return PM_SLOT_LIST.filter(slot=>pointSlot(a,id,phase,slot)).length;}
   function phaseComplete(a,id,phase){return phaseCount(a,id,phase)===PM_SLOTS;}
   /* The O&M Head may waive checkpoint photos for a range of PM dates (Manage PM schedule →

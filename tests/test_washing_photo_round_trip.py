@@ -1,13 +1,14 @@
 """The whole Module Cleaning photo round trip, slot by slot, including the failure paths.
 
-Part of the brief that produced migration 068: prove that each of the four Before and four
-After slots can be filled, that a retry after a failure does not double-write or leave an
-orphan in Storage, that a repeated submission is idempotent rather than duplicated, and that
-the day's draft photos end up on the saved record and can be read back from it.
+Prove that each Before and each After slot of a cleaning day can be filled, that a retry
+after a failure does not double-write or leave an orphan in Storage, that a repeated submission
+is idempotent rather than duplicated, and that the day's draft photos end up on the saved record
+and can be read back from it.
 
-`tests/test_washing_draft_photo_recovery.py` covers the eight-photo draft listing and the
-reference-ID error messages; this file covers the slots, the retries and the hand-over to the
-saved entry, which were not under test.
+Every count here is derived from `WASHING_SLOTS` in `app/photos/router.py`, so changing how many
+photographs a cleaning day takes changes this file's expectations with it rather than breaking
+it. `tests/test_washing_draft_photo_recovery.py` covers the draft listing and the reference-ID
+error messages; this file covers the slots, the retries and the hand-over to the saved entry.
 """
 from __future__ import annotations
 
@@ -22,8 +23,14 @@ from app.core.timeutil import business_today
 from tests.conftest import login_user
 from tests.test_photo_live_api import StorageStub, photo_file, plant
 
-SLOTS = (1, 2, 3, 4)
+from app.photos.router import WASHING_SLOT_TUPLE, WASHING_SLOTS
+
+SLOTS = WASHING_SLOT_TUPLE
 PHASES = ("before", "after")
+# Every slot of both phases: what one cleaning day holds.
+PER_DAY = [(phase, slot) for phase in PHASES for slot in SLOTS]
+EXPECTED = sorted(PER_DAY)
+LAST = WASHING_SLOTS
 
 
 @pytest.fixture(autouse=True)
@@ -70,8 +77,8 @@ def upload(client, site, phase, slot, submission_id=None):
 def test_one_slot_of_one_phase_is_stored_against_the_right_day(client, db, site, phase, slot):
     """Each slot is checked on its own, so a failure names the slot that failed.
 
-    Slots 3 and 4 are the ones migration 061 widened for `washing` but not for `washing_draft`;
-    before migration 068 these four cases failed on the CHECK constraint on every database.
+    Parametrised over WASHING_SLOT_TUPLE, so every slot a cleaning day offers is covered and no
+    slot is covered that the upload API would refuse.
     """
     if phase == "after":
         # An After photo is evidence that a table was cleaned, so the portal requires the
@@ -108,22 +115,20 @@ def test_an_after_photo_needs_its_before_photo(client, db, site):
     assert len(db.scalars(select(SitePhoto)).all()) == 2
 
 
-def test_all_eight_slots_hold_eight_separate_photographs(client, db, site):
+def test_every_slot_of_a_day_holds_its_own_separate_photograph(client, db, site):
     for phase in PHASES:
         for slot in SLOTS:
             assert upload(client, site, phase, slot).status_code == 201, f"{phase} {slot}"
     rows = db.scalars(select(SitePhoto).where(SitePhoto.link_type == "washing_draft")).all()
-    assert sorted((r.phase, r.slot) for r in rows) == [
-        ("after", 1), ("after", 2), ("after", 3), ("after", 4),
-        ("before", 1), ("before", 2), ("before", 3), ("before", 4)]
+    assert sorted((r.phase, r.slot) for r in rows) == EXPECTED
     # Each photo is stored as its original plus a thumbnail, and nothing beyond that.
-    assert len(StorageStub.objects) == 16
+    assert len(StorageStub.objects) == len(PER_DAY) * 2
 
 
 def test_an_after_photo_never_displaces_the_before_photo_in_the_same_slot(client, db, site):
-    assert upload(client, site, "before", 3).status_code == 201
-    assert upload(client, site, "after", 3).status_code == 201
-    rows = db.scalars(select(SitePhoto).where(SitePhoto.slot == 3)).all()
+    assert upload(client, site, "before", LAST).status_code == 201
+    assert upload(client, site, "after", LAST).status_code == 201
+    rows = db.scalars(select(SitePhoto).where(SitePhoto.slot == LAST)).all()
     assert sorted(row.phase for row in rows) == ["after", "before"]
 
 
@@ -181,22 +186,22 @@ def test_a_database_failure_leaves_nothing_behind_and_the_retry_succeeds(client,
 
     monkeypatch.setattr(photos_router.Session, "flush", flaky_flush, raising=False)
 
-    failed = upload(client, site, "before", 4, str(uuid.uuid4()))
+    failed = upload(client, site, "before", LAST, str(uuid.uuid4()))
     assert failed.status_code >= 500, failed.text
     assert "The database operation could not be completed" in failed.text or "reference" in failed.text.lower()
     assert db.scalars(select(SitePhoto)).all() == [], "a failed upload must store no row"
     assert StorageStub.objects == {}, (
         f"a failed upload must leave no orphan in Storage; found {list(StorageStub.objects)}")
 
-    retried = upload(client, site, "before", 4, str(uuid.uuid4()))
+    retried = upload(client, site, "before", LAST, str(uuid.uuid4()))
     assert retried.status_code == 201, retried.text
-    assert retried.json()["records"][0]["slot"] == 4
+    assert retried.json()["records"][0]["slot"] == LAST
     assert len(db.scalars(select(SitePhoto)).all()) == 1
 
 
 # ── the draft becomes the record ────────────────────────────────────────────────
 
-def test_saving_the_day_moves_all_eight_photographs_onto_the_entry(client, db, site):
+def test_saving_the_day_moves_every_photograph_onto_the_entry(client, db, site):
     """Before and After are taken before the entry exists; saving must adopt both sets."""
     for phase in PHASES:
         for slot in SLOTS:
@@ -210,24 +215,20 @@ def test_saving_the_day_moves_all_eight_photographs_onto_the_entry(client, db, s
 
     report = db.scalar(select(WashingDailyReport).where(WashingDailyReport.plant_id == site.id))
     assert report is not None, "the day was not saved"
-    assert len(report.evidence or []) == 8, report.evidence
-    assert sorted((item["phase"], item["slot"]) for item in report.evidence) == [
-        ("after", 1), ("after", 2), ("after", 3), ("after", 4),
-        ("before", 1), ("before", 2), ("before", 3), ("before", 4)]
+    assert len(report.evidence or []) == len(PER_DAY), report.evidence
+    assert sorted((item["phase"], item["slot"]) for item in report.evidence) == EXPECTED
 
     # No draft is left dangling, and every photo now points at the report.
     assert db.scalars(select(SitePhoto).where(SitePhoto.link_type == "washing_draft")).all() == []
     relinked = db.scalars(select(SitePhoto).where(SitePhoto.link_type == "washing")).all()
-    assert len(relinked) == 8
+    assert len(relinked) == len(PER_DAY)
     assert {photo.link_id for photo in relinked} == {str(report.id)}
 
-    # Reopening the saved day returns all eight, which is what the engineer checks.
+    # Reopening the saved day returns every one, which is what the engineer checks.
     listed = client.get("/api/photos", params={
         "link": "washing", "link_id": str(report.id), "phase_slots": "true",
         "window": "all", "limit": 8, "meta": "false"})
     assert listed.status_code == 200, listed.text
     items = listed.json()["items"]
-    assert len(items) == 8
-    assert sorted((item["phase"], item["slot"]) for item in items) == [
-        ("after", 1), ("after", 2), ("after", 3), ("after", 4),
-        ("before", 1), ("before", 2), ("before", 3), ("before", 4)]
+    assert len(items) == len(PER_DAY)
+    assert sorted((item["phase"], item["slot"]) for item in items) == EXPECTED

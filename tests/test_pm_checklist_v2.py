@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select, event
 from app.core.models import Issue, SitePhoto
+from app.photos.router import PM_CHECKPOINT_SLOTS
 from app.pmplan import tracking
 from app.pmplan.checklist_templates import CHECKLISTS, GUIDANCE, LEGACY_CHECKLISTS, guidance_for
 from tests.conftest import login_user
@@ -214,19 +215,24 @@ def test_returned_engineer_can_resubmit_after_all_required_checkpoint_photos(chr
         page.set_content('<main id="host"></main>')
         for css in ('tokens.css','pm-tracking.css'):
             page.add_style_tag(path=str(ROOT/'assets/css'/css))
-        page.evaluate('''() => {
+        # The slot count is the API's, passed in rather than written again here: this test is
+        # about the gate -- one required photograph short keeps Submit disabled -- not about how
+        # many photographs a checkpoint takes.
+        page.evaluate('''(slots) => {
+          const slotList=Array.from({length:slots},(_,i)=>i+1);
           window.Solar91PortalFormat={escape:v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')};
           window.Solar91PortalNav={getState:()=>({activeView:'plant-sub',selectedPlant:'P1',selectedSubPage:'pm',pmCalendarOpen:true})};
           const checklist=[
             {id:'id1',task:'Check inverter cleanliness',result:'OK',note:''},
             {id:'id2',task:'Check cooling fan',result:'Not OK',note:'Fan noise recorded'}
           ];
+          // id1 (OK) is complete in both phases; id2 (Not OK) is one Before photo short.
           const activity={id:'a1',plant_id:'p1',equipment:'Inverter',equipment_id:'INV 1',date:'2026-12-01',
-            status:'Returned',label:'Returned',can_submit:true,photo_count:8,permission:'None',
+            status:'Returned',label:'Returned',can_submit:true,photo_count:slots*3-1,permission:'None',
             checklist,checks:checklist.map(c=>c.task),checklistItemIds:['id1','id2'],
             inspected_on:'2026-12-01',photo_slots:[
-              ...['before','after'].flatMap(phase=>[1,2,3].map(slot=>({item_id:'id1',phase,slot,photo_id:`id1-${phase}-${slot}`}))),
-              ...[1,2].map(slot=>({item_id:'id2',phase:'before',slot,photo_id:`id2-before-${slot}`}))
+              ...['before','after'].flatMap(phase=>slotList.map(slot=>({item_id:'id1',phase,slot,photo_id:`id1-${phase}-${slot}`}))),
+              ...slotList.slice(0,-1).map(slot=>({item_id:'id2',phase:'before',slot,photo_id:`id2-before-${slot}`}))
             ]};
           window.body={month:'2026-12',today:'2026-12-03',role:'Site Engineer',
             plants:[{id:'p1',site_code:'P1',name:'Test plant',configured:true}],
@@ -249,20 +255,23 @@ def test_returned_engineer_can_resubmit_after_all_required_checkpoint_photos(chr
             }
           };
           window.Solar91PortalToast={success:()=>{},error:()=>{},info:()=>{}};
-        }''')
+        }''', PM_CHECKPOINT_SLOTS)
         page.add_script_tag(path=str(ROOT/'assets/js/pm-tracking.js'))
         page.evaluate("Solar91PMTracking.show(document.getElementById('host'),{siteCode:'P1',calendar:true,initialMonth:'2026-12',eventId:'a1'})")
         page.get_by_role('button',name='Record PM').click()
         form=page.locator('[data-pmx-submit-form]')
         submit_button=form.get_by_role('button',name='Submit for approval')
         assert submit_button.is_disabled()
+        required=PM_CHECKPOINT_SLOTS*3
         progress=form.locator('[data-pmx-photo-progress]')
-        assert '8/9' in progress.inner_text()
+        assert f'{required-1}/{required}' in progress.inner_text()
 
-        missing=form.locator('[data-item-id="id2"][data-phase="before"][data-slot="3"][data-pmx-photo-btn]')
+        missing=form.locator(f'[data-item-id="id2"][data-phase="before"]'
+                             f'[data-slot="{PM_CHECKPOINT_SLOTS}"][data-pmx-photo-btn]')
         missing.click()
         page.wait_for_function('uploads.length===1')
-        page.wait_for_function("document.querySelector('[data-pmx-photo-progress]').textContent.includes('9/9')")
+        page.wait_for_function("progress => document.querySelector('[data-pmx-photo-progress]')"
+                               ".textContent.includes(progress)", arg=f'{required}/{required}')
         assert submit_button.is_enabled()
         form.get_by_role('button',name='Submit for approval').click()
         page.wait_for_function('saved.length===1')

@@ -19,7 +19,7 @@ import pytest
 from PIL import Image
 
 from app.core.models import Issue, Plant, SitePhoto, UserPlantAssignment, WashingConfig, WashingDailyReport
-from app.photos.router import PHOTO_STORAGE_FULL
+from app.photos.router import PHOTO_STORAGE_FULL, WASHING_SLOT_TUPLE, WASHING_SLOTS
 from tests.conftest import grant_assignee_plants, login_user
 from tests.test_photo_live_api import StorageStub
 
@@ -337,41 +337,47 @@ def test_replacing_a_slot_keeps_one_photo_and_removes_the_objects_it_replaced(cl
     assert len(StorageStub.objects) == 2
 
 
-def test_four_slots_per_phase_can_be_filled_and_a_fifth_is_refused(client, db):
-    head = login_user(client, db, role="O&M Head", name="Four Slot Head", email="four-slot-head@example.com")
-    plant = _plant(db, "BUD06", "Four Slot Plant")
+def test_every_slot_of_a_phase_can_be_filled_and_one_above_the_set_is_refused(client, db):
+    """The upload API, not the sheet, is the ceiling on Module Cleaning photographs.
+
+    WASHING_SLOTS is the whole rule: that many Before and that many After photographs for a
+    cleaning day. One slot above it is refused here, whatever the database's own CHECK
+    constraint still permits for days recorded under an earlier requirement.
+    """
+    head = login_user(client, db, role="O&M Head", name="Slot Set Head", email="slot-set-head@example.com")
+    plant = _plant(db, "BUD06", "Slot Set Plant")
     report = _washing_day(db, plant, reported_by=head.display_name)
 
-    for slot in (1, 2, 3, 4):
+    for slot in WASHING_SLOT_TUPLE:
         response = _post(client, plant, category="washing", link_type="washing",
                          link_id=str(report.id), phase="before", slot=slot)
         assert response.status_code == 201, response.text
-    assert db.query(SitePhoto).count() == 4
+    assert db.query(SitePhoto).count() == WASHING_SLOTS
 
-    fifth = _post(client, plant, category="washing", link_type="washing",
-                  link_id=str(report.id), phase="before", slot=5)
-    assert fifth.status_code == 409
-    assert "1, 2, 3, 4" in fifth.json()["detail"]
+    beyond = _post(client, plant, category="washing", link_type="washing",
+                   link_id=str(report.id), phase="before", slot=WASHING_SLOTS + 1)
+    assert beyond.status_code == 409
+    assert ", ".join(str(slot) for slot in WASHING_SLOT_TUPLE) in beyond.json()["detail"]
 
-    # The evidence endpoint, which picks the slot itself, reports both as in use.
+    # The evidence endpoint, which picks the slot itself, reports them all as in use.
     full = client.post(f"{WASH}/daily-reports/{report.id}/evidence",
                        files=[("files", ("b.jpg", io.BytesIO(_photo_bytes()), "image/jpeg"))],
                        data={"kind": "before"})
-    assert full.status_code == 409 and "All four" in full.json()["detail"]
+    assert full.status_code == 409 and f"All {WASHING_SLOTS}" in full.json()["detail"]
 
 
-def test_before_and_after_each_have_four_separate_slots(client, db):
+def test_before_and_after_each_have_their_own_separate_slots(client, db):
     head = login_user(client, db, role="O&M Head", name="Pair Head", email="pair-head@example.com")
     plant = _plant(db, "BUD07", "Pair Plant")
     report = _washing_day(db, plant, reported_by=head.display_name)
 
     for phase in ("before", "after"):
-        for slot in (1, 2, 3, 4):
+        for slot in WASHING_SLOT_TUPLE:
             assert _post(client, plant, category="washing", link_type="washing",
                          link_id=str(report.id), phase=phase, slot=slot).status_code == 201
-    assert db.query(SitePhoto).count() == 8
+    assert db.query(SitePhoto).count() == WASHING_SLOTS * 2
     assert {(p.phase, p.slot) for p in db.query(SitePhoto)} == {
-        (phase, slot) for phase in ("before", "after") for slot in (1, 2, 3, 4)}
+        (phase, slot) for phase in ("before", "after") for slot in WASHING_SLOT_TUPLE}
 
 
 def test_a_phase_or_slot_outside_module_cleaning_is_refused(client, db):

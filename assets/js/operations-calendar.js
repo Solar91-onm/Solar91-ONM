@@ -21,6 +21,18 @@
   var states = {};
   var active = null;
   var WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  // Before and After photographs one Module Cleaning day takes, in each phase. Must equal
+  // WASHING_SLOTS in app/photos/router.py, which enforces it server-side: a sheet that offers a
+  // slot the upload API refuses is a day no engineer can finish.
+  var WASHING_SLOTS = 2;
+  var WASHING_SLOT_LIST = Array.from({ length: WASHING_SLOTS }, function (_unused, index) {
+    return index + 1;
+  });
+  var WASHING_PHOTOS_PER_DAY = WASHING_SLOTS * 2;
+  // How many of a day's photographs one request asks for. Deliberately above
+  // WASHING_PHOTOS_PER_DAY: days recorded while four slots per phase were offered hold up to
+  // eight, and asking for fewer than a day holds drops its oldest photographs out of the sheet.
+  var WASHING_PHOTO_FETCH = 8;
 
   function pad2(value) {
     return String(value).padStart(2, "0");
@@ -2048,6 +2060,41 @@
     '</div>';
   }
 
+  /** Photographs of a saved day that sit above the slots the sheet now offers.
+   *
+   * Module Cleaning took four Before and four After photographs for a period. The requirement is
+   * two of each, so the grid draws two slots -- but a day already recorded with three or four is
+   * evidence, and evidence is never hidden because a form shrank. These tiles are read-only: no
+   * Replace, no Remove, no capture control, and nothing writes these slots again.
+   */
+  function renderArchivedPhotoSlots(state, report, phase) {
+    var extra = (state.recordPhotos[report.id] || []).filter(function (item) {
+      return item.phase === phase && Number(item.slot) > WASHING_SLOTS;
+    }).sort(function (a, b) { return Number(a.slot) - Number(b.slot); });
+    if (!extra.length) return "";
+    return '<div class="ep-calendar__photo-row"><strong>' +
+      (phase === "before" ? "Before" : "After") + ' · earlier</strong><div>' +
+      extra.map(function (photo) {
+        var isPdf = photo.contentType === "application/pdf";
+        return '<div class="ep-calendar__photo-slot is-filled">' +
+          '<button type="button" class="ep-calendar__photo-preview" data-washing-photo-open="' +
+            escape(photo.id) + '" data-washing-report="' + escape(report.id) + '" aria-label="Open ' +
+            escape(phase) + (isPdf ? " PDF" : " photo") + ' from earlier slot ' + escape(String(photo.slot)) + '">' +
+            '<img data-photo-src="' + escape(photo.thumbnailUrl) + '" loading="lazy" width="' +
+              Math.max(1, Number(photo.width) || 480) + '" height="' +
+              Math.max(1, Number(photo.height) || 360) + '" alt="' + escape(phase) +
+              (isPdf ? " PDF file" : " photo") + ' ' + escape(String(photo.slot)) + '" />' +
+          '</button>' +
+          '<small class="ep-calendar__photo-tag">' + (phase === "before" ? "Before" : "After") +
+            ' ' + escape(String(photo.slot)) + ' · recorded earlier</small>' +
+          '<small class="ep-calendar__photo-file">Captured · ' + escape(photo.uploader || "Unknown uploader") +
+            (photo.uploadedAt ? ' · ' + escape(new Date(photo.uploadedAt).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})) : "") + '</small>' +
+          (photo.originalPurgedAt ? '<small class="ep-calendar__photo-file">Original purged · thumbnail retained</small>' : "") +
+        '</div>';
+      }).join("") +
+    '</div></div>';
+  }
+
   /** Live-photo control for a saved report's slot. It feeds the existing upload handler. */
   function photoSource(reportId, phase, slot, label) {
     return global.Solar91PhotoEvidence.sourceControl({
@@ -2075,8 +2122,8 @@
     var today = state.washingDataToday || new Date().toISOString().slice(0, 10);
     return '<details class="ep-calendar__record-photos" data-record-draft-photos="' + escape(row.date) + '"' +
       (opened || row.date === today || savedBefore || savedAfter ? " open" : "") +
-      '><summary>Before photos · ' + savedBefore + '/4 saved · After photos · ' +
-      savedAfter + '/4 saved</summary>' +
+      '><summary>Before photos · ' + savedBefore + '/' + WASHING_SLOTS +
+      ' saved · After photos · ' + savedAfter + '/' + WASHING_SLOTS + ' saved</summary>' +
       (loading ? '<p class="ep-calendar__photo-message" role="status">Loading saved Before photos…</p>' : "") +
       (error ? '<p class="ep-calendar__photo-error" role="alert">' + escape(error) +
         ' <button type="button" data-record-draft-photo-retry-load="' + escape(row.date) + '">Retry</button></p>' : "") +
@@ -2084,7 +2131,7 @@
         ["before", "after"].map(function (phase) {
           return '<div class="ep-calendar__photo-row"><strong>' +
             (phase === "before" ? "Before" : "After") + '</strong><div>' +
-            [1, 2, 3, 4].map(function (slot) {
+            WASHING_SLOT_LIST.map(function (slot) {
               return renderDraftPhotoSlot(state, row, phase, slot);
             }).join("") +
           '</div></div>';
@@ -2107,19 +2154,32 @@
                 ["before", "after"].map(function (phase) {
                   return '<div class="ep-calendar__photo-row"><strong>' +
                     (phase === "before" ? "Before" : "After") + '</strong><div>' +
-                    [1, 2, 3, 4].map(function (slot) {
+                    WASHING_SLOT_LIST.map(function (slot) {
                       return renderRecordPhotoSlot(state, report, phase, slot);
                     }).join("") +
-                    '</div></div>';
+                    '</div></div>' +
+                    renderArchivedPhotoSlots(state, report, phase);
                 }).join("") +
               '</div>'
             : '<p class="ep-calendar__photo-message">Open to load this day’s photos.</p>';
   }
 
+  /** "3/4 captured", plus "- 2 earlier" when a day holds photographs above today's slots. */
+  function washingPhotoTally(state, report) {
+    var photos = (state.recordPhotos[report.id] || []).filter(function (p) {
+      return p.phase && p.slot;
+    });
+    var current = photos.filter(function (p) { return Number(p.slot) <= WASHING_SLOTS; }).length;
+    var earlier = photos.length - current;
+    return current + '/' + WASHING_PHOTOS_PER_DAY + ' captured' +
+      (earlier ? ' · ' + earlier + ' earlier' : '');
+  }
+
   function renderRecordPhotos(state, report) {
     var opened = state.recordPhotoOpenId === report.id;
     return '<details class="ep-calendar__record-photos" data-record-photos="' + escape(report.id) + '"' +
-      (opened ? " open" : "") + '><summary>Photo gallery' + (state.recordPhotosLoaded[report.id] ? ' · ' + (state.recordPhotos[report.id] || []).filter(function(p){return p.phase && p.slot;}).length + '/8 captured' : '') + '</summary>' +
+      (opened ? " open" : "") + '><summary>Photo gallery' +
+      (state.recordPhotosLoaded[report.id] ? ' · ' + washingPhotoTally(state, report) : '') + '</summary>' +
       '<div data-record-photo-content="' + escape(report.id) + '">' +
         renderRecordPhotoContent(state, report) +
       '</div>' +
@@ -2179,7 +2239,7 @@
     updateRecordPhotoContent(host, state, reportId);
     global.Solar91PortalAPI.request(
       "/api/photos?link=washing&link_id=" + encodeURIComponent(reportId) +
-      "&phase_slots=true&window=all&limit=8&meta=false"
+      "&phase_slots=true&window=all&limit=" + WASHING_PHOTO_FETCH + "&meta=false"
     ).then(function (result) {
       if (!active || active.host !== host || active.state !== state) return;
       var report = (state.washingReports || []).find(function (item) {
@@ -2212,10 +2272,11 @@
     global.Solar91PortalAPI.request(
       "/api/photos?link=washing_draft&link_id=" +
       encodeURIComponent(state.washingPlant.plant_id + "|" + reportDate) +
-      // Four Before and four After, the same eight a saved entry carries. Asking for four
-      // returned the four newest, so once the After set started the Before photos dropped out
-      // of the sheet and read as never saved.
-      "&phase_slots=true&window=all&limit=8&meta=false"
+      // Every slot of both phases in one request. Asking for one phase's worth returned the
+      // newest only, so once the After set started the Before photos dropped out of the sheet
+      // and read as never saved. WASHING_PHOTO_FETCH also covers a day recorded while four
+      // slots were offered, so an older day's photographs still load in full.
+      "&phase_slots=true&window=all&limit=" + WASHING_PHOTO_FETCH + "&meta=false"
     ).then(function (result) {
       if (!active || active.host !== host || active.state !== state) return;
       state.recordPhotos[draftId] = (result.items || []).map(function (photo) {

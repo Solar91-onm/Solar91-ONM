@@ -622,8 +622,12 @@ def _photos_required(report: WashingDailyReport, total_tables: int, required: bo
 def _missing_photo_kinds(report: WashingDailyReport, total_tables: int, required: bool = False) -> list[str]:
     if not _photos_required(report, total_tables, required):
         return []
+    from app.photos.router import WASHING_SLOT_TUPLE
+
     slots = {(str(entry.get("kind", "")).lower(), str(entry.get("slot", ""))) for entry in (report.evidence or []) if isinstance(entry, dict) and entry.get("photo_id")}
-    return [f"{kind} {slot}" for kind in ("before", "after") for slot in (1, 2, 3, 4) if (kind, str(slot)) not in slots]
+    # WASHING_SLOT_TUPLE, not a list repeated here: the slots a day must fill are the slots the
+    # upload API accepts, or a day can be refused for a photo it was never able to take.
+    return [f"{kind} {slot}" for kind in ("before", "after") for slot in WASHING_SLOT_TUPLE if (kind, str(slot)) not in slots]
 
 
 def _post_cycle_ids(rows, total_tables: int) -> set:

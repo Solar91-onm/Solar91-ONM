@@ -103,17 +103,23 @@ MAX_ISSUE_PHOTOS = 4   # one ticket's evidence; the Raise issue form offers the 
 # How many Before and After photos a single PM checkpoint takes. This one number is the rule;
 # the slot checks, the per-checkpoint ceiling and the submission gate in app/pmplan/tracking.py
 # all derive from it, so the three can never again disagree. It is also the number PM_SLOTS in
-# assets/js/pm-tracking.js must carry, and the highest PM slot the site_photos_slot_check
-# constraint permits (database/migrations/060_pm_checkpoint_photo_sets.sql).
-PM_CHECKPOINT_SLOTS = 3
+# assets/js/pm-tracking.js must carry, and it must not exceed the highest PM slot the
+# site_photos_slot_check constraint permits.
+# TWO, by the approved requirement of 2026-12-09: a checkpoint takes two Before and two After
+# photographs. Slot 3 was offered for a period and migration 060 still permits it on a live
+# database, so PM photographs already recorded in slot 3 remain valid rows and stay visible in
+# the recorded-PM gallery; nothing writes slot 3 any more.
+PM_CHECKPOINT_SLOTS = 2
 PM_SLOT_SET = frozenset(range(1, PM_CHECKPOINT_SLOTS + 1))
 PM_SLOT_TUPLE = tuple(sorted(PM_SLOT_SET))
 MAX_CHECKPOINT_PHOTOS = PM_CHECKPOINT_SLOTS * 2   # one Before and one After set per checkpoint
 # How many Before and After photos one Module Cleaning day takes, in each phase. The same rule:
-# one number, and the highest washing slot site_photos_slot_check permits
-# (database/migrations/061_washing_four_photo_slots.sql).
-WASHING_SLOTS = 4
+# one number, and it must not exceed the highest washing slot site_photos_slot_check permits.
+# TWO, by the same requirement: two Before and two After for a cleaning day. Migrations 061/068
+# widened the constraint to slots 3-4; those slots are simply no longer written.
+WASHING_SLOTS = 2
 WASHING_SLOT_SET = frozenset(range(1, WASHING_SLOTS + 1))
+WASHING_SLOT_TUPLE = tuple(sorted(WASHING_SLOT_SET))
 MAX_SIZE = 15 * 1024 * 1024
 MAX_WASHING_PDF_SIZE = 10 * 1024 * 1024
 PHOTO_STORAGE_FULL = "Photo storage is full — contact an administrator."
@@ -1306,16 +1312,16 @@ def _existing_submission(db: Session, user: User, submission: uuid.UUID, plant: 
 
 
 # A photo slot the application writes but the live database refuses. The CHECK constraint on
-# site_photos.slot is widened by a migration, and migrations here are applied by hand in Supabase,
-# so the code can reach production ahead of its migration. When that happens the fourth Before
-# photo -- or the third -- fails for every engineer, on every plant, for ever: a retry cannot
-# help, so it must not be offered one. Keyed by the slot the upload was aimed at, because that is
-# what says which migration is missing.
+# site_photos.slot is established and widened by migrations, and migrations here are applied by
+# hand in Supabase, so the code can reach production ahead of its migration. When that happens a
+# Before photo fails for every engineer, on every plant, for ever: a retry cannot help, so it
+# must not be offered one. Every slot the portal writes is now 1 or 2, which is the range
+# migration 042 establishes, so 042 is the migration a refusal points to for all three kinds.
 _SLOT_CONSTRAINT = "site_photos_slot_check"
 _SLOT_MIGRATIONS = {
-    "washing": "061_washing_four_photo_slots.sql",
-    "washing_draft": "068_washing_draft_four_photo_slots.sql",
-    "pm": "060_pm_checkpoint_photo_sets.sql",
+    "washing": "042_site_photo_phase_retention.sql",
+    "washing_draft": "042_site_photo_phase_retention.sql",
+    "pm": "042_site_photo_phase_retention.sql",
 }
 
 
@@ -1506,6 +1512,14 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
             )
     pm_activity_snapshot = None
     pm_before_photo_ids = None
+    # The most photographs this checkpoint may hold once this upload is done. Normally
+    # MAX_CHECKPOINT_PHOTOS, but never fewer than the checkpoint already held when the request
+    # arrived: a checkpoint recorded while three slots per phase were offered carries six, the
+    # rule is now four, and those six stay exactly as they are. Holding such a checkpoint to
+    # four would refuse a RETAKE of one of its own photographs -- an older record made
+    # uneditable because the rule changed under it. So what is forbidden is GROWTH, which is
+    # what the ceiling is for: a replacement passes, a further photograph does not.
+    checkpoint_ceiling = MAX_CHECKPOINT_PHOTOS
     if pm_tracking_activity:
         from app.pmplan.tracking import (CHECKLISTS,
             _checks_for, _checklist_item_id, _bounds, _blocker)
@@ -1577,7 +1591,8 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                 SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
                 SitePhoto.checklist_item_id == checklist_item_id
             )) or 0
-            if attached_to_item + len(files) - int(bool(replace_photo_id)) > MAX_CHECKPOINT_PHOTOS:
+            checkpoint_ceiling = max(MAX_CHECKPOINT_PHOTOS, attached_to_item)
+            if attached_to_item + len(files) - int(bool(replace_photo_id)) > checkpoint_ceiling:
                 raise HTTPException(
                     409,
                     f"A checkpoint can carry {MAX_CHECKPOINT_PHOTOS} photos; "
@@ -1756,7 +1771,9 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
             if checklist_item_id:
                 attached = db.scalar(select(func.count(SitePhoto.id)).where(SitePhoto.link_type == "pm",
                     SitePhoto.link_id == ref, SitePhoto.checklist_item_id == checklist_item_id)) or 0
-                if attached + len(records) > MAX_CHECKPOINT_PHOTOS:
+                # The same ceiling as the pre-flight check, decided from what the checkpoint
+                # held when the request arrived; by here a replaced photo is already deleted.
+                if attached + len(records) > checkpoint_ceiling:
                     raise HTTPException(409, "PM checkpoint photo limit reached; refresh and retry")
                 # Pin the exact task list on first checkpoint upload so template changes cannot detach it.
                 if not current.checklist:

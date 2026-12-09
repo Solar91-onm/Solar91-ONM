@@ -269,11 +269,13 @@ def test_same_day_next_cycle_requires_the_next_cycle_not_to_have_started_later(c
     assert "already started" in rollover.json()["detail"]
 
 
-def _upload_all_eight_slots(client, report_id):
-    """Fill all four Before and four After slots for a daily cleaning report."""
+def _upload_every_slot(client, report_id):
+    """Fill every Before and After slot a daily cleaning report takes."""
+    from app.photos.router import WASHING_SLOT_TUPLE
+
     png = tiny_png_bytes()
     for kind in ("before", "after"):
-        for index in (1, 2, 3, 4):
+        for index in WASHING_SLOT_TUPLE:
             response = client.post(
                 f"{BASE}/daily-reports/{report_id}/evidence",
                 files=[("files", (f"{kind}-{index}.png", png, "image/png"))],
@@ -311,9 +313,9 @@ def test_bulk_confirm_checks_reviewer_photos_and_completes_the_cycle(client, db,
     assert blocked.status_code == 409 and "photos" in blocked.json()["detail"]
     assert db.query(WashingDailyReport).filter_by(plant_id=plant.id, review_status="Confirmed").count() == 0
 
-    # Backfilled reports remain exempt; the recent report needs all eight slots.
+    # Backfilled reports remain exempt; the recent report needs every slot.
     conftest._CURRENT_USER = engineer
-    _upload_all_eight_slots(client, today["id"])
+    _upload_every_slot(client, today["id"])
     conftest._CURRENT_USER = head
     before = db.query(Notification).filter_by(event_type="washing_cycle_completed").count()
     done = confirm(ids)
@@ -327,7 +329,7 @@ def test_bulk_confirm_checks_reviewer_photos_and_completes_the_cycle(client, db,
     assert confirm([today["id"]]).status_code == 200
 
 
-def test_single_review_keeps_backfill_exemption_and_requires_eight_recent_photos(client, db, monkeypatch):
+def test_single_review_keeps_backfill_exemption_and_requires_recent_photos(client, db, monkeypatch):
     _stub_washing_storage(monkeypatch)
     plant = _plant(db)
     head, assignee = _setup_cycle_users(client, db, plant)
@@ -343,7 +345,7 @@ def test_single_review_keeps_backfill_exemption_and_requires_eight_recent_photos
     assert client.post(f"{BASE}/daily-reports/{recent['id']}/review", json={"decision": "Confirm"}).status_code == 409
     assert client.post(f"{BASE}/daily-reports/{backfilled['id']}/review", json={"decision": "Confirm"}).status_code == 200
     conftest._CURRENT_USER = engineer
-    _upload_all_eight_slots(client, recent["id"])
+    _upload_every_slot(client, recent["id"])
     conftest._CURRENT_USER = assignee
     assert client.post(f"{BASE}/daily-reports/{recent['id']}/review", json={"decision": "Confirm"}).status_code == 200
 

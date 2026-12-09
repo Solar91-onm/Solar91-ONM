@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from app.core.timeutil import business_today
+from app.photos.router import WASHING_SLOTS
 from tests.test_site_issue_responsibility_dialog import chromium
 
 
@@ -87,18 +88,19 @@ def test_site_engineer_can_open_and_submit_missing_current_day_from_date_drawer(
         # Today's step is open on arrival: the Before photos are taken before there is any reason
         # to open the day's entry, so the engineer must not have to go looking for them.
         assert photos.evaluate("node=>node.open") is True
-        assert "Before photos · 0/4 saved · After photos · 0/4 saved" in photos.locator("summary").inner_text()
-        assert photos.locator('[data-record-draft-photo][data-phase="before"]').count() == 4
+        assert (f"Before photos · 0/{WASHING_SLOTS} saved · After photos · 0/{WASHING_SLOTS} saved"
+                in photos.locator("summary").inner_text())
+        assert photos.locator('[data-record-draft-photo][data-phase="before"]').count() == WASHING_SLOTS
         assert photos.locator('[data-record-draft-photo][data-phase="after"]').count() == 0,             "no After photo can be taken before its Before photo is saved"
-        assert photos.inner_text().count("Save Before") == 4
+        assert photos.inner_text().count("Save Before") == WASHING_SLOTS
         photos.locator('[data-record-draft-photo][data-phase="before"][data-slot="1"]').set_input_files({
             "name": "before.jpg", "mimeType": "image/jpeg", "buffer": b"before-photo"
         })
         page.wait_for_function(
-            "today=>document.querySelector('[data-record-draft-photos=\"'+today+'\"] summary').innerText.includes('1/4 saved')",
+            f"today=>document.querySelector('[data-record-draft-photos=\"'+today+'\"] summary').innerText.includes('1/{WASHING_SLOTS} saved')",
             arg=today,
         )
-        assert "Before photos · 1/4 saved" in page.locator(
+        assert f"Before photos · 1/{WASHING_SLOTS} saved" in page.locator(
             f'[data-record-draft-photos="{today}"] summary'
         ).inner_text()
         assert page.locator('[data-calendar-action="save-record"]').is_disabled()
@@ -110,7 +112,7 @@ def test_site_engineer_can_open_and_submit_missing_current_day_from_date_drawer(
         page.get_by_role("button", name="Record this date").click()
         photos = page.locator(f'[data-record-draft-photos="{today}"]')
         page.wait_for_function(
-            "today=>document.querySelector('[data-record-draft-photos=\"'+today+'\"] summary').innerText.includes('1/4 saved')",
+            f"today=>document.querySelector('[data-record-draft-photos=\"'+today+'\"] summary').innerText.includes('1/{WASHING_SLOTS} saved')",
             arg=today,
         )
         assert page.evaluate("window.calls.filter(call=>call.url.includes('/api/photos?link=washing_draft')).length") >= 2
@@ -122,15 +124,15 @@ def test_site_engineer_can_open_and_submit_missing_current_day_from_date_drawer(
         })
         # The After photo saves when it is taken, not when the entry is written.
         page.wait_for_function("window.uploaded.length===2")
-        assert "After photos · 1/4 saved" in photos.locator("summary").inner_text()
+        assert f"After photos · 1/{WASHING_SLOTS} saved" in photos.locator("summary").inner_text()
         row.locator("[data-record-list]").fill("1")
-        assert "Before photos · 1/4 saved" in page.locator(
+        assert f"Before photos · 1/{WASHING_SLOTS} saved" in page.locator(
             f'[data-record-draft-photos="{today}"] summary'
         ).inner_text()
         photo_date = today[8:10] + "/" + today[5:7] + "/" + today[:4]
         tags = page.locator(f'[data-record-draft-photos="{today}"] .ep-calendar__photo-tag').all_inner_texts()
-        assert tags.count("Before · " + photo_date) == 4
-        assert tags.count("After · " + photo_date) == 4
+        assert tags.count("Before · " + photo_date) == WASHING_SLOTS
+        assert tags.count("After · " + photo_date) == WASHING_SLOTS
         page.locator('[data-calendar-action="save-record"]').click()
         page.wait_for_timeout(250)
         assert page.evaluate("window.uploaded.length") == 2, "both photos were already saved before the entry"
