@@ -319,13 +319,13 @@ def test_the_individual_plant_pm_page_is_still_reachable_from_the_plants_tab():
 
 
 def test_the_calendar_stays_in_frame_while_a_long_checklist_is_read():
-    """A 32-check sheet must scroll inside its own box, not push the calendar off the page."""
+    """Recorded results and the form stay contained without a checklist preview in the detail panel."""
     css = CSS.read_text(encoding="utf-8")
     tracking = TRACKING.read_text(encoding="utf-8")
 
-    # The preview list and the recorded results are boxes with their own scrollbar.
-    assert ".s91pm-check-preview,.s91pm-results{max-height:290px;overflow-y:auto" in css
-    assert 'class="s91pm-check-preview"' in tracking
+    # Recorded results remain boxed; unrecorded checkpoints are no longer listed in the detail panel.
+    assert ".s91pm-results{max-height:290px;overflow-y:auto" in css
+    assert "s91pm-check-preview" not in tracking
     # On a desktop the side panel holds its place beside the calendar and scrolls internally.
     sticky = css[css.index("@media(min-width:951px){"):]
     assert ".s91pm-cal-layout>.s91pm-detail{position:sticky" in sticky
@@ -363,11 +363,14 @@ def test_no_walkthrough_is_offered_and_the_preview_form_still_cannot_record_an_e
                                        initialMonth: '2026-11', parent: 'overview' });
         await settle();
 
-        // INV-04 is locked behind an earlier activity: this user may not record it, and is no
-        // longer offered a walkthrough of it either. Its checks are still named on the panel.
+        // INV-04 is locked behind an earlier activity: no checklist preview is shown in its detail.
         fire(host, 'click', { pmx: 'select', id: 'inv4' });
         assert(host.html.indexOf('Open checklist (preview)') === -1, 'the preview button is still offered');
-        assert(host.html.indexOf('s91pm-check-preview') !== -1, 'the checks are no longer listed at all');
+        const detailStart = host.html.indexOf('s91pm-detail');
+        const detailEnd = host.html.indexOf('</aside>', detailStart);
+        const detail = host.html.slice(detailStart, detailEnd);
+        assert(detail.indexOf('Monthly checklist') === -1, 'the checklist panel is still shown');
+        assert(detail.indexOf('Check one') === -1, 'unrecorded checks are still listed in the detail');
 
         fire(host, 'click', { pmx: 'record', id: 'inv4' });
         const html = host.html;
@@ -385,7 +388,7 @@ def test_no_walkthrough_is_offered_and_the_preview_form_still_cannot_record_an_e
         const previewForm = html.slice(html.indexOf('data-pmx-submit-form'));
         assert(previewForm.slice(0, previewForm.indexOf('</form>')).indexOf('type="submit"') === -1,
           'a preview must not offer a submit button at all');
-        assert(html.indexOf('Check one') !== -1, 'the real checklist items are shown');
+        assert(html.indexOf('Check one') !== -1, 'the read-only form preview lost its checklist');
         assert(html.indexOf('Close preview') !== -1, 'there is no way out of the preview');
 
         // Even if the disabled button is bypassed, nothing is sent.
