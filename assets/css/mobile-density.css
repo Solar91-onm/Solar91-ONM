@@ -318,7 +318,11 @@
     gap: 8px;
     width: 100% !important;
     min-width: 0 !important;
-    max-width: 100%;
+    /* `!important`, for the same reason the two above it carry one: a table that is a grid on a
+       desktop sets its own column widths, and in card form those are not column widths any more
+       -- they are a cap on the whole row. The PM portfolio matrix caps its plant column at
+       140px, which left a 54px value column and broke "ABHANERI 01" into ABH / ANE / RI 01. */
+    max-width: 100% !important;
     padding: 8px 0;
     border: 0;
     border-bottom: 1px solid var(--ep-border-soft);

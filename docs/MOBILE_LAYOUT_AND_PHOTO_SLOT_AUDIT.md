@@ -179,3 +179,21 @@ replacement: it is never lower than what the checkpoint held when the request ar
 retake of one of those six photographs is accepted and a seventh is not. Without that, an older
 record would have become uneditable because the rule changed under it. Submission is unaffected
 either way: the gate asks for two Before and two After, which such a checkpoint already has.
+
+## Four boxes sized by a rule that no longer described them (2026-12-09)
+
+Reported from screenshots of the running portal, reproduced and then measured in Chromium
+through the harness in `tests/mobile_portal.py`. All four are stylesheet-only; no markup, API,
+permission or workflow changed. `tests/test_layout_fit_regressions.py` measures each one — with
+the fixes reverted, 11 of its 12 cases fail.
+
+| What was wrong | Where | Why |
+| --- | --- | --- |
+| The sidebar carried a horizontal scrollbar on every page | `.ep-nav-item--top` in `assets/css/components.css` | `.ep-nav-item` is `width: 100%`, and 100% is the full width of `.ep-sidebar__scroll`; the rule's own `margin: 0 12px` then pushed the button 24px past it. That box sets `overflow-y: auto`, so `overflow-x` computes to `auto` too. Now `width: auto`. The group toggles beside it already avoided this with `calc(100% - 24px)`. |
+| "All conditions" and "All districts" cut mid-word on a 1440-wide laptop | `.ep-filterbar > .ep-filter` in `assets/css/components.css` | `flex: 1 1 0` gave every filter the same width whatever it had to show, so the SPV filter sat half empty beside two that were clipped. Now `flex: 1 1 auto`: each starts at the width its own label and value need, and only the surplus is shared. `Clear view`, a button wearing `.ep-filter__select`, was pinned with `flex: 0 0 auto` so it is not squeezed to two lines by the change. |
+| "+ Extra cleaning" drawn on top of the cycle line on a phone | `.ep-calendar__record-modal` in `assets/css/calendar.css` | The record sheet's dialog is a flex column. Its header had no `flex`, so the default `flex-shrink: 1` squeezed it back to `min-height: 58px` while its wrapped second line of actions was laid out below that — over the progress row. The header, progress and tabs are now `flex: 0 0 auto` and the body `flex: 1 1 auto`: the chrome keeps its height and only the body scrolls. The wrapped actions also gained `margin-left: auto` so they stay at the right edge instead of sitting under the plant's name. |
+| "ABHANERI 01" broken into ABH / ANE / RI 01 on the PM portfolio | `table.ep-responsive-cards > tbody > tr > :is(td, th)` in `assets/css/mobile-density.css` | On a phone that table becomes cards and each cell a two-column grid of caption and value. The desktop rule `.s91pm-matrix th:first-child { max-width: 140px }` is a column cap, and it still applied to the card row, leaving a 54px value column. `max-width: 100%` now carries `!important`, as `width` and `min-width` in the same rule already did and for the same reason. |
+
+A note on the last one: `overflow-wrap: anywhere` on those cells is deliberate and stays. It is
+not the cause — `anywhere` only made the collapse visible, by letting the name break anywhere
+once the column was too narrow to hold it.

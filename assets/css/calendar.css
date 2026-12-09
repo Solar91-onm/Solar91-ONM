@@ -1778,6 +1778,17 @@
   padding: 0;
 }
 
+/* The sheet's chrome -- the header, the cycle progress and the cycle tabs -- keeps its own
+   height; only the body gives way and scrolls. Without this the column's default
+   `flex-shrink: 1` squeezed the header down to its `min-height: 58px` whenever the dialog ran
+   out of room, and on a phone, where the header wraps its actions onto a second line, the
+   "+ Extra cleaning" button was laid out BELOW that 58px and drawn on top of the
+   "Cycle N · x of y tables · due …" line underneath. */
+.ep-calendar__record-modal .ep-calendar__dialog-head,
+.ep-calendar__record-modal .ep-calendar__record-progress,
+.ep-calendar__record-modal .ep-calendar__record-tabs { flex: 0 0 auto; }
+.ep-calendar__record-modal .ep-calendar__record-body { flex: 1 1 auto; }
+
 .ep-calendar__record-progress {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -1962,6 +1973,11 @@
     flex: 0 1 auto;
     flex-wrap: wrap;
     justify-content: flex-end;
+    /* When the actions do fit beside the plant's name the header's `space-between` puts them
+       at the right edge. When they wrap they are alone on their line, where `space-between`
+       would park them at the LEFT, under the plant's name, reading as part of it. The auto
+       margin keeps them at the right edge either way. */
+    margin-left: auto;
   }
   .ep-calendar__record-progress,
   .ep-calendar__record-tabs { padding-right: 14px; padding-left: 14px; }

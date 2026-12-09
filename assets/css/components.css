@@ -463,7 +463,16 @@
   gap: var(--ep-s-3);
   flex-wrap: wrap;
 }
-.ep-filterbar > .ep-filter { flex: 1 1 0; min-width: 130px; }
+/* `auto`, not `0`: a basis of 0 gave every filter the SAME width whatever it had to show, so
+   on a 1440-wide laptop "All conditions" and "All districts" were cut to "All conditio" and
+   "All district" while the SPV filter beside them sat half empty. With the basis from content
+   each filter starts at the width its own label and value need, and only the space left over
+   is shared equally. */
+.ep-filterbar > .ep-filter { flex: 1 1 auto; min-width: 130px; }
+/* Clear view is a button wearing the select's style for its type and colour, but it is not
+   a value that grows or shrinks: `flex: 1` off that class squeezed it to "Clear / view" on
+   two lines once the filters beside it took the width their own labels need. */
+.ep-filterbar > [data-overview-clear-view] { flex: 0 0 auto; white-space: nowrap; }
 .ep-filter {
   background: var(--ep-bg);
   border: 1px solid var(--ep-border);
@@ -917,6 +926,13 @@
 /* ─── Navigation groups (Phase 2 sidebar) ──────────────────────────── */
 .ep-nav-item--top {
   margin: 0 var(--ep-s-3);
+  /* `.ep-nav-item` is `width: 100%`, and 100% here is the FULL width of
+     `.ep-sidebar__scroll` -- the margins then push the button 24px past it. That box sets
+     `overflow-y: auto`, which makes `overflow-x` compute to `auto` as well, so those 24px
+     grew a horizontal scrollbar under the whole sidebar. `auto` lets this block-level flex
+     box fill what is left after its own margins, whatever the spacing token is. The group
+     toggles beside it already avoid this with `calc(100% - 24px)`. */
+  width: auto;
 }
 .ep-nav-group {
   margin-top: 2px;

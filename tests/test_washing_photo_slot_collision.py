@@ -17,8 +17,13 @@ from sqlalchemy.orm import Session
 from app.core.database import engine
 from app.core.models import SitePhoto, UserPlantAssignment, WashingConfig
 from app.core.timeutil import business_today
+from app.photos.router import WASHING_SLOT_TUPLE
 from tests.conftest import login_user
 from tests.test_photo_live_api import StorageStub, photo_file, plant
+
+# The last slot the portal writes. The count is configured once in app/photos/router.py,
+# so this test races for a slot that still exists whatever that count is.
+LAST = WASHING_SLOT_TUPLE[-1]
 
 
 @pytest.fixture(autouse=True)
@@ -94,24 +99,24 @@ def test_the_losing_upload_names_the_slot_instead_of_blaming_the_database(client
     site = _engineer_at_a_washing_plant(client, db, "Slot Race Plant")
     ref = f"{site.id}|{business_today().isoformat()}"
     collide_on_flush["row"] = {"id": str(uuid.uuid4()), "plant_id": str(site.id),
-                               "link_id": ref, "phase": "before", "slot": 3}
+                               "link_id": ref, "phase": "before", "slot": LAST}
 
     response = client.post("/api/photos", data={
         "plant_id": str(site.id), "category": "washing", "link_type": "washing_draft",
-        "link_id": ref, "phase": "before", "slot": "3",
-    }, files=[photo_file("before-3.jpg")])
+        "link_id": ref, "phase": "before", "slot": str(LAST),
+    }, files=[photo_file(f"before-{LAST}.jpg")])
 
     assert collide_on_flush["fired"], "the race never happened, so this proves nothing"
     assert response.status_code == 409, response.text
     detail = response.json()["detail"]
-    assert "Before photo 3" in detail
+    assert f"Before photo {LAST}" in detail
     assert "already saved by another upload" in detail
     assert "database operation" not in detail.lower()
 
     # The photo that won is the one on the server, and exactly one holds the slot.
     held = db.query(SitePhoto).filter(
         SitePhoto.link_type == "washing_draft", SitePhoto.link_id == ref,
-        SitePhoto.phase == "before", SitePhoto.slot == 3).all()
+        SitePhoto.phase == "before", SitePhoto.slot == LAST).all()
     assert len(held) == 1
     assert held[0].uploader_name == "Other Engineer"
 
