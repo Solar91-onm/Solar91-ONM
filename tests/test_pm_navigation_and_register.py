@@ -1,4 +1,4 @@
-"""The PM dashboard opens a plant's calendar directly, and the register is equipment-wise.
+"""The PM dashboard opens a plant's calendar directly, and plant tracker panels stay focused.
 
 Driven through the real module in Node against a minimal DOM, the way the other frontend
 behaviour in this suite is tested:
@@ -6,8 +6,8 @@ behaviour in this suite is tested:
   All plants (Matrix or Cards) -> a plant -> THAT plant's PM calendar, same month, with
   "Back to all plants"; coming back restores the search, filters, layout and scroll position.
 
-The plant page's Monthly activity register is one row per equipment category, counted from the
-plant's own assigned activities, collapsed until asked to expand — not one row per inverter.
+The Plants-tab tracker keeps its progress and sequence panels and omits the activity register and
+existing schedule/work-order panels.
 """
 from __future__ import annotations
 
@@ -128,13 +128,6 @@ HARNESS = r"""
       host.handlers[type]({ target: { closest: sel => (sel === '[data-pmx]' ? node : null) },
                             stopPropagation() {} });
     }
-    // Only the Monthly activity register, so the page's other panels (Sequence control names
-    // the first unresolved unit) cannot be mistaken for an expanded group.
-    const register = host => {
-      const at = host.html.indexOf('Monthly activity register');
-      assert(at !== -1, 'the register is missing');
-      return host.html.slice(at, host.html.indexOf('Existing schedule'));
-    };
     const tick = () => new Promise(r => setTimeout(r, 0));
     const settle = async () => { for (let i = 0; i < 8; i++) await tick(); };
 """
@@ -261,81 +254,28 @@ def test_the_calendar_offers_back_to_all_plants_and_restores_the_dashboard_as_it
     """)
 
 
-def test_the_register_is_one_row_per_equipment_category_counted_from_the_records():
+def test_plant_tracker_omits_the_two_panels_for_each_plant():
     _run(r"""
       (async () => {
-        routeState = { activeView: 'plant-sub', selectedPlant: 'ABH01', selectedSubPage: 'pm', pmCalendarOpen: false };
-        const host = makeHost();
-        Solar91PMTracking.show(host, { siteCode: 'ABH01', parent: 'overview' });
-        await settle();
-        const html = host.html;
-        assert(html.indexOf('Monthly activity register') !== -1, 'the register is missing');
-        assert(html.indexOf('Equipment-wise summary') !== -1, 'the register is not equipment-wise');
-
-        // Nine category rows, and the columns the register promises.
-        const rows = html.match(/data-pmx="expand" data-cat="[^"]+"/g) || [];
-        const cats = new Set(rows.map(r => r.match(/data-cat="([^"]+)"/)[1]));
-        assert(cats.size === 9, 'expected nine equipment rows, got ' + cats.size);
-        ['Inverter', 'ACCB', 'IDT Transformer', 'VCB', '4 Pole + ACDB + Aux. TX',
-         'Transmission line', 'GSS visit', 'Earth pit', 'Miscellaneous'].forEach(c => {
-          assert(cats.has(c), 'missing equipment row: ' + c);
-        });
-        ['Approved / Scheduled', 'Completion', 'Pending approval', 'Overdue', 'Locked',
-         'Next scheduled', 'Status', 'Details'].forEach(h => {
-          assert(html.indexOf('<th>' + h + '</th>') !== -1, 'missing column: ' + h);
-        });
-
-        // Counted from the activities themselves: 1 of 4 approved, 1 pending, 1 overdue, 1 locked.
-        assert(html.indexOf('>1 / 4</b>') !== -1, 'inverter approved/scheduled count is wrong');
-        assert(html.indexOf('<b>25%</b>') !== -1, 'completion percentage is wrong');
-        assert(html.indexOf('4 activities') !== -1, 'the inverter row should count four units');
-        assert(html.indexOf('No assigned activity') !== -1, 'a category with nothing scheduled should say so');
-
-        // A submitted checklist is NOT counted as completed.
-        const inverterRow = html.slice(html.indexOf('data-cat="Inverter"'));
-        assert(inverterRow.indexOf('>1 / 4</b>') < inverterRow.indexOf('>0 / 1</b>'),
-               'the inverter row must come first');
-        assert(html.indexOf('>2 / 4<') === -1, 'a pending submission must not count as approved');
-
-        // Collapsed by default: no unit rows until a row is expanded.
-        assert(register(host).indexOf('s91pm-subtable') === -1, 'equipment groups must start collapsed');
-        assert(register(host).indexOf('INV-02') === -1, 'individual units must not render until expanded');
-        assert((html.match(/>View details</g) || []).length === 9, 'every row offers View details');
-      })().then(() => process.exit(0)).catch(e => { console.error(e.message); process.exit(1); });
-    """)
-
-
-def test_expanding_one_equipment_shows_its_units_and_only_that_one():
-    _run(r"""
-      (async () => {
-        routeState = { activeView: 'plant-sub', selectedPlant: 'ABH01', selectedSubPage: 'pm', pmCalendarOpen: false };
-        const host = makeHost();
-        Solar91PMTracking.show(host, { siteCode: 'ABH01', parent: 'overview' });
-        await settle();
-
-        fire(host, 'click', { pmx: 'expand', cat: 'Inverter' });
-        let html = register(host);
-        assert(html.indexOf('s91pm-subtable') !== -1, 'the expanded group did not render');
-        ['INV-01', 'INV-02', 'INV-03', 'INV-04'].forEach(unit => {
-          assert(html.indexOf(unit) !== -1, 'missing unit: ' + unit);
-        });
-        assert(html.indexOf('ACCB-01') === -1, 'expanding one group must not expand the others');
-        assert(html.indexOf('>Engineer<') !== -1, 'the engineer who inspected it is shown');
-        assert(html.indexOf('Review') !== -1, 'the review action is offered on the submitted unit');
-        assert(html.indexOf('Collapse all') !== -1, 'a way to collapse is offered');
-
-        // An activity's action opens that activity in the calendar: the existing checklist UI.
-        fire(host, 'click', { pmx: 'event', id: 'inv2' });
-        const opened = navCalls.filter(c => c.kind === 'open-calendar').pop();
-        assert(opened && opened.id === 'inv2', 'the unit did not open in the calendar');
-        assert(opened.month === '2026-11', 'the calendar was opened in the wrong month');
-
-        // Collapsing puts it back.
-        fire(host, 'click', { pmx: 'expand', cat: 'Inverter' });
-        assert(register(host).indexOf('INV-02') === -1, 'the group did not collapse');
-        fire(host, 'click', { pmx: 'expand', cat: 'ACCB' });
-        fire(host, 'click', { pmx: 'collapse-all' });
-        assert(register(host).indexOf('s91pm-subtable') === -1, 'Collapse all left a group open');
+        for (const plant of PLANTS) {
+          routeState = { activeView: 'plant-sub', selectedPlant: plant.site_code,
+                         selectedSubPage: 'pm', pmCalendarOpen: false };
+          Solar91PortalAPI.request = () => Promise.resolve(Object.assign({}, BODY, {
+            plants: [plant],
+            activities: PLANT_ACTIVITIES.map(a => Object.assign({}, a, { plant_id: plant.id }))
+          }));
+          const host = makeHost();
+          Solar91PMTracking.show(host, { siteCode: plant.site_code, parent: 'overview' });
+          await settle();
+          assert(host.html.indexOf('Monthly activity register') === -1,
+                 plant.site_code + ' still shows the monthly activity register');
+          assert(host.html.indexOf('Existing schedule & work orders') === -1,
+                 plant.site_code + ' still shows the existing schedule/work-orders panel');
+          assert(host.html.indexOf('Equipment-wise progress') !== -1,
+                 plant.site_code + ' lost equipment progress');
+          assert(host.html.indexOf('Sequence control') !== -1,
+                 plant.site_code + ' lost sequence control');
+        }
       })().then(() => process.exit(0)).catch(e => { console.error(e.message); process.exit(1); });
     """)
 
@@ -378,26 +318,6 @@ def test_the_individual_plant_pm_page_is_still_reachable_from_the_plants_tab():
     assert "Equipment-wise progress" in tracking and "Sequence control" in tracking
 
 
-def test_the_register_keeps_the_filters_and_the_portals_own_design():
-    tracking = TRACKING.read_text(encoding="utf-8")
-    css = CSS.read_text(encoding="utf-8")
-
-    register = tracking[tracking.index("function registerPanel("):tracking.index("function rowTable(")]
-    assert "filters(s,false)" in register, "search, equipment, status and date filters are kept"
-    assert "legend()" in register
-    assert "stats(all)" in register, "the counts come from the plant's own activity records"
-    assert "s.open.has(c)" in register, "each group's state is its own"
-    # Sticky heading, the matrix's gradient tones, compact progress bars, no nested scroller.
-    assert ".s91pm-reg thead th{position:sticky;top:0" in css
-    assert ".s91pm-reg .s91pm-reg-row{cursor:pointer;background:linear-gradient(" in css
-    assert "border-left:3px solid var(--pm-edge" in css
-    assert ".s91pm-mini{display:flex" in css
-    units = tracking[tracking.index("function unitRows("):tracking.index("/**\n   * Monthly activity register")]
-    assert "s91pm-scroll" not in units, "the expanded units must not add a second scrolling box"
-    # Phones and tablets: the register's own narrow rules, and the shared breakpoints.
-    assert "@media(max-width:760px){.s91pm-reg th:first-child" in css
-
-
 def test_the_calendar_stays_in_frame_while_a_long_checklist_is_read():
     """A 32-check sheet must scroll inside its own box, not push the calendar off the page."""
     css = CSS.read_text(encoding="utf-8")
@@ -416,12 +336,11 @@ def test_the_calendar_stays_in_frame_while_a_long_checklist_is_read():
     assert ".s91pm-modal-foot{flex:none" in css, "the submit button must stay in view"
 
 
-def test_approved_is_the_only_completion_the_register_counts():
+def test_approved_activities_alone_determine_plant_progress():
     tracking = TRACKING.read_text(encoding="utf-8")
 
     assert 'approved:count(r,a=>a.status==="Approved")' in tracking
     assert 'pending:count(r,a=>a.status==="Pending approval")' in tracking
-    assert "approved completion only" in tracking
     status = tracking[tracking.index("function catStatus("):tracking.index("/** The activity this equipment")]
     assert 'if(n.approved===n.total)return "Completed";' in status
     assert 'if(n.late)return "Overdue";' in status
