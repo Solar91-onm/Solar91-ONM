@@ -89,6 +89,32 @@
   dialog :is(input:not([type=checkbox]):not([type=radio]), select, textarea) { font-size: var(--ep-fs-lg); min-height: 44px; max-width: 100%; }
   dialog button { min-height: 44px; }
 }
+@media (min-width: 761px) and (max-height: 820px) {
+  .ep-metrics { gap: 10px; }
+  .ep-metric { min-height: 0; padding: 10px 12px; gap: 6px; }
+  .ep-metric__head { height: 44px; min-height: 44px; gap: 8px; }
+  .ep-metric__chip { width: 40px; height: 40px; flex-basis: 40px; }
+  .ep-metric__icon { width: 20px; height: 20px; }
+  .ep-metric__figure { height: 50px; min-height: 50px; column-gap: 4px; }
+  .ep-metric__value { font-size: clamp(28px, 3vw, 40px); }
+  .ep-metric__unit { font-size: 19px; }
+  .ep-metric__caption { font-size: 11px; }
+  .ep-meter { height: 6px; }
+  .ep-metric__subline { margin-top: -3px; font-size: 11px; }
+  .ep-metric__secondary { gap: 6px; margin-top: 0; }
+  .ep-metric__secondary-panel { min-height: 54px; gap: 3px; padding: 7px 8px; }
+  .ep-metric__secondary-title { font-size: 10px; }
+  .ep-metric__secondary-value { font-size: clamp(12px, 1.15vw, 16px); }
+  .ep-metric__secondary-percent { font-size: 9px; }
+  .ep-metric__productivity { gap: 3px; font-size: 10px; }
+  .ep-metric__target { font-size: 9px; }
+  .ep-metric__legend { padding-top: 7px; }
+  .ep-metric__stat { gap: 2px 4px; padding: 0 3px; }
+  .ep-metric__stat-label { font-size: 10px; }
+  .ep-metric__stat-value { font-size: 13px; }
+  .ep-generation__chart { min-height: 24px; }
+  .ep-generation__chart svg { height: 24px; }
+}
 @media (max-width: 760px) {
   .ep-issues__summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .ep-issues__metric { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; min-height: 72px; padding: 7px; row-gap: 2px; border-right: 1px solid #e9eeeb; border-bottom: 0; }

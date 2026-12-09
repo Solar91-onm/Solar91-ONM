@@ -74,6 +74,7 @@
   border-radius: 0;
   box-shadow: none;
   overflow: visible;
+  container-type: inline-size;
 }
 .ep-metrics {
   display: grid;
@@ -88,6 +89,11 @@
   .ep-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 760px) { .ep-metrics { grid-template-columns: 1fr; } }
+@media (min-width: 761px) {
+  @container (min-width: 760px) {
+    .ep-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+}
 
 .ep-metric {
   padding: 20px 22px;

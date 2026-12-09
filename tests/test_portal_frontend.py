@@ -105,7 +105,8 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                   </div></header>
                   <div class="ep-page"><div class="ep-page__inner">
                     <section class="ep-tab-view is-visible">
-                      <div class="ep-metrics">
+                      <div class="ep-overview-toolbar" aria-hidden="true"></div>
+                      <div class="ep-panel"><div class="ep-metrics">
                         <button class="ep-metric">
                           <span class="ep-metric__head"><span class="ep-metric__chip"></span><span class="ep-metric__title">Preventive Maintenance</span><span class="ep-metric__chevron"></span></span>
                           <span class="ep-metric__figure"><span class="ep-metric__value">0</span><span class="ep-metric__unit">%</span></span>
@@ -137,6 +138,18 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                           <span class="ep-meter"><span class="ep-meter__seg ep-meter__seg--accent" style="width:100%"></span></span>
                           <span class="ep-metric__legend"><span class="ep-metric__stat"><span class="ep-metric__stat-label">Total inverters</span><strong>383</strong></span></span>
                         </button>
+                        <button class="ep-metric">
+                          <span class="ep-metric__head"><span class="ep-metric__chip"></span><span class="ep-metric__title">Strings</span><span class="ep-metric__chevron"></span></span>
+                          <span class="ep-metric__figure"><span class="ep-metric__value">8,659/8,669</span></span>
+                          <span class="ep-meter"><span class="ep-meter__seg ep-meter__seg--accent" style="width:99%"></span></span>
+                          <span class="ep-metric__legend"><span class="ep-metric__stat"><span class="ep-metric__stat-label">Not working</span><strong>10</strong></span></span>
+                        </button>
+                        <button class="ep-metric">
+                          <span class="ep-metric__head"><span class="ep-metric__chip"></span><span class="ep-metric__title">Open Site Issues</span><span class="ep-metric__chevron"></span></span>
+                          <span class="ep-metric__figure"><span class="ep-metric__value">185</span><span class="ep-metric__caption">open across the portfolio</span></span>
+                          <span class="ep-meter"><span class="ep-meter__seg ep-meter__seg--red" style="width:90%"></span></span>
+                          <span class="ep-metric__legend ep-metric__legend--4"><span class="ep-metric__stat"><span class="ep-metric__stat-label">Unsolved</span><strong>167</strong></span></span>
+                        </button>
                         <div class="ep-metric ep-metric--accent ep-metric--placeholder" role="group" aria-label="Generation (41/43)">
                           <span class="ep-metric__head"><span class="ep-metric__chip"></span><span class="ep-metric__title">Generation (41/43)</span><span class="ep-metric__chevron"></span></span>
                           <div class="ep-generation">
@@ -145,6 +158,7 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                           </div>
                           <div class="ep-generation__chart" aria-hidden="true"></div>
                         </div>
+                      </div>
                       </div>
                       <section class="ep-panel">
                         <div class="ep-panel__head"><span class="ep-panel__title">A very long operational panel title for narrow screens</span><div class="ep-panel__tools"><button>Apply filter</button></div></div>
@@ -155,6 +169,7 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                 </main>
               </div>
             """)
+            page.add_style_tag(content=".ep-overview-toolbar { height: 80px; }")
             for name in ("tokens.css", "layout.css", "components.css", "mobile-density.css"):
                 page.add_style_tag(path=str(PORTAL_ASSETS / "css" / name))
 
@@ -171,11 +186,14 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                     "el.querySelector('.ep-metric__secondary-value').getBoundingClientRect().height <= "
                     "parseFloat(getComputedStyle(el.querySelector('.ep-metric__secondary-value')).lineHeight) + 1)"
                 ), f"cleaning counts wrap or overflow at {width}px"
-                assert page.locator(".ep-panel").evaluate(
-                    "(el) => el.scrollWidth <= el.clientWidth + 1"
+                assert page.locator(".ep-panel").evaluate_all(
+                    "(els) => els.every((el) => el.scrollWidth <= el.clientWidth + 1)"
                 ), f"panel overflows at {width}px"
                 if width > 760:
-                    first_row_count = 3 if width >= 1200 else 2
+                    first_row_count = page.locator(".ep-metrics").evaluate(
+                        "(el) => { const cards = [...el.children]; const top = cards[0].getBoundingClientRect().top; "
+                        "return cards.filter(card => Math.abs(card.getBoundingClientRect().top - top) < 1).length; }"
+                    )
                     card_geometry = page.locator(".ep-metric").evaluate_all(
                         "(els) => els.slice(0, " + str(first_row_count) +
                         ").map((el) => ({head: el.querySelector('.ep-metric__head').getBoundingClientRect().height, "
@@ -186,6 +204,13 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                     assert max(bar_tops) - min(bar_tops) <= 1, (
                         f"dashboard progress bars are misaligned at {width}px: {card_geometry}"
                     )
+            for width, height in ((1200, 720), (1366, 768), (1440, 800)):
+                page.set_viewport_size({"width": width, "height": height})
+                assert page.locator(".ep-metric").count() == 6
+                assert page.locator(".ep-metric").evaluate_all(
+                    "(els) => els.every((el) => { const r = el.getBoundingClientRect(); "
+                    "return r.top >= 0 && r.bottom <= window.innerHeight; })"
+                ), f"all six dashboard tiles should fit in the viewport at {width}x{height}"
         finally:
             browser.close()
 
