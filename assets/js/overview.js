@@ -1138,7 +1138,10 @@
               <span class="ep-metric__target">Target: ${fmt.escape(panel.target)} / day</span>`;
             return `<span class="ep-metric__secondary-panel" data-overview-metric="${panel.metric}">
               <span class="ep-metric__secondary-title">${fmt.escape(panel.title)}</span>
-              <b class="ep-metric__secondary-value">${fmt.escape(panel.value)}${fmt.escape(panel.percent || "")}</b>
+              <span class="ep-metric__secondary-count">
+                <b class="ep-metric__secondary-value">${fmt.escape(panel.value)}</b>
+                ${panel.percent ? `<small class="ep-metric__secondary-percent">${fmt.escape(panel.percent)}</small>` : ""}
+              </span>
               ${productivity}
             </span>`;
           }).join("")}

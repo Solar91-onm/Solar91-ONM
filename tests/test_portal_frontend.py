@@ -117,6 +117,18 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                           <span class="ep-metric__figure"><span class="ep-metric__value">0.0</span><span class="ep-metric__unit">%</span><span class="ep-metric__caption">of planned cleaning activities</span></span>
                           <span class="ep-meter"><span class="ep-meter__seg ep-meter__seg--accent" style="width:0%"></span></span>
                           <span class="ep-metric__subline">Completed — Cycle 1: 0 · Cycle 2: 0 · Cycle 3: 0 of 43 plants</span>
+                          <span class="ep-metric__secondary">
+                            <span class="ep-metric__secondary-panel">
+                              <span class="ep-metric__secondary-title">Plants Cleaned Today</span>
+                              <span class="ep-metric__secondary-count"><b class="ep-metric__secondary-value">10 / 43</b></span>
+                            </span>
+                            <span class="ep-metric__secondary-panel">
+                              <span class="ep-metric__secondary-title">PV Tables Cleaned Today</span>
+                              <span class="ep-metric__secondary-count"><b class="ep-metric__secondary-value">222 / 8,669</b><small class="ep-metric__secondary-percent">(2.6%)</small></span>
+                              <span class="ep-metric__productivity ep-metric__productivity--up"><span>↑</span><b>24.7 / day</b></span>
+                              <span class="ep-metric__target">Target: 3.35 / day</span>
+                            </span>
+                          </span>
                           <span class="ep-metric__legend"><span class="ep-metric__stat"><span class="ep-metric__stat-label">Pending</span><strong>129</strong></span></span>
                         </button>
                         <button class="ep-metric">
@@ -154,6 +166,11 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                 assert page.locator(".ep-metric").evaluate_all(
                     "(els) => els.every((el) => el.scrollWidth <= el.clientWidth + 1)"
                 ), f"dashboard card overflows at {width}px"
+                assert page.locator(".ep-metric__secondary-panel").evaluate_all(
+                    "(els) => els.every((el) => el.scrollWidth <= el.clientWidth + 1 && "
+                    "el.querySelector('.ep-metric__secondary-value').getBoundingClientRect().height <= "
+                    "parseFloat(getComputedStyle(el.querySelector('.ep-metric__secondary-value')).lineHeight) + 1)"
+                ), f"cleaning counts wrap or overflow at {width}px"
                 assert page.locator(".ep-panel").evaluate(
                     "(el) => el.scrollWidth <= el.clientWidth + 1"
                 ), f"panel overflows at {width}px"
