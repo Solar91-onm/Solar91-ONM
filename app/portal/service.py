@@ -30,7 +30,9 @@ from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from app.core.models import (
+    AppSetting,
     Issue,
+    IssueHistory,
     OMTask,
     PMCyclePlan,
     PMUnitConfig,
@@ -77,6 +79,8 @@ HEALTH_THRESHOLDS = {
 }
 
 ACTIVITY_WINDOW_DAYS = 45
+WASHING_PRODUCTIVITY_TARGET_SETTING = "washing_productivity_target_tables_per_person_per_day"
+WASHING_PRODUCTIVITY_TARGET_DEFAULT = 3.35
 
 
 # ── Scope ───────────────────────────────────────────────────────────────────
@@ -754,6 +758,8 @@ def portfolio_for_range(db: Session, user: User, start: date, end: date,
 
     start_at = datetime.combine(start, time.min, tzinfo=BUSINESS_TZ)
     end_at = datetime.combine(end + timedelta(days=1), time.min, tzinfo=BUSINESS_TZ)
+    selected_start_at = datetime.combine(end, time.min, tzinfo=BUSINESS_TZ)
+    selected_end_at = datetime.combine(end + timedelta(days=1), time.min, tzinfo=BUSINESS_TZ)
     is_open_issue = Issue.status.in_(ISSUE_OPEN_STATES)
     is_closed_in_range = (
         Issue.status.in_(ISSUE_CLOSED_STATES)
@@ -789,6 +795,98 @@ def portfolio_for_range(db: Session, user: User, start: date, end: date,
         }
         for row in issue_rows
     }
+
+    # The dashboard's date metrics are anchored to the selected reporting date (range end),
+    # not to the range start or to a status snapshot.
+    raised_today = db.scalar(
+        select(func.count(Issue.id))
+        .where(
+            Issue.plant_id.in_(plant_ids),
+            Issue.deleted_at.is_(None),
+            Issue.created_at >= selected_start_at,
+            Issue.created_at < selected_end_at,
+        )
+    ) or 0
+    solved_issue_ids = db.scalars(
+        select(IssueHistory.issue_id)
+        .join(Issue, Issue.id == IssueHistory.issue_id)
+        .where(
+            Issue.plant_id.in_(plant_ids),
+            Issue.deleted_at.is_(None),
+            IssueHistory.created_at >= selected_start_at,
+            IssueHistory.created_at < selected_end_at,
+            IssueHistory.status_to.in_(("Resolved", "Solved", "Closed")),
+        )
+        .distinct()
+    ).all()
+    solved_today = len(set(solved_issue_ids))
+
+    # Physical table denominator: the configured tables-per-cycle value is authoritative;
+    # registered WashingTable rows remain the fallback for older plants.
+    config_rows = db.execute(
+        select(WashingConfig, Plant)
+        .join(Plant, Plant.id == WashingConfig.plant_id)
+        .where(WashingConfig.plant_id.in_(plant_ids), WashingConfig.active.is_(True))
+    ).all()
+    configs = {plant.id: config for config, plant in config_rows}
+    registered_counts: dict[UUID, int] = {}
+    if configs:
+        for row_plant_id, count in db.execute(
+            select(WashingTable.plant_id, func.count(WashingTable.id))
+            .where(WashingTable.plant_id.in_(list(configs)))
+            .group_by(WashingTable.plant_id)
+        ).all():
+            registered_counts[row_plant_id] = int(count or 0)
+    total_pv_tables = sum(
+        int(config.tables_per_cycle or registered_counts.get(plant_id, 0))
+        for plant_id, config in configs.items()
+    )
+
+    report_rows = db.execute(
+        select(
+            WashingDailyReport.plant_id,
+            WashingDailyReport.id,
+            WashingDailyReport.tables_cleaned,
+            WashingDailyReport.cleaned_table_codes,
+            WashingDailyReport.reported_by,
+            WashingDailyReport.reported_by_id,
+        )
+        .where(
+            WashingDailyReport.plant_id.in_(plant_ids),
+            WashingDailyReport.report_date == end,
+            WashingDailyReport.job_status == "Done",
+            WashingDailyReport.review_status == "Confirmed",
+        )
+    ).all() if configs else []
+
+    cleaned_codes: set[str] = set()
+    fallback_quantity = 0
+    reporters: set[str] = set()
+    fallback_by_plant: dict[UUID, int] = {}
+    for report in report_rows:
+        if report.reported_by_id:
+            reporters.add(str(report.reported_by_id))
+        elif report.reported_by:
+            reporters.add(str(report.reported_by).strip())
+        codes = [str(code).strip() for code in (report.cleaned_table_codes or []) if str(code).strip()]
+        if codes:
+            cleaned_codes.update(codes)
+        else:
+            fallback_by_plant[report.plant_id] = fallback_by_plant.get(report.plant_id, 0) + int(report.tables_cleaned or 0)
+    fallback_quantity = sum(
+        min(quantity, int(configs[plant_id].tables_per_cycle or registered_counts.get(plant_id, 0)))
+        for plant_id, quantity in fallback_by_plant.items()
+        if plant_id in configs
+    )
+    pv_tables_cleaned = len(cleaned_codes) if cleaned_codes else fallback_quantity
+
+    target_setting = db.get(AppSetting, WASHING_PRODUCTIVITY_TARGET_SETTING)
+    try:
+        productivity_target = float(target_setting.setting_value) if target_setting is not None else WASHING_PRODUCTIVITY_TARGET_DEFAULT
+    except (TypeError, ValueError):
+        productivity_target = WASHING_PRODUCTIVITY_TARGET_DEFAULT
+    productivity_actual = round(pv_tables_cleaned / len(reporters), 2) if reporters else None
+    pv_tables_percent = round(100 * pv_tables_cleaned / total_pv_tables, 1) if total_pv_tables else 0.0
 
     due = func.coalesce(OMTask.planned_due_on, OMTask.due_on)
     task_rows = db.execute(
@@ -922,9 +1020,24 @@ def portfolio_for_range(db: Session, user: User, start: date, end: date,
             "plant": plant_out(plant, engineers.get(plant.id, []), washers.get(plant.id, ""), user, responsible.get(plant.id)),
             "profile": profile,
         })
+    totals = aggregate(rows)
+    totals.update({
+        "plantsCleanedToday": len({
+            report.plant_id for report in report_rows
+        }),
+        "eligiblePlants": len(configs),
+        "pvTablesCleaned": pv_tables_cleaned,
+        "totalPvTables": total_pv_tables,
+        "pvTablesCleanedPercent": pv_tables_percent,
+        "productivityActual": productivity_actual,
+        "productivityTarget": productivity_target,
+        "productivityUnit": "tables/person/day",
+        "issuesRaisedToday": int(raised_today),
+        "issuesSolvedToday": solved_today,
+    })
     return {
         "rows": rows,
-        "totals": aggregate(rows),
+        "totals": totals,
         "startDate": start.isoformat(),
         "endDate": end.isoformat(),
         # The browser needs the business date to drive its own date controls. Sending it here lets

@@ -970,7 +970,8 @@
             calendarParent: navState.pmCalendarParent,
             initialMonth: navState.pmCalendarOpen ? navState.pmCalendarMonth : (navState.selectedRange?.endDate || "").slice(0,7) || null,
             initialDate: navState.pmCalendarOpen ? navState.pmCalendarDate : null,
-            eventId: navState.pmCalendarOpen ? navState.pmCalendarEventId : null }
+            eventId: navState.pmCalendarOpen ? navState.pmCalendarEventId : null,
+            prefill: global.Solar91PMPrefill || null }
         );
       }
     } else if (calendarType && global.Solar91PortalCalendar) {

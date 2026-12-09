@@ -1833,6 +1833,15 @@
         widened.endDate = "";
         context = widened;
         state.statusFilter = "Active";
+      } else {
+        if (prefill.status) state.statusFilter = prefill.status;
+        if (prefill.date) {
+          state.issueDateStart = prefill.date;
+          state.issueDateEnd = prefill.date;
+          state.issueDatePeriod = "custom";
+          state.issueDateRangeMode = "range";
+        }
+        if (prefill.plant) state.plantFilter = prefill.plant;
       }
     }
     var previousScope = active ? active.context.plantCode || "" : null;

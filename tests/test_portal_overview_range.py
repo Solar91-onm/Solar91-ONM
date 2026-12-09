@@ -3,7 +3,7 @@ from __future__ import annotations
 from calendar import monthrange
 from datetime import date, datetime, time, timedelta
 
-from app.core.models import Issue, Plant, WashingConfig, WashingDailyReport
+from app.core.models import Issue, IssueHistory, Plant, WashingConfig, WashingDailyReport, WashingTable
 from app.core.timeutil import BUSINESS_TZ, business_today
 from tests.conftest import login_user
 
@@ -104,3 +104,62 @@ def test_overview_range_keeps_current_open_issues_independent_of_selected_month(
     assert row["profile"]["inProgressIssues"] == 1
     assert row["profile"]["criticalIssues"] == 1
     assert row["profile"]["closedIssues"] == 1
+
+
+def test_overview_range_daily_cleaning_and_issue_metrics(client, db):
+    login_user(client, db)
+    today = business_today()
+    plant = Plant(site_code="DAILY01", plant_name="Daily metrics test plant")
+    db.add(plant)
+    db.flush()
+    db.add(WashingConfig(plant_id=plant.id, tables_per_cycle=10))
+    db.add_all([
+        WashingTable(plant_id=plant.id, legacy_id="DAILY-T01", table_code="T-01"),
+        WashingTable(plant_id=plant.id, legacy_id="DAILY-T02", table_code="T-02"),
+    ])
+    db.add_all([
+        WashingDailyReport(
+            plant_id=plant.id, cycle_month=today.strftime("%Y-%m"), cycle_no=1,
+            report_date=today, job_status="Done", tables_cleaned=2,
+            cleaned_table_codes=["T-01", "T-02"], reported_by="Worker A",
+            review_status="Confirmed",
+        ),
+        WashingDailyReport(
+            plant_id=plant.id, cycle_month=today.strftime("%Y-%m"), cycle_no=1,
+            report_date=today, job_status="Done", tables_cleaned=2,
+            cleaned_table_codes=["T-01", "T-02"], reported_by="Worker A",
+            review_status="Confirmed",
+        ),
+    ])
+    raised = Issue(
+        ticket_no="DAILY-RAISED", plant_id=plant.id, description="Raised today",
+        severity="Medium", status="Open", created_at=datetime.combine(today, time(10), tzinfo=BUSINESS_TZ),
+    )
+    solved = Issue(
+        ticket_no="DAILY-SOLVED", plant_id=plant.id, description="Solved today",
+        severity="Medium", status="Resolved",
+        created_at=datetime.combine(today - timedelta(days=1), time(10), tzinfo=BUSINESS_TZ),
+    )
+    db.add_all([raised, solved])
+    db.flush()
+    db.add(IssueHistory(
+        issue_id=solved.id, action="issue.closed", status_from="In Progress",
+        status_to="Resolved", created_at=datetime.combine(today, time(11), tzinfo=BUSINESS_TZ),
+    ))
+    db.commit()
+
+    response = client.get(
+        "/api/portal/overview/range",
+        params={"start_date": today.isoformat(), "end_date": today.isoformat()},
+    )
+
+    assert response.status_code == 200, response.text
+    totals = response.json()["totals"]
+    assert totals["plantsCleanedToday"] == 1
+    assert totals["totalPvTables"] == 10
+    assert totals["pvTablesCleaned"] == 2
+    assert totals["pvTablesCleanedPercent"] == 20.0
+    assert totals["productivityActual"] == 2.0
+    assert totals["productivityUnit"] == "tables/person/day"
+    assert totals["issuesRaisedToday"] == 1
+    assert totals["issuesSolvedToday"] == 1

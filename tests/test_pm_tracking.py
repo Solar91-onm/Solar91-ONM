@@ -5,7 +5,7 @@ import uuid
 import pytest
 from sqlalchemy import select
 
-from app.core.models import AuditLog, Plant, PMCyclePlan, SitePhoto, UserPlantAssignment
+from app.core.models import AuditLog, Plant, PlantResponsibility, PMCyclePlan, SitePhoto, UserPlantAssignment
 from app.photos.router import PM_CHECKPOINT_SLOTS
 from app.pmplan.tracking import CHECKLISTS, PMTrackingActivity, _checklist_item_id
 from tests.conftest import login_user
@@ -157,6 +157,28 @@ def test_head_can_approve_returned_activity_as_is_with_audited_reason(client,db,
     assert audit.before_state["status"]=="Returned"
     assert audit.before_state["review_note"]=="Returned in error"
     assert audit.after_state["status"]=="Approved"
+
+
+def test_assignee_can_review_site_engineer_submission_for_assigned_plant(client, db, monkeypatch):
+    plant, _, rows = setup_rows(db, monkeypatch)
+    engineer(client, db, plant, "pm-review-engineer@example.com")
+    seed_pm_photos(db, rows[0])
+    assert submit(client, rows[0]).status_code == 200
+    assert state(client)["INV-01"]["status"] == "Pending approval"
+
+    assignee = login_user(client, db, role="Assignee", email="pm-review-assignee@example.com")
+    db.add(PlantResponsibility(
+        plant_id=plant.id, area="pm", assigned_user_id=assignee.id,
+    ))
+    db.commit()
+
+    review = state(client)["INV-01"]
+    assert review["can_review"] is True
+    approval = act(client, rows[0], "approve", "Verified by plant PM Assignee")
+    assert approval.status_code == 200, approval.text
+    db.refresh(rows[0])
+    assert rows[0].status == "Approved"
+    assert rows[0].reviewed_by == assignee.id
 
 
 @pytest.mark.parametrize("role", ["Assignee", "O&M Head"])

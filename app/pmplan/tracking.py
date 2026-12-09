@@ -214,6 +214,13 @@ def _may_raise_issues(user, pm_owner_id) -> bool:
     return user.role == "O&M Head" or (user.role == "Assignee" and pm_owner_id is not None and pm_owner_id == user.id)
 
 
+def _may_review_pm_checklist(user, pm_owner_id) -> bool:
+    """The O&M Head or the PM Assignee responsible for this plant may approve/reject it."""
+    return user.role == "O&M Head" or (
+        user.role == "Assignee" and pm_owner_id is not None and pm_owner_id == user.id
+    )
+
+
 def _out(row, blocker, user, today, summary=False, raised=None, pm_owner_id=None,
          photo_count=0, photo_slots=None, photo_waiver=None):
     status = row.status
@@ -256,8 +263,8 @@ def _out(row, blocker, user, today, summary=False, raised=None, pm_owner_id=None
             ),
             "can_deny": user.role in {"O&M Head", "Assignee"} and bool(blocker)
                         and row.permission == "Requested",
-            "can_review": user.role == "O&M Head" and status == "Pending approval",
-            "can_approve_returned": user.role == "O&M Head" and status == "Returned",
+            "can_review": _may_review_pm_checklist(user, pm_owner_id) and status == "Pending approval",
+            "can_approve_returned": _may_review_pm_checklist(user, pm_owner_id) and status == "Returned",
             # Taking back an approval given by mistake. The Assignee is included because an
             # Assignee's own recording is approved the moment it is submitted, so they are the
             # one most likely to need it undone.
@@ -792,7 +799,13 @@ def tracking_action(activity_id: uuid.UUID, payload: TrackingAction,
     first, last = _bounds(row.scheduled_on.strftime("%Y-%m"))
     first_open = _first_open_by_plant(_rows(db, [target_plant], first, last)).get(target_plant)
     today = business_today()
-    caps = _out(row, _blocker(row, first_open, today), user, today)
+    pm_owner_id = db.scalar(
+        select(PlantResponsibility.assigned_user_id).where(
+            PlantResponsibility.plant_id == target_plant,
+            PlantResponsibility.area == "pm",
+        )
+    )
+    caps = _out(row, _blocker(row, first_open, today), user, today, pm_owner_id=pm_owner_id)
     before = _snapshot(row)
     action, reason = payload.action, payload.reason.strip()
     now = datetime.now(timezone.utc)

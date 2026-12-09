@@ -106,7 +106,8 @@
       state.periodRows = portfolio.rows;
       const filtered = applyFilters(state.periodRows);
       state.rows = filtered;
-      state.totals = data.aggregatePortfolio(filtered);
+      state.serverTotals = portfolio.totals || {};
+      state.totals = Object.assign(data.aggregatePortfolio(filtered), state.serverTotals);
       state.dataVersion = portfolio.dataVersion || state.dataVersion;
       lastLoadedAt = Date.now();
       // The date control itself already says which dates are on screen; repeating it back
@@ -156,7 +157,7 @@
   function recomputeAndRender() {
     const filtered = applyFilters(state.periodRows || state.allRows);
     state.rows = filtered;
-    state.totals = data.aggregatePortfolio(filtered);
+    state.totals = Object.assign(data.aggregatePortfolio(filtered), state.serverTotals || {});
     render();
   }
 
@@ -865,9 +866,9 @@
           { width: 100 - clamp(pmPct), tone: "short" }
         ],
         legend: checklistPM ? [
-          { dot: "green", label: "Approved", value: fmt.formatNumber(checklistPM.approved) },
-          { dot: "amber", label: "Awaiting review", value: fmt.formatNumber(checklistPM.pendingApproval) },
-          { dot: pmLate ? "red" : "", label: "Overdue", value: fmt.formatNumber(pmLate), bad: pmLate > 0 }
+          { dot: "green", label: "Approved", value: fmt.formatNumber(checklistPM.approved), metric: "approved" },
+          { dot: "amber", label: "Awaiting review", value: fmt.formatNumber(checklistPM.pendingApproval), metric: "awaiting_review" },
+          { dot: pmLate ? "red" : "", label: "Overdue", value: fmt.formatNumber(pmLate), bad: pmLate > 0, metric: "overdue" }
         ] : [
           { dot: pmEmpty ? "" : "green", label: "Completed", value: fmt.formatNumber(totals.pmCompleted) },
           { dot: "", label: "Pending", value: fmt.formatNumber(totals.pmPending) },
@@ -901,10 +902,18 @@
         ] : [],
         legend: [
           { dot: washingWork.completed ? "green" : "", label: "Completed",
-            value: fmt.formatNumber(typeof washingWork.completed === "number" ? washingWork.completed : washingWork.done) },
-          { dot: "", label: "Pending", value: fmt.formatNumber(washingWork.pending) },
+            value: fmt.formatNumber(typeof washingWork.completed === "number" ? washingWork.completed : washingWork.done), metric: "washing_completed" },
+          { dot: "", label: "Pending", value: fmt.formatNumber(washingWork.pending), metric: "washing_pending" },
           { dot: washingWork.overdue > 0 ? "red" : "", label: "Overdue",
-            value: fmt.formatNumber(washingWork.overdue), bad: washingWork.overdue > 0 }
+            value: fmt.formatNumber(washingWork.overdue), bad: washingWork.overdue > 0, metric: "washing_overdue" }
+        ],
+        secondaryPanels: [
+          { title: "Plants Cleaned Today", value: fmt.formatNumber(totals.plantsCleanedToday || 0) + " / " + fmt.formatNumber(totals.eligiblePlants || 0), metric: "washing_plants_today", tone: "green" },
+          { title: "PV Tables Cleaned Today", value: fmt.formatNumber(totals.pvTablesCleaned || 0) + " / " + fmt.formatNumber(totals.totalPvTables || 0),
+            percent: (totals.pvTablesCleanedPercent == null ? "" : " (" + Number(totals.pvTablesCleanedPercent).toFixed(1) + "%)"),
+            actual: totals.productivityActual == null ? null : Number(totals.productivityActual).toFixed(1),
+            target: totals.productivityTarget == null ? "3.35" : Number(totals.productivityTarget).toFixed(2),
+            metric: "washing_tables_today", tone: "green" }
         ]
       },
       {
@@ -977,8 +986,10 @@
           { width: clamp(100 * totals.inProgressIssues / openIss), tone: "accent" }
         ] : [],
         legend: [
-          { dot: issueUnsolved > 0 ? "red" : "", label: "Unsolved", value: fmt.formatNumber(issueUnsolved), bad: issueUnsolved > 0 },
-          { dot: "", label: "In progress", value: fmt.formatNumber(totals.inProgressIssues) }
+          { dot: issueUnsolved > 0 ? "red" : "", label: "Unsolved", value: fmt.formatNumber(issueUnsolved), bad: issueUnsolved > 0, metric: "issues_unsolved" },
+          { dot: "", label: "In progress", value: fmt.formatNumber(totals.inProgressIssues), metric: "issues_in_progress" },
+          { dot: "", label: "Raised Today", value: fmt.formatNumber(totals.issuesRaisedToday || 0), metric: "issues_raised_today" },
+          { dot: "green", label: "Solved Today", value: fmt.formatNumber(totals.issuesSolvedToday || 0), metric: "issues_solved_today" }
         ]
       },
       {
@@ -1113,8 +1124,27 @@
           : `<span class="ep-metric__figure"><span class="ep-metric__empty">${fmt.escape(c.empty)}</span></span>`}
         ${c.placeholder ? "" : meterHTML(c.meter)}
         ${c.subline ? `<span class="ep-metric__subline">${fmt.escape(c.subline)}</span>` : ""}
+        ${c.secondaryPanels ? `<span class="ep-metric__secondary">
+          ${c.secondaryPanels.map((panel) => {
+            const actual = panel.actual == null ? null : Number(panel.actual);
+            const target = panel.target == null ? null : Number(panel.target);
+            const direction = actual == null || target == null ? "neutral"
+              : actual < target ? "down" : actual > target ? "up" : "neutral";
+            const productivity = panel.actual == null ? "" : `
+              <span class="ep-metric__productivity ep-metric__productivity--${direction}">
+                <span>${direction === "down" ? "↓" : direction === "up" ? "↑" : "—"}</span>
+                <b>${fmt.escape(panel.actual)} / day</b>
+              </span>
+              <span class="ep-metric__target">Target: ${fmt.escape(panel.target)} / day</span>`;
+            return `<span class="ep-metric__secondary-panel" data-overview-metric="${panel.metric}">
+              <span class="ep-metric__secondary-title">${fmt.escape(panel.title)}</span>
+              <b class="ep-metric__secondary-value">${fmt.escape(panel.value)}${fmt.escape(panel.percent || "")}</b>
+              ${productivity}
+            </span>`;
+          }).join("")}
+        </span>` : ""}
         ${c.placeholder ? "" : `<span class="ep-metric__legend ep-metric__legend--${c.legend.length}">
-          ${c.legend.map((item) => `<span class="ep-metric__stat">
+          ${c.legend.map((item) => `<span class="ep-metric__stat"${item.metric ? ` data-overview-metric="${item.metric}"` : ""}>
             <span class="ep-hint-light${item.dot ? " ep-hint-light--" + item.dot : ""}"></span>
             <span class="ep-metric__stat-label">${fmt.escape(item.label)}</span>
             <b class="ep-metric__stat-value${item.bad ? " is-bad" : ""}">${item.value}</b>
@@ -1181,6 +1211,49 @@
     }
     if (metrics) {
       metrics.addEventListener("click", (ev) => {
+        const metric = ev.target.closest("[data-overview-metric]");
+        if (metric && state) {
+          const key = metric.getAttribute("data-overview-metric");
+          const dateRange = { startDate: state.rangeStart, endDate: state.rangeEnd };
+          if (key === "approved" || key === "awaiting_review" || key === "overdue") {
+            global.Solar91PMPrefill = {
+              status: key === "approved" ? "Approved" : key === "awaiting_review" ? "Awaiting review" : "Overdue",
+              date: state.rangeEnd,
+              plant: filters.plant
+            };
+            global.Solar91PortalNav.selectView("pm", dateRange);
+            ev.stopPropagation();
+            return;
+          }
+          if (key.indexOf("washing_") === 0) {
+            global.Solar91WashingBoardPrefill = {
+              plant: filters.plant,
+              month: state.rangeEnd.slice(0, 7),
+              date: state.rangeEnd,
+              cycle: "all",
+              status: key === "washing_completed" ? "recorded" : key === "washing_pending" ? "awaiting" : "overdue"
+            };
+            global.Solar91PortalNav.selectView("washing", dateRange);
+            ev.stopPropagation();
+            return;
+          }
+          if (key.indexOf("issues_") === 0) {
+            const status = key === "issues_unsolved" ? "Open"
+              : key === "issues_in_progress" ? "In Progress"
+              : key === "issues_solved_today" ? "Solved"
+              : "All";
+            global.Solar91IssuesPrefill = {
+              filtered: true,
+              allDates: false,
+              status,
+              date: state.rangeEnd,
+              plant: filters.plant
+            };
+            global.Solar91PortalNav.selectView("health", dateRange);
+            ev.stopPropagation();
+            return;
+          }
+        }
         const card = ev.target.closest("[data-overview-destination]");
         if (card) openMetricDestination(card);
       });
@@ -1323,7 +1396,8 @@
       state.businessDate = portfolio.businessDate || state.businessDate;
       state.dataVersion = portfolio.dataVersion || version || state.dataVersion;
       state.rows = applyFilters(state.periodRows);
-      state.totals = data.aggregatePortfolio(state.rows);
+      state.serverTotals = portfolio.totals || {};
+      state.totals = Object.assign(data.aggregatePortfolio(state.rows), state.serverTotals);
       activityCache = null;
       lastLoadedAt = Date.now();
       render();

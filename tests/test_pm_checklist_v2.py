@@ -275,7 +275,7 @@ def test_returned_engineer_can_resubmit_after_all_required_checkpoint_photos(chr
         assert submit_button.is_enabled()
         form.get_by_role('button',name='Submit for approval').click()
         page.wait_for_function('saved.length===1')
-        page.get_by_text('Checklist submitted for O&M Head approval.').wait_for()
+        page.get_by_text('Checklist submitted for O&M Head or plant PM Assignee approval.').wait_for()
         assert page.evaluate("saved[0].action")=='submit'
         assert len(page.evaluate("saved[0].checks"))==2
         assert not errors,errors

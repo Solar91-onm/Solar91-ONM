@@ -1170,6 +1170,7 @@
     var prefill = global.Solar91WashingBoardPrefill;
     if (prefill) {
       ui.plant = prefill.plant || "__all";
+      if (prefill.date) ui.date = prefill.date;
       ui.complianceCycle = ["all", "1", "2", "3"].indexOf(String(prefill.cycle)) !== -1
         ? String(prefill.cycle) : "auto";
       global.Solar91WashingBoardPrefill = null;
