@@ -2,7 +2,9 @@
 
 Three pieces of work, all driven by measurement against the running portal rather than by
 reading stylesheets. Nothing here changes a business rule, a permission, an API response shape
-or a retention policy. One database migration is required and is **not applied**.
+or a retention policy. The one database migration it called for, 068, was applied by hand on
+2026-12-09 and is no longer required by the application; it stays applied, and must not be
+rolled back.
 
 > **Superseded on 2026-12-09, photo counts only.** The approved requirement is now **two** Before
 > and **two** After photographs for a PM checkpoint and for a Module Cleaning day — see

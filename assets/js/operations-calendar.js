@@ -169,8 +169,6 @@
         dayFilterError: "",
         recordOpen: false,
         recordCycle: 1,
-        recordSameDayDate: "",
-        recordSameDayCycle: 0,
         recordDrafts: {},
         recordPhotos: {},
         recordPhotosLoaded: {},
@@ -1496,46 +1494,11 @@
     return cycles.find(function (cycle) { return Number(cycle.cycle_no) === Number(state.recordCycle); });
   }
 
-  function sameDayNextCycleCandidate(state) {
-    var cycleCount = (state.washingPlant && state.washingPlant.cycles || []).length || 3;
-    var reports = state.washingReports || [];
-    var completions = reports.filter(function (report) {
-      return report.review_status === "Confirmed" && report.cycle_completed &&
-        Number(report.cycle_no) > 0 && Number(report.cycle_no) < cycleCount;
-    }).sort(function (a, b) {
-      return Number(b.cycle_no) - Number(a.cycle_no) ||
-        (a.report_date < b.report_date ? 1 : a.report_date > b.report_date ? -1 : 0);
-    });
-    // The offer is a SAME-DAY one: a cycle finished this morning and the next began after
-    // lunch, so the next cycle's first entry needs the date that is already taken. It is not
-    // carried forward. Left standing from the completion until the next cycle's first entry
-    // -- which can be days -- the sheet showed it every time it was opened, and it read as an
-    // ordinary way to start a cycle rather than the narrow case it is. A later start is
-    // recorded on its own day, like any other work, and needs no button.
-    var businessToday = state.washingDataToday || "";
-    for (var i = 0; i < completions.length; i += 1) {
-      var completion = completions[i];
-      var previousCycle = Number(completion.cycle_no);
-      var nextCycle = previousCycle + 1;
-      if (!businessToday || completion.report_date !== businessToday) continue;
-      if (!canManageWashing() && completion.report_date < earliestRecordDate(state)) continue;
-      var nextWorkExists = reports.some(function (report) {
-        return !isExtraReport(report) &&
-          report.job_status === "Done" &&
-          (report.review_status === "Pending" || report.review_status === "Confirmed") &&
-          Number(report.cycle_no) > previousCycle &&
-          report.report_date >= completion.report_date;
-      });
-      if (!nextWorkExists) {
-        return {
-          date: completion.report_date,
-          previousCycle: previousCycle,
-          nextCycle: nextCycle
-        };
-      }
-    }
-    return null;
-  }
+  /* The sheet used to carry a "Start Cycle N on <date>" button here, and a same-day mode
+     behind it: the engineer had to notice the button, press it, and type into a second sheet.
+     The roll-over is automatic now -- `planDay` splits a day whose fresh tables finish the
+     running cycle and whose repeats begin the next one, in the one entry the engineer types --
+     so there is nothing to offer and nothing to cancel. */
 
   function recordRows(state) {
     var cycle = recordCycle(state);
@@ -1614,15 +1577,9 @@
         "-" + pad2(firstAllowed.getDate());
       if (startDate < allowedDate) startDate = allowedDate;
     }
-    var isSameDayNextCycle = state.recordSameDayDate &&
-      Number(state.recordCycle) === Number(state.recordSameDayCycle);
-    if (startDate > lastDate && !isSameDayNextCycle) return [];
+    if (startDate > lastDate) return [];
 
     var dates = dateRange(startDate, lastDate);
-    if (isSameDayNextCycle && dates.indexOf(state.recordSameDayDate) === -1) {
-      dates.push(state.recordSameDayDate);
-      dates.sort();
-    }
     // Saved days of the SELECTED cycle only, by date, keeping the order the API sent them in
     // (report_date, created_at). A date can have regular and extra entries, and historical data may
     // include entries from multiple cycles, so keep every saved report on its own row.
@@ -1694,8 +1651,7 @@
           rows.push({ date: date, report: report, numbers: tableNumbersOf(report) });
         });
         if (date !== sameDayRoundDate || sameDayRoundTaken) return;
-      } else if (regularReportByDate[date] &&
-                 !(isSameDayNextCycle && date === state.recordSameDayDate)) {
+      } else if (regularReportByDate[date]) {
         return;
       }
       var draft = state.recordDrafts[date] || {};
@@ -1707,8 +1663,7 @@
         nextNumbers: plan.nextNumbers || [],
         error: plan.error, full: plan.full, zero: plan.zero,
         afterCycles: !!plan.afterCycles,
-        note: rollOverNote(state, plan) || plan.roundNote || "",
-        sameDayNextCycle: !!(isSameDayNextCycle && date === state.recordSameDayDate)
+        note: rollOverNote(state, plan) || plan.roundNote || ""
       });
     });
     rows.cleanedTables = [];
@@ -1812,22 +1767,31 @@
       return plan;
     }
     var taken = parsed.numbers.filter(function (number) { return used[number]; });
-    var next = nextCycleNo(state);
     if (!taken.length) {
       plan.numbers = parsed.numbers;
       return plan;
     }
     var fresh = parsed.numbers.filter(function (number) { return !used[number]; });
-    if (!next && fresh.length === free.length) {
+    // The day finishes the running cycle and carries straight on into the next one, on the same
+    // date. The engineer types what they cleaned -- "87-110", when 87-96 were still open and
+    // 97-110 had already been done this cycle -- and the sheet splits it by itself: 87-96
+    // complete this cycle, 97-110 start the next. Nothing to click, no mode to choose.
+    //
+    // The split is offered only when the fresh tables finish the cycle EXACTLY. A repeat while
+    // tables are still open is re-cleaning, not a new cycle, and is refused below. In the
+    // month's last cycle there is no next cycle to open, so the carried tables are recorded as
+    // cleaning after the three cycles, which the month is credited for (_cycle_sequence).
+    if (fresh.length === free.length) {
       plan.numbers = fresh;                 // the entered order is kept inside each part
       plan.nextNumbers = taken;
       return plan;
     }
-    // Below the last cycle a full day's re-clean opens the next cycle (handled above), so a repeat
-    // here only means the day does not finish this cycle. In the last cycle there is no next cycle
-    // to hand over to at all, which is a different thing to tell the user.
-    plan.error = "Table " + taken[0] + " is already cleaned in this cycle. " +
-      (next ? "" : "This is the month's last cycle, so a re-clean cannot start a next cycle. ") +
+    var short = free.length - fresh.length;
+    plan.error = "Table " + taken[0] + " is already cleaned in this cycle, and " + short +
+      " table" + (short === 1 ? " is" : "s are") + " still to be cleaned in it. " +
+      (nextCycleNo(state)
+        ? "The next cycle starts on its own once this one is complete. "
+        : "This is the month's last cycle, so there is no next cycle to start. ") +
       "Use + Extra cleaning to record re-cleaning (a calendar record only).";
     return plan;
   }
@@ -2106,15 +2070,56 @@
     });
   }
 
+  /** Draft photographs of one phase that sit above the slots the sheet now offers.
+   *
+   * The same rule as a saved day: a draft taken while four slots per phase were offered is
+   * evidence and stays visible, read-only, below the slots in use. Without this the day read
+   * "4/2 saved" with two of its photographs nowhere on the sheet.
+   */
+  function draftPhotosAbove(state, row, phase) {
+    return (state.recordPhotos["draft:" + row.date] || []).filter(function (photo) {
+      return photo.phase === phase && Number(photo.slot) > WASHING_SLOTS;
+    }).sort(function (a, b) { return Number(a.slot) - Number(b.slot); });
+  }
+
+  function renderArchivedDraftSlots(state, row, phase) {
+    var extra = draftPhotosAbove(state, row, phase);
+    if (!extra.length) return "";
+    return '<div class="ep-calendar__photo-row"><strong>' +
+      (phase === "before" ? "Before" : "After") + ' · earlier</strong><div>' +
+      extra.map(function (photo) {
+        return '<div class="ep-calendar__photo-slot is-filled">' +
+          '<small class="ep-calendar__photo-tag">' + (phase === "before" ? "Before" : "After") +
+            ' ' + escape(String(photo.slot)) + ' · saved earlier</small>' +
+          '<button type="button" class="ep-calendar__photo-preview" data-washing-photo-open="' +
+            escape(photo.id) + '" data-washing-report="draft:' + escape(row.date) +
+            '" aria-label="Open ' + escape(phase) + ' photo from earlier slot ' +
+            escape(String(photo.slot)) + '"><img data-photo-src="' + escape(photo.thumbnailUrl) +
+            '" loading="lazy" width="' + Math.max(1, Number(photo.width) || 480) +
+            '" height="' + Math.max(1, Number(photo.height) || 360) + '" alt="' + escape(phase) +
+            ' photo ' + escape(String(photo.slot)) + '" /></button>' +
+          '<small class="ep-calendar__photo-file">Saved · ' + escape(photo.uploader || "Unknown uploader") +
+            (photo.uploadedAt ? ' · ' + escape(new Date(photo.uploadedAt).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})) : "") +
+          '</small></div>';
+      }).join("") +
+    '</div></div>';
+  }
+
+  /** Saved drafts of one phase that occupy a slot the sheet offers. The tally counts these, so a
+   *  day recorded under an earlier, larger slot set never reads "4/2 saved". */
+  function savedDraftCount(state, row, phase) {
+    return (state.recordPhotos["draft:" + row.date] || []).filter(function (photo) {
+      return photo.phase === phase && Number(photo.slot) <= WASHING_SLOTS;
+    }).length;
+  }
+
   function renderDraftRecordPhotos(state, row) {
     var draftId = "draft:" + row.date;
     var opened = state.recordPhotoOpenId === draftId;
-    var savedBefore = (state.recordPhotos[draftId] || []).filter(function (photo) {
-      return photo.phase === "before";
-    }).length;
-    var savedAfter = (state.recordPhotos[draftId] || []).filter(function (photo) {
-      return photo.phase === "after";
-    }).length;
+    var savedBefore = savedDraftCount(state, row, "before");
+    var savedAfter = savedDraftCount(state, row, "after");
+    var earlier = draftPhotosAbove(state, row, "before").length +
+      draftPhotosAbove(state, row, "after").length;
     var loading = state.recordPhotoLoading[draftId];
     var error = state.recordPhotoErrors[draftId];
     // Today's row opens the step by default: the Before photos are taken before the work, which is
@@ -2123,7 +2128,8 @@
     return '<details class="ep-calendar__record-photos" data-record-draft-photos="' + escape(row.date) + '"' +
       (opened || row.date === today || savedBefore || savedAfter ? " open" : "") +
       '><summary>Before photos · ' + savedBefore + '/' + WASHING_SLOTS +
-      ' saved · After photos · ' + savedAfter + '/' + WASHING_SLOTS + ' saved</summary>' +
+      ' saved · After photos · ' + savedAfter + '/' + WASHING_SLOTS + ' saved' +
+      (earlier ? ' · ' + earlier + ' earlier' : '') + '</summary>' +
       (loading ? '<p class="ep-calendar__photo-message" role="status">Loading saved Before photos…</p>' : "") +
       (error ? '<p class="ep-calendar__photo-error" role="alert">' + escape(error) +
         ' <button type="button" data-record-draft-photo-retry-load="' + escape(row.date) + '">Retry</button></p>' : "") +
@@ -2134,7 +2140,7 @@
             WASHING_SLOT_LIST.map(function (slot) {
               return renderDraftPhotoSlot(state, row, phase, slot);
             }).join("") +
-          '</div></div>';
+          '</div></div>' + renderArchivedDraftSlots(state, row, phase);
         }).join("") +
       '</div></details>';
   }
@@ -2471,9 +2477,6 @@
     var rows = recordRows(state);
     var summary = state.washingSummary || {};
     var extraTables = Number(summary.extra_tables) || 0;
-    var rolloverCandidate = !state.recordSameDayDate && canRecordWashing()
-      ? sameDayNextCycleCandidate(state)
-      : null;
     var days = rows.map(function (row) {
       var dateLabel = new Intl.DateTimeFormat("en-IN", {
         weekday: "short", day: "2-digit", month: "short"
@@ -2516,9 +2519,6 @@
         '<optgroup label="Not done">' + NOT_DONE_REASONS.map(function (item) {
           return '<option value="' + escape(item) + '"' + (reason === item ? " selected" : "") + '>' + escape(item) + '</option>';
         }).join("") + '</optgroup></select>';
-      if (row.sameDayNextCycle) {
-        notDone = '<span class="ep-calendar__record-cycle-start">Next cycle starts</span>';
-      }
       return '<div class="ep-calendar__record-row" data-record-date="' + row.date + '">' +
         '<label><span class="ep-calendar__record-mobile-label">Day</span><strong>' + escape(dateLabel) + '</strong></label>' +
         '<span class="ep-calendar__record-count" data-record-count>' +
@@ -2541,14 +2541,6 @@
           escape(state.washingPlant.table_count) + " tables · " +
           escape(state.washingPlant.assignee_name || "No Assignee") + '</p></div>' +
           '<div class="ep-calendar__dialog-head-actions">' +
-            (rolloverCandidate
-              ? '<button type="button" class="ep-calendar__extra-open" data-calendar-action="open-same-day-next-cycle">' +
-                'Start Cycle ' + rolloverCandidate.nextCycle + ' on ' +
-                escape(displayDate(rolloverCandidate.date)) + '</button>'
-              : state.recordSameDayDate
-                ? '<button type="button" class="ep-calendar__extra-open" data-calendar-action="cancel-same-day-next-cycle">' +
-                  'Cancel same-day entry</button>'
-                : "") +
             (canRecordWashing()
               ? '<button type="button" class="ep-calendar__extra-open" data-calendar-action="open-extra">' +
                 '+ Extra cleaning</button>'
@@ -3377,8 +3369,6 @@
       var cycleTab = event.target.closest("[data-record-cycle]");
       if (cycleTab && active.state.recordOpen) {
         active.state.recordCycle = Number(cycleTab.dataset.recordCycle);
-        active.state.recordSameDayDate = "";
-        active.state.recordSameDayCycle = 0;
         active.state.recordDrafts = {};
         active.state.recordEdit = null;
         active.state.recordError = "";
@@ -3596,8 +3586,6 @@
           cycles.find(function (cycle) { return cycle.state === "Missed"; }) || cycles[0];
         state.recordCycle = selectedCycle ? Number(selectedCycle.cycle_no) : 1;
         state.recordOpen = true;
-        state.recordSameDayDate = "";
-        state.recordSameDayCycle = 0;
         state.recordEdit = null;
         state.recordDrafts = {};
         state.recordError = "";
@@ -3611,27 +3599,6 @@
             focusRow.querySelector("[data-record-list]")?.focus();
           }
         }
-      } else if (action.dataset.calendarAction === "open-same-day-next-cycle") {
-        var sameDayCandidate = sameDayNextCycleCandidate(state);
-        if (!canRecordWashing() || !state.recordOpen || !sameDayCandidate) return;
-        state.recordCycle = sameDayCandidate.nextCycle;
-        state.recordSameDayDate = sameDayCandidate.date;
-        state.recordSameDayCycle = sameDayCandidate.nextCycle;
-        state.recordDrafts = {};
-        state.recordEdit = null;
-        state.recordError = "";
-        state.recordNotice = "";
-        renderView(host, state, context);
-        var sameDayTableInput = host.querySelector('[data-record-date="' +
-          state.recordSameDayDate + '"] [data-record-list]');
-        if (sameDayTableInput) sameDayTableInput.focus();
-      } else if (action.dataset.calendarAction === "cancel-same-day-next-cycle") {
-        if (state.recordSaving) return;
-        state.recordSameDayDate = "";
-        state.recordSameDayCycle = 0;
-        state.recordDrafts = {};
-        state.recordError = "";
-        renderView(host, state, context);
       } else if (extras().isAction(action.dataset.calendarAction)) {
         // "+ Extra cleaning" is offered from inside the record sheet. The two are separate forms,
         // so the sheet closes as the extra-cleaning form opens; otherwise the sheet stayed on top
@@ -3640,8 +3607,6 @@
           if (state.recordSaving || (state.recordEdit && state.recordEdit.saving)) return;
           clearDraftRecordPhotos(state);
           state.recordOpen = false;
-          state.recordSameDayDate = "";
-          state.recordSameDayCycle = 0;
           state.recordEdit = null;
           state.recordError = "";
           state.recordNotice = "";
@@ -3655,8 +3620,6 @@
         if (state.recordSaving || (state.recordEdit && state.recordEdit.saving)) return;
         clearDraftRecordPhotos(state);
         state.recordOpen = false;
-        state.recordSameDayDate = "";
-        state.recordSameDayCycle = 0;
         state.recordEdit = null;
         state.recordError = "";
         state.recordNotice = "";
@@ -3677,7 +3640,6 @@
         rows.forEach(function (row) {
           if (row.report) return;
           if (row.zero) {
-            if (row.sameDayNextCycle) { invalidRange = true; return; }
             // A day with nothing cleaned is saved as not done with the reason chosen for it, and the
             // details go in Remarks. It never takes a table number.
             entries.push({
@@ -3696,8 +3658,7 @@
             job_status: "Done",
             tables_cleaned: row.numbers.length,
             table_numbers: row.numbers,
-            remarks: row.draft.remarks || null,
-            same_day_next_cycle: !!row.sameDayNextCycle
+            remarks: row.draft.remarks || null
           });
           // The day that fills the last cycle can carry more tables cleaned after it. That is
           // ordinary cleaning the month is credited for, so it is saved WITHOUT the extra flag:
@@ -3732,8 +3693,6 @@
           if (data && data.invalidate) data.invalidate(true);
           state.recordSaving = false;
           state.recordDrafts = {};
-          state.recordSameDayDate = "";
-          state.recordSameDayCycle = 0;
           var reports = Array.isArray(result.reports) ? result.reports : [];
           // Replace by id, not by date. A date can now hold more than one entry -- the day a cycle
           // fills and the next round starts carries one entry per cycle -- and dropping every entry
@@ -4055,8 +4014,6 @@
           active.state.modalDate = "";
           active.state.setupOpen = false;
           active.state.recordOpen = false;
-          active.state.recordSameDayDate = "";
-          active.state.recordSameDayCycle = 0;
           active.state.pmSetupOpen = false;
           active.state.pmSetupPreview = false;
         }

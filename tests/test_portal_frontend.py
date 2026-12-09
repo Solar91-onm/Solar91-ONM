@@ -1199,10 +1199,9 @@ def test_record_sheet_advances_only_after_every_table_is_cleaned():
       ];
       const day1 = { id: 'a', report_date: '2026-10-01', cycle_no: 1, tables_cleaned: 3, job_status: 'Done',
                      review_status: 'Confirmed', cycle_completed: false, cleaned_table_codes: ['Table 001', 'Table 002', 'Table 003'] };
-      const rows = (reports, cycleNo, drafts, sameDay) => global.__i.recordRows({
+      const rows = (reports, cycleNo, drafts) => global.__i.recordRows({
         month: '2026-10', recordCycle: cycleNo, washingDataToday: '2026-10-17', washingReports: reports,
-        recordDrafts: drafts || {}, washingPlant: { cycles, table_count: 10, monthly_target: 3 },
-        recordSameDayDate: sameDay || '', recordSameDayCycle: sameDay ? cycleNo : 0 });
+        recordDrafts: drafts || {}, washingPlant: { cycles, table_count: 10, monthly_target: 3 } });
 
       // Re-cleaning a table before this cycle is full is rejected for the Head too.
       const drafts = { '2026-10-03': { list: '2-5' }, '2026-10-04': { list: '1' } };
@@ -1229,30 +1228,29 @@ def test_record_sheet_advances_only_after_every_table_is_cleaned():
       if (unfinished[unfinished.length - 1].date !== '2026-10-17') {
         fail('Cycle 1 should remain recordable after its scheduled window until all tables are cleaned');
       }
-      // Cycle 2 CAN start on the very day cycle 1 filled, because the next round is often begun that
-      // same afternoon. That date already holds cycle 1's entry, so it is NOT offered as an ordinary
-      // blank row: the planner asks for it with the "Start Cycle 2 on ..." button, which sets
-      // recordSameDayDate. test_washing_sheet_rollover_ui.py is the detailed spec for that flow.
+      // Cycle 2 begins on the very day cycle 1 filled, because the next round is often begun that
+      // same afternoon -- but it is not a second blank row on that date. The day that finishes a
+      // cycle carries the next cycle's tables in its OWN entry, which the sheet splits in two on
+      // save. So cycle 2's tab must not offer the completion date as an ordinary blank row.
+      // test_washing_sheet_rollover_ui.py is the detailed spec for the split.
       const blocked = rows([day1, day3], 2, { '2026-10-04': { list: '5' } });
       if (blocked.some((r) => r.date === '2026-10-03' && !r.report)) {
         fail('the completion date must not be offered as an ordinary blank row');
       }
-      // Asked for: the row appears on that date, flagged so the save tells the server this is the
-      // next cycle starting rather than a duplicate day. Its tables all start open -- cycle 1
-      // reserves none of them.
-      const c2 = rows([day1, day3], 2, { '2026-10-03': { list: '1-4' }, '2026-10-04': { list: '5' } },
-                      '2026-10-03');
-      if (c2[0].date !== '2026-10-03' || c2[0].numbers.join(',') !== '1,2,3,4' || c2[0].error ||
-          !c2[0].sameDayNextCycle) {
-        fail('cycle 2 should open on the day cycle 1 completed when asked for: ' + JSON.stringify(c2[0]));
-      }
-      if (c2[1].date !== '2026-10-04' || c2[1].numbers.join(',') !== '5' || c2[1].error) {
-        fail('cycle 2 should continue the days after it: ' + JSON.stringify(c2[1]));
-      }
-      if (c2.openTables.join(',') !== '1,2,3,4,5,6,7,8,9,10') fail('cycle 2 open tables: ' + c2.openTables);
+      if (blocked.openTables.join(',') !== '1,2,3,4,5,6,7,8,9,10') fail('cycle 2 open tables: ' + blocked.openTables);
       if (c1.cleanedTables.join(',') !== '1,2,3,4,5,6,7,8,9,10') fail('cycle 1 cleaned tables: ' + c1.cleanedTables);
 
-      // Cycle 3 has no next cycle: a repeat there is an error even for the Head.
+      // A day that finishes the running cycle rolls its repeated tables into the next cycle, on
+      // its own, with nothing to press: 4-10 finish cycle 1 and the 1-3 typed with them start
+      // cycle 2 on that same date.
+      const split = rows([day1], 1, { '2026-10-04': { list: '4-10, 1-3' } }).find((r) => r.date === '2026-10-04');
+      if (split.error || split.numbers.join(',') !== '4,5,6,7,8,9,10' || split.nextNumbers.join(',') !== '1,2,3') {
+        fail('a cycle-finishing day should split by itself: ' + JSON.stringify(split));
+      }
+      if (!/start cycle 2/.test(split.note)) fail('the split must say so: ' + split.note);
+
+      // Cycle 3 has no next cycle: a repeat that does not finish it is an error even for the Head,
+      // and the message says why there is nothing to roll into.
       const c3day = Object.assign({}, day1, { id: 'c', report_date: '2026-10-02', cycle_no: 3 });
       const last = rows([c3day], 3, { '2026-10-04': { list: '1' } }).find((r) => r.date === '2026-10-04');
       if (!/last cycle/.test(last.error)) fail('cycle 3 repeat: ' + last.error);
@@ -1985,7 +1983,10 @@ def test_module_cleaning_photo_slot_reads_are_bounded_and_update_only_the_open_d
     loader = calendar[start:end]
     model = (ROOT / "app" / "core" / "models.py").read_text(encoding="utf-8")
     migration = (ROOT / "database" / "migrations" / "043_site_photo_link_lookup.sql").read_text(encoding="utf-8")
-    assert "&phase_slots=true&window=all&limit=8&meta=false" in loader
+    # The request is bounded by one number, WASHING_PHOTO_FETCH, rather than a literal here: it
+    # has to cover a whole cleaning day AND a day recorded while more slots per phase were
+    # offered, or the oldest photographs drop out of the sheet and read as never taken.
+    assert '&phase_slots=true&window=all&limit=" + WASHING_PHOTO_FETCH + "&meta=false' in loader
     assert loader.count("updateRecordPhotoContent(host, state, reportId)") >= 3
     assert "renderView(" not in loader
     assert "Solar91PhotoEvidence.watch(container)" in calendar
@@ -2671,7 +2672,10 @@ def test_plant_washing_range_sheet_and_health_issue_wizard_are_wired():
     assert "each one saves the moment it is taken" not in calendar
     assert "'<span class=\"ep-calendar__photo-empty\">Save Before ' + slot + ' first</span>'" in calendar
     assert "function draftBeforeSaved(state, row, slot)" in calendar
-    assert "'/8 captured' : '')" in calendar
+    # The gallery summary counts the slots the sheet offers and names any above them
+    # separately, so a day recorded under a larger slot set never reads "4/2 captured".
+    assert "function washingPhotoTally(state, report)" in calendar
+    assert "' captured' +" in calendar and "' · ' + earlier + ' earlier'" in calendar
     assert 'reportDate: report && report.report_date' in calendar
     assert "<summary>Photo gallery" in calendar
     # Before/after evidence is a live photo: one button straight to the camera, rendered by the

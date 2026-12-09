@@ -25,8 +25,7 @@ CALENDAR = ROOT / "assets" / "js" / "operations-calendar.js"
 # sheet's behaviour lives in. If any of them is renamed, node fails loudly here rather than silently
 # testing nothing.
 EXPORTS = ("recordRows", "planDay", "rollOverNote", "rowTableCount", "nextCycleNo",
-           "sameDayNextCycleCandidate", "carriedInNote",
-           "parseTableList", "formatTableList")
+           "carriedInNote", "parseTableList", "formatTableList")
 EXPORT_LINE = "  global.Solar91PortalCalendar = { render: render };"
 
 
@@ -125,16 +124,33 @@ def _case(typed, *, cleaned=(), cycle=1, last_cycle=3, total=35, reason=""):
             "lastCycle": last_cycle, "total": total, "reason": reason}
 
 
-def test_a_mid_cycle_repeat_cannot_roll_into_the_next_cycle_on_the_same_date(plan_day):
-    """Between-cycle re-cleaning must use the separate Extra Cleaning action."""
+def test_a_day_that_finishes_its_cycle_rolls_its_repeats_into_the_next_one(plan_day):
+    """The engineer types the day; the sheet decides the cycles.
+
+    The O&M Head's instruction: when the running cycle's last tables are cleaned and the crew
+    carries straight on, the next cycle starts on that same date by itself. There is nothing to
+    press. 26-35 were done earlier in cycle 1; the day that cleans 1-25 finishes cycle 1, and the
+    26-35 typed with it begin cycle 2.
+    """
     done = range(26, 36)                                       # 26-35 cleaned earlier in cycle 1
     plan, = plan_day(_case("1-25, 26-35", cleaned=done))
 
-    assert plan["error"] == (
-        "Table 26 is already cleaned in this cycle. "
-        "Use + Extra cleaning to record re-cleaning (a calendar record only)."
-    )
-    assert plan["numbers"] == [] and plan["nextNumbers"] == []
+    assert plan["error"] == ""
+    assert plan["numbers"] == list(range(1, 26)), "the fresh tables finish cycle 1"
+    assert plan["nextNumbers"] == list(range(26, 36)), "the repeats open cycle 2, same date"
+    assert plan["count"] == 35, "the day's count is everything cleaned on it"
+    assert "complete cycle 1" in plan["note"] and "start cycle 2" in plan["note"]
+    assert "on this same date" in plan["note"]
+
+
+def test_the_reported_day_eighty_seven_to_one_ten_splits_itself(plan_day):
+    """The day from the site: 87-96 were still open, 97-110 had been done, and the engineer typed
+    the lot as one range. It used to be refused outright."""
+    plan, = plan_day(_case("87-110", cleaned=list(range(1, 87)) + list(range(97, 111)), total=110))
+
+    assert plan["error"] == ""
+    assert plan["numbers"] == list(range(87, 97)), "87-96 finish the cycle"
+    assert plan["nextNumbers"] == list(range(97, 111)), "97-110 start the next one"
 
 
 def test_cycle_three_still_splits_same_day_post_completion_work_as_extra(plan_day):
@@ -155,12 +171,21 @@ def test_descending_and_mixed_ranges_keep_the_order_they_were_entered(plan_day):
     assert plan["nextNumbers"] == list(range(35, 25, -1))
 
 
-def test_mid_cycle_repeats_are_refused_and_directed_to_extra_cleaning(plan_day):
+def test_a_repeat_while_the_cycle_is_unfinished_is_still_refused(plan_day):
+    """The roll-over is not "any repeat starts a cycle". The cycle has to be finished first.
+
+    1-20 leaves 21-25 unwashed, so this day does not finish cycle 1 and the 26-35 typed with it
+    are re-cleaning. The message says how many tables the cycle still needs and that the next
+    cycle will start on its own once they are done, so the engineer is not left guessing.
+    """
     plan, = plan_day(_case("1-20, 26-35", cleaned=range(26, 36)))
 
     assert plan["numbers"] == [] and plan["nextNumbers"] == []
-    assert "Table 26 is already cleaned in this cycle." in plan["error"]
-    assert "Use + Extra cleaning" in plan["error"]
+    assert plan["error"] == (
+        "Table 26 is already cleaned in this cycle, and 5 tables are still to be cleaned in it. "
+        "The next cycle starts on its own once this one is complete. "
+        "Use + Extra cleaning to record re-cleaning (a calendar record only)."
+    )
     assert not plan["note"]
 
 
@@ -202,107 +227,50 @@ def test_a_full_cycle_still_blocks_the_row(plan_day):
     assert plan["numbers"] == [] and plan["nextNumbers"] == []
 
 
-def test_same_day_next_cycle_uses_a_separate_explicit_entry():
-    """Same-day rollover is explicitly marked; Cycle 3's surplus is saved as ordinary cleaning."""
+def test_the_sheet_saves_the_roll_over_as_a_second_ordinary_entry():
+    """Two entries on one date, both ordinary: the month is credited for all of it.
+
+    The roll-over carries no flag of its own. The backend resequences the month and gives the
+    second entry the next cycle number (`_cycle_sequence`), which is what makes this work the
+    same whether the day finishes cycle 1, cycle 2, or cycle 3 -- after cycle 3 there is no next
+    cycle, and the surplus counts towards the month instead.
+    """
     calendar = CALENDAR.read_text(encoding="utf-8")
     save = calendar[calendar.index("if (row.error) { invalidRange = true; return; }"):]
     save = save[:save.index("if (invalidRange")]
     assert "is_extra: false" in save, "the surplus is ordinary work the month is credited for"
-    assert "same_day_next_cycle: !!row.sameDayNextCycle" in save
-    assert 'data-calendar-action="open-same-day-next-cycle"' in calendar
+    assert "row.nextNumbers && row.nextNumbers.length" in save, "the second entry is the roll-over"
     assert "Use + Extra cleaning to record re-cleaning (a calendar record only)." in calendar
-    assert "If the same day finishes this cycle and the next round" not in calendar
-    # A date that already holds a regular entry is offered no second one, with two exceptions:
-    # the same-day roll-over into the next cycle, and -- once all three cycles are achieved --
-    # the day the last cycle filled on, which may carry the repeat pass started that afternoon.
-    assert "} else if (regularReportByDate[date] &&" in calendar
-    assert "!(isSameDayNextCycle && date === state.recordSameDayDate)) {" in calendar
+    # A date that already holds a regular entry is offered no second blank one, with one
+    # exception: once all three cycles are achieved, the day the last cycle filled on may carry
+    # the repeat pass started that afternoon.
+    assert "} else if (regularReportByDate[date]) {" in calendar
     assert "var sameDayRoundDate = post && isLastCycle && completedOn ? completedOn : \"\";" in calendar
     assert "if (date !== sameDayRoundDate || sameDayRoundTaken) return;" in calendar
-    # Saved reports are replaced by id: a date can now hold more than one entry.
+    # Saved reports are replaced by id: a date can hold more than one entry.
     assert "savedIds.indexOf(item.id) === -1" in calendar
-    assert not re.search(r"return item\.report_date !== report\.report_date;", calendar), \
-        "replacing a date's reports wholesale deletes the other cycle's entry for that date"
+    assert not re.search(r"return item\.report_date !== report\.report_date;", calendar),         "replacing a date's reports wholesale deletes the other cycle's entry for that date"
     # A saved extra-cleaning entry sits beside the entry that completed the cycle on the same date,
     # so the sheet must not let it read as that cycle's progress.
     assert 'if (row.report.is_extra === true) numbers += " (extra cleaning)";' in calendar
 
 
-CANDIDATE = """
-      const state = {
-        washingPlant: { cycles: [{ cycle_no: 1 }, { cycle_no: 2 }, { cycle_no: 3 }] },
-        washingDataToday: %s,
-        washingReports: one
-      };
-      process.stdout.write(JSON.stringify(I.sameDayNextCycleCandidate(state)));
+def test_nothing_is_left_of_the_manual_same_day_cycle_start():
+    """The "Start Cycle N on <date>" button and its mode are gone, by instruction.
+
+    It was a button the engineer had to notice and press, with a second sheet behind it, for
+    something the sheet can work out from the tables typed into it. Removing it is half the
+    change: a leftover action or state field would be a second, divergent way to do the same
+    thing, which is how the two rules got out of step in the first place.
     """
-
-
-def test_same_day_candidate_requires_confirmation_and_an_unstarted_next_cycle():
-    candidate = _run(CANDIDATE % '"2026-11-19"',
-                     [_saved("2026-11-19", 1, range(1, 4), completed=True)])
-    assert candidate == {"date": "2026-11-19", "previousCycle": 1, "nextCycle": 2}
-
-    pending = _run(CANDIDATE % '"2026-11-19"',
-                   [_saved("2026-11-19", 1, range(1, 4), completed=True, status="Pending")])
-    assert pending is None
-
-    started = _run(CANDIDATE % '"2026-11-19"', [
-        _saved("2026-11-19", 1, range(1, 4), completed=True),
-        _saved("2026-11-20", 2, [1]),
-    ])
-    assert started is None
-
-
-def test_the_same_day_offer_is_not_carried_past_the_day_it_belongs_to():
-    """It offers to start the next cycle ON the completion date, which is only a decision while
-    that date is today. Standing until the next cycle's first entry -- days, sometimes -- it was
-    shown every time the sheet was opened and read as the ordinary way to begin a cycle."""
-    stale = _run(CANDIDATE % '"2026-11-21"',
-                 [_saved("2026-11-19", 1, range(1, 4), completed=True)])
-    assert stale is None, "a completion two days ago is not a same-day decision"
-
-    # The business date decides, never the browser's clock; without one, nothing is offered.
-    unknown = _run(CANDIDATE % '""',
-                   [_saved("2026-11-19", 1, range(1, 4), completed=True)])
-    assert unknown is None
-
-    too_old = _run("""
-      const state = {
-        month: "2026-11", washingDataToday: "2026-11-20",
-        washingPlant: { cycles: [{ cycle_no: 1 }, { cycle_no: 2 }, { cycle_no: 3 }] },
-        washingReports: one
-      };
-      process.stdout.write(JSON.stringify(I.sameDayNextCycleCandidate(state)));
-    """, [_saved("2026-10-01", 1, range(1, 4), completed=True)], role="Site Engineer")
-    assert too_old is None
-
-
-def test_same_day_next_cycle_opens_an_entry_on_the_prior_completion_date(record_rows):
-    reports = [_saved("2026-11-19", 1, range(1, 36), completed=True)]
-    grid = record_rows(2, reports, today=TODAY, month=MONTH, total=35)
-    state = {
-        "cycle": 2, "reports": reports, "today": TODAY, "month": MONTH, "total": 35, "cycles": 3,
-    }
-    special = _run("""
-      const state = {
-        recordCycle: 2, recordSameDayDate: "2026-11-19", recordSameDayCycle: 2,
-        month: one.month, washingDataToday: one.today, recordDrafts: {},
-        washingReports: one.reports,
-        washingPlant: { table_count: one.total, cycles: [] }
-      };
-      for (let n = 1; n <= one.cycles; n += 1) {
-        state.washingPlant.cycles.push({ cycle_no: n, start_date: one.month + "-01",
-                                         due_date: one.month + "-28" });
-      }
-      const rows = I.recordRows(state);
-      process.stdout.write(JSON.stringify(rows.map((row) => ({
-        date: row.date, saved: !!row.report, sameDayNextCycle: !!row.sameDayNextCycle
-      }))));
-    """, state)
-    assert {"date": "2026-11-19", "saved": False, "sameDayNextCycle": True} in special
-    assert grid["rows"][0]["date"] == "2026-11-20", "normal cycle entry remains blocked for that date"
-
+    calendar = CALENDAR.read_text(encoding="utf-8")
+    css = (ROOT / "assets" / "css" / "calendar.css").read_text(encoding="utf-8")
+    for gone in ("sameDayNextCycleCandidate", "recordSameDayDate", "recordSameDayCycle",
+                 "isSameDayNextCycle", "sameDayNextCycle", "same_day_next_cycle",
+                 "open-same-day-next-cycle", "cancel-same-day-next-cycle",
+                 "ep-calendar__record-cycle-start"):
+        assert gone not in calendar, f"{gone} is left over from the manual same-day start"
+    assert "ep-calendar__record-cycle-start" not in css, "its style outlived the markup"
 
 
 def _saved(date, cycle_no, numbers, *, completed=False, status="Confirmed", extra=False):

@@ -2381,6 +2381,46 @@ def _assert_distinct_tables(db: Session, plant_id: UUID, months, total_tables: i
                 seen.setdefault((cycle_no, number), row)
 
 
+def _kept_work_finishes_its_cycle(db: Session, plant_id: UUID, month: str, total_tables: int,
+                                  report: WashingDailyReport, kept_codes: list[str]) -> bool:
+    """True when `kept_codes`, left on `report`, exactly fill the cycle the report belongs to.
+
+    This is the whole condition for the same-day roll-over. The crew finished the running cycle
+    and carried straight on, so the day holds both: the tables that complete the cycle and the
+    tables they re-cleaned after it. Only then may the repeats open the next cycle. A repeat
+    with tables still unwashed is re-cleaning, and stays re-cleaning.
+
+    Asked by simulating the month with that list in place and reading the cycle a sentinel day
+    sitting immediately after the report would fall into: a LATER cycle means the report's
+    remaining work finished the one it was in. The simulation runs through `_cycle_sequence`
+    itself, so this can never drift from the counting rule the rest of the module applies.
+    """
+    if total_tables <= 0 or not kept_codes:
+        return False
+    rows = list(db.scalars(select(WashingDailyReport).where(
+        WashingDailyReport.plant_id == plant_id, WashingDailyReport.cycle_month == month,
+    ).order_by(WashingDailyReport.report_date, WashingDailyReport.created_at)))
+    entries: list[_SeqEntry] = []
+    position: int | None = None
+    for row in rows:
+        if row.id == report.id:
+            numbers = frozenset(
+                number for number in (_code_number(code) for code in kept_codes)
+                if number is not None
+            )
+            position = len(entries)
+            entries.append(_SeqEntry(len(kept_codes),
+                                     row.review_status in ("Pending", "Confirmed"),
+                                     numbers, bool(getattr(row, "is_extra", False))))
+        else:
+            entries.append(_sequence_entry(row))
+    if position is None:
+        return False
+    entries.insert(position + 1, _SeqEntry(0, True))
+    sequence = _cycle_sequence(entries, total_tables)
+    return sequence[position + 1][0] > sequence[position][0]
+
+
 def _codes_already_in_cycle(db: Session, plant_id: UUID, month: str, total_tables: int,
                             report: WashingDailyReport) -> list[str]:
     """The codes on `report` that an EARLIER day of the same cycle already holds.
@@ -2480,20 +2520,31 @@ def update_daily_report(db: Session, user: User, report_id: UUID, payload: Washi
     for month in dict.fromkeys((old_month, new_month)):
         moved = _resequence_month(db, plant.id, month, total_tables)
         _audit_moves(db, user, plant, month, moved, f"{before['report_date']} edited")
-    # Once the three cycles are full the plant keeps cleaning, and a day's work can list tables
-    # the cycle already holds. That is not a mistake to refuse: it is the next round, which the
-    # month is credited for. The cycle work stays on the entry being edited and the re-cleaned
-    # tables move to their own ordinary entry on the SAME date -- the shape the sheet already
-    # saves a new day in, and the one the sequencer derives as the last cycle's surplus. Both
-    # halves are written in this transaction, so the day is never left half saved.
+    # A day's work can list tables its cycle already holds. That is not always a mistake to
+    # refuse, and when it is not, the day is split: the cycle's own work stays on the entry
+    # being edited and the re-cleaned tables move to their own ordinary entry on the SAME date
+    # -- the shape the sheet already saves a new day in. Both halves are written in this
+    # transaction, so the day is never left half saved. Two cases split:
     #
-    # Only a mixed day is split. A day that is ALL repeats needs no help: with the cycles full
-    # before it, the sequencer already derives it as surplus and the duplicate check skips it.
-    # While a cycle is still running a repeat is a real mistake, and is still refused below.
+    #  * The three cycles are already full. Everything after that is the next round, which the
+    #    month is credited for and the sequencer derives as the last cycle's surplus.
+    #  * The tables that are NOT repeats exactly finish the running cycle. The crew completed
+    #    the cycle and carried straight on, so the repeats begin the next cycle on that same
+    #    date. This is the roll-over the sheet performs for a new day, offered here too because
+    #    an engineer's way to correct a day is to edit it until it is approved.
+    #
+    # Only a mixed day is split. A day that is ALL repeats needs no help once the cycles are
+    # full: the sequencer derives it as surplus and the duplicate check skips it. A repeat while
+    # the cycle is still short of tables is re-cleaning, and is still refused below.
     surplus: list[str] = []
-    if (status == "Done" and codes and not report.is_extra
-            and _cycles_already_full(db, plant.id, new_date, total_tables)):
-        surplus = _codes_already_in_cycle(db, plant.id, new_month, total_tables, report)
+    if status == "Done" and codes and not report.is_extra:
+        repeats = _codes_already_in_cycle(db, plant.id, new_month, total_tables, report)
+        if repeats and len(repeats) < len(codes):
+            kept_now = [code for code in codes if code not in repeats]
+            if (_cycles_already_full(db, plant.id, new_date, total_tables)
+                    or _kept_work_finishes_its_cycle(db, plant.id, new_month, total_tables,
+                                                     report, kept_now)):
+                surplus = repeats
     if surplus and len(surplus) < len(codes):
         kept = [code for code in codes if code not in surplus]
         report.cleaned_table_codes = kept
