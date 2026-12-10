@@ -198,6 +198,36 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                     "el.querySelector('.ep-metric__secondary-value').getBoundingClientRect().height <= "
                     "parseFloat(getComputedStyle(el.querySelector('.ep-metric__secondary-value')).lineHeight) + 1)"
                 ), f"cleaning counts wrap or overflow at {width}px"
+                cleaning_content_fits = page.locator(
+                    '.ep-metric[data-overview-destination="washing"]'
+                ).evaluate("""tile => {
+                  const rect = selector => tile.querySelector(selector).getBoundingClientRect();
+                  const value = rect(".ep-metric__value");
+                  const unit = rect(".ep-metric__unit");
+                  const panels = [...tile.querySelectorAll(".ep-metric__secondary-panel")];
+                  const panelContentFits = panels.map(panel => {
+                      const icon = panel.querySelector(".ep-metric__secondary-icon").getBoundingClientRect();
+                      const copy = panel.querySelector(".ep-metric__secondary-copy").getBoundingClientRect();
+                      const chevron = panel.querySelector(".ep-metric__secondary-chevron").getBoundingClientRect();
+                      const title = panel.querySelector(".ep-metric__secondary-title").getBoundingClientRect();
+                      const count = panel.querySelector(".ep-metric__secondary-count").getBoundingClientRect();
+                      return {
+                        fits: icon.right <= copy.left + 1 && copy.right <= chevron.left + 1 &&
+                          title.bottom <= count.top + 1,
+                        titleBottom: title.bottom,
+                        countTop: count.top
+                      };
+                    });
+                  return {
+                    unitAdjacent: unit.left >= value.right - 1 && unit.left <= value.right + 8,
+                    panelContentFits,
+                    valueRight: value.right,
+                    unitLeft: unit.left
+                  };
+                }""")
+                assert cleaning_content_fits["unitAdjacent"] and all(
+                    panel["fits"] for panel in cleaning_content_fits["panelContentFits"]
+                ), f"cleaning tile text overlaps at {width}px: {cleaning_content_fits}"
                 assert page.locator(".ep-panel").evaluate_all(
                     "(els) => els.every((el) => el.scrollWidth <= el.clientWidth + 1)"
                 ), f"panel overflows at {width}px"
