@@ -7,9 +7,9 @@ photos is otherwise stuck with a record that can never be completed.
 
 These tests hold the shape of the way out, and — just as importantly — the limits on it:
 
-  * a waiver covers a range of **PM dates**, not upload dates, so it can only ever excuse a
-    visit that has already happened;
-  * the window may not end in the future, and may not run longer than the cap;
+  * a waiver covers a range of **PM dates**, not upload dates; future windows are allowed but do
+    not make an activity submittable before its scheduled date;
+  * the window may not run longer than the cap;
   * inside a window both halves go, so a record can be submitted with no photographs at all —
     which is why every window names a reason and every record that leans on one is audited;
   * only the O&M Head may set or remove one.
@@ -105,15 +105,13 @@ def test_only_the_om_head_can_waive_and_everyone_recording_pm_can_read(client, d
     assert entry[0].metadata_json["to_windows"][0]["to"] == "2026-11-15"
 
 
-def test_a_waiver_cannot_reach_into_the_future_or_run_longer_than_the_cap(client, db, pm_day):
+def test_future_waiver_windows_are_allowed_but_remain_bounded(client, db, pm_day):
     login_user(client, db, role="O&M Head", email="head-future@example.com")
 
-    # The whole point is that the visit already happened. A window ending after today would
-    # authorise skipping Before photos on work still to come.
-    future = client.post(WAIVERS, json={"start": "2026-11-20", "end": "2026-12-05",
-                                        "reason": "Pre-approve December"})
-    assert future.status_code == 422
-    assert TODAY.isoformat() in future.json()["detail"]
+    future = client.post(WAIVERS, json={"start": "2026-12-01", "end": "2026-12-05",
+                                        "reason": "Approved photo exception for planned visits"})
+    assert future.status_code == 200, future.text
+    assert future.json()["waivers"][0]["to"] == "2026-12-05"
 
     backwards = client.post(WAIVERS, json={"start": "2026-11-15", "end": "2026-11-01",
                                            "reason": "Wrong way round"})
@@ -127,11 +125,28 @@ def test_a_waiver_cannot_reach_into_the_future_or_run_longer_than_the_cap(client
                                               "reason": "   "})
     assert blank_reason.status_code == 422
 
-    assert db.get(AppSetting, WAIVER_SETTING) is None
+    assert len(db.get(AppSetting, WAIVER_SETTING).setting_value) == 1
 
-    ok = client.post(WAIVERS, json={"start": "2026-11-25", "end": "2026-11-25",
-                                    "reason": "Today itself is allowed"})
-    assert ok.status_code == 200, ok.text
+
+def test_future_photo_waiver_does_not_allow_submission_before_scheduled_date(client, db, pm_day):
+    plant, completed = pm_day
+    completed.status = "Approved"
+    future = PMTrackingActivity(plant_id=plant.id, equipment="Inverter", equipment_id="INV-02",
+                                scheduled_on=date(2026, 11, 28))
+    db.add(future)
+    db.commit()
+
+    login_user(client, db, role="O&M Head", email="head-early-submit@example.com")
+    waived = client.post(WAIVERS, json={"start": "2026-11-28", "end": "2026-11-28",
+                                        "reason": "Planned photo exception"})
+    assert waived.status_code == 200, waived.text
+
+    _engineer(client, db, plant, "se-early-submit@example.com")
+    schedule = client.get(BASE, params={"month": "2026-11", "site_code": plant.site_code}).json()
+    activity = next(item for item in schedule["activities"] if item["id"] == str(future.id))
+    assert activity["can_submit"] is False
+    refused = _submit(client, future, _one_ok_check())
+    assert refused.status_code == 409
 
 
 def test_a_waived_pm_date_submits_with_no_checkpoint_photos_and_says_so_in_the_audit_log(

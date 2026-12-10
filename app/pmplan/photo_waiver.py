@@ -10,23 +10,22 @@ the plant is fine, and the record can never be completed. This module is the O&M
 out, kept as narrow as the problem:
 
 * **A window is a range of PM dates, not a range of upload dates.** A waiver covers activities
-  whose ``scheduled_on`` falls inside it, so it only ever excuses work that is already in the
-  past. It cannot be used to authorise skipping Before photos on work still to come, which is
-  what a window keyed to "whenever you upload" would do.
-* **The window may not end in the future**, for the same reason.
+  whose ``scheduled_on`` falls inside it. O&M Heads may set a window ahead of a planned visit
+  when its evidence requirement is known in advance; it does not make the activity submittable
+  before its scheduled date.
 * **Every window names a reason, and every change is audited**, as is each submission that
   actually relies on one (``audit_waived_submission``), down to which checkpoints had no Before
   photos and which had no After photos. A record completed under a waiver stays identifiable
   afterwards; the waiver hides nothing.
-* **Portfolio-wide.** The O&M Head sets dates, not plants: the forgetting is not per plant, and
+* **Portfolio-wide.** The O&M Head sets dates, not plants: the waiver is not per plant, and
   a per-plant list would be one more thing to get wrong under time pressure.
 
 **What a waiver costs.** Inside a window both halves are waived, so a PM activity can be
 submitted with no checkpoint photographs at all. That is what the O&M Head asked this control
-to do, and it is the reason for every limit above: the window cannot reach into the future, it
-cannot run longer than ``MAX_WINDOW_DAYS``, it has to say why, and any record that leans on it
+to do, and it is the reason for every limit above: it cannot run longer than ``MAX_WINDOW_DAYS``,
+it has to say why, and any record that leans on it
 is written to the audit log rather than becoming indistinguishable from a fully evidenced one.
-The checklist results, the inspection date and the approval route are untouched.
+The checklist results, inspection date, scheduled-date eligibility and approval route are untouched.
 """
 from __future__ import annotations
 
@@ -41,7 +40,7 @@ from app.core.timeutil import business_today
 
 #: Where the windows live. One row in ``app_settings``; no migration needed.
 WAIVER_SETTING = "pm_photo_evidence_waivers"
-#: Caps. A waiver is meant to clear a backlog, not to become the way the portal works.
+#: Caps keep photo waivers a bounded exception, not the way the portal works.
 MAX_WAIVERS = 24
 MAX_WINDOW_DAYS = 92
 MAX_REASON_LENGTH = 500
@@ -138,12 +137,6 @@ def add_waiver(db: Session, user: User, start: Any, end: Any, reason: str) -> di
     reason = _clean_reason(reason)
     if first > last:
         raise HTTPException(422, "The first PM date must be on or before the last")
-    today = business_today()
-    if last > today:
-        # A window reaching into the future would authorise skipping Before photos on work that
-        # has not happened yet, which is the opposite of what this is for.
-        raise HTTPException(422, f"The last PM date cannot be after {today.isoformat()}: a waiver"
-                                 " only covers visits that have already happened")
     if (last - first).days + 1 > MAX_WINDOW_DAYS:
         raise HTTPException(422, f"A waiver covers at most {MAX_WINDOW_DAYS} days; add another"
                                  " window for a longer backlog")

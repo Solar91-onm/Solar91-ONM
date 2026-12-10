@@ -207,6 +207,101 @@ def test_mobile_guidance_and_optional_readings_are_lazy_and_submit(chromium,widt
     finally:page.close()
 
 
+def test_site_engineer_can_submit_without_photos_when_pm_date_is_waived(chromium):
+    page=chromium.new_page(viewport={'width':900,'height':900})
+    page.set_default_timeout(5000)
+    try:
+        page.set_content('<main id="host"></main>')
+        for css in ('tokens.css','pm-tracking.css'):
+            page.add_style_tag(path=str(ROOT/'assets/css'/css))
+        page.evaluate('''() => {
+          window.Solar91PortalFormat={escape:v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')};
+          window.Solar91PortalNav={getState:()=>({activeView:'plant-sub',selectedPlant:'P1',selectedSubPage:'pm',pmCalendarOpen:true})};
+          const activity={id:'a1',plant_id:'p1',equipment:'Inverter',equipment_id:'INV 1',date:'2026-12-01',
+            status:'Scheduled',label:'Overdue',can_submit:true,photo_count:0,photo_slots:[],
+            checklist:[],checks:['Inspect inverter','Check cooling fan'],checklistItemIds:['id1','id2'],
+            permission:'None',photo_waiver:{from:'2026-12-01',to:'2026-12-05',reason:'Approved exception'}};
+          window.body={month:'2026-12',today:'2026-12-10',role:'Site Engineer',
+            plants:[{id:'p1',site_code:'P1',name:'Test plant',configured:true}],
+            activities:[activity],templates:{},legacy:[],categories:['Inverter'],covered:['Inverter']};
+          window.saved=[];window.confirms=[];
+          window.confirm=text=>{confirms.push(text);return true;};
+          window.Solar91PortalToast={success:()=>{},error:()=>{},info:()=>{}};
+          window.Solar91PortalAPI={request:(url,opt)=>{
+            if(opt?.method==='POST'&&url.endsWith('/action')){
+              saved.push(opt.body);
+              return Promise.resolve({status:'Pending approval',corrective_issues:[]});
+            }
+            return Promise.resolve(window.body);
+          }};
+        }''')
+        page.add_script_tag(path=str(ROOT/'assets/js/pm-tracking.js'))
+        page.evaluate("Solar91PMTracking.show(document.getElementById('host'),{siteCode:'P1',calendar:true,initialMonth:'2026-12',eventId:'a1'})")
+        page.get_by_role('button',name='Record PM').click()
+        form=page.locator('[data-pmx-submit-form]')
+        form.locator('[name=result0]').select_option('OK')
+        form.locator('[name=result1]').select_option('OK')
+        submit=form.get_by_role('button',name='Submit for approval')
+        assert submit.is_enabled()
+        assert 'waived' in form.locator('[data-pmx-photo-progress]').inner_text().lower()
+        submit.click()
+        page.wait_for_function('saved.length===1')
+        assert page.evaluate('saved[0].action')=='submit'
+        assert len(page.evaluate('saved[0].checks'))==2
+        assert 'waived' in page.evaluate('confirms[0]').lower()
+    finally:page.close()
+
+
+def test_om_head_can_set_future_photo_waiver_dates_in_schedule_editor(chromium):
+    page=chromium.new_page(viewport={'width':1000,'height':900})
+    page.set_default_timeout(5000)
+    try:
+        page.set_content('<main id="host"></main>')
+        for css in ('tokens.css','pm-tracking.css'):
+            page.add_style_tag(path=str(ROOT/'assets/css'/css))
+        page.evaluate('''() => {
+          window.Solar91PortalFormat={escape:v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')};
+          window.Solar91PortalNav={getState:()=>({activeView:'view-sub',selectedViewPage:'pm',pmCalendarOpen:false})};
+          window.savedWaiver=null;window.calls=[];
+          window.body={month:'2026-12',today:'2026-12-10',role:'O&M Head',categories:['Inverter'],covered:['Inverter'],
+            plants:[{id:'p1',site_code:'P1',name:'Test plant',configured:true}],activities:[],legacy:[]};
+          window.Solar91PortalAPI={request:(url,opt)=>{
+            calls.push({url,opt:opt||{}});
+            if(url==='/api/pm-plan/schedules')return Promise.resolve([{site_code:'P1',name:'Test plant'}]);
+            if(url.includes('/api/pm-plan/schedules/P1?'))return Promise.resolve({site_code:'P1',name:'Test plant',
+              inverter_count:0,exists:false,items:[],effective_month:'2026-12'});
+            if(url.endsWith('/photo-waivers')&&opt?.method==='POST'){
+              savedWaiver=opt.body;
+              return Promise.resolve({waivers:[{from:opt.body.start,to:opt.body.end,reason:opt.body.reason}],
+                canEdit:true,maxWaivers:24,maxWindowDays:92,today:'2026-12-10'});
+            }
+            if(url.endsWith('/photo-waivers'))return Promise.resolve({waivers:[],canEdit:true,
+              maxWaivers:24,maxWindowDays:92,today:'2026-12-10'});
+            return Promise.resolve(body);
+          }};
+        }''')
+        page.add_script_tag(path=str(ROOT/'assets/js/pm-tracking.js'))
+        page.evaluate("Solar91PMTracking.show(document.getElementById('host'),{initialMonth:'2026-12'})")
+        page.get_by_role('button',name='Manage PM schedule').click()
+        dialog=page.locator('dialog.s91pm-editor')
+        dialog.locator('[data-ed="plant"]').select_option('P1')
+        dialog.locator('[data-ed-wv-panel] summary').click()
+        from_date=dialog.locator('[data-ed-wv-from]')
+        to_date=dialog.locator('[data-ed-wv-to]')
+        assert from_date.get_attribute('max') is None
+        assert to_date.get_attribute('max') is None
+        from_date.fill('2027-01-01')
+        to_date.fill('2027-01-05')
+        dialog.locator('[data-ed-wv-reason]').fill('Planned maintenance photo exception')
+        button=dialog.get_by_role('button',name='Waive photos for these PM dates')
+        assert button.is_enabled()
+        button.click()
+        page.wait_for_function('savedWaiver!==null')
+        assert page.evaluate('savedWaiver')=={
+          'start':'2027-01-01','end':'2027-01-05','reason':'Planned maintenance photo exception'}
+    finally:page.close()
+
+
 def test_returned_engineer_can_resubmit_after_all_required_checkpoint_photos(chromium):
     page=chromium.new_page(viewport={'width':900,'height':900})
     page.set_default_timeout(5000)

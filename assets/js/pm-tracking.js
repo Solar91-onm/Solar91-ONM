@@ -383,6 +383,8 @@
     if(progress){
       progress.textContent=s.photoProgress||(!a.checklistItemIds?.length
         ?'Checkpoint photo assignments are unavailable. Refresh before submitting.'
+        :photosWaived(a)
+          ?'Checkpoint photos are waived for this PM date. Missing photos will be recorded in the audit log.'
         :stats.required===0
           ?'No checkpoint photos are needed for the selected N/A results.'
           :`${stats.captured}/${stats.required} required checkpoint photos captured.`+
@@ -425,6 +427,7 @@
     return {captured,required};
   }
   function requiredPhotosComplete(a,form){
+    if(photosWaived(a))return true;
     const stats=photoEvidenceStats(a,form);
     return !!a.checklistItemIds?.length&&stats.captured===stats.required;
   }
@@ -520,7 +523,7 @@
     // O&M Head goes when a record cannot be completed.
     const wvBase='/api/pm-plan/tracking/photo-waivers';
     let wvRows=[],wvLoaded=false,wvLoading=false,wvError='',wvMessage='',wvOpen=false,
-        wvFrom='',wvTo='',wvReason='',wvToday='',wvMax=0,wvMaxDays=0,wvSeq=0;
+        wvFrom='',wvTo='',wvReason='',wvMax=0,wvMaxDays=0,wvSeq=0;
     const key=x=>x.equipment+'|'+(x.inverter_no||'');const label=x=>x.inverter_no?'Inverter '+x.inverter_no:x.equipment;
     const dirty=()=>Object.keys(draft).length>0;
     function close(){if(working)return;if(dirty()&&!global.confirm('Discard unsaved schedule changes?'))return;d.close();}
@@ -540,16 +543,16 @@
     function renderWaivers(){
       const rows=wvRows.map(w=>`<li class="s91pm-editor-waiver-row"><span><b>${e(dlabel(w.from))} – ${e(dlabel(w.to))}</b><small>${e(w.reason||'No reason recorded')}${w.set_by?' · '+e(w.set_by):''}${w.set_at?' · '+e(w.set_at):''}</small></span><button type="button" data-ed="wv-remove" data-wv-from="${e(w.from)}" data-wv-to="${e(w.to)}" ${working?'disabled':''}>Remove</button></li>`).join('');
       const full=wvMax&&wvRows.length>=wvMax;
-      const ready=wvFrom&&wvTo&&wvFrom<=wvTo&&(!wvToday||wvTo<=wvToday)&&wvReason.trim();
+      const ready=wvFrom&&wvTo&&wvFrom<=wvTo&&wvReason.trim();
       return `<details class="s91pm-editor-waiver" data-ed-wv-panel ${wvOpen?'open':''}><summary>Allow PM records without checkpoint photos</summary>`+
-        `<p>For PM visits on the dates you choose, the record can be submitted even though its Before photos, its After photos, or both were never taken. Use it when the work was done but the photos were not.</p>`+
-        `<p class="s91pm-foot"><b>These records will carry no photo evidence.</b> The checklist results, inspection date and approval route are unchanged. Dates are the <b>PM visit dates</b>, not the days the photos are uploaded, and cannot run past ${e(wvToday||'today')} — a waiver only covers visits that have already happened. Every waiver, and every record submitted under one, is written to the audit log.</p>`+
+        `<p>For PM visits on the dates you choose, the record can be submitted even though its Before photos, its After photos, or both were never taken. Use it when checkpoint photos will be unavailable for those visits.</p>`+
+        `<p class="s91pm-foot"><b>These records may carry no photo evidence.</b> The checklist results, inspection date and approval route are unchanged. Dates are the <b>PM visit dates</b>, not the days the photos are uploaded. You may set a waiver ahead of a scheduled visit; it does not allow submission before that visit's scheduled date. Every waiver, and every record submitted without its photos, is written to the audit log.</p>`+
         (wvError?`<p role="alert" class="s91pm-editor-message">${e(wvError)} <button type="button" data-ed="wv-retry">Retry</button></p>`:'')+
         (wvMessage?`<p role="status" class="s91pm-editor-message">${e(wvMessage)}</p>`:'')+
         (wvLoading?'<p role="status">Loading waived dates…</p>':wvLoaded?
           `${wvRows.length?`<ul class="s91pm-editor-waiver-list">${rows}</ul>`:'<p class="s91pm-foot" data-ed-wv-empty>No dates are waived. Every PM visit needs its full set of checkpoint photos.</p>'}`+
-          `<div class="s91pm-editor-waiver-add"><label>First PM date<input type="date" data-ed-wv-from value="${e(wvFrom)}" max="${e(wvToday)}" ${working||full?'disabled':''}></label>`+
-          `<label>Last PM date<input type="date" data-ed-wv-to value="${e(wvTo)}" max="${e(wvToday)}" ${working||full?'disabled':''}></label></div>`+
+          `<div class="s91pm-editor-waiver-add"><label>First PM date<input type="date" data-ed-wv-from value="${e(wvFrom)}" ${working||full?'disabled':''}></label>`+
+          `<label>Last PM date<input type="date" data-ed-wv-to value="${e(wvTo)}" ${working||full?'disabled':''}></label></div>`+
           `<label>Reason<textarea data-ed-wv-reason rows="2" maxlength="500" placeholder="Why can these visits be completed without their photos?" ${working||full?'disabled':''}>${e(wvReason)}</textarea></label>`+
           (full?`<p class="s91pm-foot">Keep to ${wvMax} waivers or fewer; remove one that is no longer needed first.</p>`:
             `<p class="s91pm-foot">A waiver covers at most ${wvMaxDays} days. Add another window for a longer backlog.</p>`)+
@@ -594,7 +597,7 @@
         const result=await api().request(wvBase);
         if(token!==wvSeq||!d.isConnected)return;
         if(!Array.isArray(result.waivers))throw new Error('The waived dates could not be read. Retry.');
-        wvRows=result.waivers;wvToday=result.today||'';wvMax=result.maxWaivers||0;wvMaxDays=result.maxWindowDays||0;wvLoaded=true;
+        wvRows=result.waivers;wvMax=result.maxWaivers||0;wvMaxDays=result.maxWindowDays||0;wvLoaded=true;
       }catch(err){
         if(token===wvSeq)wvError=err?.message||'The waived dates could not be loaded.';
       }finally{
@@ -619,7 +622,7 @@
       const button=d.querySelector('[data-ed="wv-add"]');
       if(!button)return;
       const full=wvMax&&wvRows.length>=wvMax;
-      const ready=wvFrom&&wvTo&&wvFrom<=wvTo&&(!wvToday||wvTo<=wvToday)&&wvReason.trim();
+      const ready=wvFrom&&wvTo&&wvFrom<=wvTo&&wvReason.trim();
       button.disabled=!!(working||full||!ready);
     }
     function filterBulkRows(){

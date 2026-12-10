@@ -1553,7 +1553,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                     SitePhoto.slot.in_(PM_SLOT_TUPLE))))
                 # The Before photos of a checkpoint must be saved before either After photo,
                 # unless the O&M Head has waived that for this activity's PM date. The waiver
-                # is keyed to scheduled_on, so it only ever covers a visit already made.
+                # is keyed to scheduled_on; it does not open the activity before its due date.
                 from app.pmplan.photo_waiver import waived_on
 
                 waiver = (None if before_slots == set(PM_SLOT_SET)
