@@ -117,9 +117,9 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                         </button>
                         <button class="ep-metric" data-overview-destination="washing">
                           <span class="ep-metric__head"><span class="ep-metric__chip"></span><span class="ep-metric__title">Module Cleaning</span><span class="ep-metric__chevron"></span></span>
-                          <span class="ep-metric__figure"><span class="ep-metric__value">15.3</span><span class="ep-metric__unit">%</span><span class="ep-metric__caption">of 129 planned activities</span></span>
+                          <span class="ep-metric__figure"><span class="ep-metric__value">15.3</span><span class="ep-metric__unit">%</span></span>
                           <span class="ep-meter"><span class="ep-meter__seg ep-meter__seg--accent" style="width:15.3%"></span><span class="ep-meter__seg ep-meter__seg--washing-track" style="width:84.7%"></span></span>
-                          <span class="ep-metric__subline">Completed — Cycle 1: 11 · Cycle 2: 1 · Cycle 3: 1 of 43 plants</span>
+                          <span class="ep-metric__subline">Cycle 1: 11 · Cycle 2: 1 · Cycle 3: 1</span>
                           <span class="ep-metric__secondary">
                             <span class="ep-metric__secondary-panel">
                               <span class="ep-metric__secondary-icon"><svg></svg></span>
@@ -219,7 +219,7 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                       };
                     });
                   return {
-                    unitAdjacent: unit.left >= value.right - 1 && unit.left <= value.right + 8,
+                    unitAdjacent: unit.left >= value.right - 1 && unit.left <= value.right + 2,
                     panelContentFits,
                     valueRight: value.right,
                     unitLeft: unit.left
@@ -4135,6 +4135,12 @@ def test_dashboard_tiles_are_buttons_with_state_coloured_figures_and_meters():
     assert "totalPvTables" in overview and "pvTablesCleaned" in overview
     assert 'fmt.formatNumber(totals.pvTablesCleaned || 0) + " / " + fmt.formatNumber(totals.totalPvTables || 0)' in overview
     assert "ep-metric__secondary-icon" in overview and "ep-metric__secondary-chevron" in overview
+    cleaning_tile = overview[overview.index('title: "Module Cleaning"'):overview.index('title: "Inverters"')]
+    assert 'caption: ""' in cleaning_tile
+    assert '"Cycle 1: "' in cleaning_tile
+    assert '"Completed —' not in cleaning_tile
+    assert '" of "' not in cleaning_tile
+    assert '" plants"' not in cleaning_tile
 
     # The headline figure is coloured by the tile's state, from the tokens.
     assert ".ep-metric--accent .ep-metric__value, .ep-metric--accent .ep-metric__unit { color: var(--ep-accent); }" in styles

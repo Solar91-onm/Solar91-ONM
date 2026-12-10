@@ -884,20 +884,12 @@
         icon: ICON_WASH,
         tone: washingHasPlan ? toneOfPill(wshP) : "neutral",
         figure: {
-          value: wshPct.toFixed(1), unit: "%",
-          caption: washingHasPlan
-            ? "of " + fmt.formatNumber(washingWork.due) + " planned cleaning activities"
-            : "No cleaning activities scheduled"
+          value: wshPct.toFixed(1), unit: "%", caption: ""
         },
         subline: washingPlants
-          ? "Completed — Cycle 1: " + fmt.formatNumber(washingCycleDone[0]) +
+          ? "Cycle 1: " + fmt.formatNumber(washingCycleDone[0]) +
             " · Cycle 2: " + fmt.formatNumber(washingCycleDone[1]) +
-            " · Cycle 3: " + fmt.formatNumber(washingCycleDone[2]) +
-            " of " + fmt.formatNumber(washingPlants) + (washingPlants === 1 ? " plant" : " plants")
-          : washingWork.plants
-          ? (washingWork.plants === 1 && state && state.rows.length === 1
-            ? state.rows[0].plant.plantName || state.rows[0].plant.siteCode
-            : "Across " + fmt.formatNumber(washingWork.plants) + " plants")
+            " · Cycle 3: " + fmt.formatNumber(washingCycleDone[2])
           : "",
         meter: washingHasPlan ? [
           { width: clamp(wshPct), tone: "accent" },

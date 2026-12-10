@@ -491,7 +491,7 @@
   align-content: center;
   height: 50px;
   min-height: 50px;
-  column-gap: 3px;
+  column-gap: 0;
   row-gap: 0;
 }
 .ep-metric[data-overview-destination="washing"] .ep-metric__value { font-size: clamp(30px, 2.35vw, 36px); line-height: 1; }
