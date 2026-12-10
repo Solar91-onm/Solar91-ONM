@@ -107,8 +107,6 @@
   .ep-metric__secondary-title { font-size: 10px; }
   .ep-metric__secondary-value { font-size: clamp(12px, 1.15vw, 16px); }
   .ep-metric__secondary-percent { font-size: 9px; }
-  .ep-metric__productivity { gap: 3px; font-size: 10px; }
-  .ep-metric__target { font-size: 9px; }
   .ep-metric__legend { padding-top: 7px; }
   .ep-metric__stat { gap: 2px 4px; padding: 0 3px; }
   .ep-metric__stat-label { font-size: 10px; }

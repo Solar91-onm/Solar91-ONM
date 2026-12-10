@@ -117,6 +117,20 @@ def test_overview_range_daily_cleaning_and_issue_metrics(client, db):
         WashingTable(plant_id=plant.id, legacy_id="DAILY-T01", table_code="T-01"),
         WashingTable(plant_id=plant.id, legacy_id="DAILY-T02", table_code="T-02"),
     ])
+    second_reported_plant = Plant(site_code="DAILY02", plant_name="Second daily metrics plant")
+    unreported_plant = Plant(site_code="DAILY03", plant_name="Unreported daily metrics plant")
+    db.add_all([second_reported_plant, unreported_plant])
+    db.flush()
+    db.add_all([
+        WashingConfig(plant_id=second_reported_plant.id, tables_per_cycle=6),
+        WashingConfig(plant_id=unreported_plant.id, tables_per_cycle=20),
+        WashingDailyReport(
+            plant_id=second_reported_plant.id, cycle_month=today.strftime("%Y-%m"), cycle_no=1,
+            report_date=today, job_status="Done", tables_cleaned=1,
+            cleaned_table_codes=["T-01"], reported_by="Worker B",
+            review_status="Confirmed",
+        ),
+    ])
     db.add_all([
         WashingDailyReport(
             plant_id=plant.id, cycle_month=today.strftime("%Y-%m"), cycle_no=1,
@@ -155,11 +169,11 @@ def test_overview_range_daily_cleaning_and_issue_metrics(client, db):
 
     assert response.status_code == 200, response.text
     totals = response.json()["totals"]
-    assert totals["plantsCleanedToday"] == 1
-    assert totals["totalPvTables"] == 10
-    assert totals["pvTablesCleaned"] == 2
-    assert totals["pvTablesCleanedPercent"] == 20.0
-    assert totals["productivityActual"] == 2.0
+    assert totals["plantsCleanedToday"] == 2
+    assert totals["totalPvTables"] == 16
+    assert totals["pvTablesCleaned"] == 3
+    assert totals["pvTablesCleanedPercent"] == 18.8
+    assert totals["productivityActual"] == 1.5
     assert totals["productivityUnit"] == "tables/person/day"
     assert totals["issuesRaisedToday"] == 1
     assert totals["issuesSolvedToday"] == 1

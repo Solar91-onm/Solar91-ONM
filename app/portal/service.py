@@ -837,11 +837,6 @@ def portfolio_for_range(db: Session, user: User, start: date, end: date,
             .group_by(WashingTable.plant_id)
         ).all():
             registered_counts[row_plant_id] = int(count or 0)
-    total_pv_tables = sum(
-        int(config.tables_per_cycle or registered_counts.get(plant_id, 0))
-        for plant_id, config in configs.items()
-    )
-
     report_rows = db.execute(
         select(
             WashingDailyReport.plant_id,
@@ -859,8 +854,13 @@ def portfolio_for_range(db: Session, user: User, start: date, end: date,
         )
     ).all() if configs else []
 
-    cleaned_codes: set[str] = set()
-    fallback_quantity = 0
+    reported_plant_ids = {report.plant_id for report in report_rows}
+    total_pv_tables = sum(
+        int(configs[plant_id].tables_per_cycle or registered_counts.get(plant_id, 0))
+        for plant_id in reported_plant_ids
+    )
+
+    cleaned_codes_by_plant: dict[UUID, set[str]] = {}
     reporters: set[str] = set()
     fallback_by_plant: dict[UUID, int] = {}
     for report in report_rows:
@@ -870,15 +870,16 @@ def portfolio_for_range(db: Session, user: User, start: date, end: date,
             reporters.add(str(report.reported_by).strip())
         codes = [str(code).strip() for code in (report.cleaned_table_codes or []) if str(code).strip()]
         if codes:
-            cleaned_codes.update(codes)
+            cleaned_codes_by_plant.setdefault(report.plant_id, set()).update(codes)
         else:
             fallback_by_plant[report.plant_id] = fallback_by_plant.get(report.plant_id, 0) + int(report.tables_cleaned or 0)
-    fallback_quantity = sum(
-        min(quantity, int(configs[plant_id].tables_per_cycle or registered_counts.get(plant_id, 0)))
-        for plant_id, quantity in fallback_by_plant.items()
-        if plant_id in configs
+    pv_tables_cleaned = sum(
+        min(
+            len(cleaned_codes_by_plant.get(plant_id, set())) + fallback_by_plant.get(plant_id, 0),
+            int(configs[plant_id].tables_per_cycle or registered_counts.get(plant_id, 0)),
+        )
+        for plant_id in reported_plant_ids
     )
-    pv_tables_cleaned = len(cleaned_codes) if cleaned_codes else fallback_quantity
 
     target_setting = db.get(AppSetting, WASHING_PRODUCTIVITY_TARGET_SETTING)
     try:

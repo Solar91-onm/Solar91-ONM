@@ -52,6 +52,42 @@ def test_head_edits_a_confirmed_day_which_stays_confirmed_and_is_audited(client,
     assert audit.metadata_json["before"]["table_codes"] == ["Table 001"]
 
 
+def test_engineer_can_edit_own_pending_day_until_the_assignee_confirms_it(client, db):
+    plant = _plant(db)
+    _head, assignee = _setup_cycle_users(client, db, plant)
+    engineer = _engineer(client, db, plant)
+    day = _days(1, back=20)[0]
+    saved = _sheet(client, plant, [_ranged(day, 1, 1)])
+    assert saved.status_code == 200, saved.text
+    report_id = saved.json()["reports"][0]["id"]
+    assert saved.json()["reports"][0]["review_status"] == "Pending"
+    assert saved.json()["reports"][0]["can_edit"] is True
+
+    edited = client.patch(
+        f"{BASE}/daily-reports/{report_id}",
+        json={"table_numbers": [2], "remarks": "Corrected before approval"},
+    )
+
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["review_status"] == "Pending"
+    assert edited.json()["can_edit"] is True
+    assert edited.json()["tables_cleaned"] == 1
+    assert edited.json()["cleaned_table_codes"] == ["Table 002"]
+
+    conftest._CURRENT_USER = assignee
+    confirmed = client.post(
+        f"{BASE}/daily-reports/{report_id}/review",
+        json={"decision": "Confirm"},
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["review_status"] == "Confirmed"
+
+    conftest._CURRENT_USER = engineer
+    refused = client.patch(f"{BASE}/daily-reports/{report_id}", json={"remarks": "Too late"})
+    assert refused.status_code == 403
+    assert _row(db, report_id).remarks == "Corrected before approval"
+
+
 def test_edit_can_make_a_day_scattered_and_completes_the_cycle(client, db):
     _plant_row, _head, _assignee, (_d1, _d2, d3) = _confirmed_three_days(client, db)
 

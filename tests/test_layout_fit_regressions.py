@@ -104,6 +104,11 @@ def test_the_dashboard_filters_show_their_whole_value(browser, portal, label, wi
     with open_portal(browser, portal, width, height) as (page, errors):
         _settle(page)
         assert page.evaluate(FILTER_TEXT) == [], f"a filter's text is cut at {label}"
+        if width >= 1200:
+            row_tops = page.locator(".ep-filterbar").evaluate(
+                "(bar) => [...bar.children].map((item) => Math.round(item.getBoundingClientRect().top))"
+            )
+            assert len(set(row_tops)) == 1, f"dashboard filters should stay on one row at {label}: {row_tops}"
 
 
 # ── 3. the Record module cleaning header ────────────────────────────────────────

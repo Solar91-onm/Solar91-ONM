@@ -116,23 +116,33 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                           <span class="ep-metric__legend"><span class="ep-metric__stat"><span class="ep-metric__stat-label">Awaiting review</span><strong>727</strong></span></span>
                         </button>
                         <button class="ep-metric" data-overview-destination="washing">
-                          <span class="ep-metric__head"><span class="ep-metric__chip"></span><span class="ep-metric__title">Module Cleaning Compliance</span><span class="ep-metric__chevron"></span></span>
-                          <span class="ep-metric__figure"><span class="ep-metric__value">0.0</span><span class="ep-metric__unit">%</span><span class="ep-metric__caption">of planned cleaning activities</span></span>
-                          <span class="ep-meter"><span class="ep-meter__seg ep-meter__seg--accent" style="width:0%"></span></span>
-                          <span class="ep-metric__subline">Completed — Cycle 1: 0 · Cycle 2: 0 · Cycle 3: 0 of 43 plants</span>
+                          <span class="ep-metric__head"><span class="ep-metric__chip"></span><span class="ep-metric__title">Module Cleaning</span><span class="ep-metric__chevron"></span></span>
+                          <span class="ep-metric__figure"><span class="ep-metric__value">15.3</span><span class="ep-metric__unit">%</span><span class="ep-metric__caption">of 129 planned activities</span></span>
+                          <span class="ep-meter"><span class="ep-meter__seg ep-meter__seg--accent" style="width:15.3%"></span><span class="ep-meter__seg ep-meter__seg--washing-track" style="width:84.7%"></span></span>
+                          <span class="ep-metric__subline">Completed — Cycle 1: 11 · Cycle 2: 1 · Cycle 3: 1 of 43 plants</span>
                           <span class="ep-metric__secondary">
                             <span class="ep-metric__secondary-panel">
-                              <span class="ep-metric__secondary-title">Plants Cleaned Today</span>
-                              <span class="ep-metric__secondary-count"><b class="ep-metric__secondary-value">10 / 43</b></span>
+                              <span class="ep-metric__secondary-icon"><svg></svg></span>
+                              <span class="ep-metric__secondary-copy">
+                                <span class="ep-metric__secondary-title">Plants Cleaned Today</span>
+                                <span class="ep-metric__secondary-count"><b class="ep-metric__secondary-value">4 / 43</b></span>
+                              </span>
+                              <svg class="ep-metric__secondary-chevron"></svg>
                             </span>
                             <span class="ep-metric__secondary-panel">
-                              <span class="ep-metric__secondary-title">PV Tables Cleaned Today</span>
-                              <span class="ep-metric__secondary-count"><b class="ep-metric__secondary-value">222 / 8,669</b><small class="ep-metric__secondary-percent">(2.6%)</small></span>
-                              <span class="ep-metric__productivity ep-metric__productivity--up"><span>↑</span><b>24.7 / day</b></span>
-                              <span class="ep-metric__target">Target: 3.35 / day</span>
+                              <span class="ep-metric__secondary-icon"><svg></svg></span>
+                              <span class="ep-metric__secondary-copy">
+                                <span class="ep-metric__secondary-title">PV Tables Cleaned Today</span>
+                                <span class="ep-metric__secondary-count"><b class="ep-metric__secondary-value">94 / 8,669</b><small class="ep-metric__secondary-percent">(1.1%)</small></span>
+                              </span>
+                              <svg class="ep-metric__secondary-chevron"></svg>
                             </span>
                           </span>
-                          <span class="ep-metric__legend"><span class="ep-metric__stat"><span class="ep-metric__stat-label">Pending</span><strong>129</strong></span></span>
+                          <span class="ep-metric__legend ep-metric__legend--3">
+                            <span class="ep-metric__stat"><span class="ep-hint-light ep-hint-light--green"></span><span class="ep-metric__stat-label">Completed</span><b class="ep-metric__stat-value">14</b></span>
+                            <span class="ep-metric__stat"><span class="ep-hint-light"></span><span class="ep-metric__stat-label">Pending</span><b class="ep-metric__stat-value">109</b></span>
+                            <span class="ep-metric__stat"><span class="ep-hint-light ep-hint-light--red"></span><span class="ep-metric__stat-label">Overdue</span><b class="ep-metric__stat-value">0</b></span>
+                          </span>
                         </button>
                         <button class="ep-metric" data-overview-destination="inverters">
                           <span class="ep-metric__head"><span class="ep-metric__chip"></span><span class="ep-metric__title">Inverters</span><span class="ep-metric__chevron"></span></span>
@@ -191,14 +201,45 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                 assert page.locator(".ep-panel").evaluate_all(
                     "(els) => els.every((el) => el.scrollWidth <= el.clientWidth + 1)"
                 ), f"panel overflows at {width}px"
+                if width >= 1100:
+                    summary_layout = page.locator(
+                        '.ep-metric[data-overview-destination="washing"]'
+                    ).evaluate("""tile => {
+                      const box = selector => tile.querySelector(selector).getBoundingClientRect();
+                      const figure = box(".ep-metric__figure");
+                      const legend = box(".ep-metric__legend");
+                      const meter = box(".ep-meter");
+                      const head = box(".ep-metric__head");
+                      const secondary = [...tile.querySelectorAll(".ep-metric__secondary-panel")]
+                        .map(el => el.getBoundingClientRect());
+                      return {
+                        figureLegendSideBySide: figure.right <= legend.left + 1 &&
+                          figure.top < legend.bottom && legend.top < figure.bottom,
+                        meterSpans: meter.width >= tile.getBoundingClientRect().width * 0.9,
+                        secondarySideBySide: Math.abs(secondary[0].top - secondary[1].top) < 1,
+                        geometry: {
+                          head: {top: head.top, height: head.height},
+                          figure: {top: figure.top, height: figure.height},
+                          legend: {top: legend.top, height: legend.height},
+                          meter: {top: meter.top, height: meter.height},
+                          gap: getComputedStyle(tile).rowGap
+                        }
+                      };
+                    }""")
+                    assert summary_layout["figureLegendSideBySide"], summary_layout
+                    assert summary_layout["meterSpans"], summary_layout
+                    assert summary_layout["secondarySideBySide"], summary_layout
                 if width > 760:
                     first_row_count = page.locator(".ep-metrics").evaluate(
                         "(el) => { const cards = [...el.children]; const top = cards[0].getBoundingClientRect().top; "
                         "return cards.filter(card => Math.abs(card.getBoundingClientRect().top - top) < 1).length; }"
                     )
+                    # The redesigned cleaning tile puts its legend beside its figure, so
+                    # its bar has a different grid row from the unchanged compliance tiles.
                     card_geometry = page.locator(".ep-metric").evaluate_all(
                         "(els) => els.slice(0, " + str(first_row_count) +
-                        ").map((el) => ({head: el.querySelector('.ep-metric__head').getBoundingClientRect().height, "
+                        ").filter(el => el.dataset.overviewDestination !== 'washing')" +
+                        ".map((el) => ({head: el.querySelector('.ep-metric__head').getBoundingClientRect().height, "
                         + "figure: el.querySelector('.ep-metric__figure').getBoundingClientRect().height, "
                         + "meterTop: el.querySelector('.ep-meter').getBoundingClientRect().top}))"
                     )
@@ -4059,6 +4100,11 @@ def test_dashboard_tiles_are_buttons_with_state_coloured_figures_and_meters():
     assert 'if (!card || card.tagName === "BUTTON") return;' in overview
     assert overview.index('${c.placeholder ? "" : meterHTML(c.meter)}') < overview.index('${c.subline ?')
     assert ".ep-metric:focus-visible {\n  outline: 2px solid var(--ep-accent);" in styles
+    assert "ep-metric__productivity" not in overview + styles
+    assert "ep-metric__target" not in overview + styles
+    assert "totalPvTables" in overview and "pvTablesCleaned" in overview
+    assert 'fmt.formatNumber(totals.pvTablesCleaned || 0) + " / " + fmt.formatNumber(totals.totalPvTables || 0)' in overview
+    assert "ep-metric__secondary-icon" in overview and "ep-metric__secondary-chevron" in overview
 
     # The headline figure is coloured by the tile's state, from the tokens.
     assert ".ep-metric--accent .ep-metric__value, .ep-metric--accent .ep-metric__unit { color: var(--ep-accent); }" in styles

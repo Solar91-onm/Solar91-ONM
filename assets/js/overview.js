@@ -833,12 +833,15 @@
     const isP  = issuePill(totals.criticalIssues, openIss);
 
     const ICON_PM = `<svg class="ep-metric__icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"></rect><path d="M16 2v4M8 2v4M3 10h18"></path><path d="m9 16 2 2 4-4"></path></svg>`;
-    const ICON_WASH = `<svg class="ep-metric__icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v6"></path><path d="M6 8h12l-1.5 12h-9L6 8z"></path><path d="M4.22 10.22A8 8 0 0 0 12 22a8 8 0 0 0 7.78-11.78"></path></svg>`;
+    const ICON_WASH = `<svg class="ep-metric__icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5"></path><path d="M15 3v5"></path><path d="M6 8h12v4a6 6 0 0 1-12 0V8z"></path><path d="M12 18v3"></path></svg>`;
+    const ICON_PLANTS_CLEANED = `<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 4c-8 0-14 3-14 10a6 6 0 0 0 6 6c7 0 10-6 8-16z"></path><path d="M4 20c2-5 5-8 11-11"></path></svg>`;
+    const ICON_TABLES_CLEANED = `<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18l2 15H1L3 4z"></path><path d="M8 4 7 19M16 4l1 15M2 12h20"></path></svg>`;
     const ICON_INVERTER = `<svg class="ep-metric__icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M13 7l-4 6h3l-1 4 4-6h-3l1-4z"></path></svg>`;
     const ICON_STRING = `<svg class="ep-metric__icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="4" height="4" rx=".5"></rect><rect x="10" y="5" width="4" height="4" rx=".5"></rect><rect x="18" y="5" width="4" height="4" rx=".5"></rect><rect x="2" y="15" width="4" height="4" rx=".5"></rect><rect x="10" y="15" width="4" height="4" rx=".5"></rect><rect x="18" y="15" width="4" height="4" rx=".5"></rect><path d="M4 9v6M12 9v6M20 9v6"></path></svg>`;
     const ICON_ISSUES = `<svg class="ep-metric__icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>`;
     const ICON_GENERATION = `<svg class="ep-metric__icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h6l-1 8 11-12h-7l1-8z"></path></svg>`;
     const CHEVRON = `<svg class="ep-metric__chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>`;
+    const SECONDARY_CHEVRON = `<svg class="ep-metric__secondary-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>`;
 
     // The tile's own state, used for the icon chip, the headline figure and the meter. The
     // thresholds are the pills' above: this only names the colour they already decided.
@@ -898,7 +901,7 @@
           : "",
         meter: washingHasPlan ? [
           { width: clamp(wshPct), tone: "accent" },
-          { width: 100 - clamp(wshPct), tone: "short" }
+          { width: 100 - clamp(wshPct), tone: "washing-track" }
         ] : [],
         legend: [
           { dot: washingWork.completed ? "green" : "", label: "Completed",
@@ -908,11 +911,9 @@
             value: fmt.formatNumber(washingWork.overdue), bad: washingWork.overdue > 0, metric: "washing_overdue" }
         ],
         secondaryPanels: [
-          { title: "Plants Cleaned Today", value: fmt.formatNumber(totals.plantsCleanedToday || 0) + " / " + fmt.formatNumber(totals.eligiblePlants || 0), metric: "washing_plants_today", tone: "green" },
-          { title: "PV Tables Cleaned Today", value: fmt.formatNumber(totals.pvTablesCleaned || 0) + " / " + fmt.formatNumber(totals.totalPvTables || 0),
+          { title: "Plants Cleaned Today", icon: ICON_PLANTS_CLEANED, value: fmt.formatNumber(totals.plantsCleanedToday || 0) + " / " + fmt.formatNumber(totals.eligiblePlants || 0), metric: "washing_plants_today", tone: "green" },
+          { title: "PV Tables Cleaned Today", icon: ICON_TABLES_CLEANED, value: fmt.formatNumber(totals.pvTablesCleaned || 0) + " / " + fmt.formatNumber(totals.totalPvTables || 0),
             percent: (totals.pvTablesCleanedPercent == null ? "" : " (" + Number(totals.pvTablesCleanedPercent).toFixed(1) + "%)"),
-            actual: totals.productivityActual == null ? null : Number(totals.productivityActual).toFixed(1),
-            target: totals.productivityTarget == null ? "3.35" : Number(totals.productivityTarget).toFixed(2),
             metric: "washing_tables_today", tone: "green" }
         ]
       },
@@ -1126,23 +1127,16 @@
         ${c.subline ? `<span class="ep-metric__subline">${fmt.escape(c.subline)}</span>` : ""}
         ${c.secondaryPanels ? `<span class="ep-metric__secondary">
           ${c.secondaryPanels.map((panel) => {
-            const actual = panel.actual == null ? null : Number(panel.actual);
-            const target = panel.target == null ? null : Number(panel.target);
-            const direction = actual == null || target == null ? "neutral"
-              : actual < target ? "down" : actual > target ? "up" : "neutral";
-            const productivity = panel.actual == null ? "" : `
-              <span class="ep-metric__productivity ep-metric__productivity--${direction}">
-                <span>${direction === "down" ? "↓" : direction === "up" ? "↑" : "—"}</span>
-                <b>${fmt.escape(panel.actual)} / day</b>
-              </span>
-              <span class="ep-metric__target">Target: ${fmt.escape(panel.target)} / day</span>`;
             return `<span class="ep-metric__secondary-panel" data-overview-metric="${panel.metric}">
-              <span class="ep-metric__secondary-title">${fmt.escape(panel.title)}</span>
-              <span class="ep-metric__secondary-count">
-                <b class="ep-metric__secondary-value">${fmt.escape(panel.value)}</b>
-                ${panel.percent ? `<small class="ep-metric__secondary-percent">${fmt.escape(panel.percent)}</small>` : ""}
+              <span class="ep-metric__secondary-icon">${panel.icon || ""}</span>
+              <span class="ep-metric__secondary-copy">
+                <span class="ep-metric__secondary-title">${fmt.escape(panel.title)}</span>
+                <span class="ep-metric__secondary-count">
+                  <b class="ep-metric__secondary-value">${fmt.escape(panel.value)}</b>
+                  ${panel.percent ? `<small class="ep-metric__secondary-percent">${fmt.escape(panel.percent)}</small>` : ""}
+                </span>
               </span>
-              ${productivity}
+              ${SECONDARY_CHEVRON}
             </span>`;
           }).join("")}
         </span>` : ""}

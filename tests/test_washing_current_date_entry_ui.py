@@ -39,11 +39,17 @@ def test_site_engineer_can_open_and_submit_missing_current_day_from_date_drawer(
                     cycles:[{cycle_no:1,state:'In progress',start_date:month+'-01',
                       due_date:month+'-28',confirmed:0}]
                   };
+                  if(url.endsWith('/daily-reports/report-1')&&options.method==='PATCH'){
+                    window.editedRequest={method:options.method,body:options.body};
+                    window.savedReport=Object.assign({},window.savedReport,{table_numbers:[2],
+                      cleaned_table_codes:['Table 002'],remarks:options.body.remarks});
+                    return window.savedReport;
+                  }
                   if(url.endsWith('/daily-reports/sheet')){
                     window.submitted=options.body;
                     window.savedReport={id:'report-1',report_date:today,job_status:'Done',
                       review_status:'Pending',cycle_no:1,tables_cleaned:1,table_numbers:[1],
-                      cycle_completed:false,can_edit:false,can_delete:false};
+                      cycle_completed:false,can_edit:true,can_delete:true};
                     return {reports:[window.savedReport]};
                   }
                   throw new Error('Unexpected request: '+url);
@@ -159,6 +165,18 @@ def test_site_engineer_can_open_and_submit_missing_current_day_from_date_drawer(
             {"linkType": "washing_draft", "linkId": "plant-1|" + today},
             {"linkType": "washing_draft", "linkId": "plant-1|" + today},
         ]
+        edit_button = page.locator('[data-record-edit="report-1"]')
+        edit_button.wait_for()
+        edit_button.click()
+        edit_row = page.locator('[data-record-edit-row="report-1"]')
+        edit_row.locator("[data-record-edit-list]").fill("2")
+        edit_row.locator("[data-record-edit-remarks]").fill("Corrected before approval")
+        edit_row.locator("[data-record-edit-save]").click()
+        page.wait_for_function("window.editedRequest !== undefined")
+        assert page.evaluate("window.editedRequest") == {
+            "method": "PATCH",
+            "body": {"job_status": "Done", "remarks": "Corrected before approval", "table_numbers": [2]},
+        }
     finally:
         page.close()
 
