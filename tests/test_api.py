@@ -288,6 +288,35 @@ def test_issue_create_assigns_assignee_and_returns_intake_fields(client, db):
     assert issue['subcategory'] == 'Fan fault'
 
 
+def test_issue_list_prefers_assigned_users_current_display_name(client, db):
+    from uuid import uuid4
+
+    login_user(client, db)
+    plant = client.post('/api/plants', json={
+        'site_code':'NAME01','plant_name':'Name Plant','address':'Name plant address',
+    }).json()
+    assignee = User(
+        auth_provider='test', external_subject='name-assignee-'+str(uuid4()),
+        email='vikash-assignee@example.com', display_name='Vikash Bahudiya',
+        role='Assignee', is_active=True,
+    )
+    db.add(assignee); db.commit()
+    created = client.post('/api/issues', json={
+        'plant_id':plant['id'],'vertical':'Inverter','description':'Name display',
+        'severity':'Medium','assigned_to':str(assignee.id),
+    })
+    assert created.status_code == 201, created.text
+
+    row = db.get(Issue, UUID(created.json()['id']))
+    row.assignee_text = 'Vikash kumar bahudiya'
+    db.commit()
+    listed = client.get('/api/issues?status=open')
+    assert listed.status_code == 200, listed.text
+    ticket = next(item for item in listed.json() if item['id'] == str(row.id))
+    assert ticket['assigned_to'] == str(assignee.id)
+    assert ticket['assignee_text'] == 'Vikash Bahudiya'
+
+
 def test_issue_create_rejects_non_assignee_target(client, db):
     from uuid import uuid4
 

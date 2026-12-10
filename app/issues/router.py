@@ -201,8 +201,18 @@ def list_issues(db:Annotated[Session,Depends(get_db)],user:Annotated[User,Depend
     plant_scope=user_scoped_plant_ids(db,user)
     severity = normalize_issue_severity(severity)
     rows = IssueRepository(db).list(plant_id=plant_id,status=status,severity=severity,assignee=assignee,vertical=vertical,site_code=site_code,project_number=project_number,occurred_from=occurred_from,occurred_to=occurred_to,q=q,allowed_plant_ids=plant_scope,owner_id=user.id if mine else None,offset=offset,limit=limit,equipment_priority_order=True)
-    if not action_summary or not rows:
+    if not rows:
         return rows
+    assigned_ids = {row.assigned_to for row in rows if row.assigned_to}
+    assignee_names = dict(db.execute(
+        select(User.id, User.display_name).where(User.id.in_(assigned_ids))
+    ).all()) if assigned_ids else {}
+    items = [IssueOut.model_validate(row) for row in rows]
+    for row, item in zip(rows, items):
+        if row.assigned_to and assignee_names.get(row.assigned_to):
+            item.assignee_text = assignee_names[row.assigned_to]
+    if not action_summary:
+        return items
     # A single bounded query for the authorized page, not one history query per ticket.
     ranked = select(
         IssueHistory.issue_id, IssueHistory.day_status, IssueHistory.work_date,
@@ -220,8 +230,7 @@ def list_issues(db:Annotated[Session,Depends(get_db)],user:Annotated[User,Depend
             IssueHistory.issue_id.in_([row.id for row in rows]), IssueHistory.action == "issue.progress")):
         action_notes.setdefault(issue_id, []).extend([note or "", step or ""])
     result = []
-    for row in rows:
-        item = IssueOut.model_validate(row)
+    for row, item in zip(rows, items):
         name = (row.vertical or "").strip().lower()
         item.equipment_rank = next((rank for rank, aliases in EQUIPMENT_PRIORITY.items() if name in aliases), 4)
         entry = summaries.get(row.id)

@@ -57,6 +57,8 @@ def test_sidebar_order_and_overview_metric_grid(client):
     assert ".ep-metrics > :nth-child(5)" not in styles
     assert "@media (max-width: 760px) { .ep-metrics { grid-template-columns: 1fr; } }" in styles
     assert ".ep-metric__chip" in styles and "border-radius: 50%;" in styles
+    assert "  min-height: 180px;" in styles
+    assert "  padding: 12px 14px;" in styles
     assert "grid-template-columns: repeat(3, minmax(0, 1fr));" in styles
     assert ".ep-metric__legend--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }" in styles
     assert "grid-template-rows: auto auto;" in styles
@@ -211,6 +213,15 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                     "(els) => els.every((el) => { const r = el.getBoundingClientRect(); "
                     "return r.top >= 0 && r.bottom <= window.innerHeight; })"
                 ), f"all six dashboard tiles should fit in the viewport at {width}x{height}"
+            page.set_viewport_size({"width": 1440, "height": 900})
+            tile_geometry = page.locator(".ep-metric").evaluate_all(
+                "(els) => els.map((el) => ({height: el.getBoundingClientRect().height, "
+                "children: [...el.children].map(child => ({className: child.className, "
+                "height: child.getBoundingClientRect().height}))}))"
+            )
+            assert all(item["height"] <= 250 for item in tile_geometry), (
+                f"compact dashboard tiles should retain all content without internal overflow: {tile_geometry}"
+            )
         finally:
             browser.close()
 
@@ -856,6 +867,7 @@ def test_overview_filters_keep_full_options_and_metric_tiles_open_scoped_pages()
     assert 'destination: "washing"' in overview
     assert 'destination: "health"' in overview
     assert "global.Solar91PortalNav.selectView(destination, dateRange)" in overview
+    assert 'filters.plant === "__all" ? null : filters.plant' in overview
     assert "global.Solar91PortalNav.selectPlantPage(filters.plant, destination, dateRange, row.plant)" in overview
     # Action tiles are real buttons; the placeholder is intentionally static.
     assert '<button type="button" class="ep-metric ep-metric--${c.tone}"' in overview
@@ -2071,6 +2083,9 @@ def test_plant_details_health_merge_preserves_site_engineer_scope_and_views_heal
 
     assert '"Site Engineer":   ["health", "pm", "washing", "movable-assets"]' in nav
     assert 'return pageId === "health" ? "details" : pageId;' in nav
+    assert 'selectedViewPlant: null' in nav
+    assert 'plantCode: navState.selectedViewPlant' in nav
+    assert 'navState.selectedViewPlant = healthView && typeof plantCode === "string" ? plantCode : null;' in nav
     assert 'pageId === "details" && allowed.indexOf("health") !== -1' in nav
     assert 'if (navState.selectedSubPage === "details" && !canShowPlantDetailSections())' in nav
 
@@ -2786,8 +2801,12 @@ def test_health_issue_date_filter_is_local_and_supports_a_date_range():
     assert 'url += "&occurred_to=" + encodeURIComponent(state.issueDateEnd + "T23:59:59.999999Z");' in issues
     assert "issue.occurredAt < state.issueDateStart" in issues
     assert "issue.occurredAt > state.issueDateEnd" in issues
-    assert "state.issueDateStart = context.startDate || \"\";" in issues
-    assert "state.issueDateDraftStart = state.issueDateStart;" in issues
+    assert 'issueDatePeriod: "all"' in issues
+    assert 'state.issueDatePeriod = "all";' in issues
+    navigation = (PORTAL_ASSETS / "js" / "navigation.js").read_text(encoding="utf-8")
+    health_route = navigation[navigation.index('} else if (pageId === "health" && global.Solar91PortalIssues)'):
+                              navigation.index('} else if (pageId === "movable-assets"')]
+    assert "startDate:" not in health_route and "endDate:" not in health_route
     clear_action = issues[issues.index('action === "clear"'):issues.index("renderView();", issues.index('action === "clear"'))]
     # Clearing the register resets the date filter through the one helper that owns that state.
     assert "clearIssueDates();" in clear_action

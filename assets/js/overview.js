@@ -1204,6 +1204,13 @@
         // to the register would open it on the tickets that OCCURRED in the range, a smaller
         // number than the figure just clicked, so the register opens on every date instead.
         global.Solar91IssuesPrefill = { filtered: true, allDates: true };
+        global.Solar91PortalNav.selectView(
+          destination,
+          dateRange,
+          null,
+          filters.plant === "__all" ? null : filters.plant
+        );
+        return;
       }
       if (filters.plant !== "__all") {
         const row = state.allRows.find(({ plant }) => plant.siteCode === filters.plant);
@@ -1249,10 +1256,14 @@
               filtered: true,
               allDates: false,
               status,
-              date: state.rangeEnd,
-              plant: filters.plant
+              date: state.rangeEnd
             };
-            global.Solar91PortalNav.selectView("health", dateRange);
+            global.Solar91PortalNav.selectView(
+              "health",
+              dateRange,
+              null,
+              filters.plant === "__all" ? null : filters.plant
+            );
             ev.stopPropagation();
             return;
           }

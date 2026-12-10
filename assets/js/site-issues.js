@@ -209,7 +209,7 @@
     columnSort: { key: "", dir: "asc" },
     issueDateStart: "",
     issueDateEnd: "",
-    issueDatePeriod: "month",
+    issueDatePeriod: "all",
     issueMonth: "",
     issueDateRangeMode: false,
     issueDateDraftStart: "",
@@ -468,11 +468,8 @@
     rows = state.columnSort.key
       ? global.Solar91PortalSort.apply(rows, state.columnSort, COLUMNS)
       : rows;
-    // The whole register then reads category by category, with ungrouped equipment last.
-    // This is an outer grouping only: inside a category the order above is untouched,
-    // so the sort dropdown and the column headings still do what they did. An assignee
-    // looking at My Issues keeps their own queue in its existing order.
-    if (!state.isAssignee || state.issueOwnerView === "all") {
+    // Category grouping is the default order; an explicit column sort takes precedence.
+    if (!state.columnSort.key && (!state.isAssignee || state.issueOwnerView === "all")) {
       rows = rows.map(function (issue, index) { return { issue: issue, index: index }; })
         .sort(function (a, b) {
           return issueGroupRank(a.issue) - issueGroupRank(b.issue) || a.index - b.index;
@@ -1846,28 +1843,18 @@
     }
     var previousScope = active ? active.context.plantCode || "" : null;
     var nextScope = context.plantCode || "";
-    var previousRange = active
-      ? (active.context.startDate || "") + ":" + (active.context.endDate || "")
-      : null;
-    var nextRange = (context.startDate || "") + ":" + (context.endDate || "");
-    if (allDates || !active || previousScope !== nextScope || previousRange !== nextRange) {
+    if (allDates || !active || previousScope !== nextScope) {
       if (allDates) {
         state.issueMonth = "";
         state.issueDatePeriod = "all";
         state.issueDateStart = "";
         state.issueDateEnd = "";
         state.issueDateRangeMode = false;
-      } else if (context.startDate || context.endDate) {
-        state.issueMonth = context.startDate ? context.startDate.slice(0, 7) : "";
-        state.issueDateStart = context.startDate || "";
-        state.issueDateEnd = context.endDate || "";
-        state.issueDateRangeMode = true;
       } else {
-        state.issueMonth = localDate(new Date()).slice(0, 7);
-        var defaultRange = monthPeriodRange(state.issueMonth, localDate(new Date()));
-        state.issueDateStart = defaultRange.start;
-        state.issueDateEnd = defaultRange.end;
-        state.issueDatePeriod = "month";
+        state.issueMonth = "";
+        state.issueDateStart = "";
+        state.issueDateEnd = "";
+        state.issueDatePeriod = "all";
         state.issueDateRangeMode = false;
       }
       state.issueDateDraftStart = state.issueDateStart;

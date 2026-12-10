@@ -89,6 +89,7 @@
     selectedPlant: null,         // siteCode
     selectedSubPage: null,       // e.g. "details", "health"
     selectedViewPage: null,      // e.g. "details", "health"
+    selectedViewPlant: null,     // plant scope for an Overview Health view
     selectedDetailSection: "details",
     infoHealthOpen: { info: false, health: false },
     selectedRange: null,         // { startDate, endDate } when opened from Overview
@@ -118,6 +119,7 @@
       selectedPlant: navState.selectedPlant,
       selectedSubPage: navState.selectedSubPage,
       selectedViewPage: navState.selectedViewPage,
+      selectedViewPlant: navState.selectedViewPlant,
       selectedDetailSection: navState.selectedDetailSection,
       infoHealthOpen: {
         info: navState.infoHealthOpen.info,
@@ -165,6 +167,7 @@
         selectedPlant: null,
         selectedSubPage: null,
         selectedViewPage: null,
+        selectedViewPlant: null,
         selectedDetailSection: "details",
         infoHealthOpen: { info: false, health: false },
         selectedRange: null,
@@ -186,6 +189,9 @@
         selectedPlant: null,
         selectedSubPage: null,
         selectedViewPage: viewPage,
+        selectedViewPlant: (snapshot.selectedViewPage === "health" ||
+          (snapshot.selectedViewPage === "details" && details === "health")) &&
+          typeof snapshot.selectedViewPlant === "string" ? snapshot.selectedViewPlant : null,
         selectedDetailSection: snapshot.selectedViewPage === "health"
           ? "health" : viewPage === "details" ? details : "details",
         infoHealthOpen: snapshot.infoHealthOpen &&
@@ -222,6 +228,7 @@
         selectedPlant: snapshot.selectedPlant,
         selectedSubPage: plantSubPage,
         selectedViewPage: null,
+        selectedViewPlant: null,
         selectedDetailSection: plantSubPage === "details" ? details : "details",
         infoHealthOpen: { info: true, health: false },
         selectedRange: snapshot.selectedRange &&
@@ -254,6 +261,7 @@
     navState.selectedPlant = snapshot.selectedPlant;
     navState.selectedSubPage = snapshot.selectedSubPage;
     navState.selectedViewPage = snapshot.selectedViewPage;
+    navState.selectedViewPlant = snapshot.selectedViewPlant || null;
     navState.selectedDetailSection = snapshot.selectedDetailSection;
     navState.infoHealthOpen = snapshot.infoHealthOpen || { info: false, health: false };
     navState.selectedRange = snapshot.selectedRange;
@@ -282,6 +290,7 @@
     navState.selectedPlant = null;
     navState.selectedSubPage = null;
     navState.selectedViewPage = null;
+    navState.selectedViewPlant = null;
     navState.selectedDetailSection = "details";
     navState.selectedRange = null;
     navState.pmParent = "overview";
@@ -476,6 +485,7 @@
     navState.selectedDetailSection = "details";
     navState.activeView = "plant-sub";
     navState.selectedViewPage = null;
+    navState.selectedViewPlant = null;
 
     writeNavigationHistory(false);
     setGroupExpanded("plants", true);
@@ -485,7 +495,7 @@
   }
 
   // ─── View selection ─────────────────────────────────────────────────
-  function selectView(pageId, dateRange, detailSection) {
+  function selectView(pageId, dateRange, detailSection, plantCode) {
     if (restrictedPages()) {
       // No portfolio-wide Overview for this role: open the same page for their own plant instead.
       if (allPlants.length === 1 && isPlantPageAllowed(pageId)) {
@@ -495,12 +505,14 @@
       }
       return;
     }
+    var healthView = pageId === "health";
     if (pageId === "health") {
       pageId = "details";
       detailSection = "health";
     }
     navState.activeView = "view-sub";
     navState.selectedViewPage = pageId;
+    navState.selectedViewPlant = healthView && typeof plantCode === "string" ? plantCode : null;
     navState.selectedDetailSection = pageId === "details" &&
       (detailSection === "health" || DETAIL_SECTIONS.some(function (item) { return item.id === detailSection; }))
       ? detailSection : "details";
@@ -573,6 +585,7 @@
     navState.selectedDetailSection = "details";
     navState.activeView = "plant-sub";
     navState.selectedViewPage = null;
+    navState.selectedViewPlant = null;
     navState.selectedRange = dateRange || null;
     navState.pmParent = pageId === "pm" && options && options.pmParent === "overview"
       ? "overview" : "plants";
@@ -815,7 +828,8 @@
   function renderContentArea() {
     enforceRolePages();
     var issueRoute = [navState.activeView, navState.selectedPlant || "", navState.selectedSubPage || "",
-      navState.selectedViewPage || "", navState.selectedDetailSection || ""].join("|");
+      navState.selectedViewPage || "", navState.selectedViewPlant || "",
+      navState.selectedDetailSection || ""].join("|");
     var resetIssueOwnerView = lastIssueRoute !== issueRoute;
     lastIssueRoute = issueRoute;
     var shell = document.querySelector(".ep-shell");
@@ -947,6 +961,9 @@
       } else if (navState.selectedViewPage === "washing") {
         calendarType = navState.selectedViewPage;
       }
+      if (pageId === "details" && navState.selectedDetailSection === "health") {
+        plantCode = navState.selectedViewPlant;
+      }
     }
 
     if (titleEl) titleEl.textContent = pageLabel;
@@ -998,11 +1015,11 @@
     } else if (isDetails) {
       // Details is one table of stored plant fields: this plant's single row
       // when a plant is selected, every plant's row portfolio-wide.
-      var viewHealth = !plantCode && navState.activeView === "view-sub" &&
+      var viewHealth = navState.activeView === "view-sub" &&
         navState.selectedDetailSection === "health";
-      var viewSectionPicker = !plantCode && navState.activeView === "view-sub" &&
+      var viewSectionPicker = navState.activeView === "view-sub" &&
         (navState.selectedDetailSection === "details" || viewHealth);
-      showOnly(plantCode ? detailsEl : infoHealthEl);
+      showOnly(viewSectionPicker || !plantCode ? infoHealthEl : detailsEl);
       showViewInfoHealthSection(viewSectionPicker);
       if (viewSectionPicker) {
         if (global.Solar91PortalPlantsTable) {
@@ -1015,10 +1032,8 @@
           global.Solar91PortalIssues.render(
             document.querySelector("[data-issues-host]"),
             {
-              plantCode: null,
-              resetOwnerView: resetIssueOwnerView,
-              startDate: navState.selectedRange && navState.selectedRange.startDate,
-              endDate: navState.selectedRange && navState.selectedRange.endDate
+              plantCode: navState.selectedViewPlant,
+              resetOwnerView: resetIssueOwnerView
             }
           );
         }
@@ -1037,8 +1052,6 @@
           document.querySelector("[data-plant-issues-host]"),
           {
             plantCode: plantCode,
-            startDate: navState.selectedRange && navState.selectedRange.startDate,
-            endDate: navState.selectedRange && navState.selectedRange.endDate,
             plantDetailsMerged: true,
             resetOwnerView: resetIssueOwnerView
           }
@@ -1055,9 +1068,7 @@
         document.querySelector("[data-issues-host]"),
         {
           plantCode: plantCode,
-          resetOwnerView: resetIssueOwnerView,
-          startDate: navState.selectedRange && navState.selectedRange.startDate,
-          endDate: navState.selectedRange && navState.selectedRange.endDate
+          resetOwnerView: resetIssueOwnerView
         }
       );
     } else if (pageId === "movable-assets" && global.Solar91PortalMovableAssets) {

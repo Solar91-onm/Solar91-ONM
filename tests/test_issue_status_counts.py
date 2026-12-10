@@ -116,6 +116,8 @@ def test_open_site_issues_tile_opens_the_register_on_every_date():
     # The tile also clears any stale register filters on the way in, so the prefill carries
     # both flags; allDates is what keeps the register off the Dashboard's range.
     assert "global.Solar91IssuesPrefill = { filtered: true, allDates: true };" in overview
+    assert 'filters.plant === "__all" ? null : filters.plant' in overview
+    assert 'global.Solar91PortalNav.selectView(' in overview
 
     issues = (PORTAL_ASSETS / "site-issues.js").read_text(encoding="utf-8")
     assert "var prefill = global.Solar91IssuesPrefill;" in issues
@@ -123,7 +125,7 @@ def test_open_site_issues_tile_opens_the_register_on_every_date():
     # Consumed once, like the washing board's prefill.
     assert "global.Solar91IssuesPrefill = null;" in issues
     # All dates wins over the context range AND over an already-rendered month.
-    assert "if (allDates || !active || previousScope !== nextScope || previousRange !== nextRange) {" in issues
+    assert "if (allDates || !active || previousScope !== nextScope) {" in issues
     assert 'state.issueDatePeriod = "all";' in issues
     assert 'state.statusFilter = "Active";' in issues
 
@@ -165,8 +167,8 @@ REGISTER_STUB = '''() => {
   const statuses = ['Open', 'In Progress', 'Resolved', 'Closed'];
   const rows = statuses.map((status, i) => ({
     ticket_no: 'ISS-000' + (i + 1),
-    id: 'i' + i, plant_id: 'p', vertical: 'Inverter', description: 'Fault ' + i,
-    status, created_at: day, occurred_at: day}));
+    id: 'i' + i, plant_id: 'p', vertical: i % 2 ? 'Modules cleaning' : 'Inverter', description: 'Fault ' + i,
+    status, created_at: day, occurred_at: '2026-12-0' + (i + 1)}));
   window.calls = [];
   window.Solar91PortalAPI = {
     currentUser: () => user,
@@ -175,6 +177,10 @@ REGISTER_STUB = '''() => {
     isPortalRoute: () => true,
     request: (url) => {
       calls.push(url);
+      if (url === '/api/categories') return Promise.resolve({categories: [
+        {name: 'Modules cleaning', sort_order: 1, issue_group: 'Generation Loss'},
+        {name: 'Inverter', sort_order: 2, issue_group: 'Future Generation Loss'}
+      ]});
       if (url.startsWith('/api/issues/status-counts')) {
         return Promise.resolve({total: 412, open: 170,
           byStatus: {Open: 162, 'In Progress': 8, Resolved: 120, Closed: 122}});
@@ -193,7 +199,7 @@ REGISTER_STUB = '''() => {
 }'''
 
 
-def open_register(browser, prefill_all_dates, use_dashboard_range=True):
+def open_register(browser, prefill_all_dates, use_dashboard_range=True, plant_code=None):
     page = browser.new_page(viewport={'width': 1600, 'height': 900})
     page.set_content('<main id="host"></main>')
     page.evaluate(REGISTER_STUB)
@@ -204,7 +210,14 @@ def open_register(browser, prefill_all_dates, use_dashboard_range=True):
     if prefill_all_dates:
         page.evaluate("window.Solar91IssuesPrefill = {allDates: true}")
     # The Dashboard hands the register its own range; the tile's figure is not filtered by it.
-    context = "{startDate: '2026-12-01', endDate: '2026-12-01'}" if use_dashboard_range else "{}"
+    context = "{"
+    if use_dashboard_range:
+        context += "startDate: '2026-12-01', endDate: '2026-12-01'"
+    if plant_code:
+        if use_dashboard_range:
+            context += ", "
+        context += "plantCode: '" + plant_code + "'"
+    context += "}"
     page.evaluate("Solar91PortalIssues.render(document.getElementById('host'), " + context + ")")
     if prefill_all_dates:
         page.locator('[data-issue-open="ISS-0001"]').wait_for(timeout=5000)
@@ -228,13 +241,41 @@ def test_tile_prefill_opens_the_register_on_every_date(chromium):
         page.close()
 
 
-def test_without_the_prefill_the_dashboard_range_still_applies(chromium):
-    # Without the tile's prefill the register honours the Dashboard's range, which is the
-    # whole point of the allDates flag the test above covers.
+def test_health_view_uses_the_selected_plant_as_server_scope(chromium):
+    page = open_register(chromium, prefill_all_dates=True, use_dashboard_range=False, plant_code="COR01")
+    try:
+        urls = page.evaluate("calls.filter(u => u.startsWith('/api/issues'))")
+        assert any('site_code=COR01' in url for url in urls), urls
+        assert not any('occurred_from' in url or 'occurred_to' in url for url in urls), urls
+    finally:
+        page.close()
+
+
+def test_issue_column_sort_overrides_default_category_grouping(chromium):
+    page = open_register(chromium, prefill_all_dates=True, use_dashboard_range=False)
+    try:
+        page.locator('[data-issue-filter="category"]').wait_for(timeout=5000)
+        sort = page.locator('[data-issue-sort="occurred"]')
+        sort.click()
+        assert page.locator('[data-issue-open]').all_text_contents() == ['ISS-0001', 'ISS-0002']
+        sort = page.locator('[data-issue-sort="occurred"]')
+        sort.click()
+        assert page.locator('[data-issue-open]').all_text_contents() == ['ISS-0002', 'ISS-0001']
+    finally:
+        page.close()
+
+
+def test_health_register_ignores_dashboard_range_by_default(chromium):
+    # Health is an actionable backlog, not a report of issues raised during the Dashboard's
+    # selected range. A user can still choose an occurrence date in the register itself.
     page = open_register(chromium, prefill_all_dates=False)
     try:
         urls = page.evaluate("calls.filter(u => u.startsWith('/api/issues'))")
-        assert all('occurred_from=2026-12-01' in url for url in urls), urls
+        assert urls
+        assert not any('occurred_from' in url or 'occurred_to' in url for url in urls), urls
+        assert any('status=open' in url for url in urls), urls
+        assert page.locator('[data-issue-date-period]').input_value() == 'all'
+        assert page.locator('.ep-issues__applied-chip').count() == 0
     finally:
         page.close()
 
