@@ -95,6 +95,86 @@
   }
 }
 
+@media (min-width: 1200px) {
+  .ep-metric[data-overview-destination="pm"],
+  .ep-metric[data-overview-destination="washing"],
+  .ep-metric[data-overview-destination="inverters"] {
+    min-height: 0;
+    padding: 10px 12px;
+    gap: 4px;
+    border-radius: 14px;
+  }
+  .ep-metric[data-overview-destination="pm"] .ep-metric__head,
+  .ep-metric[data-overview-destination="washing"] .ep-metric__head,
+  .ep-metric[data-overview-destination="inverters"] .ep-metric__head {
+    min-height: 32px;
+  }
+  .ep-metric[data-overview-destination="pm"] .ep-metric__chip,
+  .ep-metric[data-overview-destination="washing"] .ep-metric__chip,
+  .ep-metric[data-overview-destination="inverters"] .ep-metric__chip {
+    width: 32px;
+    height: 32px;
+    flex-basis: 32px;
+  }
+  .ep-metric[data-overview-destination="pm"] .ep-metric__figure,
+  .ep-metric[data-overview-destination="washing"] .ep-metric__figure,
+  .ep-metric[data-overview-destination="inverters"] .ep-metric__figure {
+    min-height: 40px;
+  }
+  .ep-metric[data-overview-destination="pm"] .ep-metric__value,
+  .ep-metric[data-overview-destination="washing"] .ep-metric__value,
+  .ep-metric[data-overview-destination="inverters"] .ep-metric__value {
+    font-size: clamp(26px, 2.2vw, 32px);
+  }
+  .ep-metric[data-overview-destination="washing"] .ep-metric__caption {
+    font-size: 9px;
+  }
+  .ep-metric[data-overview-destination="pm"] .ep-meter,
+  .ep-metric[data-overview-destination="washing"] .ep-meter,
+  .ep-metric[data-overview-destination="inverters"] .ep-meter {
+    height: 5px;
+  }
+  .ep-metric[data-overview-destination="washing"] .ep-metric__subline {
+    font-size: 10px;
+    line-height: 1.15;
+  }
+  .ep-metric[data-overview-destination="washing"] .ep-metric__secondary-panel {
+    min-height: 40px;
+    grid-template-areas: "title count" "productivity target";
+    gap: 2px 3px;
+    padding: 4px 5px;
+    border-radius: 9px;
+  }
+  .ep-metric[data-overview-destination="washing"] .ep-metric__secondary-title {
+    font-size: 9px;
+  }
+  .ep-metric[data-overview-destination="washing"] .ep-metric__secondary-value {
+    font-size: 12px;
+  }
+  .ep-metric[data-overview-destination="washing"] .ep-metric__secondary-percent,
+  .ep-metric[data-overview-destination="washing"] .ep-metric__target {
+    font-size: 8px;
+  }
+  .ep-metric[data-overview-destination="washing"] .ep-metric__productivity {
+    font-size: 9px;
+  }
+  .ep-metric[data-overview-destination="pm"] .ep-metric__legend,
+  .ep-metric[data-overview-destination="washing"] .ep-metric__legend,
+  .ep-metric[data-overview-destination="inverters"] .ep-metric__legend {
+    padding-top: 4px;
+  }
+  .ep-metric[data-overview-destination="pm"] .ep-metric__stat-label,
+  .ep-metric[data-overview-destination="washing"] .ep-metric__stat-label,
+  .ep-metric[data-overview-destination="inverters"] .ep-metric__stat-label {
+    font-size: 10px;
+  }
+  .ep-metric[data-overview-destination="pm"] .ep-metric__stat-value,
+  .ep-metric[data-overview-destination="washing"] .ep-metric__stat-value,
+  .ep-metric[data-overview-destination="inverters"] .ep-metric__stat-value {
+    font-size: 14px;
+  }
+}
+
 .ep-metric {
   padding: 12px 14px;
   display: flex;

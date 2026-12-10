@@ -109,13 +109,13 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                     <section class="ep-tab-view is-visible">
                       <div class="ep-overview-toolbar" aria-hidden="true"></div>
                       <div class="ep-panel"><div class="ep-metrics">
-                        <button class="ep-metric">
+                        <button class="ep-metric" data-overview-destination="pm">
                           <span class="ep-metric__head"><span class="ep-metric__chip"></span><span class="ep-metric__title">Preventive Maintenance</span><span class="ep-metric__chevron"></span></span>
                           <span class="ep-metric__figure"><span class="ep-metric__value">0</span><span class="ep-metric__unit">%</span></span>
                           <span class="ep-meter"><span class="ep-meter__seg ep-meter__seg--accent" style="width:0%"></span></span>
                           <span class="ep-metric__legend"><span class="ep-metric__stat"><span class="ep-metric__stat-label">Awaiting review</span><strong>727</strong></span></span>
                         </button>
-                        <button class="ep-metric">
+                        <button class="ep-metric" data-overview-destination="washing">
                           <span class="ep-metric__head"><span class="ep-metric__chip"></span><span class="ep-metric__title">Module Cleaning Compliance</span><span class="ep-metric__chevron"></span></span>
                           <span class="ep-metric__figure"><span class="ep-metric__value">0.0</span><span class="ep-metric__unit">%</span><span class="ep-metric__caption">of planned cleaning activities</span></span>
                           <span class="ep-meter"><span class="ep-meter__seg ep-meter__seg--accent" style="width:0%"></span></span>
@@ -134,7 +134,7 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                           </span>
                           <span class="ep-metric__legend"><span class="ep-metric__stat"><span class="ep-metric__stat-label">Pending</span><strong>129</strong></span></span>
                         </button>
-                        <button class="ep-metric">
+                        <button class="ep-metric" data-overview-destination="inverters">
                           <span class="ep-metric__head"><span class="ep-metric__chip"></span><span class="ep-metric__title">Inverters</span><span class="ep-metric__chevron"></span></span>
                           <span class="ep-metric__figure"><span class="ep-metric__value">383/383</span></span>
                           <span class="ep-meter"><span class="ep-meter__seg ep-meter__seg--accent" style="width:100%"></span></span>
@@ -219,7 +219,7 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                 "children: [...el.children].map(child => ({className: child.className, "
                 "height: child.getBoundingClientRect().height}))}))"
             )
-            assert all(item["height"] <= 250 for item in tile_geometry), (
+            assert all(item["height"] <= 205 for item in tile_geometry[:3]), (
                 f"compact dashboard tiles should retain all content without internal overflow: {tile_geometry}"
             )
         finally:
