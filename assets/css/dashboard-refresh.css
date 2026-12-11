@@ -1,0 +1,76 @@
+/* Dashboard tiles and PM equipment matrix: presentation only. */
+.ep-hero h1 { margin: 2px 0; font-size: var(--ep-fs-2xl); font-weight: 600; }
+.ep-hero p { margin: 0 0 var(--ep-s-3); color: var(--ep-text-muted); font-size: var(--ep-fs-md); }
+.ep-hero .ep-hero__kicker { margin: 0; color: #0a7a37; font-size: var(--ep-fs-xs); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+[data-tab-view="overview"] .ep-headstrip { background: var(--ep-bg); border: 1px solid var(--ep-border); border-radius: var(--ep-radius-lg); padding: var(--ep-s-4) var(--ep-s-5); box-shadow: var(--ep-shadow-sm); }
+[data-tab-view="overview"] .ep-headstrip__title em { font-style: normal; font-size: var(--ep-fs-xl); font-weight: 700; color: var(--ep-text); }
+[data-tab-view="overview"] .ep-panel { background: none; border: 0; box-shadow: none; padding: 0; overflow: visible; }
+
+[data-tab-view="overview"] .ep-panel .ep-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-areas: "pm wash inv" "str iss gen"; grid-auto-rows: auto; gap: var(--ep-s-4); padding: 0; }
+.ep-metrics [data-tile="pm"] { grid-area: pm; } .ep-metrics [data-tile="wash"] { grid-area: wash; }
+.ep-metrics [data-tile="inv"] { grid-area: inv; } .ep-metrics [data-tile="str"] { grid-area: str; }
+.ep-metrics [data-tile="iss"] { grid-area: iss; } .ep-metrics [data-tile="gen"] { grid-area: gen; }
+[data-tab-view="overview"] .ep-metrics .ep-metric.ep-metric { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: var(--ep-s-3); padding: var(--ep-s-5); min-height: 310px; width: 100%; background: var(--ep-bg); border: 1px solid var(--ep-border); border-radius: var(--ep-radius-lg); text-align: left; }
+.ep-metrics .ep-metric .ep-metric__chip.ep-metric__chip { background: #eef7f0; color: #0a7a37; }
+.ep-metrics .ep-metric__head .ep-metric__chevron { margin-left: auto; }
+.ep-metrics .ep-metric__figure.ep-metric__figure { margin: var(--ep-s-2) 0 0; }
+.ep-metrics .ep-metric__value.ep-metric__value { font-size: 32px; font-weight: 700; color: var(--ep-text); }
+.ep-metrics .ep-meter { height: 5px; }
+.ep-metrics .ep-meter__seg--accent { background: #0a7a37; }
+.ep-metrics .ep-metric .ep-metric__legend.ep-metric__legend { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--ep-s-3) 0; border: 0; padding: 0; }
+.ep-metrics .ep-metric__legend .ep-metric__stat { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 0 var(--ep-s-3); border: 0; border-left: 1px solid var(--ep-border); background: none; }
+.ep-metrics .ep-metric__legend .ep-metric__stat:first-child { border-left: 0; padding-left: 0; }
+.ep-metrics .ep-metric__stat .ep-hint-light { display: none; }
+.ep-metrics .ep-metric__stat .ep-metric__stat-value { font-size: var(--ep-fs-lg); color: #0a7a37; margin: 0; }
+.ep-metrics .ep-metric__stat:nth-of-type(2) .ep-metric__stat-value { color: var(--ep-amber); }
+.ep-metrics .ep-metric__stat .ep-metric__stat-value.is-bad { color: #d14343; }
+/* Inverters and strings: the total is already in the headline figure. */
+.ep-metrics :is([data-tile="inv"], [data-tile="str"]) .ep-metric__legend--3 .ep-metric__stat:first-child { display: none; }
+.ep-metrics :is([data-tile="inv"], [data-tile="str"]) .ep-metric__legend--3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ep-metrics :is([data-tile="inv"], [data-tile="str"]) .ep-metric__legend--3 .ep-metric__stat:nth-child(2) { border-left: 0; padding-left: 0; }
+.ep-metrics .ep-metric__note { margin-top: auto; padding: 10px 12px; border-radius: var(--ep-radius-md); background: var(--ep-bg-muted); font-size: var(--ep-fs-xs); color: var(--ep-text-muted); }
+
+/* PM progress ring and inverter tick */
+.ep-metrics [data-tile="pm"][style]::after { content: ""; position: absolute; right: var(--ep-s-6); top: 76px; width: 58px; height: 58px; border-radius: 50%; background: conic-gradient(#0a7a37 calc(var(--p) * 1%), var(--ep-grey-soft) 0); -webkit-mask: radial-gradient(farthest-side, transparent 78%, #000 80%); mask: radial-gradient(farthest-side, transparent 78%, #000 80%); }
+.ep-metrics .ep-metric--accent[data-tile="inv"]::after { content: "✓"; position: absolute; right: var(--ep-s-6); top: 76px; width: 52px; height: 52px; display: grid; place-items: center; border-radius: 50%; border: 1px solid #cfe5d5; background: #eef7f0; color: #0a7a37; font-size: 26px; }
+
+/* Open issues: today's two counts as boxes */
+.ep-metrics [data-tile="iss"] .ep-metric__legend.ep-metric__legend { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: auto; }
+.ep-metrics [data-tile="iss"] .ep-metric__stat:nth-child(3) { border-left: 0; padding-left: 0; }
+.ep-metrics [data-tile="iss"] .ep-metric__stat:nth-child(n+3) { flex-direction: row; justify-content: space-between; align-items: center; padding: 10px 12px; margin-top: var(--ep-s-5); border-radius: var(--ep-radius-md); background: var(--ep-bg-muted); }
+.ep-metrics [data-tile="iss"] .ep-metric__stat:nth-child(3) { margin-right: 6px; }
+.ep-metrics [data-tile="iss"] .ep-metric__stat:nth-child(n+3) .ep-metric__stat-value { color: var(--ep-text); }
+.ep-metrics [data-tile="iss"] .ep-meter__seg--accent { background: #4786cc; }
+
+/* Generation: average, trend, then yesterday */
+.ep-metrics [data-tile="gen"] .ep-generation { display: contents; }
+.ep-metrics [data-tile="gen"] .ep-metric__head { order: -2; }
+.ep-metrics [data-tile="gen"] .ep-generation__stat:first-child { order: -1; }
+.ep-metrics [data-tile="gen"] .ep-generation__stat:last-child { order: 2; margin-top: auto; padding-top: var(--ep-s-3); border-top: 1px solid var(--ep-border); }
+.ep-metrics [data-tile="gen"] .ep-generation__chart { min-height: 90px; flex: 1 1 auto; }
+
+@media (max-width: 1100px) { [data-tab-view="overview"] .ep-panel .ep-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "pm wash" "inv str" "iss gen"; } }
+@media (max-width: 760px) { [data-tab-view="overview"] .ep-panel .ep-metrics { grid-template-columns: minmax(0, 1fr); grid-template-areas: "pm" "wash" "inv" "str" "iss" "gen"; } }
+
+/* PM equipment matrix */
+.ep-mx__legend { display: flex; flex-wrap: wrap; gap: var(--ep-s-4); padding: var(--ep-s-3) var(--ep-s-4); font-size: var(--ep-fs-xs); color: var(--ep-text-muted); }
+.ep-mx__legend span::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--c); }
+.ep-mx__legend .is-done, .ep-mx__tag.is-done, .ep-mx__bar.is-done { --c: #0a7a37; --s: #ebf7ee; }
+.ep-mx__legend .is-pending, .ep-mx__tag.is-pending, .ep-mx__bar.is-pending { --c: #3b7fd0; --s: #edf4fd; }
+.ep-mx__legend .is-overdue, .ep-mx__tag.is-overdue, .ep-mx__bar.is-overdue { --c: #d14343; --s: #fdeeee; }
+.ep-mx__legend .is-scheduled, .ep-mx__tag.is-scheduled, .ep-mx__bar.is-scheduled { --c: #6d6aa8; --s: #f1f0fa; }
+.ep-mx__health { display: flex; overflow-x: auto; border-block: 1px solid var(--ep-border); }
+.ep-mx__health > div { flex: 1 0 120px; padding: var(--ep-s-3) var(--ep-s-4); border-right: 1px solid var(--ep-border-soft); font-size: var(--ep-fs-xs); }
+.ep-mx__figure { display: flex; justify-content: space-between; margin: 4px 0; font-size: var(--ep-fs-sm); }
+.ep-mx__figure i { font-style: normal; color: var(--ep-text-faint); }
+.ep-mx__bar { display: block; height: 4px; border-radius: 4px; background: var(--ep-grey-soft); }
+.ep-mx__bar span { display: block; height: 100%; border-radius: 4px; background: var(--c); }
+.ep-mx__tag { display: inline-block; margin-top: 10px; padding: 2px 8px; border-radius: var(--ep-radius-xs); border: 1px solid; color: var(--c); background: var(--s); font-size: var(--ep-fs-mini); font-weight: 600; }
+.ep-pm__table-wrap.ep-mx.ep-mx { overflow: auto; }
+.ep-mx .ep-pm__register-table th, .ep-mx .ep-pm__register-table td { min-width: 112px; padding: 14px 10px; border-right: 1px solid var(--ep-border-soft); text-align: left; vertical-align: top; }
+.ep-mx .ep-pm__register-table :is(th, td):first-child { position: sticky; left: 0; z-index: 1; min-width: 170px; background: var(--ep-bg); }
+.ep-mx .ep-pm__register-table :is(th, td):last-child { min-width: 52px; }
+.ep-mx .ep-pm__register-table thead th { background: #f1f7f2; }
+.ep-mx small { display: block; margin-top: 6px; color: var(--ep-text-muted); }
+.ep-mx__progress { min-width: 170px !important; }
+.ep-mx__none { color: var(--ep-text-faint); }

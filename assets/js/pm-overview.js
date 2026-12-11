@@ -889,26 +889,90 @@
     }).join("");
   }
 
+  var MATRIX_LABELS = { done: "Done", pending: "Pending", overdue: "Overdue", scheduled: "Scheduled" };
+
+  function matrixState(counts) {
+    if (counts.overdue) return "overdue";
+    if (counts.completed === counts.all) return "done";
+    return counts.completed ? "pending" : "scheduled";
+  }
+
+  function matrixBar(counts) {
+    var percent = counts.all ? Math.round(counts.completed / counts.all * 100) : 0;
+    return '<span class="ep-mx__figure"><b>' + number(counts.completed) + '/' + number(counts.all) +
+      '</b><i>' + percent + '%</i></span><span class="ep-mx__bar is-' + matrixState(counts) +
+      '"><span style="width:' + percent + '%"></span></span>';
+  }
+
+  /** One equipment column's cell: the same work orders the row totals count, split by type. */
+  function matrixCell(item, name) {
+    var entries = item.paused ? [] : rowEntries(item.row).filter(function (entry) {
+      return entry.status !== "Cancelled" && categoryName(entry) === name;
+    });
+    if (!entries.length) return '<td class="ep-mx__none">—</td>';
+    var counts = activityCounts(entries);
+    var key = matrixState(counts);
+    return '<td>' + matrixBar(counts) + '<span class="ep-mx__tag is-' + key + '">' +
+      MATRIX_LABELS[key] + '</span></td>';
+  }
+
+  /** Equipment types that have work in view, with the portfolio completion of each. */
+  function matrixColumns(items) {
+    var totals = Object.create(null);
+    items.forEach(function (item) {
+      if (item.paused) return;
+      rowEntries(item.row).forEach(function (entry) {
+        if (entry.status === "Cancelled") return;
+        var name = categoryName(entry);
+        var total = totals[name] || (totals[name] = { name: name, all: 0, completed: 0, overdue: 0 });
+        total.all += 1;
+        if (activityState(entry) === "completed") total.completed += 1;
+        if (activityState(entry) === "overdue") total.overdue += 1;
+      });
+    });
+    return Object.keys(totals).sort().map(function (name) { return totals[name]; });
+  }
+
+  function matrixHeader(columns) {
+    var sorter = global.Solar91PortalSort;
+    if (sorter) return sorter.headerHTML(columns, state.registerSort, "data-pm-register-sort");
+    return columns.map(function (column) { return '<th>' + escape(column.label) + '</th>'; }).join("");
+  }
+
   function registerTable(rows) {
     var items = registerItems(rows);
-    return '<div class="ep-pm__table-wrap"><table class="ep-pm__table ep-pm__register-table">' +
-      '<thead><tr>' + registerHeader() + '</tr></thead><tbody>' +
+    var equipment = matrixColumns(items);
+    var pick = function (keys) {
+      return REGISTER_COLUMNS.filter(function (column) { return keys.indexOf(column.key) !== -1; });
+    };
+    return (equipment.length
+      ? '<div class="ep-mx__legend">' + Object.keys(MATRIX_LABELS).map(function (key) {
+          return '<span class="is-' + key + '">' + MATRIX_LABELS[key] + '</span>';
+        }).join("") + '</div><div class="ep-mx__health">' + equipment.map(function (total) {
+          return '<div><span>' + escape(total.name) + '</span>' + matrixBar(total) + '</div>';
+        }).join("") + '</div>'
+      : "") +
+      '<div class="ep-pm__table-wrap ep-mx"><table class="ep-pm__table ep-pm__register-table">' +
+      '<thead><tr>' + matrixHeader(pick(["plant", "completion"])) +
+      equipment.map(function (total) { return '<th>' + escape(total.name) + '</th>'; }).join("") +
+      matrixHeader(pick(["status", "open"])) + '</tr></thead><tbody>' +
       (items.length ? items.map(function (item) {
         return '<tr><td><strong>' + escape(plantName(item.plant)) + '</strong><small>' +
           escape(item.plant.siteCode) + '</small></td>' +
-          '<td class="num">' + completionCell(item) + '</td>' +
-          '<td class="num">' + (item.paused ? "—"
-            : number(item.counts.completed) + ' / ' + number(item.counts.all)) + '</td>' +
-          '<td class="num">' + (item.paused ? "—" : number(item.counts.overdue)) + '</td>' +
-          '<td>' + (item.next ? escape(dateLabel(item.next.date)) : "—") + '</td>' +
-          '<td>' + statusBadge(item.status) + '</td>' +
+          '<td class="ep-mx__progress">' + completionCell(item) + '<small>' + (item.paused ? "—"
+            : number(item.counts.completed) + ' / ' + number(item.counts.all) + ' tasks completed') +
+          '</small></td>' +
+          equipment.map(function (total) { return matrixCell(item, total.name); }).join("") +
+          '<td class="ep-mx__status">' + statusBadge(item.status) + '<small>' + (item.paused ? "—"
+            : item.counts.overdue ? number(item.counts.overdue) + ' overdue'
+            : item.next ? 'Next due ' + escape(dateLabel(item.next.date)) : "—") + '</small></td>' +
           '<td class="ep-pm__row-open"><button type="button" class="ep-pm__chevron" ' +
             'data-pm-open-plant="' + escape(item.plant.siteCode) + '" title="Open this plant’s PM page" ' +
             'aria-label="Open ' + escape(plantName(item.plant)) + ' PM page">' +
             '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" ' +
             'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
             '<path d="m6 3.5 5 4.5-5 4.5"></path></svg></button></td></tr>';
-      }).join("") : '<tr><td colspan="' + REGISTER_COLUMNS.length + '" class="ep-pm__empty-cell">' +
+      }).join("") : '<tr><td colspan="' + (equipment.length + 4) + '" class="ep-pm__empty-cell">' +
         'No plants match these filters. ' +
         '<button type="button" class="ep-pm__clear-filters" data-pm-clear-filters>Clear filters</button>' +
         '</td></tr>') +

@@ -1081,6 +1081,21 @@
       </div>`;
     };
 
+    // Footer line under a tile, worded from the figures already shown on it.
+    const noteFor = (c) => {
+      if (c.destination === "pm") {
+        const end = state && state.rangeEnd && new Date(state.rangeEnd + "T00:00:00");
+        return end ? end.toLocaleString("en-IN", { month: "long", year: "numeric" }) + " maintenance" : "";
+      }
+      if (c.destination === "inverters" && inv.total) {
+        return inv.down ? fmt.formatNumber(inv.down) + " inverters not running" : "All inverters are running";
+      }
+      if (c.destination === "strings" && str.total) {
+        return str.down ? fmt.formatNumber(str.down) + " strings require attention" : "All strings are working";
+      }
+      return "";
+    };
+
     const meterHTML = (segments) =>
       `<span class="ep-meter" aria-hidden="true">${segments.map((segment) =>
         `<span class="ep-meter__seg ep-meter__seg--${segment.tone}" style="width:${clamp(segment.width)}%"></span>`).join("")}</span>`;
@@ -1093,7 +1108,7 @@
       const slotAttr = ` data-tile="${slot}"`;
       const openingTag = c.placeholder
         ? `<div class="ep-metric ep-metric--${c.tone} ep-metric--placeholder"${slotAttr} role="group" aria-label="${fmt.escape(c.title)}">`
-        : `<button type="button" class="ep-metric ep-metric--${c.tone}"${c.destination === "washing" ? "" : slotAttr} data-overview-destination="${c.destination}"
+        : `<button type="button" class="ep-metric ep-metric--${c.tone}"${c.destination === "washing" ? "" : slotAttr} data-overview-destination="${c.destination}"${c.destination === "pm" && c.figure ? ` style="--p:${clamp(c.figure.value)}"` : ""}
         aria-label="${fmt.escape(c.title + (c.figure ? ": " + c.figure.value + c.figure.unit + " " + c.figure.caption : ", " + c.empty))}">`;
       const wrapOpening = c.destination === "washing"
         ? `<div class="ep-metric-wrap ep-metric-wrap--washing"${slotAttr}>`
@@ -1146,6 +1161,7 @@
             <b class="ep-metric__stat-value${item.bad ? " is-bad" : ""}">${item.value}</b>
           </span>`).join("")}
         </span>`}
+        ${noteFor(c) ? `<span class="ep-metric__note">${fmt.escape(noteFor(c))}</span>` : ""}
       ${c.placeholder ? "</div>" : "</button>"}
       ${wrapClosing}`;
     }).join("");
