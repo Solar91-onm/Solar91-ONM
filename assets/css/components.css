@@ -75,6 +75,9 @@
   box-shadow: none;
   overflow: visible;
   container-type: inline-size;
+  /* Named so the placement rules below can ask about the dashboard's width even from inside a
+     tile that is itself a container (Module Cleaning). */
+  container-name: ep-dash;
 }
 .ep-metrics {
   display: grid;
@@ -2536,26 +2539,84 @@ th.num .ep-sort { justify-content: center; }
   .ep-metrics > [data-tile="iss"]  { grid-area: iss; }
   .ep-metrics > [data-tile="gen"]  { grid-area: gen; }
 }
+/* ---- Dashboard: six equal tiles, three on top and three below ------------------------------
+   Wide layout (the panel is at least 760px wide):
+        Preventive Maintenance | Module Cleaning | Inverters
+        Strings                | Open Site Issues | Generation
+   Every tile is the same size. Module Cleaning used to span two rows and Generation was a
+   full-width band, which made the grid taller than the screen (cut off at 90% zoom).
+   The two rows share the free height of the window, so the whole dashboard fits on one screen;
+   on a window too short for the content the rows stop at their content height and the page
+   scrolls instead of clipping anything. */
 @media (min-width: 761px) {
-  @container (min-width: 760px) {
+  @container ep-dash (min-width: 760px) {
     .ep-metrics {
       grid-template-columns: repeat(3, minmax(0, 1fr));
       grid-template-areas:
         "pm  wash inv"
-        "str wash iss"
-        "gen gen  gen";
-      /* The two main rows share one height, whichever tile is tallest. */
-      grid-template-rows: repeat(2, minmax(176px, 1fr)) auto;
+        "str iss  gen";
+      grid-template-rows: repeat(2, minmax(auto, 1fr));
+      align-items: stretch;
+      gap: 14px;
+      max-width: none;   /* line up with the filter bar above, not the old 1280px cap */
     }
-    /* Spread each tile's content over its height rather than parking the counts at the bottom. */
-    .ep-metrics > .ep-metric:not(.ep-metric--placeholder) { justify-content: space-between; }
+    .ep-metrics > .ep-metric,
+    .ep-metrics > .ep-metric-wrap {
+      min-height: clamp(0px, calc((100dvh - 270px) / 2 - 7px), 320px);
+      height: 100%;
+    }
+    .ep-metrics > .ep-metric-wrap > .ep-metric { height: 100%; }
+    .ep-metrics > .ep-metric {
+      padding: 12px 14px;
+      justify-content: space-between;
+    }
+    /* Keep the headline number centred in whatever height the row gives the tile. */
+    .ep-metrics > .ep-metric:not(.ep-metric--placeholder) .ep-metric__figure {
+      flex: 1 1 auto;
+      align-content: center;
+      min-height: 40px;
+    }
     .ep-metrics > .ep-metric:not(.ep-metric--placeholder) .ep-metric__legend { margin-top: 0; }
-    .ep-metrics > [data-tile="wash"] .ep-metric {
+
+    /* Module Cleaning: figure beside the counts, and the two "today" panels side by side, so it
+       is no taller than its neighbours. The selectors are deliberately specific: the narrow-tile
+       rules for this card (stacked layout) would otherwise win at a one-third-width tile. */
+    .ep-metrics > .ep-metric-wrap[data-tile="wash"] .ep-metric[data-overview-destination="washing"] {
+      grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+      grid-template-areas:
+        "head head"
+        "figure legend"
+        "meter meter"
+        "subline subline"
+        "secondary secondary";
+      align-items: center;
       align-content: space-between;
-      padding-top: 12px;
-      padding-bottom: 12px;
+      padding: 12px 14px;
+      gap: 6px 0;
     }
-    /* Full-width band: the two figures sit side by side with the trend line under them. */
+    .ep-metrics > .ep-metric-wrap[data-tile="wash"] .ep-metric__figure { height: 50px; min-height: 50px; flex: none; }
+    .ep-metrics > .ep-metric-wrap[data-tile="wash"] .ep-metric__legend { width: 100%; height: 50px; min-height: 50px; }
+    .ep-metrics > .ep-metric-wrap[data-tile="wash"] .ep-metric .ep-metric__secondary {
+      width: 100%;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .ep-metrics > .ep-metric-wrap[data-tile="wash"] .ep-metric__secondary-panel {
+      min-height: 46px;
+      grid-template-columns: 22px minmax(0, 1fr);
+      grid-template-areas: "icon copy";
+      gap: 0 8px;
+      padding: 6px 8px;
+    }
+    .ep-metrics > .ep-metric-wrap[data-tile="wash"] .ep-metric__secondary-title { font-size: 11px; line-height: 1.15; white-space: normal; overflow: visible; text-overflow: clip; }
+    .ep-metrics > .ep-metric-wrap[data-tile="wash"] .ep-metric__secondary-chevron { display: none; }
+    .ep-metrics > .ep-metric-wrap[data-tile="wash"] .ep-metric__secondary-icon svg { width: 22px; height: 22px; }
+    .ep-metrics > .ep-metric-wrap[data-tile="wash"] .ep-metric__secondary-value { font-size: clamp(13px, 1.1vw, 16px); }
+
+    /* Generation is now a regular tile: the two figures sit side by side, trend line along the foot. */
     .ep-metrics > .ep-metric--placeholder { min-height: 0; padding-bottom: 14px; }
+    .ep-metrics > .ep-metric--placeholder .ep-generation { flex: 1 1 auto; align-content: center; }
+    .ep-metrics > .ep-metric--placeholder .ep-generation__value { font-size: clamp(20px, 1.9vw, 28px); }
+    .ep-metrics > .ep-metric--placeholder .ep-generation__stat + .ep-generation__stat { padding-left: 12px; }
   }
 }
