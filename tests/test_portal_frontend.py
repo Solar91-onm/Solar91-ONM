@@ -377,14 +377,14 @@ def test_mobile_own_plant_views_keep_details_readable_and_assets_compact():
                     <div class="ep-pt__table-wrap"><div class="ep-pt__scroll">
                       <table class="ep-pt__table ep-responsive-cards">
                         <thead><tr><th>Plant</th><th>SPV</th><th>AC (KW)</th><th>DC (KWP)</th>
-                          <th>District</th><th>Discom</th><th>Site Engineer</th><th>Supervisor</th>
+                          <th>District</th><th>Discom</th><th>Site Engineer</th>
                           <th>COD</th><th>Location</th><th>Map</th><th>CCTV</th>
                           <th>Last Activity</th><th>Edit</th></tr></thead>
                         <tbody><tr>
                           <td data-label="Plant" class="ep-pt__codecell"><span class="ep-pt__code">BST01</span><span class="ep-pt__name">Banasthali 01</span></td>
                           <td data-label="SPV">1</td><td data-label="AC (KW)">100</td><td data-label="DC (KWP)">120</td>
                           <td data-label="District">Jaipur</td><td data-label="Discom">JVVNL</td><td data-label="Site Engineer">Pranjal Dave</td>
-                          <td data-label="Supervisor">Supervisor</td><td data-label="COD">01-01-25</td>
+                          <td data-label="COD">01-01-25</td>
                           <td data-label="Location">Near the highway and solar station, Jaipur, Rajasthan</td>
                           <td data-label="Map">Open map</td><td data-label="CCTV">View</td>
                           <td data-label="Last Activity">12/12/25</td><td data-label="Edit">—</td>
@@ -1855,7 +1855,6 @@ def test_module_cleaning_cycle_sort_and_board_breakdown():
     # renderer was left with no caller and no DOM to write into, so these four assertions were
     # pinning the text of dead code. The renderer is gone and so are they. The figures
     # themselves are the adapter arithmetic checked below, and the board owns the display.
-    assert "No cleaning activities scheduled" in overview
     # Monthly compliance is a weighted aggregation of completed/planned activities.
     # The score counts a part-finished cycle by how much of it is cleaned; the legend count stays whole.
     assert "washingWork.done += single ? progress : Math.min(progress, planned);" in adapter

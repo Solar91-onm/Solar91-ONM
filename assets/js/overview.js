@@ -1092,7 +1092,11 @@
         ? `<div class="ep-metric ep-metric--${c.tone} ep-metric--placeholder" role="group" aria-label="${fmt.escape(c.title)}">`
         : `<button type="button" class="ep-metric ep-metric--${c.tone}" data-overview-destination="${c.destination}"
         aria-label="${fmt.escape(c.title + (c.figure ? ": " + c.figure.value + c.figure.unit + " " + c.figure.caption : ", " + c.empty))}">`;
-      return `
+      const wrapOpening = c.destination === "washing"
+        ? `<div class="ep-metric-wrap ep-metric-wrap--washing">`
+        : "";
+      const wrapClosing = c.destination === "washing" ? "</div>" : "";
+      return `${wrapOpening}
       ${openingTag}
         <span class="ep-metric__head">
           <span class="ep-metric__chip">${c.icon || ""}</span>
@@ -1139,7 +1143,8 @@
             <b class="ep-metric__stat-value${item.bad ? " is-bad" : ""}">${item.value}</b>
           </span>`).join("")}
         </span>`}
-      ${c.placeholder ? "</div>" : "</button>"}`;
+      ${c.placeholder ? "</div>" : "</button>"}
+      ${wrapClosing}`;
     }).join("");
   }
 

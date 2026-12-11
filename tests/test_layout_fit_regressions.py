@@ -201,3 +201,34 @@ def test_the_pm_matrix_card_gives_the_plant_name_its_cell(browser, portal, label
             f"the plant cell is still sized as a table column at {label}: {measured}")
         assert measured["linkWidth"] >= measured["needed"], (
             f"the plant name does not fit on one line at {label}: {measured}")
+
+
+@pytest.mark.parametrize("label,width,height", [("1024x768", 1024, 768), ("1366x768", 1366, 768)])
+def test_pm_portfolio_matrix_status_cells_fit_their_columns(browser, portal, label, width, height):
+    with open_portal(browser, portal, width, height) as (page, errors):
+        assert select_view(page, "pm", None) == "ok"
+        page.wait_for_timeout(2600)
+        measured = page.evaluate("""() => {
+          const table = document.querySelector('.s91pm-portfolio-clean .s91pm-matrix');
+          if (!table) return {missing: 'portfolio matrix'};
+          const cells = [...table.querySelectorAll('.s91pm-matrix-cell')].map((cell) => ({
+            label: cell.getAttribute('aria-label'),
+            width: cell.clientWidth,
+            content: cell.scrollWidth,
+            parts: [...cell.children].map((part) => ({
+              className: part.className,
+              width: part.clientWidth,
+              content: part.scrollWidth
+            }))
+          }));
+          return {
+            headers: [...table.querySelectorAll('thead th')].map((th) => th.textContent.trim()),
+            progress: table.querySelectorAll('.s91pm-matrix-progress-track').length,
+            cells
+          };
+        }""")
+        assert not measured.get("missing"), measured
+        assert "PM Progress" in measured["headers"] and "Overall Status" in measured["headers"], measured
+        assert measured["progress"] > 0 and measured["cells"], measured
+        overflowing = [cell for cell in measured["cells"] if cell["content"] > cell["width"] + 1]
+        assert overflowing == [], f"equipment cell contents overflow at {label}: {overflowing}"

@@ -38,14 +38,14 @@ FULL = {
 }
 
 
-def test_a_head_creates_a_plant_with_every_column_the_info_page_shows(client, db):
+def test_a_head_creates_a_plant_and_preserves_its_supervisor_field(client, db):
     login_user(client, db, role="O&M Head", email="add-head@example.com")
 
     created = client.post("/api/plants", json=FULL)
     assert created.status_code == 201, created.text
     body = created.json()
     assert body["site_code"] == "NEW01"
-    assert body["supervisor"] == "Site Supervisor", "the supervisor column must not be dropped"
+    assert body["supervisor"] == "Site Supervisor", "hiding the table column must not drop the record field"
     assert body["assigned_engineer"] == "Ratan Jani"
     assert body["address"] == FULL["address"]
     assert body["custom_fields"]["cctv_url"] == "https://cctv.example.invalid/new01"
@@ -55,6 +55,14 @@ def test_a_head_creates_a_plant_with_every_column_the_info_page_shows(client, db
     row = db.scalar(select(Plant).where(Plant.site_code == "NEW01"))
     assert row is not None and row.supervisor == "Site Supervisor"
     assert "NEW01" in client.get("/api/portal/plants").text
+
+    table = TABLE.read_text(encoding="utf-8")
+    columns = table[table.index("var COLUMNS = ["):table.index("  function canEdit()")]
+    row_html = table[table.index("  function rowHTML(entry)"):table.index("  // ─── Toolbar")]
+    assert 'key: "supervisor"' not in columns
+    assert 'key: "supervisor"' not in table[table.index("var FILTERABLE_COLUMNS"):table.index("var DETAIL_SECTION_LABELS")]
+    assert 'data-label="Supervisor"' not in row_html
+    assert 'p.supervisor || ""' not in table[table.index("  function exportRows()"):]
 
     # The same code twice is refused rather than silently duplicated.
     assert client.post("/api/plants", json=FULL).status_code == 409

@@ -171,6 +171,59 @@ def test_a_plant_on_the_all_plants_dashboard_opens_its_own_calendar_in_the_same_
     """)
 
 
+def test_portfolio_kpi_cards_filter_the_plant_register():
+    _run(r"""
+      (async () => {
+        const host = makeHost();
+        Solar91PMTracking.show(host, {});
+        await settle();
+        assert((host.html.match(/<button class="s91pm-kpi/g) || []).length === 6,
+          'all portfolio KPI cards should be keyboard-accessible buttons');
+        assert(host.html.includes('data-filter="Pending approval" aria-pressed="false"'),
+          'pending approval card is missing its filter');
+
+        fire(host, 'click', { pmx: 'kpi-filter', filter: 'Pending approval' });
+        assert(host.html.includes('data-filter="Pending approval" aria-pressed="true"'),
+          'selected KPI card is not shown as active');
+        assert(host.html.includes('<option value="Pending approval" selected>Pending approval</option>'),
+          'the status filter did not follow the KPI selection');
+        let visiblePlants = [...host.html.matchAll(/class="s91pm-plant-link" data-pmx="plant" data-code="([^"]+)"/g)]
+          .map(match => match[1]);
+        assert(JSON.stringify(visiblePlants) === JSON.stringify(['ABH01']),
+          'pending approval should filter the plant register to matching activities');
+
+        fire(host, 'click', { pmx: 'kpi-filter', filter: 'Pending approval' });
+        visiblePlants = [...host.html.matchAll(/class="s91pm-plant-link" data-pmx="plant" data-code="([^"]+)"/g)]
+          .map(match => match[1]);
+        assert(visiblePlants.length === 3, 'clicking the active KPI should clear its filter');
+
+        fire(host, 'click', { pmx: 'kpi-filter', filter: 'scheduled' });
+        visiblePlants = [...host.html.matchAll(/class="s91pm-plant-link" data-pmx="plant" data-code="([^"]+)"/g)]
+          .map(match => match[1]);
+        assert(JSON.stringify(visiblePlants) === JSON.stringify(['ABH01']),
+          'scheduled activities should show only plants with assigned activities');
+      })().then(() => process.exit(0)).catch(e => { console.error(e.message); process.exit(1); });
+    """)
+
+
+def test_portfolio_matrix_uses_progress_cells_and_overall_status_column():
+    _run(r"""
+      (async () => {
+        const host = makeHost();
+        Solar91PMTracking.show(host, {});
+        await settle();
+        assert(host.html.includes('<th>PM Progress</th>'), 'PM progress column is missing');
+        assert(host.html.includes('class="s91pm-matrix-category"'), 'equipment headers are not grouped');
+        assert(host.html.includes('class="s91pm-matrix-progress-track"'), 'plant completion bar is missing');
+        assert(host.html.includes('class="s91pm-matrix-cell-count"'), 'equipment completion counts are missing');
+        assert(host.html.includes('class="s91pm-matrix-cell-track"'), 'equipment completion bars are missing');
+        assert(host.html.includes('Overall Status'), 'overall status column is missing');
+        assert(host.html.includes('aria-label="Plant maintenance matrix, scroll for more columns"'),
+          'the matrix scroll region lost its accessible label');
+      })().then(() => process.exit(0)).catch(e => { console.error(e.message); process.exit(1); });
+    """)
+
+
 def test_portfolio_uses_site_code_order_and_a_selected_date_carries_to_the_plant_calendar():
     _run(r"""
       (async () => {
@@ -450,13 +503,12 @@ def test_portfolio_date_and_compliance_controls_request_filtered_data_and_clear(
         assert(urls[urls.length - 1].indexOf('month=2026-12') !== -1, 'selected period not retained');
         assert(urls[urls.length - 1].indexOf('date=2026-12-01') !== -1, 'the selected date was not sent to the API');
         assert(host.html.indexOf('value="2026-12"') !== -1, 'the selected period was not retained');
-        // The matrix draws compact cells: the selected day's work reads as a count and status
-        // dots, and the equipment IDs themselves are one click away in the equipment detail.
-        // (The inline s91pm-day-units list belongs to the non-compact cell.)
+        // The matrix keeps the count and selected-day status visible; equipment IDs remain
+        // available from the clickable equipment detail.
         const invCell = host.html.slice(host.html.indexOf('data-cat="Inverter"'));
         const invBody = invCell.slice(0, invCell.indexOf('</td>'));
-        assert(invBody.indexOf('0/2') !== -1, 'the selected day two activities are not counted');
-        assert(invBody.indexOf('2 Scheduled') !== -1, 'the selected day statuses are not shown');
+        assert(invBody.indexOf('0 / 2') !== -1, 'the selected day two activities are not counted');
+        assert(invBody.indexOf('>Pending</span>') !== -1, 'the selected day status is not shown');
         assert(host.html.indexOf('Clear date') !== -1, 'there is no one-click way back to the full month');
 
         host.handlers.change({ target: { dataset: { pmxFilter: 'compliance' }, value: 'behind' } });

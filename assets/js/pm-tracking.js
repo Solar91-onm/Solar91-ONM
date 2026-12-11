@@ -31,11 +31,11 @@
   // Opening a plant's calendar leaves the all-plants dashboard behind; coming back puts it back
   // as it was - same search, filters, layout and scroll position. One-shot: the next portfolio
   // render consumes it, so an unrelated later visit still opens clean.
-  const keepPortfolio = s => {if(s.siteCode||s.view==="calendar")return;portfolioMemo={query:s.query,status:s.status,equipment:s.equipment,day:s.day,selectedDate:s.selectedDate,compliance:s.compliance,plan:s.plan,layout:s.layout,filtersOpen:s.filtersOpen,scroll:global.scrollY||global.pageYOffset||0};};
+  const keepPortfolio = s => {if(s.siteCode||s.view==="calendar")return;portfolioMemo={query:s.query,status:s.status,equipment:s.equipment,day:s.day,selectedDate:s.selectedDate,compliance:s.compliance,plan:s.plan,kpiFilter:s.kpiFilter,layout:s.layout,filtersOpen:s.filtersOpen,scroll:global.scrollY||global.pageYOffset||0};};
   function takePortfolio(s) {
     if(!portfolioMemo)return;
     const m=portfolioMemo; portfolioMemo=null;
-    s.query=m.query;s.status=m.status;s.equipment=m.equipment;s.day=m.day;s.selectedDate=m.selectedDate?.slice(0,7)===s.month?m.selectedDate:"";s.compliance=m.compliance;s.plan=m.plan;s.layout=m.layout;s.filtersOpen=m.filtersOpen;s.restoreScroll=m.scroll;
+    s.query=m.query;s.status=m.status;s.equipment=m.equipment;s.day=m.day;s.selectedDate=m.selectedDate?.slice(0,7)===s.month?m.selectedDate:"";s.compliance=m.compliance;s.plan=m.plan;s.kpiFilter=m.kpiFilter||"";s.layout=m.layout;s.filtersOpen=m.filtersOpen;s.restoreScroll=m.scroll;
   }
   const toTop = () => {if(typeof global.scrollTo==="function")global.scrollTo(0,0);};
   const btn = (label,action,extra="",primary=false,cls="") => `<button type="button" class="s91pm-btn${primary?" s91pm-primary":""}${cls?" "+cls:""}" data-pmx="${e(action)}" ${extra}>${e(label)}</button>`;
@@ -48,7 +48,7 @@
   function statusSegments(r){const parts=Object.entries(distribution(r)).filter(([,n])=>n);const desc=parts.map(([label,n])=>`${label}: ${n}`).join(' · ');return `<div class="s91pm-segments" role="img" aria-label="${e(desc)}" title="${e(desc)}">${parts.map(([label,n])=>`<i class="s91pm-seg-${tones[label]}" style="flex:${n}"></i>`).join('')}</div><small class="s91pm-segment-label">${parts.map(([label,n])=>`${e(label)} ${n}`).join(' · ')}</small>`;}
 
   const pct = s => s.total?Math.round(s.approved/s.total*100):null;
-  const matches = (a,s) => (!s.equipment||a.equipment===s.equipment) && (!s.status||(s.status==="Overdue"?a.late||a.label==="Overdue":s.status.startsWith("Permission ")?a.permission?.toLowerCase()===s.status.slice(11):a.label===s.status)) && (!s.day||a.date===s.day) && (!s.query||[a.equipment,a.equipment_id,a.label,a.date,a.reference].join(" ").toLowerCase().includes(s.query.toLowerCase()));
+  const matches = (a,s) => (!s.equipment||a.equipment===s.equipment) && (!s.status||(s.status==="Overdue"?a.late||a.label==="Overdue":s.status==="Locked"?!!a.blocker||a.label==="Locked":s.status.startsWith("Permission ")?a.permission?.toLowerCase()===s.status.slice(11):a.label===s.status)) && (!s.day||a.date===s.day) && (!s.query||[a.equipment,a.equipment_id,a.label,a.date,a.reference].join(" ").toLowerCase().includes(s.query.toLowerCase()));
   function category(a) {
     const v=String(a.planPhase||a.equipmentType||a.title||"");
     const map={"ACCB Panel":"ACCB","VCB Panel":"VCB","Transformer":"IDT Transformer","Earthing":"Earth pit","4 Pole":"4 Pole + ACDB + Aux. TX","Aux. Transformer":"4 Pole + ACDB + Aux. TX","ACDB":"4 Pole + ACDB + Aux. TX","Aux. Transformer + ACDB":"4 Pole + ACDB + Aux. TX"};
@@ -91,9 +91,14 @@
   }
   function kpis(s,rows,portfolio) {
     const n=stats(rows), plants=s.data.plants, planned=plants.filter(p=>p.configured||rollup(s,p).length||old(s,p).length).length;
-    const arr=[portfolio?["Plants planned",`${planned} / ${plants.length}`,s.selectedDate||s.compliance?"Within selected filters":"Cycle plan or schedule","green"]:["Approved progress",pct(n)===null?"—":pct(n)+"%",`${n.approved} of ${n.total} approved`,"green"],
-      ["Scheduled",n.total,"Scheduled activities","blue"],["Approved",n.approved,"Approved activities","green"],["Pending approval",n.pending,"Awaiting O&M Head","amber"],["Overdue",n.late,"Past due · not approved","red"],["Locked",n.locked,`${n.requests} permission request${n.requests===1?'':'s'}`,"purple"]];
-    return `<div class="s91pm-kpis">${arr.map(([t,v,sub,c])=>`<div class="s91pm-kpi s91pm-accent-${c}"><span>${t}</span><strong>${v}</strong><small>${sub}</small></div>`).join("")}</div>`;
+    const arr=[portfolio?["Plants planned",`${planned} / ${plants.length}`,s.selectedDate||s.compliance?"Within selected filters":"Cycle plan or schedule","green","planned"]:["Approved progress",pct(n)===null?"—":pct(n)+"%",`${n.approved} of ${n.total} approved`,"green"],
+      ["Scheduled",n.total,"Scheduled activities","blue","scheduled"],["Approved",n.approved,"Approved activities","green","Approved"],["Pending approval",n.pending,"Awaiting O&M Head","amber","Pending approval"],["Overdue",n.late,"Past due · not approved","red","Overdue"],["Locked",n.locked,`${n.requests} permission request${n.requests===1?'':'s'}`,"purple","Locked"]];
+    return `<div class="s91pm-kpis">${arr.map(([t,v,sub,c,filter])=>{
+      const active=filter==="planned"?s.plan==="planned":filter==="scheduled"?s.kpiFilter==="scheduled":s.status===filter;
+      const attrs=portfolio?` type="button" data-pmx="kpi-filter" data-filter="${e(filter)}" aria-pressed="${active}"`:"";
+      const tag=portfolio?"button":"div";
+      return `<${tag} class="s91pm-kpi s91pm-accent-${c}${portfolio&&active?" is-active":""}"${attrs}><span>${e(t)}</span><strong>${e(v)}</strong><small>${e(sub)}</small></${tag}>`;
+    }).join("")}</div>`;
   }
   function updatedLabel(s){return s.data?.as_of?"Data checked "+new Intl.DateTimeFormat("en-IN",{timeZone:"Asia/Kolkata",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}).format(new Date(s.data.as_of)):"Data time unavailable";}
   const canManageSchedule = s => !s.siteCode && s.view === "overview" && ["O&M Head","Assignee"].includes(s.data?.role);
@@ -134,8 +139,28 @@
     const labels={approved:'Approved',review:'Review',returned:'Returned',overdue:'Overdue',scheduled:'Scheduled'};
     const description=Object.entries(counts).filter(([,v])=>v).map(([k,v])=>`${v} ${labels[k]}`).join(' · ')+(n.locked?` · ${n.locked} locked`:'' )+(n.late?` · ${n.late} past due (may overlap)`:'');
     const tone=n.approved===n.total?'green':n.late?'red':n.returned?'red':n.pending?'amber':'blue';
-    const body=`<strong>${n.approved}/${n.total}</strong><span class="s91pm-compact-dot s91pm-accent-${tone}" aria-label="${e(description)}"></span>`;
-    return s.layout==='cards'?`<div class="s91pm-compact-cell" title="${e(description)}">${body}</div>`:`<button type="button" class="s91pm-cell-link" title="${e(description)}" data-pmx="equipment-detail" data-code="${e(p.site_code)}" data-cat="${e(cat)}">${body}</button>`;
+    if(s.layout==='cards'){
+      const body=`<strong>${n.approved}/${n.total}</strong><span class="s91pm-compact-dot s91pm-accent-${tone}" aria-label="${e(description)}"></span>`;
+      return `<div class="s91pm-compact-cell" title="${e(description)}">${body}</div>`;
+    }
+    const percent=pct(n),state=n.approved===n.total?["Done","green"]:n.late?["Overdue","red"]:n.returned?["Returned","orange"]:n.pending?["Review","amber"]:n.locked?["Locked","purple"]:["Pending","blue"];
+    const label=`${cat} at ${p.name}: ${n.approved} of ${n.total} approved, ${percent}%, ${state[0]}`;
+    return `<button type="button" class="s91pm-cell-link s91pm-matrix-cell" title="${e(description)}" aria-label="${e(label)}" data-pmx="equipment-detail" data-code="${e(p.site_code)}" data-cat="${e(cat)}"><span class="s91pm-matrix-cell-count"><strong>${n.approved} / ${n.total}</strong><small>${percent}%</small></span><span class="s91pm-matrix-cell-track" aria-hidden="true"><i style="width:${percent}%"></i></span>${pill(state[0],state[1])}</button>`;
+  }
+  function matrixIcon(cat) {
+    const bolt='<path d="M13 2 4 14h6l-1 8 11-12h-7l1-8z"/>';
+    const panel='<rect x="3" y="5" width="18" height="14" rx="1"/><path d="M3 11h18M9 5v14M15 5v14"/>';
+    const ground='<path d="M12 3v11M5 10h14M7 14h10M9 18h6"/>';
+    const tower='<path d="m12 3-5 18M12 3l5 18M5 9h14M4 14h16M8 5h8"/>';
+    const line='<path d="M12 3v18M5 8h14M7 14h10M9 3h6"/>';
+    const wrench='<path d="M14 6a5 5 0 0 0-6 6l-5 5 4 4 5-5a5 5 0 0 0 6-6l-3 3-3-3z"/>';
+    const path=cat==="Earth pit"?ground:cat==="GSS visit"?tower:cat==="Transmission line"?line:cat==="Miscellaneous"?wrench:cat==="Inverter"||cat==="IDT Transformer"?bolt:panel;
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+  }
+  function matrixProgress(rows) {
+    const n=stats(rows), percent=pct(n);
+    if(percent===null)return '<span class="s91pm-muted">—</span>';
+    return `<div class="s91pm-matrix-progress"><div><strong>${n.approved} / ${n.total}</strong><b>${percent}%</b></div><span class="s91pm-matrix-progress-track" aria-hidden="true"><i style="width:${percent}%"></i></span><small>${n.approved} / ${n.total} Completed</small></div>`;
   }
   function compactAttention(r,p){const st=plantStatus(r,p);return pill(st,plantTone(st));}
   function equipmentDetail(s){const p=s.data.plants.find(x=>x.site_code===s.matrixPlant);if(!p||!s.matrixCat)return '';const match=x=>x.equipment===s.matrixCat&&(!s.selectedDate||matches(x,{...s,query:""}));const r=rollup(s,p).filter(match),l=old(s,p).filter(match),n=stats(r);return `<section class="s91pm-note s91pm-matrix-detail"><div class="s91pm-section-head"><div><h3>${e(p.name)} · ${e(s.matrixCat)}</h3><p>${n.approved}/${n.total} approved · ${n.pending} pending review · ${n.returned} returned · ${n.late} overdue</p></div>${btn('Close','equipment-close')}</div>${[...r,...l].map(a=>`<div class="s91pm-matrix-unit"><span><b>${e(a.equipment_id)}</b> · ${e(dlabel(a.date))} · ${e(a.label)}</span>${btn('Open activity','event',`data-id="${e(a.id)}" data-code="${e(p.site_code)}"`)}</div>`).join('')||'<p>No assigned checklist or existing plan.</p>'}</section>`;}
@@ -143,7 +168,8 @@
   function portfolio(s) {
     const rows=s.data.plants.filter(p=>{
       const r=rollup(s,p),l=old(s,p),planned=p.configured||r.length||l.length;
-      return (!s.selectedDate||[...r,...l].some(a=>a.date===s.selectedDate))&&
+      return (s.kpiFilter!=="scheduled"||r.length>0)&&
+        (!s.selectedDate||[...r,...l].some(a=>a.date===s.selectedDate))&&
         (s.plan==="all"||(s.plan==="planned"?planned:!planned))&&
         (!s.query||`${p.name} ${p.site_code} ${p.district} ${p.pm_assignee||""}`.toLowerCase().includes(s.query.toLowerCase()))&&
         (!s.status&&!s.equipment||[...r,...l].some(a=>matches(a,{...s,query:""})));
@@ -152,7 +178,7 @@
     return header(s)+kpis(s,s.activities,true)+`<div class="s91pm-panel s91pm-portfolio-clean"><div class="s91pm-section-head"><div><h2>Plant-wise maintenance</h2></div>${viewToggle(s)}</div>${s.selectedDate?`<div class="s91pm-note s91pm-date-scope" role="status">Showing work scheduled on ${e(dlabel(s.selectedDate))}.${btn("Clear date","clear-date")}</div>`:""}${filters(s,true)}<div class="s91pm-compact-legend"><span>Approved / assigned</span><span><i class="s91pm-track-approved"></i> Approved</span><span><i class="s91pm-track-review"></i> Review</span><span><i class="s91pm-track-returned"></i> Returned</span><span><i class="s91pm-track-overdue"></i> Overdue</span><span><i class="s91pm-track-scheduled"></i> Scheduled</span></div>`+
       (!rows.length?`<div class="s91pm-empty" role="status">${s.selectedDate?`No plants have work scheduled on ${e(dlabel(s.selectedDate))} that matches these filters.`:"No plants match these filters."}</div>`:
       s.layout==="cards"?`<div class="s91pm-cards">${rows.map(p=>{const r=rollup(s,p),st=plantStatus(r,p);return `<button type="button" class="s91pm-plantcard s91pm-accent-${plantTone(st)}" data-pmx="plant" data-code="${e(p.site_code)}"><div class="s91pm-cardhead"><strong>${e(p.name)}</strong><small>${e(p.site_code)} · ${e(p.pm_assignee||"PM unassigned")}</small></div>${progress(r)}<div class="s91pm-mini-grid">${cats.map(c=>`<div><small>${e(short[c]||c)}</small>${compactPortfolioCell(s,p,c)}</div>`).join("")}</div><div class="s91pm-compact-attention">${compactAttention(r,p)}</div></button>`;}).join("")}</div>`:
-      `<div class="s91pm-scroll" tabindex="0" role="region" aria-label="Plant maintenance matrix, scroll for more columns"><table class="s91pm-matrix"><thead><tr><th>Plant</th><th>Approved progress</th>${cats.map(c=>`<th title="${e(c)}">${e(short[c]||c)}</th>`).join("")}<th>Attention</th></tr></thead><tbody>${rows.map(p=>{const r=rollup(s,p),n=stats(r),st=plantStatus(r,p);return `<tr><th><button class="s91pm-plant-link" data-pmx="plant" data-code="${e(p.site_code)}">${e(p.name)}<small>${e(p.site_code)} · ${e(p.pm_assignee||"PM unassigned")}</small></button></th><td>${n.total?`${n.approved}/${n.total} · ${pct(n)}%`:"—"}</td>${cats.map(c=>`<td>${compactPortfolioCell(s,p,c)}</td>`).join("")}<td><div class="s91pm-compact-attention">${compactAttention(r,p)}</div></td></tr>`;}).join("")}</tbody></table></div>`)+equipmentDetail(s)+`</div>`;
+      `<div class="s91pm-scroll" tabindex="0" role="region" aria-label="Plant maintenance matrix, scroll for more columns"><table class="s91pm-matrix"><thead><tr><th>Plant</th><th>PM Progress</th>${cats.map(c=>`<th class="s91pm-matrix-category" title="${e(c)}"><span>${matrixIcon(c)}</span><b>${e(short[c]||c)}</b></th>`).join("")}<th class="s91pm-matrix-overall">Overall Status</th></tr></thead><tbody>${rows.map(p=>{const r=rollup(s,p),st=plantStatus(r,p);return `<tr><th><button class="s91pm-plant-link" data-pmx="plant" data-code="${e(p.site_code)}">${e(p.name)}<small>${e(p.site_code)} · ${e(p.pm_assignee||"PM unassigned")}</small></button></th><td>${matrixProgress(r)}</td>${cats.map(c=>`<td>${compactPortfolioCell(s,p,c)}</td>`).join("")}<td><div class="s91pm-compact-attention">${compactAttention(r,p)}</div></td></tr>`;}).join("")}</tbody></table></div>`)+equipmentDetail(s)+`</div>`;
   }
   function statusBadges(a) {return pill(a.label,statusTone(a))+(a.permission==="Granted"?pill("Permission granted","blue"):a.permission==="Requested"?pill("Permission requested","amber"):a.permission==="Denied"?pill("Permission denied","red"):"")+(a.late&&a.label!=="Overdue"?pill("Past due","red"):"");}
   const catTone = status => ({"Completed":"green","On track":"green","Pending approval":"amber","Overdue":"red","Returned":"orange","Locked":"purple"}[status]||"neutral");
@@ -802,7 +828,15 @@
         return;
       }
       const b=ev.target.closest('[data-pmx]');if(!b)return;const a=b.dataset.pmx;
-      if(a==='plant'){const p=s.data.plants.find(x=>x.site_code===b.dataset.code);if(p){keepPortfolio(s);nav().selectPlantPage(p.site_code,'pm',null,{siteCode:p.site_code,displayName:p.name,plantName:p.name,displayCode:p.site_code},{pmParent:'overview',pmCalendar:true,pmCalendarMonth:s.month,pmCalendarDate:s.selectedDate});toTop();}}
+      if(a==='kpi-filter'){
+        const filter=b.dataset.filter;
+        if(filter==='planned')s.plan=s.plan==='planned'?'all':'planned';
+        else if(filter==='scheduled'){s.kpiFilter=s.kpiFilter==='scheduled'?'':'scheduled';s.status='';}
+        else if(['Approved','Pending approval','Overdue','Locked'].includes(filter)){s.kpiFilter='';s.status=s.status===filter?'':filter;}
+        else return;
+        render(s);
+      }
+      else if(a==='plant'){const p=s.data.plants.find(x=>x.site_code===b.dataset.code);if(p){keepPortfolio(s);nav().selectPlantPage(p.site_code,'pm',null,{siteCode:p.site_code,displayName:p.name,plantName:p.name,displayCode:p.site_code},{pmParent:'overview',pmCalendar:true,pmCalendarMonth:s.month,pmCalendarDate:s.selectedDate});toTop();}}
       else if(a==='equipment-detail'){s.matrixPlant=b.dataset.code;s.matrixCat=b.dataset.cat;render(s);host.querySelector('.s91pm-matrix-detail')?.scrollIntoView({block:'nearest'});}
       else if(a==='equipment-close'){s.matrixPlant=s.matrixCat='';render(s);}
       else if(a==='calendar')nav().openPMCalendar(s.month,null);
@@ -814,7 +848,7 @@
       else if(a==='export')exportRows(s);
       else if(a==='prev'||a==='next')changeMonth(s,shift(s.month,a==='prev'?-1:1));
       else if(a==='today')changeMonth(s,s.data.today.slice(0,7));
-      else if(a==='clear'){s.query=s.equipment=s.status=s.day=s.selectedDate=s.compliance='';s.plan='all';s.data=null;load(s);}
+      else if(a==='clear'){s.query=s.equipment=s.status=s.day=s.selectedDate=s.compliance='';s.plan='all';s.kpiFilter='';s.data=null;load(s);}
       else if(a==='clear-date'){changeSelectedDate(s,'');}
       else if(a==='filters-toggle'){s.filtersOpen=!s.filtersOpen;const bar=b.closest(".s91pm-filters");bar.classList.toggle("is-expanded",s.filtersOpen);b.setAttribute("aria-expanded",String(s.filtersOpen));const n=[s.plan!=="all",s.equipment,s.status,s.compliance].filter(Boolean).length;b.textContent=(s.filtersOpen?"Fewer filters":"More filters")+(n?" ("+n+")":"");}
       else if(a==='layout'){s.layout=b.dataset.layout==='cards'?'cards':'matrix';render(s);}
@@ -925,7 +959,7 @@
       finally{s.saving=false;Array.from(form.querySelectorAll('button')).forEach(b=>b.disabled=false);}
     });
   }
-  function show(host,opts={}){if(!host)return;const month=monthKey(opts.initialMonth)||rememberedMonth||todayMonth();rememberedMonth=month;const siteCode=opts.siteCode||null;const prefill=opts.prefill||null;if(prefill&&global.Solar91PMPrefill)global.Solar91PMPrefill=null;const s={host,siteCode,parent:opts.parent||'overview',view:opts.calendar?'calendar':'overview',calendarParent:opts.calendarParent==='overview'?'overview':'plant',month,selected:opts.eventId||'',form:'',recordedOpen:'',query:'',status:prefill?.status||'',equipment:'',day:dateKey(opts.initialDate,month),selectedDate:prefill?.date||'',compliance:'',plan:'all',layout:'matrix',filtersOpen:false,open:new Set(),loading:true,error:'',notice:'',saving:false,token:0};if(prefill?.status==='Approved')s.status='Approved';if(prefill?.status==='Awaiting review')s.status='Pending approval';if(prefill?.status==='Overdue')s.status='Overdue';if(!siteCode&&!opts.calendar&&!prefill)takePortfolio(s);const cached=recent.get(cacheKey(s));if(cached&&Date.now()-cached.at<60000){s.data=cached.data;s.loading=false;enrich(s);}active=s;wire(host);if(s.data){render(s);planPoll(s);}else load(s);}
+  function show(host,opts={}){if(!host)return;const month=monthKey(opts.initialMonth)||rememberedMonth||todayMonth();rememberedMonth=month;const siteCode=opts.siteCode||null;const prefill=opts.prefill||null;if(prefill&&global.Solar91PMPrefill)global.Solar91PMPrefill=null;const s={host,siteCode,parent:opts.parent||'overview',view:opts.calendar?'calendar':'overview',calendarParent:opts.calendarParent==='overview'?'overview':'plant',month,selected:opts.eventId||'',form:'',recordedOpen:'',query:'',status:prefill?.status||'',equipment:'',day:dateKey(opts.initialDate,month),selectedDate:prefill?.date||'',compliance:'',plan:'all',kpiFilter:'',layout:'matrix',filtersOpen:false,open:new Set(),loading:true,error:'',notice:'',saving:false,token:0};if(prefill?.status==='Approved')s.status='Approved';if(prefill?.status==='Awaiting review')s.status='Pending approval';if(prefill?.status==='Overdue')s.status='Overdue';if(!siteCode&&!opts.calendar&&!prefill)takePortfolio(s);const cached=recent.get(cacheKey(s));if(cached&&Date.now()-cached.at<60000){s.data=cached.data;s.loading=false;enrich(s);}active=s;wire(host);if(s.data){render(s);planPoll(s);}else load(s);}
   function resume(){if(active&&visible(active)&&!busy(active)&&!active.loading&&global.navigator?.onLine!==false)load(active,true);}
   document.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&active?.recordedOpen&&!document.querySelector('.ep-photo-viewer,.ep-camera-capture[open]')){active.recordedOpen='';render(active);return;}if(ev.key==='Escape'&&active&&active.form==='submit'&&!active.saving&&!active.photoBusy&&!document.querySelector('.ep-photo-viewer,.ep-camera-capture[open]')){if(active.photoPending?.size||active.photoDrafts?.size)return;active.form='';render(active);}});
   document.addEventListener('portal:data-invalidated',()=>{recent.clear();});

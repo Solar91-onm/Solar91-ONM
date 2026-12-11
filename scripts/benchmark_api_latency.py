@@ -144,8 +144,11 @@ def main() -> int:
             ("calendar_washing", f"/api/portal/calendar?kind=washing&month={today:%Y-%m}"),
             ("issues_health_page", "/api/issues?limit=200"),
             ("issues_plant_tab", f"/api/issues?limit=200&site_code={first_code}"),
-            ("washing_page", f"/api/scheduled/washing/overview?month={today:%Y-%m}"),
-            # what the plant tab's Module Cleaning page asks for since the performance pass (one plant, no report list)
+            (
+                "washing_board_summary",
+                f"/api/scheduled/washing/overview?month={today:%Y-%m}&include_reports=false&summary=true",
+            ),
+            # what the plant tab's Module Cleaning page asks for (one plant, no report list)
             ("washing_plant_tab", f"/api/scheduled/washing/overview?month={today:%Y-%m}&plant_id={first_plant_id}&include_reports=false"),
             ("bom_list", "/api/bom?limit=200"),
             ("movable_assets", "/api/movable-assets"),
@@ -160,7 +163,7 @@ def main() -> int:
             ("issue_list", "/api/issues?limit=50"),
             ("issue_pulse", "/api/issues/pulse"),
             ("scheduled_tasks", "/api/scheduled/tasks"),
-            ("washing_overview", "/api/scheduled/washing/overview"),
+            ("washing_full_overview", "/api/scheduled/washing/overview"),
             ("plant_list", "/api/plants?limit=50"),
             ("photo_list", "/api/photos?limit=60"),
         ]

@@ -18,6 +18,17 @@
   .s91pm-compact-cell small,
   .s91pm-quiet-cell,
   .s91pm-compact-attention small,
+  .s91pm-eq > b,
+  .s91pm-eq > small,
+  .s91pm-cell span,
+  .s91pm-cell small,
+  .s91pm-cell-neutral b,
+  .s91pm-matrix-category > b,
+  .s91pm-matrix-progress > small,
+  .s91pm-matrix-cell-count strong,
+  .s91pm-matrix-cell-count small,
+  .s91pm .s91pm-pill,
+  .s91pm-portfolio-clean .s91pm-matrix-cell .s91pm-pill,
   .s91pm-inline-photos figcaption,
   .s91pm-inline-photos figcaption small,
   .ep-issues__action-summary small,
@@ -36,6 +47,7 @@
   .ep-alert-label { font-size: 13px; line-height: 1.4; }
 
   .s91pm-compact-cell strong { font-size: 15px; }
+  .s91pm-portfolio-clean .s91pm-matrix-cell .s91pm-pill { white-space: normal; }
 
   /* ---- 2. room to breathe ---------------------------------------------- */
   .s91pm-modal-body,

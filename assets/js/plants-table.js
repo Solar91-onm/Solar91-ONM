@@ -16,7 +16,7 @@
   var detailSection = "details";
   var ui = { search: "", spv: "__all", district: "__all", sort: { key: "code", dir: "asc" }, columnFilters: {} };
   var DETAIL_SECTIONS = ["details", "design-mdl", "liasoning", "bom"];
-  var FILTERABLE_COLUMNS = ["code", "district", "discom", "engineer", "supervisor", "location"];
+  var FILTERABLE_COLUMNS = ["code", "district", "discom", "engineer", "location"];
   var DETAIL_SECTION_LABELS = {
     details: "Details",
     "design-mdl": "Design/MDL",
@@ -185,8 +185,6 @@
         var contacts = engineerContacts(r.plant);
         return contacts.map(function (contact) { return contact.name; }).join(", ") || r.plant.assignedEngineer;
       } },
-    { key: "supervisor", label: "Supervisor",
-      sort: function (r) { return r.plant.supervisor; } },
     { key: "cod",       label: "COD",           align: "num",
       sort: function (r) { return r.plant.commissionedOn; } },
     { key: "location",  label: "Location",
@@ -342,7 +340,6 @@
         '<td data-label="District">' + (p.district ? fmt.escape(p.district) : dash()) + "</td>" +
         '<td data-label="Discom">' + (p.discom ? fmt.escape(p.discom) : dash()) + "</td>" +
         '<td data-label="Site Engineer">' + engineerCell(p) + "</td>" +
-        '<td data-label="Supervisor">' + (p.supervisor ? fmt.escape(p.supervisor) : dash("No supervisor assigned")) + "</td>" +
         '<td class="num mono" data-label="COD">' + fmt.escape(formatCOD(p.commissionedOn)) + "</td>" +
         locationCell +
         mapCell +
@@ -557,7 +554,6 @@
         p.district || "",
         p.discom || "",
         engineerText,
-        p.supervisor || "",
         formatCOD(p.commissionedOn),
         p.address || "",
         p.mapsUrl || "",

@@ -25,7 +25,7 @@ def test_pm_source_badge_and_write_invalidation(chromium, width):
         page.evaluate("Solar91PortalIssues.render(document.getElementById('host'), {})")
         page.locator('[data-issue-open="ISS-0001"]').wait_for(timeout=5000)
         badge = page.locator('tr').filter(has=page.locator('[data-issue-open="ISS-0001"]')).locator('.ep-issues__pm-source')
-        assert badge.inner_text() == 'From Preventive Maintenance'
+        assert badge.inner_text() == 'Preventive Maintenance'
         assert page.locator('tr').filter(has=page.locator('[data-issue-open="ISS-0002"]')).locator('.ep-issues__pm-source').count() == 0
         assert page.evaluate("calls.filter(x=>x.startsWith('/api/issues?')).length") == 1
         page.evaluate("Solar91PortalIssues.render(document.getElementById('host'), {})")

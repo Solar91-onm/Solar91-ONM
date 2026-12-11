@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.fastjson import json_response
 from app.core.models import Plant, User
 from app.core.security import get_current_user, require_permission, user_scoped_plant_ids
 from app.generation import service as generation_service
@@ -217,4 +218,4 @@ def calendar(db: DB, user: CurrentUser,
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     # "truncated": the month has more entries than were sent; the UI says so instead of showing a partial month as whole.
-    return {"kind": kind, "month": month, **page}
+    return json_response({"kind": kind, "month": month, **page})

@@ -176,7 +176,11 @@ def test_calendar_page_flags_a_truncated_month(client, db):
     assert len(capped["entries"]) == 3 and capped["truncated"] is True and capped["limit"] == 3
     whole = service.calendar_page(db, head, "pm", month, [plant.id], limit=5)
     assert len(whole["entries"]) == 5 and whole["truncated"] is False
-    api = client.get(f"/api/portal/calendar?kind=pm&month={month}&site_code=CAL01").json()
+    response = client.get(f"/api/portal/calendar?kind=pm&month={month}&site_code=CAL01")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/json")
+    api = response.json()
+    assert api["kind"] == "pm" and api["month"] == month
     assert api["truncated"] is False and len(api["entries"]) == 5
 
 

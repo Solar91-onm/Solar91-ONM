@@ -373,7 +373,7 @@ def test_frontend_offers_no_abnormality_and_a_one_go_raise():
     pm = (root/'assets/js/pm-tracking.js').read_text(encoding='utf-8-sig')
     assert 'sourceTask: issue.source_task' in js
     assert js.count('pmSourceBadge(issue)') >= 3
-    assert 'From Preventive Maintenance' in js
+    assert 'Preventive Maintenance' in js
     assert "['OK','Not OK','N/A']" in pm and "'Abnormality','N/A'" not in pm
     assert "Not OK results are sent to the plant's PM Assignee" in pm
     assert "/raise-issues'" in pm and 'data-pmx-raise-form' in pm

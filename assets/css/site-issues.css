@@ -1322,7 +1322,7 @@
 }
 
 /* Corrective issue provenance, visible in desktop and mobile registers. */
-.ep-issues__pm-source { display: block; width: fit-content; max-width: 100%; margin-top: 4px; padding: 2px 6px; border: 1px solid #9bb6d1; border-radius: 4px; background: #edf4fc; color: #214b80; font-size: var(--ep-fs-xs); font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
+.ep-issues__pm-source { display: block; width: fit-content; max-width: 100%; margin-top: 4px; padding: 2px 6px; border: 1px solid #9bb6d1; border-radius: 4px; background: #edf4fc; color: #214b80; font-size: var(--ep-fs-xs); font-weight: 600; white-space: normal; overflow-wrap: normal; word-break: normal; }
 
 /* ── Ticket updates ───────────────────────────────────────────────────────────
    The conversation on a ticket: what a site engineer reported, and the Assignee's

@@ -471,7 +471,8 @@ def test_a_pm_work_order_reports_its_assignees_display_name(client, db):
     assert rows["WO-ASG-1"]["title"] == "Inspect inverter · unit 1/4"
 
 
-def test_pm_calendar_includes_cycle_plan_days_and_chained_dates(client, db):
+def test_pm_calendar_includes_cycle_plan_days_and_chained_dates(client, db, monkeypatch):
+    monkeypatch.setattr("app.portal.service.business_today", lambda: date(2026, 12, 1))
     login_user(client, db, role="O&M Head", email="calendar-plan@example.com")
     plant = Plant(site_code="PLAN01", plant_name="Planned Plant")
     db.add(plant)
