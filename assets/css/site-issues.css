@@ -1407,3 +1407,5 @@
   .ep-issues__table td small{font-size:13.2px}
   .ep-issues__table td .ep-issues__status{font-size:13.75px}
 }
+
+.ep-issues__table thead th { cursor: pointer; }

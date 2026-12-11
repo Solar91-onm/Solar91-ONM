@@ -694,9 +694,9 @@
     { key: "assignee", label: "Assigned to", sort: function (i) { return i.assignee; } },
     { key: "status", label: "Status",
       sort: function (i) { return ["Unhealthy", "In Progress", "Solved"].indexOf(statusGroup(i.status)); } },
-    { key: "current", label: "Action Log" },
+    { key: "current", label: "Action Log", sort: function (i) { return i.actionCount; } },
     { key: "id", label: "Issue ID", sort: function (i) { return i.id; } },
-    { key: "action", label: "Action" }
+    { key: "action", label: "Action", sort: function (i) { return canEditIssue(i) ? "Editable" : "Update only"; } }
   ];
 
   function issueColumnValue(issue, key) {
@@ -891,7 +891,7 @@
   }
 
   function pmSourceBadge(issue) {
-    return issue.sourceTask ? '<span class="ep-issues__pm-source">Preventive Maintenance</span>' : '';
+    return issue.sourceTask ? '<span class="ep-issues__pm-source" title="Raised from Preventive Maintenance">From PM</span>' : '';
   }
 
   function renderIssueRow(issue, labels) {
@@ -2838,6 +2838,11 @@
         renderView(); return;
       }
       var sortButton = event.target.closest("[data-issue-sort]");
+      // The whole heading sorts, not just its words. The filter arrow and its menu keep their own clicks.
+      if (!sortButton && !event.target.closest("[data-issue-column-filter-toggle], [data-issue-column-filter-menu]")) {
+        var heading = event.target.closest(".ep-issues__table th");
+        sortButton = heading && heading.querySelector("[data-issue-sort]");
+      }
       if (sortButton) {
         global.Solar91PortalSort.next(state.columnSort, sortButton.getAttribute("data-issue-sort"));
         renderView();
