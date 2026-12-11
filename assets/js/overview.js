@@ -106,7 +106,7 @@
       const filtered = applyFilters(state.periodRows);
       state.rows = filtered;
       state.serverTotals = portfolio.totals || {};
-      state.totals = Object.assign(data.aggregatePortfolio(filtered), state.serverTotals);
+      state.totals = computeTotals(filtered);
       state.dataVersion = portfolio.dataVersion || state.dataVersion;
       lastLoadedAt = Date.now();
       // The date control itself already says which dates are on screen; repeating it back
@@ -153,10 +153,20 @@
     applyRange(startDate, endDate);
   }
 
+  /**
+   * The server's totals (including today's counts) describe the whole portfolio, so they apply
+   * only while no filter narrows it. A filtered view is added up from its own rows.
+   */
+  function computeTotals(rows) {
+    const own = data.aggregatePortfolio(rows);
+    const wholePortfolio = Object.keys(filters).every((key) => filters[key] === "__all");
+    return wholePortfolio ? Object.assign(own, state.serverTotals || {}) : own;
+  }
+
   function recomputeAndRender() {
     const filtered = applyFilters(state.periodRows || state.allRows);
     state.rows = filtered;
-    state.totals = Object.assign(data.aggregatePortfolio(filtered), state.serverTotals || {});
+    state.totals = computeTotals(filtered);
     render();
   }
 
@@ -902,8 +912,8 @@
             value: fmt.formatNumber(washingWork.overdue), bad: washingWork.overdue > 0, metric: "washing_overdue" }
         ],
         secondaryPanels: [
-          { title: "Plants Cleaned Today", icon: ICON_PLANTS_CLEANED, value: fmt.formatNumber(totals.plantsCleanedToday || 0) + " / " + fmt.formatNumber(totals.eligiblePlants || 0), metric: "washing_plants_today", tone: "green" },
-          { title: "PV Tables Cleaned Today", icon: ICON_TABLES_CLEANED, value: fmt.formatNumber(totals.pvTablesCleaned || 0) + " / " + fmt.formatNumber(totals.totalPvTables || 0),
+          { title: "Plants Cleaned Today", icon: ICON_PLANTS_CLEANED, value: totals.plantsCleanedToday == null ? "—" : fmt.formatNumber(totals.plantsCleanedToday || 0) + " / " + fmt.formatNumber(totals.eligiblePlants || 0), metric: "washing_plants_today", tone: "green" },
+          { title: "PV Tables Cleaned Today", icon: ICON_TABLES_CLEANED, value: totals.pvTablesCleaned == null ? "—" : fmt.formatNumber(totals.pvTablesCleaned || 0) + " / " + fmt.formatNumber(totals.totalPvTables || 0),
             percent: (totals.pvTablesCleanedPercent == null ? "" : " (" + Number(totals.pvTablesCleanedPercent).toFixed(1) + "%)"),
             metric: "washing_tables_today", tone: "green" }
         ]
@@ -980,8 +990,8 @@
         legend: [
           { dot: issueUnsolved > 0 ? "red" : "", label: "Unsolved", value: fmt.formatNumber(issueUnsolved), bad: issueUnsolved > 0, metric: "issues_unsolved" },
           { dot: "", label: "In progress", value: fmt.formatNumber(totals.inProgressIssues), metric: "issues_in_progress" },
-          { dot: "", label: "Raised Today", value: fmt.formatNumber(totals.issuesRaisedToday || 0), metric: "issues_raised_today" },
-          { dot: "green", label: "Solved Today", value: fmt.formatNumber(totals.issuesSolvedToday || 0), metric: "issues_solved_today" }
+          { dot: "", label: "Raised Today", value: totals.issuesRaisedToday == null ? "—" : fmt.formatNumber(totals.issuesRaisedToday || 0), metric: "issues_raised_today" },
+          { dot: "green", label: "Solved Today", value: totals.issuesSolvedToday == null ? "—" : fmt.formatNumber(totals.issuesSolvedToday || 0), metric: "issues_solved_today" }
         ]
       },
       {
@@ -1376,6 +1386,7 @@
       // figures on screen and does not read the same period again.
       state.rangeStart = portfolio.startDate;
       state.rangeEnd = portfolio.endDate;
+      state.serverTotals = portfolio.totals || {};
       rangeKey = portfolio.startDate + ":" + portfolio.endDate;
       populateFilterOptions(portfolio.rows, first);
       rangeStatus("", false);
@@ -1425,7 +1436,7 @@
       state.dataVersion = portfolio.dataVersion || version || state.dataVersion;
       state.rows = applyFilters(state.periodRows);
       state.serverTotals = portfolio.totals || {};
-      state.totals = Object.assign(data.aggregatePortfolio(state.rows), state.serverTotals);
+      state.totals = computeTotals(state.rows);
       activityCache = null;
       lastLoadedAt = Date.now();
       render();
