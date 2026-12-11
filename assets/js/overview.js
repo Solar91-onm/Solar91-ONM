@@ -1096,6 +1096,9 @@
       return "";
     };
 
+    const TILE_LABELS = { pm: "Portfolio progress", wash: "Completion", inv: "Operational",
+      str: "Working", iss: "Total open issues" };
+
     const meterHTML = (segments) =>
       `<span class="ep-meter" aria-hidden="true">${segments.map((segment) =>
         `<span class="ep-meter__seg ep-meter__seg--${segment.tone}" style="width:${clamp(segment.width)}%"></span>`).join("")}</span>`;
@@ -1108,7 +1111,7 @@
       const slotAttr = ` data-tile="${slot}"`;
       const openingTag = c.placeholder
         ? `<div class="ep-metric ep-metric--${c.tone} ep-metric--placeholder"${slotAttr} role="group" aria-label="${fmt.escape(c.title)}">`
-        : `<button type="button" class="ep-metric ep-metric--${c.tone}"${c.destination === "washing" ? "" : slotAttr} data-overview-destination="${c.destination}"${c.destination === "pm" && c.figure ? ` style="--p:${clamp(c.figure.value)}"` : ""}
+        : `<button type="button" class="ep-metric ep-metric--${c.tone}"${c.destination === "washing" ? "" : slotAttr} data-overview-destination="${c.destination}"${c.destination === "pm" && c.figure ? ` style="--p:${clamp(c.figure.value)}" data-pct="${fmt.escape(c.figure.value)}%"` : ""}
         aria-label="${fmt.escape(c.title + (c.figure ? ": " + c.figure.value + c.figure.unit + " " + c.figure.caption : ", " + c.empty))}">`;
       const wrapOpening = c.destination === "washing"
         ? `<div class="ep-metric-wrap ep-metric-wrap--washing"${slotAttr}>`
@@ -1121,6 +1124,7 @@
           <span class="ep-metric__title">${fmt.escape(c.title)}</span>
           ${CHEVRON}
         </span>
+        ${c.placeholder ? "" : `<span class="ep-metric__label">${TILE_LABELS[slot]}</span>`}
         ${c.placeholder
           ? `<div class="ep-generation">
               ${generationStat("Avg Daily Generation", c.generation.avgDaily, "kWh/day",

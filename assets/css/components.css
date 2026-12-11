@@ -100,78 +100,51 @@
 
 @media (min-width: 1200px) {
   .ep-metric[data-overview-destination="pm"],
-  .ep-metric[data-overview-destination="washing"],
   .ep-metric[data-overview-destination="inverters"] {
     min-height: 0;
     padding: 10px 12px;
     gap: 4px;
     border-radius: 14px;
   }
-  .ep-metric[data-overview-destination="washing"] { padding-top: 9px; padding-bottom: 9px; }
+  
   .ep-metric[data-overview-destination="pm"] .ep-metric__head,
-  .ep-metric[data-overview-destination="washing"] .ep-metric__head,
   .ep-metric[data-overview-destination="inverters"] .ep-metric__head {
     min-height: 32px;
   }
   .ep-metric[data-overview-destination="pm"] .ep-metric__chip,
-  .ep-metric[data-overview-destination="washing"] .ep-metric__chip,
   .ep-metric[data-overview-destination="inverters"] .ep-metric__chip {
     width: 32px;
     height: 32px;
     flex-basis: 32px;
   }
   .ep-metric[data-overview-destination="pm"] .ep-metric__figure,
-  .ep-metric[data-overview-destination="washing"] .ep-metric__figure,
   .ep-metric[data-overview-destination="inverters"] .ep-metric__figure {
     min-height: 40px;
   }
   .ep-metric[data-overview-destination="pm"] .ep-metric__value,
-  .ep-metric[data-overview-destination="washing"] .ep-metric__value,
   .ep-metric[data-overview-destination="inverters"] .ep-metric__value {
     font-size: clamp(26px, 2.2vw, 32px);
   }
-  .ep-metric[data-overview-destination="washing"] .ep-metric__caption {
-    font-size: 9px;
-  }
+  
   .ep-metric[data-overview-destination="pm"] .ep-meter,
-  .ep-metric[data-overview-destination="washing"] .ep-meter,
   .ep-metric[data-overview-destination="inverters"] .ep-meter {
     height: 5px;
   }
-  .ep-metric[data-overview-destination="washing"] .ep-metric__subline {
-    font-size: 10px;
-    line-height: 1.15;
-  }
-  .ep-metric[data-overview-destination="washing"] .ep-metric__secondary-panel {
-    min-height: 40px;
-    grid-template-columns: 20px minmax(0, 1fr) 10px;
-    grid-template-areas: "icon copy chevron";
-    gap: 0 5px;
-    padding: 4px 5px;
-    border-radius: 9px;
-  }
-  .ep-metric[data-overview-destination="washing"] .ep-metric__secondary-icon svg { width: 20px; height: 20px; }
-  .ep-metric[data-overview-destination="washing"] .ep-metric__secondary-title {
-    font-size: 9px;
-  }
-  .ep-metric[data-overview-destination="washing"] .ep-metric__secondary-value {
-    font-size: 12px;
-  }
-  .ep-metric[data-overview-destination="washing"] .ep-metric__secondary-percent {
-    font-size: 8px;
-  }
+  
+  
+  
+  
+  
+  
   .ep-metric[data-overview-destination="pm"] .ep-metric__legend,
-  .ep-metric[data-overview-destination="washing"] .ep-metric__legend,
   .ep-metric[data-overview-destination="inverters"] .ep-metric__legend {
     padding-top: 4px;
   }
   .ep-metric[data-overview-destination="pm"] .ep-metric__stat-label,
-  .ep-metric[data-overview-destination="washing"] .ep-metric__stat-label,
   .ep-metric[data-overview-destination="inverters"] .ep-metric__stat-label {
     font-size: 11px;
   }
   .ep-metric[data-overview-destination="pm"] .ep-metric__stat-value,
-  .ep-metric[data-overview-destination="washing"] .ep-metric__stat-value,
   .ep-metric[data-overview-destination="inverters"] .ep-metric__stat-value {
     font-size: 14px;
   }
@@ -205,7 +178,7 @@
 }
 .ep-metric-wrap { position: relative; display: flex; min-width: 0; }
 .ep-metric-wrap--washing { width: 100%; container-type: inline-size; }
-.ep-metric-wrap--washing .ep-metric { height: 100%; }
+
 .ep-metric__cycle {
   position: absolute;
   z-index: 1;
@@ -467,212 +440,68 @@
 }
 .ep-metric__stat-value.is-bad { color: var(--ep-red); }
 
-.ep-metric[data-overview-destination="washing"] {
-  display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-  grid-template-areas:
-    "head head"
-    "figure legend"
-    "meter meter"
-    "subline subline"
-    "secondary secondary";
-  align-items: center;
-  gap: 4px 0;
-}
-.ep-metric[data-overview-destination="washing"] .ep-metric__head { grid-area: head; min-height: 40px; }
-.ep-metric[data-overview-destination="washing"] .ep-metric__chip {
-  width: 42px;
-  height: 42px;
-  flex-basis: 42px;
-  background: #fff0f2;
-  color: #d72d3e;
-}
-.ep-metric[data-overview-destination="washing"] .ep-metric__title { font-size: var(--ep-fs-md); }
-.ep-metric[data-overview-destination="washing"] .ep-metric__figure {
-  grid-area: figure;
-  grid-template-columns: max-content max-content;
-  grid-template-rows: auto auto;
-  align-content: center;
-  height: 50px;
-  min-height: 50px;
-  column-gap: 0;
-  row-gap: 0;
-}
-.ep-metric[data-overview-destination="washing"] .ep-metric__value { font-size: clamp(30px, 2.35vw, 36px); line-height: 1; }
-.ep-metric[data-overview-destination="washing"] .ep-metric__unit { font-size: clamp(19px, 2vw, 25px); }
-.ep-metric[data-overview-destination="washing"] .ep-metric__caption {
-  margin-top: 2px;
-  font-size: var(--ep-fs-xs);
-}
-.ep-metric[data-overview-destination="washing"] .ep-metric__legend {
-  grid-area: legend;
-  align-self: stretch;
-  align-content: center;
-  margin-top: 0;
-  padding: 0;
-  border-top: 0;
-  height: 50px;
-}
-.ep-metric[data-overview-destination="washing"] .ep-metric__stat {
-  gap: 2px 3px;
-  padding: 0 2px;
-}
-.ep-metric[data-overview-destination="washing"] .ep-metric__stat-label { font-size: 11px; white-space: nowrap; }
-.ep-metric[data-overview-destination="washing"] .ep-metric__stat-value { font-size: clamp(15px, 1.4vw, 20px); }
-.ep-metric[data-overview-destination="washing"] .ep-meter {
-  grid-area: meter;
-  height: 8px;
-  background: #e5f5e9;
-}
+
+
+
+
+
+
+
+
+
+
+
+
+
 .ep-meter__seg--washing-track { background: #e5f5e9; }
-.ep-metric[data-overview-destination="washing"] .ep-metric__subline {
-  grid-area: subline;
-  margin-top: 0;
-  font-size: var(--ep-fs-sm);
-  line-height: 1.2;
-}
-.ep-metric[data-overview-destination="washing"] .ep-metric__secondary {
-  grid-area: secondary;
-  gap: 8px;
-  margin-top: 0;
-}
-.ep-metric[data-overview-destination="washing"] .ep-metric__secondary-panel {
-  grid-template-columns: 28px minmax(0, 1fr) 12px;
-  grid-template-rows: 1fr;
-  grid-template-areas: "icon copy chevron";
-  align-items: center;
-  min-height: 52px;
-  gap: 0 8px;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: 14px;
-  background: linear-gradient(100deg, #f1fbf3 0%, #eaf7ed 100%);
-}
-.ep-metric[data-overview-destination="washing"] .ep-metric__secondary-icon {
-  grid-area: icon;
-  display: flex;
-  align-items: center;
-  color: var(--ep-accent-strong);
-}
-.ep-metric[data-overview-destination="washing"] .ep-metric__secondary-icon svg { width: 26px; height: 26px; }
-.ep-metric[data-overview-destination="washing"] .ep-metric__secondary-copy {
-  grid-area: copy;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: "title" "count";
-  min-width: 0;
-  gap: 3px;
-}
-.ep-metric[data-overview-destination="washing"] .ep-metric__secondary-title { font-size: var(--ep-fs-xs); }
-.ep-metric[data-overview-destination="washing"] .ep-metric__secondary-count { gap: 3px; }
-.ep-metric[data-overview-destination="washing"] .ep-metric__secondary-value { font-size: clamp(13px, 1.35vw, 19px); }
-.ep-metric[data-overview-destination="washing"] .ep-metric__secondary-percent { font-size: 10px; }
-.ep-metric[data-overview-destination="washing"] .ep-metric__secondary-chevron {
-  grid-area: chevron;
-  width: 15px;
-  height: 15px;
-  color: var(--ep-text-muted);
-}
-.ep-metric[data-overview-destination="washing"].ep-metric--accent .ep-metric__value,
-.ep-metric[data-overview-destination="washing"].ep-metric--amber .ep-metric__value,
-.ep-metric[data-overview-destination="washing"].ep-metric--red .ep-metric__value,
-.ep-metric[data-overview-destination="washing"].ep-metric--neutral .ep-metric__value,
-.ep-metric[data-overview-destination="washing"] .ep-metric__unit { color: var(--ep-text-strong); }
+
+
+
+
+
+
+
+
+
+
+
+
 
 @media (max-width: 1100px) {
-  .ep-metric[data-overview-destination="washing"] {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas:
-      "head"
-      "figure"
-      "legend"
-      "meter"
-      "subline"
-      "secondary";
-  }
-  .ep-metric[data-overview-destination="washing"] .ep-metric__figure {
-    height: auto;
-    min-height: 50px;
-  }
-  .ep-metric[data-overview-destination="washing"] .ep-metric__legend {
-    height: auto;
-    min-height: 42px;
-  }
-  .ep-metric[data-overview-destination="washing"] .ep-metric__secondary {
-    grid-template-columns: 1fr;
-  }
+  
+  
+  
+  
 }
 @media (min-width: 761px) and (max-width: 900px) {
-  .ep-metric[data-overview-destination="washing"] .ep-metric__secondary { grid-template-columns: 1fr; }
+  
 }
 @media (min-width: 761px) and (max-width: 1100px), (min-width: 761px) and (max-height: 820px) {
-  .ep-metric[data-overview-destination="washing"] { gap: 6px 0; }
-  .ep-metric[data-overview-destination="washing"] .ep-metric__figure {
-    height: 50px;
-    min-height: 50px;
-  }
-  .ep-metric[data-overview-destination="washing"] .ep-metric__value { font-size: clamp(30px, 2.35vw, 36px); }
-  .ep-metric[data-overview-destination="washing"] .ep-metric__caption { font-size: 10px; }
-  .ep-metric[data-overview-destination="washing"] .ep-metric__secondary-panel { min-height: 48px; }
+  
+  
+  
+  
+  
 }
 @media (max-width: 760px) {
-  .ep-metric[data-overview-destination="washing"] .ep-metric__figure { min-height: 56px; }
-  .ep-metric[data-overview-destination="washing"] .ep-metric__secondary-value { font-size: clamp(18px, 5vw, 24px); }
+  
+  
 }
 
 /* The washing card can sit in a 3-column grid on wide screens, but a narrow card
    must not squeeze the percentage and three status counts into the same row. */
 @container (max-width: 440px) {
-  .ep-metric[data-overview-destination="washing"] {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas:
-      "head"
-      "figure"
-      "legend"
-      "meter"
-      "subline"
-      "secondary";
-    align-items: start;
-    gap: 6px 0;
-  }
-  .ep-metric[data-overview-destination="washing"] .ep-metric__figure {
-    height: auto;
-    min-height: 48px;
-  }
-  .ep-metric[data-overview-destination="washing"] .ep-metric__legend {
-    width: 100%;
-    height: auto;
-    min-height: 42px;
-    align-content: center;
-  }
-  .ep-metric[data-overview-destination="washing"] .ep-metric__stat {
-    padding-inline: 5px;
-  }
-  .ep-metric[data-overview-destination="washing"] .ep-metric__stat-value {
-    line-height: 1.05;
-    font-variant-numeric: tabular-nums;
-  }
-  .ep-metric[data-overview-destination="washing"] .ep-metric__subline {
-    width: 100%;
-    white-space: normal;
-  }
-  .ep-metric[data-overview-destination="washing"] .ep-metric__secondary {
-    width: 100%;
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .ep-metric[data-overview-destination="washing"] .ep-metric__secondary-panel {
-    min-height: 48px;
-  }
-  .ep-metric[data-overview-destination="washing"] .ep-metric__secondary-title {
-    white-space: normal;
-  }
-  .ep-metric[data-overview-destination="washing"] .ep-metric__secondary-count {
-    min-width: 0;
-    flex-wrap: wrap;
-  }
-  .ep-metric[data-overview-destination="washing"] .ep-metric__secondary-percent {
-    white-space: nowrap;
-  }
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
 }
 .ep-metric__pill {
   display: inline-flex;
@@ -2581,19 +2410,7 @@ th.num .ep-sort { justify-content: center; }
     /* Module Cleaning: figure beside the counts, and the two "today" panels side by side, so it
        is no taller than its neighbours. The selectors are deliberately specific: the narrow-tile
        rules for this card (stacked layout) would otherwise win at a one-third-width tile. */
-    .ep-metrics > .ep-metric-wrap[data-tile="wash"] .ep-metric[data-overview-destination="washing"] {
-      grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
-      grid-template-areas:
-        "head head"
-        "figure legend"
-        "meter meter"
-        "subline subline"
-        "secondary secondary";
-      align-items: center;
-      align-content: space-between;
-      padding: 12px 14px;
-      gap: 6px 0;
-    }
+    
     .ep-metrics > .ep-metric-wrap[data-tile="wash"] .ep-metric__figure { height: 50px; min-height: 50px; flex: none; }
     .ep-metrics > .ep-metric-wrap[data-tile="wash"] .ep-metric__legend { width: 100%; height: 50px; min-height: 50px; }
     .ep-metrics > .ep-metric-wrap[data-tile="wash"] .ep-metric .ep-metric__secondary {
