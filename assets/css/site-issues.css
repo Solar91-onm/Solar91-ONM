@@ -1388,6 +1388,7 @@
 .ep-issues__action-cell{min-width:0}.ep-issues__action-summary{display:grid;gap:3px;min-width:0;margin-bottom:5px;color:var(--ep-text,#24372b);font-size:11px;line-height:1.35}.ep-issues__action-summary strong{font-weight:700}.ep-issues__action-summary small{font-size:10px;overflow-wrap:anywhere;color:var(--ep-text-muted,#53645a)}.ep-issues__action-preview{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}.ep-issues__action-next.is-late{color:#a82b24;font-weight:700}
 /* Every column fits the frame: no sideways scrolling on the register. The table is no
    longer pinned to 1100px, headers and cells wrap instead of being clipped. */
+.ep-issues__table thead th { cursor: pointer; }
 @media(min-width:761px){.ep-issues__table-wrap{overflow:hidden}.ep-issues__table{min-width:0;width:100%}.ep-issues__table th{font-size:10px;white-space:normal}.ep-issues__table td{overflow-wrap:anywhere;white-space:normal}}
 @media(max-width:760px){.ep-issues__applied-chip,.ep-issues__clear-all{min-height:36px}.ep-issues__clear-all,.ep-issues__select--category{margin-left:0}}
 
@@ -1408,4 +1409,3 @@
   .ep-issues__table td .ep-issues__status{font-size:13.75px}
 }
 
-.ep-issues__table thead th { cursor: pointer; }
