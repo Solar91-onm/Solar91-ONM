@@ -202,7 +202,7 @@
 }
 .ep-metric-wrap { position: relative; display: flex; min-width: 0; }
 .ep-metric-wrap--washing { width: 100%; container-type: inline-size; }
-.ep-metric-wrap--washing .ep-metric { height: 100%; padding-top: 42px; }
+.ep-metric-wrap--washing .ep-metric { height: 100%; }
 .ep-metric__cycle {
   position: absolute;
   z-index: 1;
@@ -2512,5 +2512,50 @@ th.num .ep-sort { justify-content: center; }
   textarea {
     font-size: 16px;
     max-width: 100%;
+  }
+}
+
+/* ---- Dashboard tile placement --------------------------------------------------------------
+   Module Cleaning is the tallest tile (figure, three counts, meter, cycle line and two panels).
+   Giving it one grid cell stretched the whole row and left PM and Inverters half empty, so on a
+   wide page it now spans two rows and each neighbour takes one: both rows come out the same
+   height and every tile is filled. Generation closes the page as a full-width band.
+        PM        | Module   | Inverters
+        Strings   | Cleaning | Open Site Issues
+        Generation (full width)
+   The slots come from data-tile, set in overview.js. */
+@media (min-width: 761px) {
+  /* Two columns: Module Cleaning on top at full width, then the tiles in pairs. */
+  .ep-metrics {
+    grid-template-areas: "wash wash" "pm inv" "str iss" "gen gen";
+  }
+  .ep-metrics > [data-tile="wash"] { grid-area: wash; }
+  .ep-metrics > [data-tile="pm"]   { grid-area: pm; }
+  .ep-metrics > [data-tile="inv"]  { grid-area: inv; }
+  .ep-metrics > [data-tile="str"]  { grid-area: str; }
+  .ep-metrics > [data-tile="iss"]  { grid-area: iss; }
+  .ep-metrics > [data-tile="gen"]  { grid-area: gen; }
+}
+@media (min-width: 761px) {
+  @container (min-width: 760px) {
+    .ep-metrics {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-areas:
+        "pm  wash inv"
+        "str wash iss"
+        "gen gen  gen";
+      /* The two main rows share one height, whichever tile is tallest. */
+      grid-template-rows: repeat(2, minmax(176px, 1fr)) auto;
+    }
+    /* Spread each tile's content over its height rather than parking the counts at the bottom. */
+    .ep-metrics > .ep-metric:not(.ep-metric--placeholder) { justify-content: space-between; }
+    .ep-metrics > .ep-metric:not(.ep-metric--placeholder) .ep-metric__legend { margin-top: 0; }
+    .ep-metrics > [data-tile="wash"] .ep-metric {
+      align-content: space-between;
+      padding-top: 12px;
+      padding-bottom: 12px;
+    }
+    /* Full-width band: the two figures sit side by side with the trend line under them. */
+    .ep-metrics > .ep-metric--placeholder { min-height: 0; padding-bottom: 14px; }
   }
 }

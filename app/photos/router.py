@@ -105,11 +105,11 @@ MAX_ISSUE_PHOTOS = 4   # one ticket's evidence; the Raise issue form offers the 
 # all derive from it, so the three can never again disagree. It is also the number PM_SLOTS in
 # assets/js/pm-tracking.js must carry, and it must not exceed the highest PM slot the
 # site_photos_slot_check constraint permits.
-# TWO, by the approved requirement of 2026-12-09: a checkpoint takes two Before and two After
-# photographs. Slot 3 was offered for a period and migration 060 still permits it on a live
-# database, so PM photographs already recorded in slot 3 remain valid rows and stay visible in
-# the recorded-PM gallery; nothing writes slot 3 any more.
-PM_CHECKPOINT_SLOTS = 2
+# ONE, by the PM checkpoint rule approved for 2026-12-11: a checkpoint takes one Before and
+# one After photograph. Slots 2-3 are historical PM slots; migration 060 still permits them,
+# so existing photographs remain valid and visible in the recorded-PM gallery. New PM uploads
+# write slot 1 only.
+PM_CHECKPOINT_SLOTS = 1
 PM_SLOT_SET = frozenset(range(1, PM_CHECKPOINT_SLOTS + 1))
 PM_SLOT_TUPLE = tuple(sorted(PM_SLOT_SET))
 MAX_CHECKPOINT_PHOTOS = PM_CHECKPOINT_SLOTS * 2   # one Before and one After set per checkpoint
@@ -1516,7 +1516,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
     # MAX_CHECKPOINT_PHOTOS, but never fewer than the checkpoint already held when the request
     # arrived: a checkpoint recorded while three slots per phase were offered carries six, the
     # rule is now four, and those six stay exactly as they are. Holding such a checkpoint to
-    # four would refuse a RETAKE of one of its own photographs -- an older record made
+    # two would refuse a RETAKE of one of its own photographs -- an older record made
     # uneditable because the rule changed under it. So what is forbidden is GROWTH, which is
     # what the ceiling is for: a replacement passes, a further photograph does not.
     checkpoint_ceiling = MAX_CHECKPOINT_PHOTOS
@@ -1550,18 +1550,19 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                 before_slots = set(db.scalars(select(SitePhoto.slot).where(
                     SitePhoto.link_type == "pm", SitePhoto.link_id == ref, SitePhoto.plant_id == plant.id,
                     SitePhoto.checklist_item_id == checklist_item_id, SitePhoto.phase == "before",
-                    SitePhoto.slot.in_(PM_SLOT_TUPLE))))
+                    SitePhoto.slot.in_((1, 2, 3)))))
                 # The Before photos of a checkpoint must be saved before either After photo,
                 # unless the O&M Head has waived that for this activity's PM date. The waiver
                 # is keyed to scheduled_on; it does not open the activity before its due date.
                 from app.pmplan.photo_waiver import waived_on
 
-                waiver = (None if before_slots == set(PM_SLOT_SET)
+                required_before_saved = bool(before_slots)
+                waiver = (None if required_before_saved
                           else waived_on(db, activity_row.scheduled_on))
-                if rectification and before_slots != set(PM_SLOT_SET) and waiver is None:
-                    raise HTTPException(422, f"Rectification requires all {PM_CHECKPOINT_SLOTS} Before photos for this checkpoint")
-                if phase == "after" and before_slots != set(PM_SLOT_SET) and waiver is None:
-                    raise HTTPException(409, f"Capture all {PM_CHECKPOINT_SLOTS} Before photos first")
+                if rectification and not required_before_saved and waiver is None:
+                    raise HTTPException(422, "Rectification requires the Before photo for this checkpoint")
+                if phase == "after" and not required_before_saved and waiver is None:
+                    raise HTTPException(409, "Capture the Before photo for this checkpoint first")
                 occupied = db.scalar(select(SitePhoto.id).where(
                     SitePhoto.link_type == "pm", SitePhoto.link_id == ref,
                     SitePhoto.checklist_item_id == checklist_item_id,

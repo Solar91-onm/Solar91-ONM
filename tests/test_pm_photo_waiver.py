@@ -232,7 +232,7 @@ def test_a_pm_date_outside_every_window_still_needs_its_before_photos(client, db
     _photos(db, row, item_id, "after")
     refused = _submit(client, row, checks)
     assert refused.status_code == 422
-    assert "Before photos" in refused.json()["detail"]
+    assert "Before photo" in refused.json()["detail"]
     assert not db.scalars(select(AuditLog).where(
         AuditLog.action == "PM submitted without checkpoint photos (waived)")).all()
 
@@ -260,7 +260,7 @@ def test_removing_a_waiver_puts_the_requirement_back(client, db, pm_day):
     _engineer(client, db, plant, "se-remove@example.com")
     _photos(db, row, item_id, "after")
     refused = _submit(client, row, checks)
-    assert refused.status_code == 422 and "Before photos" in refused.json()["detail"]
+    assert refused.status_code == 422 and "Before photo" in refused.json()["detail"]
 
 
 def test_a_site_engineer_cannot_remove_a_waiver_either(client, db, pm_day):
@@ -291,7 +291,7 @@ def test_a_malformed_stored_window_is_ignored_rather_than_widening_the_waiver(cl
     assert client.get(WAIVERS).json()["waivers"] == []
     _photos(db, row, item_id, "after")
     refused = _submit(client, row, _one_ok_check())
-    assert refused.status_code == 422 and "Before photos" in refused.json()["detail"]
+    assert refused.status_code == 422 and "Before photo" in refused.json()["detail"]
 
 
 def test_the_uploader_accepts_an_after_photo_only_while_the_pm_date_is_waived(client, db, monkeypatch):
@@ -362,7 +362,7 @@ def test_the_uploader_accepts_an_after_photo_only_while_the_pm_date_is_waived(cl
 
     refused = shoot()
     assert refused.status_code == 409, refused.text
-    assert "Before photos first" in refused.json()["detail"]
+    assert "Before photo" in refused.json()["detail"]
 
     assert client.post(WAIVERS, json={"start": TODAY.isoformat(), "end": TODAY.isoformat(),
                                       "reason": "Phone replaced mid-visit"}).status_code == 200
@@ -381,4 +381,4 @@ def test_the_uploader_accepts_an_after_photo_only_while_the_pm_date_is_waived(cl
         "link_id": str(row.id), "checklist_item_id": item_id, "phase": "after", "slot": "2",
         "submission_id": str(_uuid.uuid4()),
     }, files=[("files", ("after2.jpg", out, "image/jpeg"))])
-    assert again.status_code == 409 and "Before photos first" in again.json()["detail"]
+    assert again.status_code == 422

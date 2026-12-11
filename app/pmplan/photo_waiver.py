@@ -1,6 +1,6 @@
 """O&M Head waivers that let a PM record be completed when its checkpoint photos are missing.
 
-PM checkpoint evidence is normally compulsory and paired: both Before photos of a checkpoint
+PM checkpoint evidence is normally compulsory and paired: the Before photo of a checkpoint
 must be on the server before either After photo is accepted (``app/photos/router.py``), and the
 submission refuses to go through while an applicable checkpoint is missing either set
 (``app/pmplan/tracking.py``). That is what makes a PM record evidence rather than an assertion.

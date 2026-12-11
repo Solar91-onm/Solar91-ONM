@@ -381,23 +381,23 @@
         b.closest('[data-pmx-check]')?.querySelector('select')?.value==='Not OK';
       b.disabled=!!s.photoBusy||(pending&&!retryHere)||(waitingForBefore&&!photo)||(notOkAfter&&!photo);
       b.title=notOkAfter&&!photo?'Capture After photos only after rectification.':
-        waitingForBefore&&!photo?`Capture all ${PM_SLOTS} Before photos first`:'';
+        waitingForBefore&&!photo?(PM_SLOTS===1?'Capture the Before photo first':`Capture all ${PM_SLOTS} Before photos first`):'';
       // The slot number alone on the face of the button; the phase heading above the grid says
       // Before or After, and aria-label keeps the full wording for anyone who cannot see it.
       const act=retryHere?'Retry':photo?'View':'Add';
       b.textContent=notOkAfter&&!photo?'After rectification':
-        waitingForBefore&&!photo?'Before photos first':act+' '+b.dataset.slot;
-      b.setAttribute('aria-label',act+' '+b.dataset.phase+' photo '+b.dataset.slot);
+        waitingForBefore&&!photo?'Before photo first':act+(PM_SLOTS>1?' '+b.dataset.slot:'');
+      b.setAttribute('aria-label',act+' '+b.dataset.phase+' photo'+(PM_SLOTS>1?' '+b.dataset.slot:''));
       const wrap=b.closest('.s91pm-photo-slot');
       if(wrap){
         const group=wrap.closest('details');
         if(photo&&b.dataset.phase==='before'&&group)group.open=true;
         const takenAt=photo&&stamp(photo.at);
-        wrap.querySelector('[data-pmx-slot-state]').textContent='Photo '+b.dataset.slot+' · '+(retryHere?(s.photoUploading?'Uploading':'Failed'):photo?(takenAt?'Captured '+takenAt:'Captured'):'Not captured');
+        wrap.querySelector('[data-pmx-slot-state]').textContent=(b.dataset.phase==='before'?'Before':'After')+' photo · '+(retryHere?(s.photoUploading?'Uploading':'Failed'):photo?(takenAt?'Captured '+takenAt:'Captured'):'Not captured');
         let retake=wrap.querySelector('[data-pmx-retake]');
         if(photo?.photo_id&&!retake){
           retake=b.cloneNode(true);retake.removeAttribute('data-pmx-photo-btn');
-          retake.setAttribute('data-pmx-retake','');retake.textContent='Retake '+b.dataset.phase+' '+b.dataset.slot;wrap.append(retake);
+          retake.setAttribute('data-pmx-retake','');retake.textContent='Retake '+b.dataset.phase;wrap.append(retake);
         }
         if(retake)retake.disabled=!!s.photoBusy||!!pending||(b.dataset.phase==='after'&&!phaseComplete(a,b.dataset.itemId,'before'))||notOkAfter;
         const phaseCountLabel=wrap.closest('[data-pmx-photo-phase]')?.querySelector('[data-pmx-phase-count]');
@@ -427,13 +427,12 @@
   function pointSlot(a,id,phase,slot){return (a.photo_slots||[]).find(p=>p.item_id===id&&p.phase===phase&&Number(p.slot)===Number(slot));}
   // Before/After photos per PM checkpoint. Must match PM_CHECKPOINT_SLOTS
   // in app/photos/router.py, which enforces it server-side, and must not exceed the highest PM
-  // slot the site_photos_slot_check constraint permits (migration 042 allows 1-2).
-  // TWO: a checkpoint takes two Before and two After photographs. A checkpoint recorded while a
-  // third slot was offered keeps that photograph; it is shown in the recorded-PM gallery, which
-  // lists every saved photograph rather than the slot grid.
-  const PM_SLOTS=2, PM_SLOT_LIST=Array.from({length:PM_SLOTS},(_,i)=>i+1);
+  // slot the site_photos_slot_check constraint permits. Slot 1 is the new PM rule.
+  // ONE: a checkpoint takes one Before and one After photograph. Photos in historical slots
+  // 2-3 remain in the recorded-PM gallery and are never hidden or deleted.
+  const PM_SLOTS=1, PM_SLOT_LIST=Array.from({length:PM_SLOTS},(_,i)=>i+1);
   function phaseCount(a,id,phase){return PM_SLOT_LIST.filter(slot=>pointSlot(a,id,phase,slot)).length;}
-  function phaseComplete(a,id,phase){return phaseCount(a,id,phase)===PM_SLOTS;}
+  function phaseComplete(a,id,phase){return phaseCount(a,id,phase)>=PM_SLOTS;}
   /* The O&M Head may waive checkpoint photos for a range of PM dates (Manage PM schedule →
      "Allow PM records without checkpoint photos"). The server then accepts an After photo with
      no Before photo and a submission with neither, so the screen must stop blocking them too:
@@ -470,9 +469,9 @@
         const waits=phase==='after'&&!phaseComplete(a,id,'before')&&!photo&&!photosWaived(a);
         const notOkAfter=phase==='after'&&savedResult==='Not OK'&&!photo;
         const taken=photo&&stamp(photo.at);
-        return `<div class="s91pm-photo-slot"><small data-pmx-slot-state>Photo ${slot} · ${photo?(taken?'Captured '+e(taken):'Captured'):'Not captured'}</small><button type="button" class="s91pm-btn s91pm-outline" data-pmx-photo-btn data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}" aria-label="${photo?'View':'Add'} ${phase} photo ${slot}"${waits||notOkAfter?' disabled title="'+(notOkAfter?'Capture After photos only after rectification.':`Capture all ${PM_SLOTS} Before photos first`)+'"':''}>${waits?'Before photos first':notOkAfter?'After rectification':`${photo?'View':'Add'} ${slot}`}</button>${photo?.photo_id?`<button type="button" class="s91pm-btn s91pm-outline" data-pmx-retake data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}"${phase==='after'&&!phaseComplete(a,id,'before')&&!photosWaived(a)?` disabled title="Capture all ${PM_SLOTS} Before photos first"`:''}>Retake ${phase} ${slot}</button>`:''}</div>`;
+        return `<div class="s91pm-photo-slot"><small data-pmx-slot-state>${phase==='before'?'Before':'After'} photo · ${photo?(taken?'Captured '+e(taken):'Captured'):'Not captured'}</small><button type="button" class="s91pm-btn s91pm-outline" data-pmx-photo-btn data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}" aria-label="${photo?'View':'Add'} ${phase} photo${PM_SLOTS>1?' '+slot:''}"${waits||notOkAfter?' disabled title="'+(notOkAfter?'Capture After photos only after rectification.':(PM_SLOTS===1?'Capture the Before photo first':`Capture all ${PM_SLOTS} Before photos first`))+'"':''}>${waits?'Before photo first':notOkAfter?'After rectification':`${photo?'View':'Add'}${PM_SLOTS>1?' '+slot:''}`}</button>${photo?.photo_id?`<button type="button" class="s91pm-btn s91pm-outline" data-pmx-retake data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}"${phase==='after'&&!phaseComplete(a,id,'before')&&!photosWaived(a)?` disabled title="${PM_SLOTS===1?'Capture the Before photo first':`Capture all ${PM_SLOTS} Before photos first`}"`:''}>Retake ${phase}</button>`:''}</div>`;
       }).join('');
-      return `<div class="s91pm-photo-phase" data-pmx-photo-phase><strong>${phase==='before'?'Before':'After'} photos · <span data-pmx-phase-count>${phaseCount(a,id,phase)}/${PM_SLOTS}</span> · required for ${required}</strong><div class="s91pm-photo-grid">${photos}</div></div>`;
+      return `<div class="s91pm-photo-phase" data-pmx-photo-phase><strong>${phase==='before'?'Before':'After'} ${PM_SLOTS===1?'photo':'photos'} · <span data-pmx-phase-count>${phaseCount(a,id,phase)}/${PM_SLOTS}</span> · required for ${required}</strong><div class="s91pm-photo-grid">${photos}</div></div>`;
     }).join('');
     return `<details class="s91pm-point-controls" data-pmx-point="${e(id)}" ${hasBefore||savedResult==='Not OK'?'open':''}><summary>Checkpoint photos <span data-pmx-point-count>${phaseCount(a,id,'before')}/${PM_SLOTS} Before · ${phaseCount(a,id,'after')}/${PM_SLOTS} After</span></summary><div class="s91pm-check-photos">${phases}</div></details>`;
   }
@@ -770,7 +769,9 @@
         if(!form||!a||s.saving||s.photoBusy)return;
         const existing=itemId&&pointSlot(a,itemId,phase,slot), retake=photoBtn.hasAttribute('data-pmx-retake');
         if(existing&&!retake&&!s.photoPending?.has(activityId)){if(existing.photo_id){api().request('/api/photos/'+encodeURIComponent(existing.photo_id)).then(p=>global.Solar91PhotoEvidence?.open(withCheckpoint(p,a))).catch(err=>global.Solar91PortalToast?.error('Photo unavailable',err.message));}else{global.Solar91PortalToast?.info('Saved photo','Open saved evidence to view the photo.');}return;}
-        if(retake&&(!existing?.photo_id||!global.confirm('Replace this saved checkpoint photo?')))return;
+        if(retake&&(!existing?.photo_id||!global.confirm(phase==='before'&&pointSlot(a,itemId,'after',1)
+          ?'Replace this Before photo? Replacing a Before photo also removes this checkpoint’s saved After photo, which must be captured again.'
+          :'Replace this saved checkpoint photo?')))return;
         s.photoPending=s.photoPending||new Map();
         s.photoDrafts=s.photoDrafts||new Map();
         async function send(pending){

@@ -841,20 +841,21 @@ def tracking_action(activity_id: uuid.UUID, payload: TrackingAction,
         # uploader refused slot 3 while this gate still demanded it.
         from app.photos.router import PM_CHECKPOINT_SLOTS
 
-        slots = tuple(range(1, PM_CHECKPOINT_SLOTS + 1))
         evidence = set(db.execute(select(SitePhoto.checklist_item_id, SitePhoto.phase, SitePhoto.slot).where(
             SitePhoto.link_type == "pm", SitePhoto.link_id == str(row.id), SitePhoto.plant_id == row.plant_id,
             SitePhoto.category == "pm", SitePhoto.checklist_item_id.is_not(None),
-            SitePhoto.phase.in_(("before", "after")), SitePhoto.slot.in_(slots)
+            SitePhoto.phase.in_(("before", "after")), SitePhoto.slot.in_((1, 2, 3))
         )).all())
         missing_before, missing_after = [], []
         for i, (task, check) in enumerate(zip(expected, payload.checks), 1):
             item_id = _checklist_item_id(row.id, task)
             if check.result == "N/A":
                 continue
-            if any((item_id, "before", slot) not in evidence for slot in slots):
+            if not any(saved_item == item_id and saved_phase == "before"
+                       for saved_item, saved_phase, _saved_slot in evidence):
                 missing_before.append(str(i))
-            if check.result == "OK" and any((item_id, "after", slot) not in evidence for slot in slots):
+            if check.result == "OK" and not any(saved_item == item_id and saved_phase == "after"
+                                                for saved_item, saved_phase, _saved_slot in evidence):
                 missing_after.append(str(i))
         # Missing checkpoint photos stop the submission unless the O&M Head has waived this
         # activity's PM date. Inside a window both halves are waived, so the record can go
@@ -865,11 +866,11 @@ def tracking_action(activity_id: uuid.UUID, payload: TrackingAction,
         waiver = (waived_on(db, row.scheduled_on)
                   if (missing_before or missing_after) else None)
         if missing_before and waiver is None:
-            raise HTTPException(422, f"Capture all {PM_CHECKPOINT_SLOTS} Before photos for checkpoint(s): "
-                                     + ", ".join(missing_before))
+            before_label = "Before photo" if PM_CHECKPOINT_SLOTS == 1 else f"{PM_CHECKPOINT_SLOTS} Before photos"
+            raise HTTPException(422, f"Capture the {before_label} for checkpoint(s): " + ", ".join(missing_before))
         if missing_after and waiver is None:
-            raise HTTPException(422, f"Capture all {PM_CHECKPOINT_SLOTS} After photos for OK checkpoint(s): "
-                                     + ", ".join(missing_after))
+            after_label = "After photo" if PM_CHECKPOINT_SLOTS == 1 else f"{PM_CHECKPOINT_SLOTS} After photos"
+            raise HTTPException(422, f"Capture the {after_label} for OK checkpoint(s): " + ", ".join(missing_after))
         if waiver is not None:
             audit_waived_submission(db, user, row, waiver, missing_before, missing_after)
         row.checklist = [

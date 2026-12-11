@@ -24,8 +24,6 @@
     { id: "bom", label: "BOM" }
   ];
 
-  // "*" = every page. A list = only those plant pages, and no portfolio-wide Overview
-  // or Login access. Data scope for plant-scoped roles is enforced by the server.
   var ROLE_TAB_VISIBILITY = {
     "O&M Head":        "*",
     "Assignee":        "*",
@@ -37,10 +35,6 @@
 
   var currentRole = null;
 
-  // Who may open the Site Engineer and Security page. One list, used by the nav button's
-  // visibility, its click handler and the route guard, so the three can never disagree again
-  // (Assignee was shown the button but bounced back to the Dashboard by the guard).
-  // The server enforces the same roles (SECURITY_CONTACT_ROLES / SECURITY_MOVE_ROLES).
   var SECURITY_PAGE_ROLES = ["O&M Head", "Assignee", "Administration"];
   var REQUIREMENTS_PAGE_ROLES = ["O&M Head", "Assignee", "Administration", "Site Engineer", "Supervisor"];
   function canOpenSecurity(role) {
@@ -83,7 +77,6 @@
     return plantPages()[0].id;
   }
 
-  // Current navigation state
   var navState = {
     activeView: "overview",      // overview, plant-sub, view-sub, requirements, security, settings
     selectedPlant: null,         // siteCode
@@ -98,12 +91,7 @@
     pmCalendarMonth: null,
     pmCalendarDate: null,
     pmCalendarEventId: null,
-    // Which page a plant's PM calendar was opened from: "plant" (its own PM tracker) or
-    // "overview" (straight from the all-plants dashboard, which is where Back returns to).
     pmCalendarParent: "plant",
-    // The month a plant's Module Cleaning calendar should open on, carried from the board's month
-    // filter so a plant opened from October's board opens October, not the current month. The first
-    // calendar render consumes it and clears it, so the calendar owns its own month after that.
     washingMonth: null,
     expandedGroups: {},          // { plants: true/false, views: true/false }
     expandedPlants: {},          // { siteCode: true } plants whose sub-menu is open (user's choice)
@@ -272,7 +260,6 @@
     navState.pmCalendarEventId = snapshot.pmCalendarEventId || null;
     navState.pmCalendarParent = snapshot.pmCalendarParent === "overview" ? "overview" : "plant";
     navState.washingMonth = snapshot.washingMonth || null;
-    // This state came from the browser's history, not from an entry this session pushed.
     pmCalendarPushed = false;
     if (snapshot.activeView === "plant-sub") {
       navState.expandedPlants[snapshot.selectedPlant] = true;
@@ -344,18 +331,12 @@
   }
 
   var allPlants = [];            // populated from catalog
-  // Plants with an open inverter problem, keyed by site code: { open, down }. Filled by
-  // overview.js from the equipment summary it already reads, so the sidebar costs no request
-  // of its own. A plant with no entry simply shows no light.
   var plantAlerts = {};
 
-  // ─── Group expand / collapse ────────────────────────────────────────
   function toggleGroup(groupName) {
     navState.expandedGroups[groupName] = !navState.expandedGroups[groupName];
     var groupEl = document.querySelector('[data-nav-group="' + groupName + '"]');
     if (groupEl) groupEl.classList.toggle("is-expanded", navState.expandedGroups[groupName]);
-    // Reopening the plant group consults the shared minute-long catalogue cache.
-    // Warm navigation still makes no request; another session's additions can appear.
     if (groupName === "plants" && navState.expandedGroups[groupName]) {
       loadPlants().catch(function () {});
     }
@@ -367,16 +348,12 @@
     if (groupEl) groupEl.classList.toggle("is-expanded", expanded);
   }
 
-  // ─── Plant list population ──────────────────────────────────────────
   function populatePlantList(plants) {
     if (plantsLoaded && allPlants === plants) return;
     allPlants = plants;
     renderPlantList(document.querySelector("[data-plant-search]")?.value || "");
   }
 
-  /**
-   * The blinking red light marks a plant with one or more breakdown inverters.
-   */
   function plantAlertHTML(siteCode) {
     var alert = plantAlerts[siteCode];
     var down = alert ? Number(alert.down) || 0 : 0;
@@ -388,10 +365,6 @@
       ' aria-label="' + global.Solar91PortalFormat.escape(label) + '"></span>';
   }
 
-  /**
-   * Record which plants have an inverter problem and repaint the list.
-   * `alerts` is { siteCode: { down } }; anything falsy clears every light.
-   */
   function setPlantAlerts(alerts) {
     plantAlerts = alerts || {};
     renderPlantList(document.querySelector("[data-plant-search]")?.value || "");
@@ -473,7 +446,6 @@
     '</div>';
   }
 
-  // ─── Plant selection ────────────────────────────────────────────────
   function selectPlant(siteCode) {
     var plant = allPlants.find(function (p) { return p.siteCode === siteCode; });
     if (!plant) return;
@@ -494,10 +466,8 @@
     updateHighlights();
   }
 
-  // ─── View selection ─────────────────────────────────────────────────
   function selectView(pageId, dateRange, detailSection, plantCode) {
     if (restrictedPages()) {
-      // No portfolio-wide Overview for this role: open the same page for their own plant instead.
       if (allPlants.length === 1 && isPlantPageAllowed(pageId)) {
         selectPlantPage(allPlants[0].siteCode, pageId, dateRange);
       } else {
@@ -543,19 +513,14 @@
     if (navState.activeView !== "view-sub" || navState.selectedViewPage !== "details" ||
         (section !== "info" && section !== "health")) return;
 
-    // Exclusive tab: clicking the already-active tab does nothing;
-    // clicking the other tab switches to it.
     var otherSection = section === "info" ? "health" : "info";
 
-    // If this section is already open, do nothing (tabs stay selected)
     if (navState.infoHealthOpen[section]) return;
 
-    // Switch: open the clicked tab, close the other
     navState.infoHealthOpen[section] = true;
     navState.infoHealthOpen[otherSection] = false;
     navState.selectedDetailSection = section === "health" ? "health" : "details";
 
-    // Update all buttons and panels
     ["info", "health"].forEach(function (s) {
       var button = document.querySelector('[data-view-section="' + s + '"]');
       var panel = document.querySelector('[data-view-section-panel="' + s + '"]');
@@ -569,7 +534,6 @@
     updateHighlights();
   }
 
-  /** Open a plant's sub-page (details, health, pm, washing) programmatically. */
   function selectPlantPage(siteCode, pageId, dateRange, plantRecord, options) {
     pageId = normalizePlantPage(pageId);
     var plant = allPlants.find(function (p) { return p.siteCode === siteCode; }) ||
@@ -589,9 +553,6 @@
     navState.selectedRange = dateRange || null;
     navState.pmParent = pageId === "pm" && options && options.pmParent === "overview"
       ? "overview" : "plants";
-    // The all-plants PM dashboard opens a plant directly on its PM calendar, carrying its month
-    // and optional scheduled date. Other routes still open the plant's PM page with its own
-    // calendar button. A role without the PM page never gets here: selectedSubPage falls back first.
     var openCalendar = navState.selectedSubPage === "pm" && !!(options && options.pmCalendar);
     navState.pmCalendarOpen = openCalendar;
     navState.pmCalendarMonth = openCalendar && options && typeof options.pmCalendarMonth === "string" &&
@@ -600,12 +561,9 @@
       /^\d{4}-\d{2}-\d{2}$/.test(options.pmCalendarDate) &&
       (!navState.pmCalendarMonth || options.pmCalendarDate.slice(0, 7) === navState.pmCalendarMonth)
       ? options.pmCalendarDate : null;
-    // A notification can name the activity itself, so the calendar opens with it selected.
     navState.pmCalendarEventId = openCalendar && options && typeof options.pmCalendarEventId === "string"
       ? options.pmCalendarEventId : null;
     navState.pmCalendarParent = openCalendar && navState.pmParent === "overview" ? "overview" : "plant";
-    // Opening a plant from the Module Cleaning board carries that board's month, so the plant's
-    // calendar opens on the month the user was looking at rather than the current one.
     navState.washingMonth = navState.selectedSubPage === "washing" && options &&
       typeof options.washingMonth === "string" && /^\d{4}-\d{2}$/.test(options.washingMonth)
       ? options.washingMonth : null;
@@ -617,7 +575,6 @@
     updateHighlights();
   }
 
-  /** Re-render whatever page is showing (after a save). */
   function refresh() {
     updateContentArea();
   }
@@ -639,9 +596,6 @@
     updateHighlights();
   }
 
-  // True while the calendar's own history entry was pushed in this session, so Back can simply pop
-  // it and bring back the page underneath exactly as it was — its month, filters and scroll.
-  // A calendar restored from history (a reload, or Forward) has no entry of ours to pop.
   var pmCalendarPushed = false;
 
   function closePMCalendar() {
@@ -664,7 +618,6 @@
     updateHighlights();
   }
 
-  // ─── Activate Overview ──────────────────────────────────────────────
   function activateOverview() {
     setOverviewState();
 
@@ -676,15 +629,7 @@
     document.dispatchEvent(new CustomEvent("portal:tab-activated", { detail: { tabId: "overview" } }));
   }
 
-  // ─── Content area routing ───────────────────────────────────────────
 
-  /**
-   * The page scripts this nav state needs. Only the Overview and the shell ship with the page;
-   * everything else is fetched the first time its page is opened (assets/js/modules.js).
-   *
-   * This mirrors the dispatch in renderContentArea below — the two must name the same module for
-   * the same state, so they are kept next to each other.
-   */
   function modulesForState() {
     if (navState.activeView === "overview") return [];
     if (navState.activeView === "requirements") return ["requirements"];
@@ -709,7 +654,6 @@
           (section === "details" || section === "health")) {
         return ["plants-table", "site-issues"];
       }
-      // The Details page hands Design/MDL, Liasoning and BOM to their own modules.
       if (section === "design-mdl") return ["plants-table", "design"];
       if (section === "liasoning") return ["plants-table", "liasoning"];
       if (section === "bom") return ["plants-table", "bom"];
@@ -718,7 +662,6 @@
     return [];
   }
 
-  /** Where the page being opened draws itself, so a skeleton can stand in while its script loads. */
   function hostForState() {
     if (navState.activeView === "requirements") return document.querySelector("[data-requirements-host]");
     if (navState.activeView === "security") return document.querySelector("[data-security-host]");
@@ -748,7 +691,6 @@
     '<div class="ep-skeleton__bar ep-skeleton__bar--sub"></div>' +
     '<div class="ep-skeleton__block"></div></div>';
 
-  // With the opt-in monitor on (perf.js), each page switch's synchronous render time is recorded by page.
   function timedRender() {
     var perf = global.Solar91Perf;
     if (!perf || !perf.enabled) return renderContentArea();
@@ -760,13 +702,6 @@
     return perf.time("navigate " + page, renderContentArea);
   }
 
-  /**
-   * Open the page the nav state names, loading its script first if this is the first visit.
-   *
-   * A page already loaded renders in the same tick as before. A first visit shows the page's
-   * frame and a skeleton immediately, then renders; if the script cannot be fetched the page says
-   * so and offers a retry rather than staying blank.
-   */
   function updateContentArea() {
     enforceRolePages();
     var token = ++navToken; // invalidate older loads even when the new route is already loaded
@@ -795,7 +730,6 @@
     if (event.target.closest("[data-nav-retry]")) updateContentArea();
   });
 
-  // Last guard for restricted roles, whatever path changed navState.
   function enforceRolePages() {
     if (navState.activeView === "security" && !canOpenSecurity(currentRole)) {
       navState.activeView = "overview";
@@ -861,11 +795,9 @@
 
     function showViewInfoHealthSection(showSections) {
       if (showSections) {
-        // Ensure exactly one tab is open (default to info if neither is set)
         if (!navState.infoHealthOpen.info && !navState.infoHealthOpen.health) {
           navState.infoHealthOpen.info = true;
         }
-        // Enforce mutual exclusivity
         if (navState.infoHealthOpen.info && navState.infoHealthOpen.health) {
           navState.infoHealthOpen.health = false;
         }
@@ -968,8 +900,6 @@
 
     if (titleEl) titleEl.textContent = pageLabel;
 
-    // Module Cleaning portfolio-wide is the board of plant cards: the calendar is
-    // per plant, and a card on the board is how you reach it.
     if (calendarType === "washing" && !plantCode && global.Solar91PortalWashingBoard) {
       showOnly(washingBoardEl);
       global.Solar91PortalWashingBoard.show(document.querySelector("[data-washing-board-host]"));
@@ -993,9 +923,6 @@
       }
     } else if (calendarType && global.Solar91PortalCalendar) {
       showOnly(calendarEl);
-      // A month carried in from the Module Cleaning board applies to this first render only. It is
-      // cleared here so a later refresh (recording cleaning, a live update) cannot pull the user
-      // back to the board's month after they have paged to a different one.
       var washingInitialMonth = calendarType === "washing" ? navState.washingMonth : null;
       navState.washingMonth = null;
       global.Solar91PortalCalendar.render(
@@ -1013,8 +940,6 @@
         }
       );
     } else if (isDetails) {
-      // Details is one table of stored plant fields: this plant's single row
-      // when a plant is selected, every plant's row portfolio-wide.
       var viewHealth = navState.activeView === "view-sub" &&
         navState.selectedDetailSection === "health";
       var viewSectionPicker = navState.activeView === "view-sub" &&
@@ -1099,13 +1024,10 @@
     try { sessionStorage.setItem("solar91Portal.navState", JSON.stringify(navState)); } catch (_) {}
   }
 
-  // ─── Highlight the active nav item ──────────────────────────────────
   function updateHighlights() {
-    // Overview button
     var overviewBtn = document.querySelector('[data-nav="overview"]');
     if (overviewBtn) overviewBtn.classList.toggle("is-active", navState.activeView === "overview");
 
-    // All sub nav items
     document.querySelectorAll("[data-nav]").forEach(function (btn) {
       var nav = btn.getAttribute("data-nav");
       if (nav === "overview") return; // handled above
@@ -1133,23 +1055,19 @@
               (navState.selectedDetailSection === "details" || navState.selectedDetailSection === "health")) ||
             (viewParts.length === 2 && navState.selectedDetailSection === viewParts[1]));
       }
-      // plant sub-items are handled in renderPlantSubNav
       btn.classList.toggle("is-active", isActive);
     });
 
     var viewDetailsRow = document.querySelector('[data-nav-details-row="view"]');
     if (viewDetailsRow) viewDetailsRow.hidden = false;
 
-    // Plants group header highlight when a plant sub-page is active
     var plantsToggle = document.querySelector('[data-nav-group="plants"] .ep-nav-group__toggle');
     if (plantsToggle) plantsToggle.classList.toggle("has-active-child", navState.activeView === "plant-sub");
 
-    // Overview group header highlight
     var viewsToggle = document.querySelector('[data-nav-group="views"] .ep-nav-group__toggle');
     if (viewsToggle) viewsToggle.classList.toggle("has-active-child", navState.activeView === "view-sub");
   }
 
-  // ─── Role visibility (Phase 1 compat) ──────────────────────────────
   function applyRoleVisibility(role) {
     currentRole = role || null;
     var restricted = !!restrictedPages();
@@ -1173,9 +1091,7 @@
     writeNavigationHistory(true);
   }
 
-  // ─── Wire all interactions ──────────────────────────────────────────
   function wire() {
-    // Overview button
     var overviewBtn = document.querySelector('[data-nav="overview"]');
     if (overviewBtn) overviewBtn.addEventListener("click", activateOverview);
     var settingsBtn = document.querySelector('[data-nav="settings"]');
@@ -1217,7 +1133,6 @@
       updateHighlights();
     });
 
-    // Group toggles
     document.querySelectorAll(".ep-nav-group__toggle").forEach(function (btn) {
       btn.addEventListener("click", function () {
         var group = btn.closest("[data-nav-group]");
@@ -1232,7 +1147,6 @@
       });
     });
 
-    // Plant search
     var searchInput = document.querySelector("[data-plant-search]");
     if (searchInput) {
       searchInput.addEventListener("input", function () {
@@ -1240,7 +1154,6 @@
       });
     }
 
-    // Delegated click for plant items and sub-nav
     var plantList = document.querySelector("[data-plant-nav-list]");
     if (plantList) {
       plantList.addEventListener("click", function (ev) {
@@ -1260,7 +1173,6 @@
           setDetailsOpen("plant", !isDetailsOpen("plant", dCode), dCode);
           return;
         }
-        // Sub-nav item click
         var subBtn = ev.target.closest("[data-nav]");
         if (subBtn) {
           var nav = subBtn.getAttribute("data-nav");
@@ -1283,14 +1195,12 @@
           }
         }
 
-        // Plant toggle click
         var plantToggle = ev.target.closest(".ep-nav-plant__toggle");
         if (plantToggle) {
           var plantEl = plantToggle.closest("[data-plant-code]");
           if (plantEl) {
             var code = plantEl.getAttribute("data-plant-code");
             if (navState.selectedPlant === code) {
-              // Clicking same plant again — deselect and close its menu
               navState.expandedPlants[code] = false;
               navState.selectedPlant = null;
               navState.selectedSubPage = null;
@@ -1309,14 +1219,12 @@
       });
     }
 
-    // Overview > Details dropdown arrow (markup in index.html)
     var viewsToggle = document.querySelector('[data-details-toggle="view"]');
     if (viewsToggle) viewsToggle.addEventListener("click", function (ev) {
       ev.stopPropagation();
       setDetailsOpen("view", !isDetailsOpen("view"));
     });
 
-    // Overview sub-nav items (static in HTML)
     document.querySelectorAll('[data-nav-group="views"] [data-nav]').forEach(function (btn) {
       btn.addEventListener("click", function () {
         var nav = btn.getAttribute("data-nav");
@@ -1328,7 +1236,6 @@
       });
     });
 
-    // Phone navigation uses its own state; never let desktop collapse hide phone links.
     var mobileMenu = document.querySelector("[data-mobile-nav-toggle]");
     var mobileShell = document.querySelector(".ep-shell");
     var mobileSidebar = document.querySelector("#portal-primary-nav");
@@ -1353,7 +1260,6 @@
       });
     }
 
-    // Sidebar collapse toggle
     var collapseBtn = document.querySelector("[data-sidebar-toggle]");
     if (collapseBtn) {
       collapseBtn.addEventListener("click", function () {
@@ -1381,7 +1287,6 @@
     }
   }
 
-  // Called by app.js after catalog loads
   function loadPlants() {
     return data.listPlants().then(function (plants) {
       populatePlantList(plants);
@@ -1396,7 +1301,6 @@
     });
   }
 
-  // Public "activate" for backwards compat with overview.js open-plant links
   function activate(tabId) {
     if (tabId === "overview") {
       activateOverview();

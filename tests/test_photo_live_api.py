@@ -659,17 +659,10 @@ def test_recurring_pm_camera_evidence_slots_and_retry(client, db):
     payload['submission_id'] = str(uuid.uuid4())
     assert post().status_code == 409
     payload.update(phase='after', slot='1', submission_id=str(uuid.uuid4()))
-    assert post().status_code == 409
-    # Slot 1 is already stored; fill the rest of the Before set one slot at a time.
-    for slot in PM_SLOTS[1:]:
-        payload.update(phase='before', slot=str(slot), submission_id=str(uuid.uuid4()))
-        assert post().status_code == 201
+    assert post().status_code == 201
     # One slot past the rule has no place to go.
     payload.update(slot=str(PM_CHECKPOINT_SLOTS + 1), submission_id=str(uuid.uuid4()))
     assert post().status_code == 422
-    for slot in PM_SLOTS:
-        payload.update(phase='after', slot=str(slot), submission_id=str(uuid.uuid4()))
-        assert post().status_code == 201
     # A full checkpoint: one Before and one After set, each photo stored as original + thumbnail.
     assert db.query(SitePhoto).count() == PM_CHECKPOINT_SLOTS * 2
     assert len(StorageStub.objects) == PM_CHECKPOINT_SLOTS * 4
@@ -737,16 +730,17 @@ def test_due_pm_activity_unlocks_and_wrong_role_is_rejected(client, db):
                'checklist_item_id': _checklist_item_id(a.id, CHECKLISTS['Inverter'][0]), 'phase': 'before', 'slot': '1'}
     unlocked = client.post('/api/photos', data=payload, files=[photo_file()])
     assert unlocked.status_code == 201, unlocked.text
-    payload['slot'] = '2'
+    payload['slot'] = '1'
     login_user(client, db, role='Administration', email='admin-camera@example.com')
     assert client.post('/api/photos', data=payload, files=[photo_file()]).status_code == 403
     login_user(client, db, role='O&M Head', email='head-camera@example.com')
+    payload['checklist_item_id'] = _checklist_item_id(a.id, CHECKLISTS['Inverter'][2])
     assert client.post('/api/photos', data=payload, files=[photo_file()]).status_code == 201
     assert len(StorageStub.objects) == 4
     b.status = 'Approved'; db.commit()
     login_user(client, db, role='Assignee', email='eligible-assignee-camera@example.com')
     payload['slot'] = '1'
-    payload['checklist_item_id'] = _checklist_item_id(a.id, CHECKLISTS['Inverter'][1])
+    payload['checklist_item_id'] = _checklist_item_id(a.id, CHECKLISTS['Inverter'][3])
     assert client.post('/api/photos', data=payload, files=[photo_file()]).status_code == 201
 
 
@@ -763,7 +757,7 @@ def test_pm_requires_three_before_photos_and_not_ok_after_is_optional(client, db
     endpoint=f'/api/pm-plan/tracking/{a.id}/action'
     assert submit(client,p,kind='pm',ref=str(a.id),category='pm',count=3).status_code==201
     r=client.post(endpoint,json=body)
-    assert r.status_code==422 and f'{PM_CHECKPOINT_SLOTS} Before photos' in r.text
+    assert r.status_code==422 and 'Before photo' in r.text
     for task in CHECKLISTS['Inverter']:
         item = _checklist_item_id(a.id, task)
         for slot in PM_SLOTS:

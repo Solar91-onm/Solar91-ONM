@@ -945,7 +945,7 @@ def test_overview_filters_keep_full_options_and_metric_tiles_open_scoped_pages()
     assert 'title: generationCoverage ? `Generation (${generationCoverage})` : "Generation",' in overview
     assert "placeholder: true" in overview
     assert 'class="ep-metric ep-metric--${c.tone} ep-metric--placeholder"' in overview
-    assert "aria-label=\"${photo?'View':'Add'} ${phase} photo ${slot}\"" in pm
+    assert "aria-label=\"${photo?'View':'Add'} ${phase} photo${PM_SLOTS>1?' '+slot:''}\"" in pm
     assert "Avg Daily Generation" in overview
     assert "Yesterday's Generation" in overview
     # The em-dash stays the no-data state even though the tile now carries real figures:
@@ -2988,16 +2988,17 @@ def test_module_cleaning_board_lists_entries_still_waiting_for_approval():
 
 
 def test_pm_checkpoint_photo_buttons_name_only_the_slot():
-    """The phase heading above each grid says Before or After, so the button says "Add 1".
+    """The phase heading above the single-slot PM grid says Before or After, so the button says "Add".
 
     The full wording stays on aria-label, and the in-place refresh has to agree with the first
     render or a button would change its own wording after one upload."""
     pm = (PORTAL_ASSETS / "js" / "pm-tracking.js").read_text(encoding="utf-8")
-    assert "`${photo?'View':'Add'} ${slot}`" in pm
-    assert "aria-label=\"${photo?'View':'Add'} ${phase} photo ${slot}\"" in pm
+    assert "const PM_SLOTS=1" in pm
+    assert "`${photo?'View':'Add'}${PM_SLOTS>1?' '+slot:''}`" in pm
+    assert "aria-label=\"${photo?'View':'Add'} ${phase} photo${PM_SLOTS>1?' '+slot:''}\"" in pm
     assert "const act=retryHere?'Retry':photo?'View':'Add';" in pm
-    assert "act+' '+b.dataset.slot;" in pm
-    assert "b.setAttribute('aria-label',act+' '+b.dataset.phase+' photo '+b.dataset.slot);" in pm
+    assert "act+(PM_SLOTS>1?' '+b.dataset.slot:'');" in pm
+    assert "b.setAttribute('aria-label',act+' '+b.dataset.phase+' photo'+(PM_SLOTS>1?' '+b.dataset.slot:''));" in pm
     # Rectification evidence is After-only and sits in its own form, so it carries its own heading.
     assert '<strong>After photos</strong>' in pm
     assert "`Capture After photo ${slot}`" not in pm

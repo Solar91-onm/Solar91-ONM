@@ -93,10 +93,10 @@ def test_saved_before_opens_checkpoint_controls_and_after_photo_is_viewable(chro
         page.wait_for_function("window.sent && window.sent.phase==='after'")
         assert page.evaluate("sent.checklistItemId") == 'id1'
         assert page.evaluate("sent.slot") == 1
-        # The button reads just "View 1": the "After photos" heading above the grid says the phase.
+        # The one-slot PM grid reads "View": the "After photos" heading names the phase.
         # The full wording stays on aria-label, which is what a screen reader announces.
-        page.wait_for_function("document.querySelector('[data-item-id=\"id1\"][data-phase=\"after\"][data-slot=\"1\"]')?.textContent.trim()==='View 1'")
-        assert after.get_attribute('aria-label') == 'View after photo 1'
+        page.wait_for_function("document.querySelector('[data-item-id=\"id1\"][data-phase=\"after\"][data-slot=\"1\"]')?.textContent.trim()==='View'")
+        assert after.get_attribute('aria-label') == 'View after photo'
         after.click()
         page.wait_for_function("window.opened && window.opened.phase==='after'")
         assert page.evaluate("opened.checkpoint") == 'Check cleanliness'

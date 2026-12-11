@@ -1,4 +1,3 @@
-
 (function (global) {
   "use strict";
 
@@ -1088,12 +1087,16 @@
 
     // Action tiles are real buttons; the empty Generation scaffold is deliberately non-interactive.
     document.querySelector("[data-overview-metrics]").innerHTML = cards.map((c) => {
+      // Which grid slot the tile fills. The stylesheet places the six tiles by these names, so
+      // the Module Cleaning tile (the tallest) can span two rows instead of stretching one.
+      const slot = { pm: "pm", washing: "wash", inverters: "inv", strings: "str", health: "iss" }[c.destination] || "gen";
+      const slotAttr = ` data-tile="${slot}"`;
       const openingTag = c.placeholder
-        ? `<div class="ep-metric ep-metric--${c.tone} ep-metric--placeholder" role="group" aria-label="${fmt.escape(c.title)}">`
-        : `<button type="button" class="ep-metric ep-metric--${c.tone}" data-overview-destination="${c.destination}"
+        ? `<div class="ep-metric ep-metric--${c.tone} ep-metric--placeholder"${slotAttr} role="group" aria-label="${fmt.escape(c.title)}">`
+        : `<button type="button" class="ep-metric ep-metric--${c.tone}"${c.destination === "washing" ? "" : slotAttr} data-overview-destination="${c.destination}"
         aria-label="${fmt.escape(c.title + (c.figure ? ": " + c.figure.value + c.figure.unit + " " + c.figure.caption : ", " + c.empty))}">`;
       const wrapOpening = c.destination === "washing"
-        ? `<div class="ep-metric-wrap ep-metric-wrap--washing">`
+        ? `<div class="ep-metric-wrap ep-metric-wrap--washing"${slotAttr}>`
         : "";
       const wrapClosing = c.destination === "washing" ? "</div>" : "";
       return `${wrapOpening}

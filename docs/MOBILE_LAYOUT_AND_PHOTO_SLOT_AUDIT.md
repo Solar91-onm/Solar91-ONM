@@ -35,12 +35,10 @@ rolled back.
   credentials or personal data. When the cause is this constraint the engineer is told that
   retrying will not help and that an administrator must apply the named migration.
 
-## 2. PM checkpoint photographs: the count is three
+## 2. PM checkpoint photographs: the count is one per phase
 
-The repository held three different answers — `PM_CHECKPOINT_SLOTS = 2` in the API, `PM_SLOTS = 2`
-in the browser, "two Before and two After" in the documentation, and a constraint (migration 060)
-permitting a third PM slot. **The approved requirement is three**, so three is now the single
-answer, sourced from `PM_CHECKPOINT_SLOTS` in `app/photos/router.py`:
+The approved PM rule is **1 Before + 1 After per checkpoint**. `PM_CHECKPOINT_SLOTS = 1`
+in the API and `PM_SLOTS = 1` in the browser are the same answer:
 
 | Layer | Where |
 | --- | --- |
@@ -51,9 +49,9 @@ answer, sourced from `PM_CHECKPOINT_SLOTS` in `app/photos/router.py`:
 | Documentation | `docs/PM_CHECKLIST_TRACKING.md` |
 | Regression tests | `tests/test_photo_slot_constraint_contract.py` asserts the browser's number equals the API's |
 
-An OK checkpoint therefore needs three Before and three After photos; a Not OK checkpoint needs
-three Before, with After photos captured after rectification. No requirement was reduced to make
-submission pass.
+An OK checkpoint needs one Before and one After photo; a Not OK checkpoint needs one Before,
+with After evidence captured after rectification. N/A checkpoints need no photos. Slots 2-3 are
+historical and remain visible for existing PM records.
 
 ## 3. Mobile layout
 
@@ -151,7 +149,7 @@ Still one number per workflow, in the same two places as before:
 
 | Workflow | Number | Read by |
 | --- | --- | --- |
-| PM checkpoint | `PM_CHECKPOINT_SLOTS = 2` in `app/photos/router.py` | the upload API, the per-checkpoint ceiling, the submission gate in `app/pmplan/tracking.py`, and `PM_SLOTS` in `assets/js/pm-tracking.js` |
+| PM checkpoint | `PM_CHECKPOINT_SLOTS = 1` in `app/photos/router.py` | the upload API, the per-checkpoint ceiling, the submission gate in `app/pmplan/tracking.py`, and `PM_SLOTS` in `assets/js/pm-tracking.js` |
 | Module Cleaning day | `WASHING_SLOTS = 2` in `app/photos/router.py` | the upload API, the auto-slot picker in `app/scheduled/router.py`, the missing-evidence list in `app/scheduled/washing_cycles.py`, and `WASHING_SLOTS` in `assets/js/operations-calendar.js` |
 
 What this does **not** do:
@@ -173,10 +171,10 @@ What this does **not** do:
   loads in full.
 - **No retention, permission or workflow rule changes.**
 
-`MAX_CHECKPOINT_PHOTOS` is `PM_CHECKPOINT_SLOTS * 2`, now four, and a checkpoint recorded while
-three slots per phase were offered carries six. That ceiling therefore forbids **growth**, never
+`MAX_CHECKPOINT_PHOTOS` is `PM_CHECKPOINT_SLOTS * 2`, now two, and a checkpoint recorded while
+two or three slots per phase were offered can carry historical photos. That ceiling therefore forbids **growth**, never
 replacement: it is never lower than what the checkpoint held when the request arrived, so a
-retake of one of those six photographs is accepted and a seventh is not. Without that, an older
+retake of one of those historical photographs is accepted and a new growth slot is not. Without that, an older
 record would have become uneditable because the rule changed under it. Submission is unaffected
 either way: the gate asks for two Before and two After, which such a checkpoint already has.
 

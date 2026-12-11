@@ -12,11 +12,10 @@ migrations have widened in turn:
   061  ... OR (link_type = 'washing' AND phase IN ('before','after') AND slot BETWEEN 3 AND 4)
   068  ... the same, for link_type IN ('washing', 'washing_draft')
 
-Since 2026-12-09 the portal writes slots 1 and 2 only -- two Before and two After photographs
-for a PM checkpoint and for a Module Cleaning day -- which is the range migration 042
-establishes. On any database carrying 042 this check therefore reports "covered" and asks for no
-further migration. 060, 061 and 068 remain harmless where they are applied: they only widen, and
-rows recorded while three or four slots were offered stay valid because of them.
+Since 2026-12-11 PM checkpoints write slot 1 only -- one Before and one After photograph per
+checkpoint. Module Cleaning remains at slots 1 and 2 for each phase. On any database carrying
+migrations 042/061/068 these writes are covered and this check asks for no migration. 060, 061
+and 068 remain harmless where applied: they preserve rows recorded in historical slots 2-4.
 
 What this script still answers is the question it was written for, and it answers it from the
 configured sets rather than from a fixed list: does the live constraint accept every slot

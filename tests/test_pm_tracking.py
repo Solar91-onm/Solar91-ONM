@@ -405,7 +405,7 @@ def test_returned_checklist_can_resubmit_after_all_required_photos_are_present(c
               for task in CHECKLISTS[row.equipment]]
     missing_photos = submit(client, row, checks)
     assert missing_photos.status_code == 422
-    assert f"{PM_CHECKPOINT_SLOTS} Before photos" in missing_photos.json()["detail"]
+    assert "Before photo" in missing_photos.json()["detail"]
     db.refresh(row)
     assert row.status == "Returned"
 
@@ -428,7 +428,7 @@ def test_pm_submission_requires_before_photo_for_every_checkpoint(client, db, mo
 
     response = submit(client, row)
     assert response.status_code == 422
-    assert f"{PM_CHECKPOINT_SLOTS} Before photos" in response.json()["detail"]
+    assert "Before photo" in response.json()["detail"]
     db.refresh(row)
     assert row.status == "Scheduled"
 
@@ -454,18 +454,7 @@ def test_pm_submission_requires_both_phase_photo_sets_for_ok_but_not_for_na(clie
                      phase="before", slot=1, checklist_item_id=item_id))
     db.commit()
     response = submit(client, row, checks)
-    assert response.status_code == 422 and f"{PM_CHECKPOINT_SLOTS} Before photos" in response.json()["detail"]
-
-    db.add_all([
-        SitePhoto(plant_id=plant.id, uploader_name="Test Engineer", category="pm",
-                  link_type="pm", link_id=str(row.id), storage_path=f"pm/before-{slot}.webp",
-                  file_name=f"before-{slot}.webp", content_type="image/webp", size_bytes=100,
-                  phase="before", slot=slot, checklist_item_id=item_id)
-        for slot in PM_SLOTS[1:]
-    ])
-    db.commit()
-    response = submit(client, row, checks)
-    assert response.status_code == 422 and f"{PM_CHECKPOINT_SLOTS} After photos" in response.json()["detail"]
+    assert response.status_code == 422 and "After photo" in response.json()["detail"]
 
     db.add_all([
         SitePhoto(plant_id=plant.id, uploader_name="Test Engineer", category="pm",
