@@ -109,3 +109,59 @@
 /* Inverters and strings: ticket counts are amber, as in the reference design. */
 [data-tab-view="overview"] .ep-metrics :is([data-tile="inv"], [data-tile="str"]) .ep-metric__stat:nth-child(2) .ep-metric__stat-value:not(.is-bad) { color: #0a7a37; }
 [data-tab-view="overview"] .ep-metrics :is([data-tile="inv"], [data-tile="str"]) .ep-metric__stat:nth-child(3) .ep-metric__stat-value.is-bad { color: var(--ep-amber); }
+
+/* Compact layout so the whole Dashboard fits one screen. */
+.ep-top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-bottom: 10px; }
+.ep-top .ep-hero h1 { font-size: 22px; line-height: 1.2; margin: 0; }
+.ep-top .ep-hero p:last-child { display: none; }
+[data-tab-view="overview"] .ep-top .ep-headstrip { flex: 1; min-width: 420px; margin: 0; padding: 8px 16px; gap: 0; }
+[data-tab-view="overview"] .ep-headstrip__title { display: flex; align-items: center; gap: 10px; padding-right: 28px; text-transform: none; letter-spacing: 0; }
+[data-tab-view="overview"] .ep-headstrip__title::before { content: "\2630"; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: #eef7f0; color: #0a7a37; }
+[data-tab-view="overview"] .ep-headstrip__title em { font-size: 22px; }
+[data-tab-view="overview"] .ep-headstrip__title small { font-size: var(--ep-fs-xs); font-weight: 400; color: var(--ep-text-muted); }
+[data-tab-view="overview"] .ep-headstrip__spacer { display: none; }
+[data-tab-view="overview"] .ep-chip-stat { display: flex; flex-direction: column; align-items: flex-start; gap: 0; padding: 0 24px; border: 0; border-left: 1px solid var(--ep-border); border-radius: 0; background: none; }
+[data-tab-view="overview"] .ep-chip-stat__k { text-transform: uppercase; font-size: var(--ep-fs-mini); letter-spacing: .06em; }
+[data-tab-view="overview"] .ep-chip-stat__v { font-size: var(--ep-fs-lg); }
+[data-tab-view="overview"] .ep-filterbar { margin-block: 0 10px; padding-block: 0; }
+[data-tab-view="overview"] .ep-overview-range-status:empty { display: none; }
+[data-tab-view="overview"] .ep-panel { margin: 0; }
+[data-tab-view="overview"] .ep-metrics { gap: 12px; }
+[data-tab-view="overview"] .ep-metrics .ep-metric.ep-metric { min-height: 0; padding: 14px 16px; }
+[data-tab-view="overview"] .ep-metrics .ep-metric__head { height: 30px; margin-bottom: 8px; }
+[data-tab-view="overview"] .ep-metrics .ep-metric__chip.ep-metric__chip { flex-basis: 30px; width: 30px; height: 30px; }
+[data-tab-view="overview"] .ep-metrics .ep-metric__figure.ep-metric__figure { height: 34px; min-height: 34px; margin: 0 0 8px; }
+[data-tab-view="overview"] .ep-metrics .ep-metric__value.ep-metric__value, [data-tab-view="overview"] .ep-metrics .ep-generation__value { font-size: 28px; line-height: 34px; }
+[data-tab-view="overview"] .ep-metrics .ep-metric .ep-meter { margin-bottom: 8px; }
+[data-tab-view="overview"] .ep-metrics .ep-metric__legend .ep-metric__stat { gap: 0; }
+[data-tab-view="overview"] .ep-metrics .ep-metric__subline { display: flex; gap: 6px; margin-top: 8px; }
+[data-tab-view="overview"] .ep-metrics .ep-metric__subline i { font-style: normal; padding: 1px 8px; border: 1px solid var(--ep-border); border-radius: 6px; }
+[data-tab-view="overview"] .ep-metrics .ep-metric__note, [data-tab-view="overview"] .ep-metrics .ep-metric__secondary-panel { min-height: 40px; padding-block: 2px; }
+[data-tab-view="overview"] .ep-metrics .ep-metric__note { margin-top: auto; }
+[data-tab-view="overview"] .ep-metrics .ep-metric__note::before { content: "\25CF"; margin-right: 8px; color: #0a7a37; }
+[data-tab-view="overview"] .ep-metrics .ep-metric__secondary { padding-top: 8px; }
+[data-tab-view="overview"] .ep-metrics [data-pct]::before, [data-tab-view="overview"] .ep-metrics [data-pct]::after, [data-tab-view="overview"] .ep-metrics .ep-metric--accent[data-tile="inv"]::after { top: 52px; width: 50px; height: 50px; }
+[data-tab-view="overview"] .ep-metrics [data-tile="str"]::after { content: ""; position: absolute; right: 22px; top: 56px; width: 54px; height: 40px; opacity: .55; transform: skewY(-8deg); background: repeating-linear-gradient(90deg, #b9d8c2 0 3px, #eef7f0 3px 9px); border: 1px solid #b9d8c2; border-radius: 4px; }
+[data-tab-view="overview"] .ep-metrics [data-tile="iss"] .ep-metric__stat:nth-child(n+3) { min-height: 40px; margin-top: 8px; }
+[data-tab-view="overview"] .ep-metrics [data-tile="gen"] .ep-generation__chart { flex: 1 1 36px; height: auto; min-height: 36px; margin-top: 4px; }
+[data-tab-view="overview"] .ep-metrics .ep-generation__chart svg { position: absolute; inset: 0; }
+[data-tab-view="overview"] .ep-metrics .ep-generation__value { margin: 0; }
+[data-tab-view="overview"] .ep-metrics .ep-generation__stat:last-child { padding-top: 6px; }
+[data-tab-view="overview"] .ep-metrics .ep-generation__stat:last-child .ep-generation__value { font-size: 18px; line-height: 22px; }
+
+@media (min-width: 1101px) and (max-height: 820px) {
+  .ep-top .ep-hero__kicker { display: none; }
+  .ep-top, [data-tab-view="overview"] .ep-filterbar { margin-bottom: 6px; }
+  [data-tab-view="overview"] .ep-metrics{ gap: 8px; }
+  [data-tab-view="overview"] .ep-metrics .ep-metric.ep-metric { padding: 10px 14px; }
+  [data-tab-view="overview"] .ep-metrics .ep-metric__head { margin-bottom: 2px; }
+  [data-tab-view="overview"] .ep-metrics .ep-metric__figure.ep-metric__figure { margin-bottom: 4px; }
+  [data-tab-view="overview"] .ep-metrics .ep-metric .ep-meter { margin-bottom: 4px; }
+  [data-tab-view="overview"] .ep-metrics .ep-metric__subline { margin-top: 4px; }
+  [data-tab-view="overview"] .ep-metrics .ep-metric__note, [data-tab-view="overview"] .ep-metrics .ep-metric__secondary-panel, [data-tab-view="overview"] .ep-metrics [data-tile="iss"] .ep-metric__stat:nth-child(n+3) { min-height: 32px; }
+  [data-tab-view="overview"] .ep-metrics .ep-metric__secondary { padding-top: 4px; }
+  [data-tab-view="overview"] .ep-metrics [data-tile="iss"] .ep-metric__stat:nth-child(n+3) { margin-top: 4px; }
+  [data-tab-view="overview"] .ep-metrics [data-pct]::before, [data-tab-view="overview"] .ep-metrics [data-pct]::after, [data-tab-view="overview"] .ep-metrics .ep-metric--accent[data-tile="inv"]::after, [data-tab-view="overview"] .ep-metrics [data-tile="str"]::after { top: 40px; }
+}
+[data-tab-view="overview"] .ep-metrics .ep-metric.ep-metric .ep-metric__head.ep-metric__head { min-height: 30px; height: 30px; }
+[data-tab-view="overview"] .ep-metrics [data-tile="str"][data-tile]::after { top: 52px; height: 34px; }

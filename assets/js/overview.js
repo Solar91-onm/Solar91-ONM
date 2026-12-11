@@ -773,7 +773,7 @@
   function renderTiles(totals) {
     // Header strip — title + capacity chips
     const headline = document.querySelector("[data-portfolio-headline]");
-    if (headline) headline.textContent = "· " + totals.totalPlants + " plants";
+    if (headline) headline.textContent = String(totals.totalPlants);
     const dc = document.querySelector("[data-cap-dc]");
     const ac = document.querySelector("[data-cap-ac]");
     if (dc) dc.textContent = totals.dcCapacityMw ? totals.dcCapacityMw.toFixed(2) + " MWp" : "—";
@@ -1142,7 +1142,7 @@
             `${c.figure.caption ? `<span class="ep-metric__caption">${fmt.escape(c.figure.caption)}</span>` : ""}</span>`
           : `<span class="ep-metric__figure"><span class="ep-metric__empty">${fmt.escape(c.empty)}</span></span>`}
         ${c.placeholder ? "" : meterHTML(c.meter)}
-        ${c.subline ? `<span class="ep-metric__subline">${fmt.escape(c.subline)}</span>` : ""}
+        ${c.subline ? `<span class="ep-metric__subline">${c.subline.split(" · ").map((part) => `<i>${fmt.escape(part)}</i>`).join("")}</span>` : ""}
         ${c.secondaryPanels ? `<span class="ep-metric__secondary">
           ${c.secondaryPanels.map((panel) => {
             return `<span class="ep-metric__secondary-panel" data-overview-metric="${panel.metric}">
