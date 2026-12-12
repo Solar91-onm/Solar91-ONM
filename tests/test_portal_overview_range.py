@@ -107,8 +107,14 @@ def test_overview_range_keeps_current_open_issues_independent_of_selected_month(
 
 
 def test_overview_range_daily_cleaning_and_issue_metrics(client, db):
+    """Cleaning counts report the day before the range ends; issue counts report its last day.
+
+    The Module Cleaning tile reads the settled previous day rather than the day in progress, so
+    these reports are filed against ``cleaning_day`` while the issues stay on ``today``.
+    """
     login_user(client, db)
     today = business_today()
+    cleaning_day = today - timedelta(days=1)
     plant = Plant(site_code="DAILY01", plant_name="Daily metrics test plant")
     db.add(plant)
     db.flush()
@@ -126,7 +132,7 @@ def test_overview_range_daily_cleaning_and_issue_metrics(client, db):
         WashingConfig(plant_id=unreported_plant.id, tables_per_cycle=20),
         WashingDailyReport(
             plant_id=second_reported_plant.id, cycle_month=today.strftime("%Y-%m"), cycle_no=1,
-            report_date=today, job_status="Done", tables_cleaned=1,
+            report_date=cleaning_day, job_status="Done", tables_cleaned=1,
             cleaned_table_codes=["T-01"], reported_by="Worker B",
             review_status="Confirmed",
         ),
@@ -134,14 +140,22 @@ def test_overview_range_daily_cleaning_and_issue_metrics(client, db):
     db.add_all([
         WashingDailyReport(
             plant_id=plant.id, cycle_month=today.strftime("%Y-%m"), cycle_no=1,
-            report_date=today, job_status="Done", tables_cleaned=2,
+            report_date=cleaning_day, job_status="Done", tables_cleaned=2,
             cleaned_table_codes=["T-01", "T-02"], reported_by="Worker A",
             review_status="Confirmed",
         ),
         WashingDailyReport(
             plant_id=plant.id, cycle_month=today.strftime("%Y-%m"), cycle_no=1,
-            report_date=today, job_status="Done", tables_cleaned=2,
+            report_date=cleaning_day, job_status="Done", tables_cleaned=2,
             cleaned_table_codes=["T-01", "T-02"], reported_by="Worker A",
+            review_status="Confirmed",
+        ),
+        # Today's own cleaning, on the unreported plant and with its own worker and tables: none
+        # of it may reach the tile, which reports the settled previous day.
+        WashingDailyReport(
+            plant_id=unreported_plant.id, cycle_month=today.strftime("%Y-%m"), cycle_no=1,
+            report_date=today, job_status="Done", tables_cleaned=7,
+            cleaned_table_codes=["T-07", "T-08"], reported_by="Worker C",
             review_status="Confirmed",
         ),
     ])

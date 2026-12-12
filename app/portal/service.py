@@ -837,6 +837,12 @@ def portfolio_for_range(db: Session, user: User, start: date, end: date,
             .group_by(WashingTable.plant_id)
         ).all():
             registered_counts[row_plant_id] = int(count or 0)
+    # The day before the range ends, not the range's last day itself. On the default view that
+    # last day is today, and a day's cleaning is only reported and confirmed as the day goes on,
+    # so the tile spent every morning showing a near-empty count of work that had not happened
+    # yet. The previous day is settled: what it shows is the whole day's cleaning, confirmed.
+    # The response keys below keep their old names so an older frontend still reads them.
+    washing_day = end - timedelta(days=1)
     report_rows = db.execute(
         select(
             WashingDailyReport.plant_id,
@@ -848,7 +854,7 @@ def portfolio_for_range(db: Session, user: User, start: date, end: date,
         )
         .where(
             WashingDailyReport.plant_id.in_(plant_ids),
-            WashingDailyReport.report_date == end,
+            WashingDailyReport.report_date == washing_day,
             WashingDailyReport.job_status == "Done",
             WashingDailyReport.review_status == "Confirmed",
         )

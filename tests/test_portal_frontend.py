@@ -124,7 +124,7 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                             <span class="ep-metric__secondary-panel">
                               <span class="ep-metric__secondary-icon"><svg></svg></span>
                               <span class="ep-metric__secondary-copy">
-                                <span class="ep-metric__secondary-title">Plants Cleaned Today</span>
+                                <span class="ep-metric__secondary-title">Plants Cleaned Yesterday</span>
                                 <span class="ep-metric__secondary-count"><b class="ep-metric__secondary-value">4 / 43</b></span>
                               </span>
                               <svg class="ep-metric__secondary-chevron"></svg>
@@ -132,7 +132,7 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                             <span class="ep-metric__secondary-panel">
                               <span class="ep-metric__secondary-icon"><svg></svg></span>
                               <span class="ep-metric__secondary-copy">
-                                <span class="ep-metric__secondary-title">PV Tables Cleaned Today</span>
+                                <span class="ep-metric__secondary-title">PV Tables Cleaned Yesterday</span>
                                 <span class="ep-metric__secondary-count"><b class="ep-metric__secondary-value">94 / 8,669</b><small class="ep-metric__secondary-percent">(1.1%)</small></span>
                               </span>
                               <svg class="ep-metric__secondary-chevron"></svg>

@@ -1116,8 +1116,11 @@
             value: fmt.formatNumber(washingWork.overdue), bad: washingWork.overdue > 0, metric: "washing_overdue" }
         ],
         secondaryPanels: [
-          { title: "Plants Cleaned Today", icon: ICON_PLANTS_CLEANED, value: totals.plantsCleanedToday == null ? "—" : fmt.formatNumber(totals.plantsCleanedToday || 0) + " / " + fmt.formatNumber(totals.eligiblePlants || 0), metric: "washing_plants_today", tone: "green" },
-          { title: "PV Tables Cleaned Today", icon: ICON_TABLES_CLEANED, value: totals.pvTablesCleaned == null ? "—" : fmt.formatNumber(totals.pvTablesCleaned || 0) + " / " + fmt.formatNumber(totals.totalPvTables || 0),
+          // Yesterday's cleaning, not today's: a day's work is only reported and confirmed as the
+          // day goes on, so today's count read as near-empty all morning. The server sends the
+          // previous day's figures under these same key names (app/portal/service.py).
+          { title: "Plants Cleaned Yesterday", icon: ICON_PLANTS_CLEANED, value: totals.plantsCleanedToday == null ? "—" : fmt.formatNumber(totals.plantsCleanedToday || 0) + " / " + fmt.formatNumber(totals.eligiblePlants || 0), metric: "washing_plants_today", tone: "green" },
+          { title: "PV Tables Cleaned Yesterday", icon: ICON_TABLES_CLEANED, value: totals.pvTablesCleaned == null ? "—" : fmt.formatNumber(totals.pvTablesCleaned || 0) + " / " + fmt.formatNumber(totals.totalPvTables || 0),
             percent: (totals.pvTablesCleanedPercent == null ? "" : " (" + Number(totals.pvTablesCleanedPercent).toFixed(1) + "%)"),
             metric: "washing_tables_today", tone: "green" }
         ]
