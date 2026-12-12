@@ -786,7 +786,7 @@
     var viewHealthPanel = document.querySelector('[data-view-section-panel="health"]');
 
     function showOnly(el) {
-      [overviewEl, infoHealthEl, pmOverviewEl, calendarEl, washingBoardEl, movableAssetsEl, detailsEl, healthTabEl, requirementsEl, securityEl, settingsEl, placeholderEl].forEach(function (section) {
+      [overviewEl, infoHealthEl, pmOverviewEl, calendarEl, washingBoardEl, movableAssetsEl, detailsEl, requirementsEl, securityEl, settingsEl, placeholderEl].forEach(function (section) {
         if (section) section.classList.toggle("is-visible", section === el);
       });
       document.dispatchEvent(new CustomEvent("portal:route-changed"));
