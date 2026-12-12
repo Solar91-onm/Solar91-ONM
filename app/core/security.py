@@ -61,13 +61,14 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "issues.manage", "issues.close", "handover.manage", "tasks.view", "tasks.create", "tasks.execute",
         "tasks.manage", "washing.manage", "services.manage", "documents.view", "users.manage", "audit.view",
         "plants.assign", "reports.view", "performance.view", "services.view", "requirements.view", "requirements.create",
-        "requirements.manage",
+        "requirements.manage", "relocation_requests.manage",
     },
     # Assignees have portfolio-wide plant access; equipment responsibility routes work, not visibility.
     "Assignee": {
         "plants.view", "issues.view", "issues.create", "issues.progress", "issues.resolve",
         "tasks.view", "tasks.create", "tasks.execute", "washing.log", "handover.execute", "documents.view",
         "services.view", "requirements.view", "requirements.create", "requirements.manage",
+        "relocation_requests.manage",
     },
     # Administration is a read-only Command Center and Reports role.
     "Administration": {
@@ -82,7 +83,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
     # Assigned plants only; no fleet-wide modules.
     "Site Engineer": {
         "plants.view", "issues.view", "issues.create", "tasks.view", "tasks.execute", "washing.log",
-        "requirements.view", "requirements.create",
+        "requirements.view", "requirements.create", "relocation_requests.create",
     },
     # Newly signed-in users wait here until an O&M Head assigns one of the four operational roles.
     "Viewer": set(),

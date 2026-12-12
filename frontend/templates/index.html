@@ -312,9 +312,6 @@
                   <div class="ep-filter-combo__panel" data-plant-filter-panel></div>
                 </div>
               </div>
-              <!-- Site Engineer only (toggled by role in overview.js): self-report that they are
-                   moving to a different plant, for an O&M Head or Assignee to confirm. -->
-              <button type="button" class="ep-issues__button ep-filter__relocate" data-request-relocation hidden>Request</button>
               <label class="ep-filter">
                 <span class="ep-filter__label">Health</span>
                 <select class="ep-filter__select" data-filter="health" aria-label="Filter by plant condition">
@@ -369,6 +366,11 @@
                 </div>
               </div>
               <button type="button" class="ep-filter__select" data-overview-clear-view>Clear view</button>
+              <!-- Last in the row, at the far right end of the filter bar: every role can open it
+                   and read what it asks for, but only a Site Engineer can fill it in and send it
+                   (overview.js). It self-reports a move to a different plant, for an O&M Head or
+                   Assignee to confirm. -->
+              <button type="button" class="ep-issues__button ep-filter__relocate" data-request-relocation hidden>Request</button>
             </div>
             <!-- What the date filter is doing: loading, the period on screen, or why a chosen
                  period was refused. overview.js has always written here (rangeStatus); the

@@ -659,21 +659,24 @@
    a value that grows or shrinks: `flex: 1` off that class squeezed it to "Clear / view" on
    two lines once the filters beside it took the width their own labels need. */
 .ep-filterbar > [data-overview-clear-view] { flex: 0 0 auto; white-space: nowrap; }
-/* Visible to every role now, sitting right after the Plant filter in the same row (see the
-   7-column desktop grid below) -- it used to be Site Engineer only and span its own row, but
-   every role can open and read this now, so it takes a normal slot like any other filter. */
+/* Visible to every role now, and last in the row: the far right end of the filter bar, after
+   Clear view (see the 7-column desktop grid below). It used to be Site Engineer only and span
+   a row of its own; every role can open and read it now, so it takes a normal slot like any
+   other control, just at the end rather than among the filters themselves. */
 .ep-filterbar > .ep-filter__relocate { flex: 0 0 auto; white-space: nowrap; }
 @media (min-width: 1200px) {
   .ep-filterbar {
     display: grid;
+    /* Plant · Health · SPV · District · Range · Clear view · Request -- the last two are
+       content-width buttons at the right end, the five filters share what is left. */
     grid-template-columns:
       minmax(150px, 1.1fr)
-      minmax(84px, auto)
       minmax(170px, 1.3fr)
       minmax(150px, 1fr)
       minmax(165px, 1.1fr)
       minmax(210px, 1.2fr)
-      minmax(112px, auto);
+      minmax(112px, auto)
+      minmax(84px, auto);
     gap: 8px;
     align-items: stretch;
   }

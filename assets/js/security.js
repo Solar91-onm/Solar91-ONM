@@ -48,8 +48,16 @@
     return role === "O&M Head" || role === "Assignee";
   }
 
+  // Reviewing relocation requests is asked of the server, not worked out from the role here: the
+  // server sends the permission list it will itself enforce (see app/auth/router.py), so the card
+  // can never be offered to someone the API will then refuse. A backend that predates this feature
+  // simply does not list the permission, and the card stays away instead of showing a 403.
+  function canManageRelocation() {
+    return !!(api && api.can && api.can("relocation_requests.manage"));
+  }
+
   function loadRelocationRequests(container) {
-    if (!canEdit()) { relocationRequests = []; return; }
+    if (!canManageRelocation()) { relocationRequests = []; return; }
     relocationLoading = true;
     relocationError = "";
     api.request("/api/relocation-requests").then(function (rows) {
@@ -64,7 +72,7 @@
   }
 
   function relocationRequestsHTML() {
-    if (!canEdit()) return "";
+    if (!canManageRelocation()) return "";
     if (!relocationLoading && !relocationError && !relocationRequests.length) return "";
     var body;
     if (relocationLoading) {
