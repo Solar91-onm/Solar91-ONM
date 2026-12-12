@@ -979,15 +979,30 @@
       // than a new bulk endpoint -- so the O&M-Head check, the "set up cleaning first" guard and
       // the audit trail stay exactly what a single save already does, just repeated; one plant
       // failing (e.g. not yet configured) does not stop the rest.
+      //
+      // A fleet of plants easily outruns the per-user write-rate limit (60/min, a burst of 12,
+      // then one more every second -- see app/core/security.py's token bucket), so firing one
+      // request per plant back to back gets most of them rejected with 429 before they even
+      // reach the handler. Unlike a timeout -- which the shared API client deliberately never
+      // retries, since the write could already have committed -- a 429 means nothing was saved,
+      // so retrying it here is safe. Pausing and retrying on 429 lets the bucket refill instead
+      // of counting a rate-limited plant as a real failure.
+      function saveOnePlant(plantId, retriesLeft) {
+        return api().request('/api/scheduled/washing/plants/' + encodeURIComponent(plantId) + '/photo-policy', {method:'PUT', body:JSON.stringify({required:required})})
+          .then(function(result) {
+            st.rows.forEach(function(row) { if (row.plant_id === plantId) row.photo_required = result.photo_required; });
+          })
+          .catch(function(err) {
+            if (err && err.status === 429 && retriesLeft > 0) {
+              return new Promise(function(resolve) { setTimeout(resolve, 1200 + Math.random() * 600); })
+                .then(function() { return saveOnePlant(plantId, retriesLeft - 1); });
+            }
+            failed.push((err && err.message) || plantId);
+          });
+      }
       var failed = [];
       targetIds.reduce(function(chain, plantId) {
-        return chain.then(function() {
-          return api().request('/api/scheduled/washing/plants/' + encodeURIComponent(plantId) + '/photo-policy', {method:'PUT', body:JSON.stringify({required:required})})
-            .then(function(result) {
-              st.rows.forEach(function(row) { if (row.plant_id === plantId) row.photo_required = result.photo_required; });
-            })
-            .catch(function(err) { failed.push((err && err.message) || plantId); });
-        });
+        return chain.then(function() { return saveOnePlant(plantId, 8); });
       }, Promise.resolve()).then(function() {
         st.photoPolicyMessage = failed.length
           ? (targetIds.length - failed.length) + ' of ' + targetIds.length + ' plant(s) saved; ' + failed.length + ' failed.'
