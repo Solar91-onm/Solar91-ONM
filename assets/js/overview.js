@@ -413,14 +413,13 @@
     // The period on screen has just been loaded; reading it again here would be the same
     // request twice on every sign-in.
 
-    // Site Engineer only: "I'm moving to a different plant" is their own, so only they get the
-    // button -- every other role already sees and edits this on the Site Engineer and Security
-    // page directly.
+    // Every signed-in role can open and read this -- only a Site Engineer can actually fill it
+    // in and send it (openRelocationForm below renders the rest read-only for anyone else).
     const relocateBtn = document.querySelector("[data-request-relocation]");
     if (relocateBtn) {
       const user = global.Solar91PortalAPI && global.Solar91PortalAPI.currentUser
         ? global.Solar91PortalAPI.currentUser() : null;
-      relocateBtn.hidden = !user || user.role !== "Site Engineer";
+      relocateBtn.hidden = !user;
       relocateBtn.addEventListener("click", openRelocationForm);
       wireRelocationForm();
     }
@@ -431,35 +430,53 @@
   // an O&M Head or Assignee reviews and confirms it from the Site Engineer and Security page,
   // which then tries to carry their matching register entry across automatically (see
   // app/relocation/router.py). This never changes who the account itself is assigned to.
-  let relocation = { open: false, step: "form", fromCode: "", toCode: "", note: "", submitting: false, error: null };
+  let relocation = {
+    open: false, step: "form", fromCode: "", toCode: "", note: "", submitting: false, error: null,
+    readOnly: false
+  };
 
   function relocationHost() { return document.querySelector("[data-relocation-request-host]"); }
 
   function closeRelocationForm() {
-    relocation = { open: false, step: "form", fromCode: "", toCode: "", note: "", submitting: false, error: null };
+    relocation = {
+      open: false, step: "form", fromCode: "", toCode: "", note: "", submitting: false, error: null,
+      readOnly: false
+    };
     renderRelocationForm();
   }
 
   function openRelocationForm() {
-    relocation = { open: true, step: "form", fromCode: "", toCode: "", note: "", submitting: false, error: null };
+    // Everyone can open this and see what it asks for; only a Site Engineer can actually fill
+    // it in and send it -- everyone else gets the same fields, disabled, with no submit step.
+    const user = global.Solar91PortalAPI && global.Solar91PortalAPI.currentUser
+      ? global.Solar91PortalAPI.currentUser() : null;
+    relocation = {
+      open: true, step: "form", fromCode: "", toCode: "", note: "", submitting: false, error: null,
+      readOnly: !user || user.role !== "Site Engineer"
+    };
     renderRelocationForm();
   }
 
   function renderRelocationFormFields() {
+    const readOnly = relocation.readOnly;
+    const fieldAttr = readOnly ? " disabled" : " required";
     return '<form data-relocation-form>' +
       '<label class="ep-issues__wizard-field">Current plant code' +
         '<input type="text" name="fromCode" maxlength="80" value="' + fmt.escape(relocation.fromCode) +
-        '" placeholder="e.g. ABH01" autocomplete="off" required></label>' +
+        '" placeholder="e.g. ABH01" autocomplete="off"' + fieldAttr + '></label>' +
       '<label class="ep-issues__wizard-field">New plant code' +
         '<input type="text" name="toCode" maxlength="80" value="' + fmt.escape(relocation.toCode) +
-        '" placeholder="e.g. DDS01" autocomplete="off" required></label>' +
+        '" placeholder="e.g. DDS01" autocomplete="off"' + fieldAttr + '></label>' +
       '<label class="ep-issues__wizard-field">Note (optional)' +
-        '<textarea name="note" maxlength="1000" rows="3" placeholder="Anything the reviewer should know">' +
-        fmt.escape(relocation.note) + '</textarea></label>' +
+        '<textarea name="note" maxlength="1000" rows="3" placeholder="Anything the reviewer should know"' +
+        (readOnly ? " disabled" : "") + '>' + fmt.escape(relocation.note) + '</textarea></label>' +
+      (readOnly ? '<p class="ep-relocation__hint">Only a Site Engineer can fill in and send this ' +
+        'request -- everyone else can open it to see what it asks for.</p>' : '') +
       (relocation.error ? '<p class="ep-issues__wizard-error" role="alert">' + fmt.escape(relocation.error) + '</p>' : '') +
       '<div class="ep-issues__wizard-actions">' +
-        '<button type="button" class="ep-issues__button" data-relocation-action="close">Cancel</button>' +
-        '<button type="submit" class="ep-issues__button ep-issues__button--primary">Review request</button>' +
+        '<button type="button" class="ep-issues__button" data-relocation-action="close">' +
+          (readOnly ? "Close" : "Cancel") + '</button>' +
+        (readOnly ? '' : '<button type="submit" class="ep-issues__button ep-issues__button--primary">Review request</button>') +
       '</div></form>';
   }
 
@@ -510,6 +527,7 @@
       const form = ev.target.closest("[data-relocation-form]");
       if (!form) return;
       ev.preventDefault();
+      if (relocation.readOnly) return;
       const fromCode = form.fromCode.value.trim();
       const toCode = form.toCode.value.trim();
       if (!fromCode || !toCode) return;
@@ -537,6 +555,7 @@
         return;
       }
       if (action === "submit") {
+        if (relocation.readOnly) return;
         relocation.submitting = true;
         relocation.error = null;
         renderRelocationForm();

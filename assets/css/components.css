@@ -659,20 +659,20 @@
    a value that grows or shrinks: `flex: 1` off that class squeezed it to "Clear / view" on
    two lines once the filters beside it took the width their own labels need. */
 .ep-filterbar > [data-overview-clear-view] { flex: 0 0 auto; white-space: nowrap; }
-/* Site Engineer only, and `hidden` for everyone else -- so for every other role this never
-   takes a flex/grid slot at all. When it IS shown, it spans its own full-width row rather than
-   taking a slot in the fixed 6-column desktop grid below, so it never disturbs the carefully
-   tuned widths of the five filters and Clear view that grid was sized for. */
+/* Visible to every role now, sitting right after the Plant filter in the same row (see the
+   7-column desktop grid below) -- it used to be Site Engineer only and span its own row, but
+   every role can open and read this now, so it takes a normal slot like any other filter. */
 .ep-filterbar > .ep-filter__relocate { flex: 0 0 auto; white-space: nowrap; }
 @media (min-width: 1200px) {
   .ep-filterbar {
     display: grid;
     grid-template-columns:
-      minmax(170px, 1.2fr)
-      minmax(180px, 1.4fr)
-      minmax(160px, 1.1fr)
-      minmax(175px, 1.2fr)
-      minmax(225px, 1.3fr)
+      minmax(150px, 1.1fr)
+      minmax(84px, auto)
+      minmax(170px, 1.3fr)
+      minmax(150px, 1fr)
+      minmax(165px, 1.1fr)
+      minmax(210px, 1.2fr)
       minmax(112px, auto);
     gap: 8px;
     align-items: stretch;
@@ -688,9 +688,10 @@
     padding: 8px 10px;
   }
   .ep-filterbar > .ep-filter__relocate {
-    grid-column: 1 / -1;
-    width: auto;
-    justify-self: start;
+    width: 100%;
+    min-width: 0;
+    padding: 8px 10px;
+    font-size: var(--ep-fs-sm);
   }
   .ep-filterbar .ep-filter-combo,
   .ep-filterbar .ep-filter__select,
