@@ -108,18 +108,6 @@
           </svg>
           <span class="ep-nav-item__label">Dashboard</span>
         </button>
-        <!-- Health — simple top-level nav item. A direct shortcut to the Site Issues register
-             for every plant: the same page the "Health" section of Info & Health shows, just
-             reached in one click instead of opening Info & Health and switching to its Health
-             tab. Visible to every role (every role can already reach this page one way or
-             another), so it carries no `hidden` attribute and no role-visibility wiring. -->
-        <button class="ep-nav-item ep-nav-item--top" type="button" data-nav="health">
-          <svg class="ep-nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8Z"></path>
-            <path d="M3.5 12h4l2-4 2.5 7 2-4h6.5"></path>
-          </svg>
-          <span class="ep-nav-item__label">Health</span>
-        </button>
         <!-- Overview — expandable group -->
         <div class="ep-nav-group" data-nav-group="views">
           <button class="ep-nav-group__toggle" type="button">
@@ -135,7 +123,7 @@
           <div class="ep-nav-group__body">
             <div class="ep-nav-details-row" data-nav-details-row="view">
               <button class="ep-nav-item ep-nav-item--sub" type="button" data-nav="view:details">
-                <span class="ep-nav-item__label">Info &amp; Health</span>
+                <span class="ep-nav-item__label">Info</span>
               </button>
               <button class="ep-nav-chevron ep-nav-details-toggle" type="button" data-details-toggle="view" aria-expanded="false" aria-label="Show or hide Info sections" title="Show or hide sections">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
@@ -152,6 +140,13 @@
                 <span class="ep-nav-item__label">BOM</span>
               </button>
             </div>
+            <!-- Health — its own page, right below Info: same route-handling code as Design/MDL
+                 etc. above (view:details:<detailSection>), just landing on the Health section
+                 instead of a detail tab. The in-page Info/Health switcher pills are hidden via
+                 CSS now that the sidebar is the only way to switch between them. -->
+            <button class="ep-nav-item ep-nav-item--sub" type="button" data-nav="view:details:health">
+              <span class="ep-nav-item__label">Health</span>
+            </button>
             <button class="ep-nav-item ep-nav-item--sub" type="button" data-nav="view:pm">
               <span class="ep-nav-item__label">Preventive Maintenance</span>
             </button>
@@ -317,6 +312,9 @@
                   <div class="ep-filter-combo__panel" data-plant-filter-panel></div>
                 </div>
               </div>
+              <!-- Site Engineer only (toggled by role in overview.js): self-report that they are
+                   moving to a different plant, for an O&M Head or Assignee to confirm. -->
+              <button type="button" class="ep-issues__button ep-filter__relocate" data-request-relocation hidden>Request plant change</button>
               <label class="ep-filter">
                 <span class="ep-filter__label">Health</span>
                 <select class="ep-filter__select" data-filter="health" aria-label="Filter by plant condition">
@@ -387,6 +385,7 @@
           </section>
           <div class="ep-inverter-health" data-inverter-health hidden></div>
           <div class="ep-string-health" data-string-health hidden></div>
+          <div data-relocation-request-host></div>
 
           <!-- ═════════════ PORTFOLIO INFO & HEALTH ═════════════ -->
           <section class="ep-tab-view" data-tab-view="info-health">
@@ -418,11 +417,6 @@
               aria-labelledby="view-health-tab" data-view-section-panel="health" hidden>
               <div data-issues-host></div>
             </section>
-          </section>
-
-          <!-- ═════════════ HEALTH (standalone shortcut, all plants, no Info/Health switcher) ═════════════ -->
-          <section class="ep-tab-view" data-tab-view="health-tab">
-            <div data-health-tab-host></div>
           </section>
 
           <section class="ep-tab-view" data-tab-view="pm-overview">

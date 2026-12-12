@@ -412,6 +412,148 @@
     });
     // The period on screen has just been loaded; reading it again here would be the same
     // request twice on every sign-in.
+
+    // Site Engineer only: "I'm moving to a different plant" is their own, so only they get the
+    // button -- every other role already sees and edits this on the Site Engineer and Security
+    // page directly.
+    const relocateBtn = document.querySelector("[data-request-relocation]");
+    if (relocateBtn) {
+      const user = global.Solar91PortalAPI && global.Solar91PortalAPI.currentUser
+        ? global.Solar91PortalAPI.currentUser() : null;
+      relocateBtn.hidden = !user || user.role !== "Site Engineer";
+      relocateBtn.addEventListener("click", openRelocationForm);
+      wireRelocationForm();
+    }
+  }
+
+  // ─── Site Engineer relocation request ──────────────────────────────
+  // A Site Engineer reports the plant they are currently on and the plant they are moving to;
+  // an O&M Head or Assignee reviews and confirms it from the Site Engineer and Security page,
+  // which then tries to carry their matching register entry across automatically (see
+  // app/relocation/router.py). This never changes who the account itself is assigned to.
+  let relocation = { open: false, step: "form", fromCode: "", toCode: "", note: "", submitting: false, error: null };
+
+  function relocationHost() { return document.querySelector("[data-relocation-request-host]"); }
+
+  function closeRelocationForm() {
+    relocation = { open: false, step: "form", fromCode: "", toCode: "", note: "", submitting: false, error: null };
+    renderRelocationForm();
+  }
+
+  function openRelocationForm() {
+    relocation = { open: true, step: "form", fromCode: "", toCode: "", note: "", submitting: false, error: null };
+    renderRelocationForm();
+  }
+
+  function renderRelocationFormFields() {
+    return '<form data-relocation-form>' +
+      '<label class="ep-issues__wizard-field">Current plant code' +
+        '<input type="text" name="fromCode" maxlength="80" value="' + fmt.escape(relocation.fromCode) +
+        '" placeholder="e.g. ABH01" autocomplete="off" required></label>' +
+      '<label class="ep-issues__wizard-field">New plant code' +
+        '<input type="text" name="toCode" maxlength="80" value="' + fmt.escape(relocation.toCode) +
+        '" placeholder="e.g. DDS01" autocomplete="off" required></label>' +
+      '<label class="ep-issues__wizard-field">Note (optional)' +
+        '<textarea name="note" maxlength="1000" rows="3" placeholder="Anything the reviewer should know">' +
+        fmt.escape(relocation.note) + '</textarea></label>' +
+      (relocation.error ? '<p class="ep-issues__wizard-error" role="alert">' + fmt.escape(relocation.error) + '</p>' : '') +
+      '<div class="ep-issues__wizard-actions">' +
+        '<button type="button" class="ep-issues__button" data-relocation-action="close">Cancel</button>' +
+        '<button type="submit" class="ep-issues__button ep-issues__button--primary">Review request</button>' +
+      '</div></form>';
+  }
+
+  function renderRelocationReview() {
+    return '<div class="ep-relocation__review">' +
+      '<p>Move from <strong>' + fmt.escape(relocation.fromCode.toUpperCase()) + '</strong> to <strong>' +
+        fmt.escape(relocation.toCode.toUpperCase()) + '</strong>?</p>' +
+      (relocation.note ? '<p class="ep-relocation__note">“' + fmt.escape(relocation.note) + '”</p>' : '') +
+      '<p class="ep-relocation__hint">An O&M Head or Assignee will confirm this before your entry ' +
+        'moves on the Site Engineer and Security register.</p>' +
+      (relocation.error ? '<p class="ep-issues__wizard-error" role="alert">' + fmt.escape(relocation.error) + '</p>' : '') +
+      '<div class="ep-issues__wizard-actions">' +
+        '<button type="button" class="ep-issues__button" data-relocation-action="back"' +
+          (relocation.submitting ? " disabled" : "") + '>Back</button>' +
+        '<button type="button" class="ep-issues__button ep-issues__button--primary" data-relocation-action="submit"' +
+          (relocation.submitting ? " disabled" : "") + '>' + (relocation.submitting ? "Sending…" : "Confirm and send") +
+        '</button>' +
+      '</div></div>';
+  }
+
+  function renderRelocationForm() {
+    const host = relocationHost();
+    if (!host) return;
+    if (!relocation.open) { host.innerHTML = ""; return; }
+    const reviewing = relocation.step === "review";
+    host.innerHTML =
+      '<div class="ep-issues__overlay" data-relocation-overlay>' +
+        '<button type="button" class="ep-issues__backdrop" data-relocation-action="close" aria-label="Close"></button>' +
+        '<aside class="ep-issues__drawer" role="dialog" aria-modal="true" aria-labelledby="relocation-drawer-title">' +
+          '<header class="ep-issues__drawer-head"><div><p>Plant change</p>' +
+            '<h2 id="relocation-drawer-title">' + (reviewing ? "Confirm your request" : "Request a plant change") +
+            '</h2></div>' +
+            '<button type="button" class="ep-issues__drawer-x" data-relocation-action="close" aria-label="Close">×</button>' +
+          '</header>' +
+          '<div class="ep-issues__drawer-content">' +
+            (reviewing ? renderRelocationReview() : renderRelocationFormFields()) +
+          '</div>' +
+        '</aside>' +
+      '</div>';
+    const firstField = host.querySelector('[name="fromCode"]');
+    if (firstField) firstField.focus();
+  }
+
+  function wireRelocationForm() {
+    const host = relocationHost();
+    if (!host) return;
+    host.addEventListener("submit", (ev) => {
+      const form = ev.target.closest("[data-relocation-form]");
+      if (!form) return;
+      ev.preventDefault();
+      const fromCode = form.fromCode.value.trim();
+      const toCode = form.toCode.value.trim();
+      if (!fromCode || !toCode) return;
+      if (fromCode.toUpperCase() === toCode.toUpperCase()) {
+        relocation.error = "Choose a different plant to move to.";
+        renderRelocationForm();
+        return;
+      }
+      relocation.fromCode = fromCode;
+      relocation.toCode = toCode;
+      relocation.note = form.note.value.trim();
+      relocation.error = null;
+      relocation.step = "review";
+      renderRelocationForm();
+    });
+    host.addEventListener("click", (ev) => {
+      const actionEl = ev.target.closest("[data-relocation-action]");
+      const action = actionEl ? actionEl.getAttribute("data-relocation-action") : null;
+      if (!action) return;
+      if (action === "close") { closeRelocationForm(); return; }
+      if (action === "back") {
+        relocation.step = "form";
+        relocation.error = null;
+        renderRelocationForm();
+        return;
+      }
+      if (action === "submit") {
+        relocation.submitting = true;
+        relocation.error = null;
+        renderRelocationForm();
+        global.Solar91PortalAPI.request("/api/relocation-requests", {
+          method: "POST",
+          body: { from_site_code: relocation.fromCode, to_site_code: relocation.toCode, note: relocation.note || null }
+        }).then(() => {
+          closeRelocationForm();
+          overviewNotice("Request sent. An O&M Head or Assignee will confirm it.");
+          setTimeout(() => overviewNotice(""), 6000);
+        }).catch((error) => {
+          relocation.submitting = false;
+          relocation.error = (error && error.message) || "Could not send the request. Try again.";
+          renderRelocationForm();
+        });
+      }
+    });
   }
 
   // ─── Inverters ───────────────────────────────────────────────────────

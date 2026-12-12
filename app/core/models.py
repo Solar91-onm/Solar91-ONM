@@ -152,6 +152,35 @@ class UserPlantAssignment(Base):
     __table_args__ = (Index("ix_user_plant_assignments_plant", "plant_id"),)  # database/migrations/036
 
 
+class PlantRelocationRequest(Base, TimestampMixin):
+    """A Site Engineer's self-reported "I'm moving to a different plant" request.
+
+    They type the plant they are currently on and the plant they are moving to; an O&M Head or
+    Assignee reviews it from the Site Engineer and Security page. Confirming does not touch
+    ``user_plant_assignments`` (account access) -- it only tries to carry the matching entry in
+    the FROM plant's ``security_contacts.site_engineers`` register over to the TO plant, the same
+    directory move the "Move" button already performs by hand, so the register reflects it without
+    anyone having to retype it.
+    """
+
+    __tablename__ = "plant_relocation_requests"
+    id: Mapped[uuid.UUID] = uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    from_site_code: Mapped[str] = mapped_column(String(80), nullable=False)
+    to_site_code: Mapped[str] = mapped_column(String(80), nullable=False)
+    note: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision_note: Mapped[str | None] = mapped_column(Text)
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'confirmed', 'rejected')",
+            name="ck_plant_relocation_requests_status",
+        ),
+        Index("ix_plant_relocation_requests_status_created", "status", "created_at"),
+    )
+
 
 
 

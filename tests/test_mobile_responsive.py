@@ -167,9 +167,9 @@ def scope_to_plant(db, user, code=PLANT_CODE, role="Site Engineer") -> None:
 # a skip rather than as a false pass.
 ROUTES = [
     ("Dashboard", "nav", "overview"),
-    ("Info & Health", "view", ("details", None)),
-    ("Info & Health · Info", "view", ("details", "info")),
-    ("Info & Health · Health (site issues)", "view", ("details", "health")),
+    ("Info", "view", ("details", None)),
+    ("Info (explicit info section)", "view", ("details", "info")),
+    ("Health (site issues)", "view", ("details", "health")),
     ("Design/MDL", "view", ("details", "design-mdl")),
     ("Liasoning", "view", ("details", "liasoning")),
     ("BOM", "view", ("details", "bom")),

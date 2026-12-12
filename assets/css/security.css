@@ -180,6 +180,84 @@
 .ep-security__notice.is-error { color: var(--ep-red); }
 .ep-security__notice[hidden] { display: none; }
 
+/* A Site Engineer's self-reported "I'm moving to a different plant" requests, awaiting
+   confirmation by an O&M Head or Assignee. Shown above the register, not inside it, so it never
+   has to share a row with a person who hasn't moved yet. */
+.ep-security__relocation-card { margin-bottom: 16px; }
+.ep-security__relocation-title {
+  margin: 0;
+  padding: 14px 18px;
+  font-size: var(--ep-fs-base);
+  font-weight: 700;
+  color: var(--ep-text-strong);
+  border-bottom: 1px solid var(--ep-border-soft);
+}
+.ep-security__relocation-status {
+  margin: 0;
+  padding: 14px 18px;
+  font-size: var(--ep-fs-sm);
+  color: var(--ep-text-muted);
+}
+.ep-security__relocation-status.is-error { color: var(--ep-red); }
+.ep-security__relocation-status button {
+  margin-left: 8px;
+  border: 0;
+  background: none;
+  color: var(--ep-accent-strong);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.ep-security__relocation-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ep-security__relocation-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--ep-border-soft);
+  font-size: var(--ep-fs-sm);
+}
+.ep-security__relocation-item:last-child { border-bottom: 0; }
+.ep-security__relocation-info { color: var(--ep-text-strong); }
+.ep-security__relocation-note {
+  margin-top: 4px;
+  color: var(--ep-text-muted);
+  font-style: italic;
+}
+.ep-security__relocation-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+}
+.ep-security__relocation-confirm, .ep-security__relocation-reject {
+  padding: 6px 14px;
+  border-radius: 6px;
+  font: inherit;
+  font-size: var(--ep-fs-xs);
+  font-weight: 650;
+  cursor: pointer;
+}
+.ep-security__relocation-confirm {
+  border: 1px solid var(--ep-accent-strong);
+  background: var(--ep-accent-strong);
+  color: #fff;
+}
+.ep-security__relocation-reject {
+  border: 1px solid var(--ep-border);
+  background: var(--ep-bg);
+  color: var(--ep-text-strong);
+}
+.ep-security__relocation-confirm[disabled], .ep-security__relocation-reject[disabled] {
+  opacity: 0.6;
+  cursor: default;
+}
+
 /* Moving a person to another plant: selection first, then a plant and a confirm naming both
    codes. Deliberately not drag and drop -- a drag across a long register mis-drops. */
 .ep-security__move-open {

@@ -2032,7 +2032,10 @@ def test_plant_and_view_sub_pages_are_the_live_pages_only():
     assert re.findall(r'id:\s*"([a-z-]+)"', view_section) == [
         "details", "pm", "washing", "movable-assets"
     ]
-    assert '{ id: "details",         label: "Info & Health" }' in view_section
+    # The portfolio-wide Overview group's combined "details" page now has its own sidebar entry
+    # labeled "Info" (Health gets its own separate sidebar entry below it) -- unlike the per-plant
+    # page above, which keeps the single merged "Info & Health" label untouched.
+    assert '{ id: "details",         label: "Info" }' in view_section
     page = TEMPLATE.read_text(encoding="utf-8")
     for dead in ("asset-warranty", "data-asset-warranty-host", "Solar91PortalAssetWarranty"):
         assert dead not in nav, dead
@@ -2043,41 +2046,38 @@ def test_plant_and_view_sub_pages_are_the_live_pages_only():
     assert "/api/asset-warranty" not in register
 
 
-def test_portfolio_info_health_uses_two_sections_and_keeps_health_deep_links():
+def test_portfolio_info_health_has_separate_info_and_health_sidebar_entries():
+    """Info and Health are two independent sidebar entries inside Overview (Health sits right
+    below Info), not one combined page with an in-page switcher. Under the hood both still land
+    on the same "details" view-sub page/panels (reusing the Design/MDL-style
+    view:details:<section> routing and the existing site-issues/plants-table rendering), but the
+    old in-page Info/Health toggle is hidden now that the sidebar is the only way to switch."""
     nav = (PORTAL_ASSETS / "js" / "navigation.js").read_text(encoding="utf-8")
     page = TEMPLATE.read_text(encoding="utf-8")
     styles = (PORTAL_ASSETS / "css" / "components.css").read_text(encoding="utf-8")
     assert 'data-tab-view="info-health"' in page
     assert 'data-view-section-item="info"' in page
     assert 'data-view-section-item="health"' in page
-    assert 'aria-expanded="false" data-view-section="info"' in page
-    assert 'aria-expanded="false" data-view-section="health"' in page
     assert 'data-view-section-panel="info" hidden' in page
     assert '</div>\n            <section class="ep-view-section-panel" role="region" id="view-info-panel"' in page
     assert '</section>\n            <section class="ep-view-section-panel" role="region" id="view-health-panel"' in page
-    assert 'infoHealthOpen: { info: false, health: false }' in nav
-    assert page.count('class="ep-view-section-switcher__chevron"') == 2
-    disclosure_styles = styles[
-        styles.index(".ep-view-section-switcher {"):styles.index(".ep-view-section-panel[hidden]")]
-    # The switcher is a horizontal tab bar: a flex row on a shared bottom border, with the open
-    # section marked by an underline rather than a rotating chevron. It replaced a two-column grid
-    # of disclosure buttons, so the grid rules and the 760px single-column fallback are gone --
-    # a flex row needs neither. What the test guards is unchanged: both sections are reachable,
-    # each is targeted by [data-view-section] rather than a bare button rule, and a hidden section
-    # stays hidden.
-    assert "display: flex;" in disclosure_styles
-    assert "border-bottom: 2px solid var(--ep-border);" in disclosure_styles
-    assert ".ep-view-section-switcher button {" not in disclosure_styles
-    assert ".ep-view-section-switcher button[data-view-section]" in disclosure_styles
-    assert ".ep-view-section-switcher button[data-view-section][hidden]" in disclosure_styles
-    assert '.ep-view-section-switcher button[data-view-section][aria-expanded="true"]::after' in disclosure_styles
-    assert ".ep-view-section-switcher__chevron {\n  display: none;\n}" in disclosure_styles
-    assert "button.hidden = !showSections;" in nav
-    # Info and Health are exclusive TABS, not independent disclosures: exactly one is open, the
-    # clicked one opens and the other closes, and clicking the already-open tab is a no-op.
-    assert "if (navState.infoHealthOpen[section]) return;" in nav
-    assert "navState.infoHealthOpen[section] = true;" in nav
-    assert "navState.infoHealthOpen[otherSection] = false;" in nav
+    # The sidebar's Overview group: "Info" keeps its own Design/MDL/Liasoning/BOM sub-menu, and a
+    # new flat "Health" entry sits right after it (no nested sub-menu of its own), ahead of
+    # Preventive Maintenance -- not a standalone top-level item outside the Overview group.
+    assert '<span class="ep-nav-item__label">Info</span>' in page
+    overview_body = page[page.index('data-nav-group="views"'):page.index('data-nav-group="plants"')]
+    assert 'data-nav="view:details">' in overview_body
+    assert 'data-nav="view:details:health">' in overview_body
+    assert overview_body.index('data-nav="view:details">') < overview_body.index('data-nav="view:details:health">')
+    assert overview_body.index('data-nav="view:details:health">') < overview_body.index('data-nav="view:pm">')
+    assert '<span class="ep-nav-item__label">Health</span>' in overview_body
+    # No standalone top-level "Health" nav item next to Dashboard.
+    assert 'data-nav="health"' not in page
+    assert '"health-tab"' not in nav
+    assert 'data-health-tab-host' not in page
+    # The in-page Info/Health switcher pills are hidden -- the sidebar is now the only switch.
+    assert '.ep-view-section-switcher {\n  /* Info and Health are now two separate sidebar entries' in styles
+    assert 'display: none;' in styles[styles.index(".ep-view-section-switcher {"):styles.index(".ep-view-section-switcher {") + 400]
     assert 'return ["plants-table", "site-issues"];' in nav
     assert 'data-nav="view:health"' not in page
     assert 'if (pageId === "health") {' in nav

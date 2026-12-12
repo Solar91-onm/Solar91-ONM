@@ -659,6 +659,11 @@
    a value that grows or shrinks: `flex: 1` off that class squeezed it to "Clear / view" on
    two lines once the filters beside it took the width their own labels need. */
 .ep-filterbar > [data-overview-clear-view] { flex: 0 0 auto; white-space: nowrap; }
+/* Site Engineer only, and `hidden` for everyone else -- so for every other role this never
+   takes a flex/grid slot at all. When it IS shown, it spans its own full-width row rather than
+   taking a slot in the fixed 6-column desktop grid below, so it never disturbs the carefully
+   tuned widths of the five filters and Clear view that grid was sized for. */
+.ep-filterbar > .ep-filter__relocate { flex: 0 0 auto; white-space: nowrap; }
 @media (min-width: 1200px) {
   .ep-filterbar {
     display: grid;
@@ -681,6 +686,11 @@
     width: 100%;
     min-width: 0;
     padding: 8px 10px;
+  }
+  .ep-filterbar > .ep-filter__relocate {
+    grid-column: 1 / -1;
+    width: auto;
+    justify-self: start;
   }
   .ep-filterbar .ep-filter-combo,
   .ep-filterbar .ep-filter__select,
@@ -2112,10 +2122,10 @@
 .ep-ih__settings input { width: 100px; }
 .ep-ih__save-status { min-height: 18px; margin: 10px 18px; color: var(--ep-accent-strong); font-size: var(--ep-fs-sm); }
 .ep-view-section-switcher {
-  display: flex;
-  gap: 0;
-  margin-bottom: var(--ep-s-4);
-  border-bottom: 2px solid var(--ep-border);
+  /* Info and Health are now two separate sidebar entries (Overview > Info, Overview > Health),
+     so the in-page toggle between them is no longer shown -- each is reached directly, not
+     switched to from within a shared page. */
+  display: none;
 }
 .ep-view-section-item {
   flex: 0 0 auto;
@@ -2449,3 +2459,8 @@ th.num .ep-sort { justify-content: center; }
     .ep-metrics > .ep-metric--placeholder .ep-generation__stat + .ep-generation__stat { padding-left: 12px; }
   }
 }
+
+/* Site Engineer's "Request a plant change" review step (overview.js, data-relocation-overlay) */
+.ep-relocation__review p { margin: 0 0 10px; font-size: var(--ep-fs-sm); color: var(--ep-text-strong); }
+.ep-relocation__note { font-style: italic; color: var(--ep-text-muted); }
+.ep-relocation__hint { font-size: var(--ep-fs-xs) !important; color: var(--ep-text-faint) !important; }

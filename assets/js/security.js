@@ -24,6 +24,12 @@
   // guard, and their index in that plant's array. Null when no move is being set up.
   var moving = null;
   var movePending = false;
+  // A Site Engineer's self-reported "I'm moving to a different plant" requests, awaiting
+  // confirmation by an O&M Head or Assignee -- the same people who can edit this register.
+  var relocationRequests = [];
+  var relocationLoading = false;
+  var relocationError = "";
+  var relocationBusy = Object.create(null);
 
   function canEdit() {
     // Editing the register is gated the same as moving a person between plants: the O&M Head and
@@ -40,6 +46,102 @@
     var user = api && api.currentUser ? api.currentUser() : null;
     var role = user && user.role;
     return role === "O&M Head" || role === "Assignee";
+  }
+
+  function loadRelocationRequests(container) {
+    if (!canEdit()) { relocationRequests = []; return; }
+    relocationLoading = true;
+    relocationError = "";
+    api.request("/api/relocation-requests").then(function (rows) {
+      relocationLoading = false;
+      relocationRequests = rows || [];
+      render(container);
+    }).catch(function (error) {
+      relocationLoading = false;
+      relocationError = (error && error.message) || "Could not load relocation requests.";
+      render(container);
+    });
+  }
+
+  function relocationRequestsHTML() {
+    if (!canEdit()) return "";
+    if (!relocationLoading && !relocationError && !relocationRequests.length) return "";
+    var body;
+    if (relocationLoading) {
+      body = '<p class="ep-security__relocation-status">Loading…</p>';
+    } else if (relocationError) {
+      body = '<p class="ep-security__relocation-status is-error" role="alert">' + fmt.escape(relocationError) +
+        ' <button type="button" data-relocation-retry>Try again</button></p>';
+    } else {
+      body = '<ul class="ep-security__relocation-list">' + relocationRequests.map(function (req) {
+        var busy = !!relocationBusy[req.id];
+        return '<li class="ep-security__relocation-item">' +
+          '<div class="ep-security__relocation-info">' +
+            '<strong>' + fmt.escape(req.userName || "Someone") + '</strong> wants to move from ' +
+            '<strong>' + fmt.escape(req.fromSiteCode) + '</strong> to <strong>' + fmt.escape(req.toSiteCode) +
+            '</strong>' +
+            (req.note ? '<div class="ep-security__relocation-note">“' + fmt.escape(req.note) + '”</div>' : "") +
+          '</div>' +
+          '<div class="ep-security__relocation-actions">' +
+            '<button type="button" class="ep-security__relocation-confirm" data-relocation-confirm="' +
+              fmt.escape(req.id) + '"' + (busy ? " disabled" : "") + '>' +
+              (busy ? "Working…" : "Confirm") + '</button>' +
+            '<button type="button" class="ep-security__relocation-reject" data-relocation-reject="' +
+              fmt.escape(req.id) + '"' + (busy ? " disabled" : "") + '>Reject</button>' +
+          '</div>' +
+        '</li>';
+      }).join("") + '</ul>';
+    }
+    return '<div class="ep-pt__card ep-security__relocation-card">' +
+      '<h2 class="ep-security__relocation-title">Pending relocation requests</h2>' + body +
+    '</div>';
+  }
+
+  function confirmRelocationRequest(container, id) {
+    if (relocationBusy[id]) return;
+    relocationBusy[id] = true;
+    render(container);
+    api.request("/api/relocation-requests/" + id + "/confirm", { method: "POST", body: {} })
+      .then(function (result) {
+        delete relocationBusy[id];
+        relocationRequests = relocationRequests.filter(function (req) { return req.id !== id; });
+        render(container);
+        var decisionNote = result && result.decisionNote;
+        showNotice(container, decisionNote ? "Confirmed, but: " + decisionNote :
+          "Confirmed. The register has been updated.", false);
+        // The register entry (if one moved) is stored; the cached plant list the rest of the
+        // portal reads must not stay stale, mirroring the existing manual "Move" button.
+        api.plants(true).then(function (rows) {
+          plants = rows.slice().sort(function (a, b) { return a.siteCode.localeCompare(b.siteCode); });
+          render(container);
+        }).catch(function (error) {
+          showNotice(container, "Confirmed, but other portal views could not refresh: " +
+            ((error && error.message) || "please reload the page."), true);
+        });
+      }).catch(function (error) {
+        delete relocationBusy[id];
+        render(container);
+        showNotice(container, "Could not confirm this request: " +
+          ((error && error.message) || "please try again."), true);
+      });
+  }
+
+  function rejectRelocationRequest(container, id) {
+    if (relocationBusy[id]) return;
+    relocationBusy[id] = true;
+    render(container);
+    api.request("/api/relocation-requests/" + id + "/reject", { method: "POST", body: {} })
+      .then(function () {
+        delete relocationBusy[id];
+        relocationRequests = relocationRequests.filter(function (req) { return req.id !== id; });
+        render(container);
+        showNotice(container, "Request rejected.", false);
+      }).catch(function (error) {
+        delete relocationBusy[id];
+        render(container);
+        showNotice(container, "Could not reject this request: " +
+          ((error && error.message) || "please try again."), true);
+      });
   }
 
   function blankContact() {
@@ -461,6 +563,7 @@
           (editable || canMove() ? '<button type="button" class="ep-pt__edit ep-security__open" data-security-open-edit' +
             '>Edit register</button>' : "") +
         '</div>' +
+        relocationRequestsHTML() +
         '<div class="ep-pt__card">' +
           '<div class="ep-security__notice' + (noticeIsError ? " is-error" : "") +
             '" role="' + (noticeIsError ? "alert" : "status") + '"' +
@@ -931,6 +1034,19 @@
         return;
       }
       if (event.target.closest("[data-security-retry]")) show(container);
+      var relocConfirm = event.target.closest("[data-relocation-confirm]");
+      if (relocConfirm) {
+        confirmRelocationRequest(container, relocConfirm.getAttribute("data-relocation-confirm"));
+        return;
+      }
+      var relocReject = event.target.closest("[data-relocation-reject]");
+      if (relocReject) {
+        rejectRelocationRequest(container, relocReject.getAttribute("data-relocation-reject"));
+        return;
+      }
+      if (event.target.closest("[data-relocation-retry]")) {
+        loadRelocationRequests(container);
+      }
     });
     container.addEventListener("keydown", function (event) {
       if (event.key === "Escape" && editing) closeEditor(container);
@@ -945,6 +1061,7 @@
         return a.siteCode.localeCompare(b.siteCode);
       });
       render(container);
+      loadRelocationRequests(container);
     }).catch(function (error) {
       container.innerHTML = '<div class="ep-pt__error">Could not load security contacts. ' +
         fmt.escape((error && error.message) || "Please try again.") +
