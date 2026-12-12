@@ -490,6 +490,26 @@ def test_head_bulk_unlock_is_inside_manage_schedule_and_uses_its_own_month(chrom
         page.wait_for_function("calls.some(call=>call.url.includes('/bulk-grant-options'))")
         assert dialog.locator('[data-ed-bulk-period]').input_value()=='2026-11'
         assert dialog.locator('[data-ed-bulk-row]').count()==2
+
+        # The search narrows the list in place. A `display:flex!important` on the rows used to
+        # beat the `hidden` attribute this sets, so every row stayed on screen while the count
+        # above the list reported the filtered number -- hence "the search does nothing".
+        dialog.locator('[data-ed-bulk-search]').fill('Plant Two')
+        assert dialog.locator('[data-ed-bulk-check][value="b2"]').is_visible()
+        assert not dialog.locator('[data-ed-bulk-check][value="a2"]').is_visible()
+        assert '1 shown' in dialog.locator('[data-ed-bulk-count]').inner_text()
+
+        # Select-all takes exactly what the search left on screen, not the whole list.
+        dialog.get_by_role('button',name='Select all 1 shown').click()
+        assert dialog.locator('[data-ed-bulk-check][value="b2"]').is_checked()
+        assert not dialog.locator('[data-ed-bulk-check][value="a2"]').is_checked()
+
+        # Widening the search brings the other row back: every eligible activity stays in the
+        # markup, so this is a re-show rather than a re-render.
+        dialog.locator('[data-ed-bulk-search]').fill('')
+        assert dialog.locator('[data-ed-bulk-check][value="a2"]').is_visible()
+        assert '2 shown' in dialog.locator('[data-ed-bulk-count]').inner_text()
+
         dialog.locator('[data-ed-bulk-check][value="a2"]').check()
         dialog.locator('[data-ed-bulk-check][value="b2"]').check()
         dialog.locator('[data-ed-bulk-reason]').fill('Testing authorization')

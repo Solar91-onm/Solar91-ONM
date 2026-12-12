@@ -156,6 +156,13 @@
 .s91pm-editor-bulk>p{margin:8px 0}
 .s91pm-editor-bulk .s91pm-editor-bulk-list{max-height:280px;overflow:auto;border:1px solid #dce5df;border-radius:6px;margin:8px 0}
 .s91pm-editor-bulk-row{display:flex!important;align-items:center;gap:10px!important;min-height:48px;padding:6px 10px;border-bottom:1px solid #e6ece8;cursor:pointer;font-weight:400!important}
+.s91pm-editor-bulk-actions{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px}
+.s91pm-editor-bulk-actions button{flex:0 0 auto}
+/* The search box filters this list by setting `hidden` on the rows that do not match, and the
+   `display:flex!important` above beats the browser's own `[hidden]{display:none}` -- which left
+   every one of the 381 rows on screen while the count above the list said "3 shown". An
+   important rule can only be answered by another one. */
+.s91pm-editor-bulk-row[hidden]{display:none!important}
 .s91pm-editor-bulk-row:last-child{border-bottom:0}
 .s91pm-editor-bulk-row input[type=checkbox]{width:20px;height:20px;min-height:20px;flex:none}
 .s91pm-editor-bulk-row span{display:grid;gap:2px;min-width:0}

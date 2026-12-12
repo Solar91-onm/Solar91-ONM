@@ -576,17 +576,32 @@
     const dirty=()=>Object.keys(draft).length>0;
     function close(){if(working)return;if(dirty()&&!global.confirm('Discard unsaved schedule changes?'))return;d.close();}
     d.addEventListener('cancel',ev=>{ev.preventDefault();close();});d.addEventListener('close',()=>{s.editorOpen=false;seq++;d.remove();if(active===s)planPoll(s);});
-    function renderBulk(){
+    // One definition of "eligible" and one of "matches the search", shared by the markup and by
+    // the select-all button, so the button can never act on a different set than the one on
+    // screen.
+    function bulkCandidates(){
+      return bulkRows.filter(activity=>activity.blocker&&['Scheduled','Returned'].includes(activity.status)&&activity.permission!=='Granted');
+    }
+    function bulkShown(){
       const byId=new Map(bulkPlants.map(plant=>[plant.id,plant]));
-      const candidates=bulkRows.filter(activity=>activity.blocker&&['Scheduled','Returned'].includes(activity.status)&&activity.permission!=='Granted');
       const query=bulkSearch.trim().toLowerCase();
-      const shown=candidates.filter(activity=>{
+      return bulkCandidates().filter(activity=>{
         const plant=byId.get(activity.plant_id);
         const text=[plant?.name,plant?.site_code,activity.equipment,activity.equipment_id,activity.date,
           activity.blocker?.equipment_id,activity.blocker?.date].join(' ').toLowerCase();
         return !query||text.includes(query);
       });
-      return `<details class="s91pm-editor-bulk" data-ed-bulk-panel ${bulkOpen?'open':''}><summary>Unlock multiple blocked activities</summary><p>O&amp;M Head one-time authorization for checked activities only. Dates and earlier activity statuses stay unchanged.</p><label>Activity month<input type="month" data-ed-bulk-period value="${e(bulkPeriod)}" ${working?'disabled':''}></label>${bulkError?`<p role="alert" class="s91pm-editor-message">${e(bulkError)} <button type="button" data-ed="bulk-retry">Refresh activities</button></p>`:''}${bulkMessage?`<p role="status" class="s91pm-editor-message">${e(bulkMessage)}</p>`:''}${bulkLoading?'<p role="status">Loading blocked activities…</p>':bulkLoaded?`<label>Search plant, code or equipment<input type="search" data-ed-bulk-search value="${e(bulkSearch)}" placeholder="Plant name, code or equipment"></label><p data-ed-bulk-count role="status">${shown.length} shown · ${candidates.length} eligible activities · ${bulkSelected.size} selected</p><div class="s91pm-editor-bulk-list">${shown.map(activity=>{const plant=byId.get(activity.plant_id),plantLabel=plant?`${plant.name} · ${plant.site_code}`:activity.plant_id;const searchText=[plantLabel,activity.equipment,activity.equipment_id,activity.date,activity.blocker.equipment_id,activity.blocker.date].join(' ').toLowerCase();return `<label class="s91pm-editor-bulk-row" data-ed-bulk-row data-search="${e(searchText)}"><input type="checkbox" data-ed-bulk-check value="${e(activity.id)}" ${bulkSelected.has(activity.id)?'checked':''} ${working?'disabled':''}><span><b>${e(plantLabel)} · ${e(activity.equipment_id)} · ${dlabel(activity.date)}</b><small>${e(activity.equipment)} · blocked by ${e(activity.blocker.equipment_id)} · ${dlabel(activity.blocker.date)}</small></span></label>`;}).join('')}</div><p class="s91pm-foot" data-ed-bulk-empty ${shown.length?'hidden':''}>No blocked activities match this search.</p><label>Reason for this batch<textarea data-ed-bulk-reason rows="3" maxlength="4000" placeholder="Why are these selected activities being authorized?">${e(bulkReason)}</textarea></label><p class="s91pm-foot" data-ed-bulk-limit hidden>Select no more than 200 activities per batch.</p><p class="s91pm-foot">Each authorization applies only to its selected activity.</p><button type="button" class="s91pm-primary" data-ed="bulk-grant" ${working||!bulkSelected.size||bulkSelected.size>200||!bulkReason.trim()?'disabled':''}>Authorize ${bulkSelected.size} selected activities</button><button type="button" data-ed="bulk-retry" ${working?'disabled':''}>Refresh activities</button>`:'<button type="button" data-ed="bulk-retry">Load blocked activities</button>'}</details>`;
+    }
+    function renderBulk(){
+      const byId=new Map(bulkPlants.map(plant=>[plant.id,plant]));
+      const candidates=bulkCandidates();
+      // Every eligible activity is in the markup; the ones the search excludes are marked
+      // `hidden` rather than left out. Typing then shows and hides rows that are already there
+      // (filterBulkRows), which keeps the caret in the search box -- and, because nothing was
+      // dropped, widening the search brings rows back instead of needing a full redraw.
+      const shown=bulkShown();
+      const shownIds=new Set(shown.map(activity=>activity.id));
+      return `<details class="s91pm-editor-bulk" data-ed-bulk-panel ${bulkOpen?'open':''}><summary>Unlock multiple blocked activities</summary><p>O&amp;M Head one-time authorization for checked activities only. Dates and earlier activity statuses stay unchanged.</p><label>Activity month<input type="month" data-ed-bulk-period value="${e(bulkPeriod)}" ${working?'disabled':''}></label>${bulkError?`<p role="alert" class="s91pm-editor-message">${e(bulkError)} <button type="button" data-ed="bulk-retry">Refresh activities</button></p>`:''}${bulkMessage?`<p role="status" class="s91pm-editor-message">${e(bulkMessage)}</p>`:''}${bulkLoading?'<p role="status">Loading blocked activities…</p>':bulkLoaded?`<label>Search plant, code or equipment<input type="search" data-ed-bulk-search value="${e(bulkSearch)}" placeholder="Plant name, code or equipment"></label><p data-ed-bulk-count role="status">${shown.length} shown · ${candidates.length} eligible activities · ${bulkSelected.size} selected</p><p class="s91pm-editor-bulk-actions"><button type="button" data-ed="bulk-select-shown" ${working||!shown.length?'disabled':''}>Select all ${shown.length} shown</button><button type="button" data-ed="bulk-clear-selection" ${working||!bulkSelected.size?'disabled':''}>Clear selection</button></p><div class="s91pm-editor-bulk-list">${candidates.map(activity=>{const plant=byId.get(activity.plant_id),plantLabel=plant?`${plant.name} · ${plant.site_code}`:activity.plant_id;const searchText=[plantLabel,activity.equipment,activity.equipment_id,activity.date,activity.blocker.equipment_id,activity.blocker.date].join(' ').toLowerCase();return `<label class="s91pm-editor-bulk-row" data-ed-bulk-row data-search="${e(searchText)}" ${shownIds.has(activity.id)?'':'hidden'}><input type="checkbox" data-ed-bulk-check value="${e(activity.id)}" ${bulkSelected.has(activity.id)?'checked':''} ${working?'disabled':''}><span><b>${e(plantLabel)} · ${e(activity.equipment_id)} · ${dlabel(activity.date)}</b><small>${e(activity.equipment)} · blocked by ${e(activity.blocker.equipment_id)} · ${dlabel(activity.blocker.date)}</small></span></label>`;}).join('')}</div><p class="s91pm-foot" data-ed-bulk-empty ${shown.length?'hidden':''}>No blocked activities match this search.</p><label>Reason for this batch<textarea data-ed-bulk-reason rows="3" maxlength="4000" placeholder="Why are these selected activities being authorized?">${e(bulkReason)}</textarea></label><p class="s91pm-foot" data-ed-bulk-limit hidden>Select no more than 200 activities per batch.</p><p class="s91pm-foot">Each authorization applies only to its selected activity.</p><button type="button" class="s91pm-primary" data-ed="bulk-grant" ${working||!bulkSelected.size||bulkSelected.size>200||!bulkReason.trim()?'disabled':''}>Authorize ${bulkSelected.size} selected activities</button><button type="button" data-ed="bulk-retry" ${working?'disabled':''}>Refresh activities</button>`:'<button type="button" data-ed="bulk-retry">Load blocked activities</button>'}</details>`;
     }
     function renderWaivers(){
       const rows=wvRows.map(w=>`<li class="s91pm-editor-waiver-row"><span><b>${e(dlabel(w.from))} – ${e(dlabel(w.to))}</b><small>${e(w.reason||'No reason recorded')}${w.set_by?' · '+e(w.set_by):''}${w.set_at?' · '+e(w.set_at):''}</small></span><button type="button" data-ed="wv-remove" data-wv-from="${e(w.from)}" data-wv-to="${e(w.to)}" ${working?'disabled':''}>Remove</button></li>`).join('');
@@ -734,6 +749,22 @@
         draw();return;
       }
       if(action==='bulk-retry'){if(!working&&!bulkLoading)await readBulk();return;}
+      if(action==='bulk-select-shown'){
+        // Acts on exactly what the search has left on screen. The 200-per-batch limit is the
+        // server's, so stop there rather than letting someone tick past it and be refused.
+        if(working)return;
+        const shown=bulkShown();
+        for(const activity of shown){
+          if(bulkSelected.size>=200&&!bulkSelected.has(activity.id))break;
+          bulkSelected.add(activity.id);
+        }
+        const picked=shown.filter(activity=>bulkSelected.has(activity.id)).length;
+        bulkMessage=picked<shown.length
+          ? `Selected ${picked} of the ${shown.length} shown — 200 activities is the most one batch can authorize.`
+          : '';
+        draw();return;
+      }
+      if(action==='bulk-clear-selection'){if(working)return;bulkSelected.clear();bulkMessage='';draw();return;}
       if(action!=='bulk-grant')return;
       if(working)return;
       const activityIds=Array.from(bulkSelected),reason=bulkReason.trim();
