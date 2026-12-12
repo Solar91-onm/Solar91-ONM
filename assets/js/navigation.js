@@ -1,4 +1,3 @@
-
 (function (global) {
   "use strict";
 
@@ -149,7 +148,8 @@
       details = "details";
     }
     if (snapshot.activeView === "overview" || snapshot.activeView === "settings" ||
-        snapshot.activeView === "security" || snapshot.activeView === "requirements") {
+        snapshot.activeView === "security" || snapshot.activeView === "requirements" ||
+        snapshot.activeView === "health-tab") {
       return {
         activeView: snapshot.activeView,
         selectedPlant: null,
@@ -274,6 +274,27 @@
 
   function setOverviewState() {
     navState.activeView = "overview";
+    navState.selectedPlant = null;
+    navState.selectedSubPage = null;
+    navState.selectedViewPage = null;
+    navState.selectedViewPlant = null;
+    navState.selectedDetailSection = "details";
+    navState.selectedRange = null;
+    navState.pmParent = "overview";
+    navState.pmCalendarOpen = false;
+    navState.pmCalendarMonth = null;
+    navState.pmCalendarDate = null;
+    navState.pmCalendarEventId = null;
+    navState.pmCalendarParent = "plant";
+    navState.washingMonth = null;
+    pmCalendarPushed = false;
+  }
+
+  // The standalone Health tab: a flat page, like Settings/Security/Requirements, with no plant
+  // or sub-page selection of its own. Used both for the sidebar button's click and as the
+  // fallback landing page for a role that no longer has Dashboard (see enforceRolePages below).
+  function setHealthTabState() {
+    navState.activeView = "health-tab";
     navState.selectedPlant = null;
     navState.selectedSubPage = null;
     navState.selectedViewPage = null;
@@ -635,6 +656,7 @@
     if (navState.activeView === "requirements") return ["requirements"];
     if (navState.activeView === "security") return ["security"];
     if (navState.activeView === "settings") return ["settings"];
+    if (navState.activeView === "health-tab") return ["site-issues"];
 
     if (navState.activeView === "plant-sub") {
       navState.selectedSubPage = normalizePlantPage(navState.selectedSubPage);
@@ -666,6 +688,7 @@
     if (navState.activeView === "requirements") return document.querySelector("[data-requirements-host]");
     if (navState.activeView === "security") return document.querySelector("[data-security-host]");
     if (navState.activeView === "settings") return document.querySelector("[data-settings-host]");
+    if (navState.activeView === "health-tab") return document.querySelector("[data-health-tab-host]");
     var plantCode = navState.activeView === "plant-sub" ? navState.selectedPlant : null;
     var pageId = navState.activeView === "plant-sub" ? navState.selectedSubPage
       : navState.activeView === "view-sub" ? navState.selectedViewPage : null;
@@ -775,6 +798,7 @@
     var pmOverviewEl = document.querySelector('[data-tab-view="pm-overview"]');
     var movableAssetsEl = document.querySelector('[data-tab-view="movable-assets"]');
     var detailsEl = document.querySelector('[data-tab-view="plant-details"]');
+    var healthTabEl = document.querySelector('[data-tab-view="health-tab"]');
     var requirementsEl = document.querySelector('[data-tab-view="requirements"]');
     var securityEl = document.querySelector('[data-tab-view="security"]');
     var settingsEl = document.querySelector('[data-tab-view="settings"]');
@@ -787,7 +811,7 @@
     var viewHealthPanel = document.querySelector('[data-view-section-panel="health"]');
 
     function showOnly(el) {
-      [overviewEl, infoHealthEl, pmOverviewEl, calendarEl, washingBoardEl, movableAssetsEl, detailsEl, requirementsEl, securityEl, settingsEl, placeholderEl].forEach(function (section) {
+      [overviewEl, infoHealthEl, pmOverviewEl, calendarEl, washingBoardEl, movableAssetsEl, detailsEl, healthTabEl, requirementsEl, securityEl, settingsEl, placeholderEl].forEach(function (section) {
         if (section) section.classList.toggle("is-visible", section === el);
       });
       document.dispatchEvent(new CustomEvent("portal:route-changed"));
@@ -818,6 +842,24 @@
     if (navState.activeView === "overview") {
       showOnly(overviewEl);
       if (titleEl) titleEl.textContent = "Dashboard";
+      try { sessionStorage.setItem("solar91Portal.navState", JSON.stringify(navState)); } catch (_) {}
+      return;
+    }
+    if (navState.activeView === "health-tab") {
+      showOnly(healthTabEl);
+      if (titleEl) titleEl.textContent = "Health";
+      navState.selectedRange = null;
+      if (global.Solar91PortalIssues) {
+        // Same component and the same all-plants data as Info & Health's own Health section
+        // (data-issues-host) -- a separate host so the two can each keep their own scroll
+        // position/filters, and a separate route string (issueRoute above already includes
+        // activeView) so switching between them resets the owner-view toggle the same way any
+        // other route change does.
+        global.Solar91PortalIssues.render(document.querySelector("[data-health-tab-host]"), {
+          plantCode: null,
+          resetOwnerView: resetIssueOwnerView
+        });
+      }
       try { sessionStorage.setItem("solar91Portal.navState", JSON.stringify(navState)); } catch (_) {}
       return;
     }
@@ -1043,6 +1085,10 @@
         btn.classList.toggle("is-active", navState.activeView === "requirements");
         return;
       }
+      if (nav === "health") {
+        btn.classList.toggle("is-active", navState.activeView === "health-tab");
+        return;
+      }
       if (nav.indexOf("plant:") === 0) return; // rendered with the selected plant sub-navigation
 
       var isActive = false;
@@ -1094,6 +1140,14 @@
   function wire() {
     var overviewBtn = document.querySelector('[data-nav="overview"]');
     if (overviewBtn) overviewBtn.addEventListener("click", activateOverview);
+    var healthBtn = document.querySelector('[data-nav="health"]');
+    if (healthBtn) healthBtn.addEventListener("click", function () {
+      setHealthTabState();
+      writeNavigationHistory(false);
+      renderPlantList(document.querySelector("[data-plant-search]")?.value || "");
+      updateContentArea();
+      updateHighlights();
+    });
     var settingsBtn = document.querySelector('[data-nav="settings"]');
     if (settingsBtn) settingsBtn.addEventListener("click", function () {
       navState.activeView = "settings";
