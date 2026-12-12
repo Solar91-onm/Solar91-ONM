@@ -1231,7 +1231,13 @@
         var nav = btn.getAttribute("data-nav");
         if (nav.indexOf("view:") === 0) {
           var parts = nav.substring(5).split(":");
-          if (parts[0] === "details" && parts[1]) setDetailsOpen("view", true);   // keep the chosen section visible
+          // Auto-expand the Info disclosure only for its own nested items (Design/MDL, Liasoning,
+          // BOM). Health is a flat sibling of Info, not nested under it, even though it shares
+          // the same view:details:<section> route shape, so it must not force Info open too.
+          if (parts[0] === "details" && parts[1] &&
+              DETAIL_SECTIONS.some(function (item) { return item.id === parts[1]; })) {
+            setDetailsOpen("view", true);
+          }
           selectView(parts[0], null, parts[1]);
         }
       });
