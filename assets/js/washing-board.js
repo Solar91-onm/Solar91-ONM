@@ -838,11 +838,20 @@
   function photoPolicyHTML() {
     if (!canSetPhotoPolicy() || !st.photoPolicyOpen) return "";
     var plants = st.rows.filter(function(row) { return !row.washing_unconfigured && row.table_count > 0; });
-    var selected = plants.find(function(row) { return row.plant_id === st.photoPolicyPlant; });
+    var isAll = st.photoPolicyPlant === "__all";
+    var selected = isAll ? null : plants.find(function(row) { return row.plant_id === st.photoPolicyPlant; });
+    var showMode = isAll || !!selected;
+    // "All plants" has no single current value to show back, since plants can already differ --
+    // pre-select Required only when every one of them already is, otherwise default to Optional
+    // and make the O&M Head choose explicitly rather than guessing a mixed set's state.
+    var allRequired = isAll && plants.length > 0 && plants.every(function(row) { return row.photo_required; });
+    var modeRequired = isAll ? allRequired : !!(selected && selected.photo_required);
     return '<div class="ep-wb__photo-policy">' +
-      '<div class="ep-wb__filters"><label><span>Plant</span><select data-wb-photo-policy-plant><option value="">Choose plant</option>' + plants.map(function(row) {
+      '<div class="ep-wb__filters"><label><span>Plant</span><select data-wb-photo-policy-plant><option value="">Choose plant</option>' +
+      '<option value="__all"' + (isAll ? ' selected' : '') + '>All plants (' + plants.length + ')</option>' +
+      plants.map(function(row) {
         return '<option value="' + escape(row.plant_id) + '"' + (selected === row ? ' selected' : '') + '>' + escape(row.plant || row.site_code) + '</option>';
-      }).join('') + '</select></label>' + (selected ? '<label><span>Cleaning photos</span><select data-wb-photo-policy-mode' + (st.photoPolicySaving ? ' disabled' : '') + '><option value="optional"' + (!selected.photo_required ? ' selected' : '') + '>Optional</option><option value="required"' + (selected.photo_required ? ' selected' : '') + '>Required (4 before + 4 after)</option></select></label><button type="button" data-wb-photo-policy-save' + (st.photoPolicySaving ? ' disabled' : '') + '>Save</button>' : '') + '</div>' + (st.photoPolicyMessage ? '<p role="status">' + escape(st.photoPolicyMessage) + '</p>' : '') + '</div>';
+      }).join('') + '</select></label>' + (showMode ? '<label><span>Cleaning photos</span><select data-wb-photo-policy-mode' + (st.photoPolicySaving ? ' disabled' : '') + '><option value="optional"' + (!modeRequired ? ' selected' : '') + '>Optional</option><option value="required"' + (modeRequired ? ' selected' : '') + '>Required (2 before + 2 after)</option></select></label><button type="button" data-wb-photo-policy-save' + (st.photoPolicySaving ? ' disabled' : '') + '>' + (isAll ? 'Save for all plants' : 'Save') + '</button>' : '') + '</div>' + (st.photoPolicyMessage ? '<p role="status">' + escape(st.photoPolicyMessage) + '</p>' : '') + '</div>';
   }
 
   function render(container) {
@@ -960,12 +969,31 @@
     if (policySave) policySave.addEventListener('click', function() {
       var id = st.photoPolicyPlant, mode = container.querySelector('[data-wb-photo-policy-mode]');
       if (!id || !mode || st.photoPolicySaving) return;
-      st.photoPolicySaving = true; st.photoPolicyMessage = ''; var required = mode.value === 'required'; render(container);
-      api().request('/api/scheduled/washing/plants/' + encodeURIComponent(id) + '/photo-policy', {method:'PUT', body:JSON.stringify({required:required})}).then(function(result) {
-        st.rows.forEach(function(row) { if (row.plant_id === id) row.photo_required = result.photo_required; });
-        st.photoPolicyMessage = 'Photo requirement saved.';
+      var required = mode.value === 'required';
+      st.photoPolicySaving = true; st.photoPolicyMessage = ''; render(container);
+      var targetIds = id === '__all'
+        ? st.rows.filter(function(row) { return !row.washing_unconfigured && row.table_count > 0; })
+            .map(function(row) { return row.plant_id; })
+        : [id];
+      // "All plants" reuses the same per-plant endpoint one plant at a time, in sequence, rather
+      // than a new bulk endpoint -- so the O&M-Head check, the "set up cleaning first" guard and
+      // the audit trail stay exactly what a single save already does, just repeated; one plant
+      // failing (e.g. not yet configured) does not stop the rest.
+      var failed = [];
+      targetIds.reduce(function(chain, plantId) {
+        return chain.then(function() {
+          return api().request('/api/scheduled/washing/plants/' + encodeURIComponent(plantId) + '/photo-policy', {method:'PUT', body:JSON.stringify({required:required})})
+            .then(function(result) {
+              st.rows.forEach(function(row) { if (row.plant_id === plantId) row.photo_required = result.photo_required; });
+            })
+            .catch(function(err) { failed.push((err && err.message) || plantId); });
+        });
+      }, Promise.resolve()).then(function() {
+        st.photoPolicyMessage = failed.length
+          ? (targetIds.length - failed.length) + ' of ' + targetIds.length + ' plant(s) saved; ' + failed.length + ' failed.'
+          : targetIds.length > 1 ? 'Photo requirement saved for all ' + targetIds.length + ' plants.' : 'Photo requirement saved.';
         if (global.Solar91PortalData && global.Solar91PortalData.invalidate) global.Solar91PortalData.invalidate();
-      }).catch(function(err) { st.photoPolicyMessage = err.message || 'Could not save photo requirement.'; }).then(function() { st.photoPolicySaving = false; if (container.isConnected) render(container); });
+      }).then(function() { st.photoPolicySaving = false; if (container.isConnected) render(container); });
     });
 
     var viewToggle = container.querySelector("[data-wb-view-toggle]");
