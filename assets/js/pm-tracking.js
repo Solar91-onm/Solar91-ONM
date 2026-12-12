@@ -148,7 +148,12 @@
     // also carries its tone class (s91pm-{tone}) on the button itself, not only on the inner
     // pill, so the box's border/background/progress-bar colors (--pm-edge/--pm-light/--pm-line)
     // actually switch with the status instead of always resolving to the CSS's green default.
-    const percent=pct(n),state=n.approved===n.total?["Done","green","Approved","Done"]:n.late?["Overdue","red","Overdue","Overdue"]:n.returned?["Returned","orange","Returned","Returned"]:n.pending?["Awaiting review","amber","Pending approval","Review"]:n.locked?["Locked","purple","Locked","Locked"]:["Pending","blue","Scheduled","Pending"];
+    // The pill's 4th slot is the short text shown inside the tight matrix cell itself; the 1st
+    // slot is the full name used in the tooltip, the aria-label and the legend. "Awaiting
+    // review" is now spelled out in the cell pill too (not abbreviated to "Review"): the pill
+    // CSS wraps it onto two lines rather than cutting it, so the full word reads at a glance
+    // instead of needing the hover tooltip to say what the color means.
+    const percent=pct(n),state=n.approved===n.total?["Done","green","Approved","Done"]:n.late?["Overdue","red","Overdue","Overdue"]:n.returned?["Returned","orange","Returned","Returned"]:n.pending?["Awaiting review","amber","Pending approval","Awaiting review"]:n.locked?["Locked","purple","Locked","Locked"]:["Pending","blue","Scheduled","Pending"];
     const label=`${cat} at ${p.name}: ${n.approved} of ${n.total} approved, ${percent}%, ${state[0]}`;
     // The pill keeps a short word (state[3]) so it fits this tight cell at a glance without
     // wrapping or spilling past the column; the full name (state[0]) still carries the
