@@ -34,7 +34,7 @@ def test_head_can_edit_security_contacts_without_touching_other_fields(client, d
     assert response.status_code == 200, response.text
     fields = response.json()["custom_fields"]
     assert fields["security_contacts"]["site_engineers"] == [
-        {"name": "Bina", "mobile_no": "9000000001", "shift": "night"}
+        {"name": "Bina", "mobile_no": "9000000001", "shift": "night", "reporting_manager": ""}
     ]
     assert fields["security_contacts"]["guards"] == [
         {"name": "Gopal", "mobile_no": "9000000002", "shift": "day"}
@@ -76,3 +76,33 @@ def test_other_roles_and_bad_input_are_rejected(client, db):
         "guards": [],
     })
     assert bad.status_code == 422, bad.text
+
+
+def test_reporting_manager_is_trimmed_stored_and_length_limited(client, db):
+    """Reporting manager is a site-engineer-only, optional free-text field: trimmed on save,
+    defaulted to "" when omitted, rejected past 160 characters, and never applied to guards."""
+    login_user(client, db)
+    plant = _plant(db)
+
+    response = client.patch(f"/api/plants/{plant.id}/security-contacts", json={
+        "site_engineers": [
+            {"name": "Esha", "mobile_no": "9000000004", "shift": "day", "reporting_manager": "  Priya Rao  "}
+        ],
+        "guards": [{"name": "Gopal", "mobile_no": "9000000002", "shift": "day"}],
+    })
+    assert response.status_code == 200, response.text
+    fields = response.json()["custom_fields"]
+    assert fields["security_contacts"]["site_engineers"] == [
+        {"name": "Esha", "mobile_no": "9000000004", "shift": "day", "reporting_manager": "Priya Rao"}
+    ]
+    # Guards never carry the field, even if one were sent on a guard entry's extra key.
+    assert fields["security_contacts"]["guards"] == [
+        {"name": "Gopal", "mobile_no": "9000000002", "shift": "day"}
+    ]
+
+    too_long = client.patch(f"/api/plants/{plant.id}/security-contacts", json={
+        "site_engineers": [{"name": "Farah", "mobile_no": "9000000005", "shift": "day",
+                             "reporting_manager": "M" * 161}],
+        "guards": [],
+    })
+    assert too_long.status_code == 422, too_long.text

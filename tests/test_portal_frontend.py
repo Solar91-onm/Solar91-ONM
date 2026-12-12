@@ -448,7 +448,8 @@ def test_mobile_own_plant_views_keep_details_readable_and_assets_compact():
 def test_security_register_supports_multiple_contacts_and_edit_overlay():
     security = (PORTAL_ASSETS / "js" / "security.js").read_text(encoding="utf-8")
     styles = (PORTAL_ASSETS / "css" / "security.css").read_text(encoding="utf-8")
-    for label in ("Site Engineer", "Site Engineer No.", "Security Guard", "Mobile No.", "Guard Shift"):
+    for label in ("Site Engineer", "Reporting Manager", "Site Engineer No.", "Security Guard",
+                  "Mobile No.", "Guard Shift"):
         assert label in security
     assert '"Site Code (" + plants.length + ")"' in security
     assert '"Site Engineer (" + counts.engineers + ")"' in security
@@ -467,6 +468,7 @@ def test_security_register_supports_multiple_contacts_and_edit_overlay():
     assert 'aria-modal="true"' in security
     assert 'data-security-search' in security and 'data-security-site-filter' in security
     assert 'data-security-contact-shift="' in security
+    assert 'data-security-contact-manager="' in security
     assert 'data-security-add="engineer"' in security and 'data-security-add="guard"' in security
     # The register saves through its own narrow write (O&M Head + Assignee, scoped server-side),
     # not the whole-plant PATCH that needs plants.manage.
@@ -474,7 +476,8 @@ def test_security_register_supports_multiple_contacts_and_edit_overlay():
     assert "body: payload.contacts" in security
     assert 'return role === "O&M Head" || role === "Assignee";' in security
     assert 'var registerSort = { column: 0, direction: "ascending" };' in security
-    assert 'var sortableRegisterColumns = [0, 1, 3, 5];' in security
+    # Reporting Manager inserted its own sortable column between Site Engineer and Site Engineer No.
+    assert 'var sortableRegisterColumns = [0, 1, 2, 4, 6];' in security
     assert 'if (editingRows || sortableRegisterColumns.indexOf(column) === -1)' in security
     assert 'data-security-sort="' in security and 'data-security-sort-value="' in security
     assert '\'<td data-label="Site Engineer No.">\'' in security

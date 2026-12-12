@@ -16,7 +16,7 @@
   var noticeIsError = false;
   var registerSearch = "";
   var registerSort = { column: 0, direction: "ascending" };
-  var sortableRegisterColumns = [0, 1, 3, 5];
+  var sortableRegisterColumns = [0, 1, 2, 4, 6];
   var filterText = "";
   var filterSiteCode = "";
   var wiredContainer = null;
@@ -43,7 +43,7 @@
   }
 
   function blankContact() {
-    return { name: "", mobile: "", shift: "day" };
+    return { name: "", mobile: "", shift: "day", reportingManager: "" };
   }
 
   function normalizeContacts(rows) {
@@ -52,7 +52,10 @@
       return {
         name: typeof row.name === "string" ? row.name : "",
         mobile: typeof row.mobile_no === "string" ? row.mobile_no : "",
-        shift: row.shift === "night" ? "night" : "day"
+        shift: row.shift === "night" ? "night" : "day",
+        // Site engineers only -- guards are never read through this field, but it's harmless
+        // (and simpler) to normalize it the same way for both lists.
+        reportingManager: typeof row.reporting_manager === "string" ? row.reporting_manager : ""
       };
     }) : [];
   }
@@ -83,7 +86,10 @@
   function copyContacts(contacts) {
     return {
       engineers: contacts.engineers.map(function (contact) {
-        return { name: contact.name, mobile: contact.mobile, shift: contact.shift };
+        return {
+          name: contact.name, mobile: contact.mobile, shift: contact.shift,
+          reportingManager: contact.reportingManager
+        };
       }),
       guards: contacts.guards.map(function (contact) {
         return { name: contact.name, mobile: contact.mobile, shift: contact.shift };
@@ -206,6 +212,12 @@
           (index + 1) + " for " + fmt.escape(siteCode) + '"' +
           (saving ? " disabled" : "") + ">";
       }
+      if (editingRow && canEdit() && editingKind(kind) && field === "reportingManager") {
+        return '<input class="ep-security__input" type="text" maxlength="160" autocomplete="off" data-security-contact-manager="' +
+          kind + '" data-security-index="' + index + '" value="' + fmt.escape(contact.reportingManager) +
+          '" aria-label="Reporting manager ' + (index + 1) + " for " + fmt.escape(siteCode) + '"' +
+          (saving ? " disabled" : "") + ">";
+      }
       if (editingRow && canEdit() && editingKind(kind) && field === "shift") {
         return '<select class="ep-security__shift" data-security-contact-shift="' + kind +
           '" data-security-index="' + index + '" aria-label="' +
@@ -254,6 +266,9 @@
         "</div>"
       : "";
     var engineerNames = contacts.engineers.map(function (contact) { return contact.name; }).join(" ");
+    var reportingManagers = contacts.engineers.map(function (contact) {
+      return contact.reportingManager;
+    }).join(" ");
     var guardNames = contacts.guards.map(function (contact) { return contact.name; }).join(" ");
     var guardShifts = contacts.guards.map(function (contact) {
       return contact.shift === "night" ? "Night" : "Day";
@@ -267,6 +282,8 @@
         fmt.escape(plant.siteCode) + "</span>" + siteControls + "</td>" +
       '<td data-security-sort-value="' + fmt.escape(engineerNames) + '" data-label="Site Engineer">' +
         contactCell(contacts.engineers, "engineer", "name", editingRow, plant.siteCode) + "</td>" +
+      '<td data-security-sort-value="' + fmt.escape(reportingManagers) + '" data-label="Reporting Manager">' +
+        contactCell(contacts.engineers, "engineer", "reportingManager", editingRow, plant.siteCode) + "</td>" +
       '<td data-label="Site Engineer No.">' +
         contactCell(contacts.engineers, "engineer", "mobile", editingRow, plant.siteCode) + "</td>" +
       '<td data-security-sort-value="' + fmt.escape(guardNames) + '" data-label="Security Guard">' +
@@ -294,6 +311,7 @@
     return [
       "Site Code (" + plants.length + ")",
       "Site Engineer (" + counts.engineers + ")",
+      "Reporting Manager",
       "Site Engineer No.",
       "Security Guard (" + counts.guards + ")",
       "Mobile No.",
@@ -303,7 +321,7 @@
 
   function tableHTML(editingRows, counts) {
     var headings = [
-      "Site Code", "Site Engineer", "Site Engineer No.",
+      "Site Code", "Site Engineer", "Reporting Manager", "Site Engineer No.",
       "Security Guard", "Mobile No.", "Guard Shift"
     ];
     if (!editingRows) headings = registerHeadings(counts);
@@ -316,7 +334,7 @@
       "</tr></thead><tbody>" +
         (plants.length
           ? plants.map(function (plant) { return rowHTML(plant, editingRows); }).join("")
-          : '<tr><td colspan="6" class="ep-pt__empty">No plants are available in your account scope.</td></tr>') +
+          : '<tr><td colspan="7" class="ep-pt__empty">No plants are available in your account scope.</td></tr>') +
       "</tbody></table></div></div>";
   }
 
@@ -466,10 +484,13 @@
       var name = row.querySelector('[data-security-contact-name="' + kind + '"][data-security-index="' + index + '"]');
       var mobile = row.querySelector('[data-security-contact-mobile="' + kind + '"][data-security-index="' + index + '"]');
       var shift = row.querySelector('[data-security-contact-shift="' + kind + '"][data-security-index="' + index + '"]');
+      // Only rendered for engineers; the selector simply finds nothing for a guard row.
+      var manager = row.querySelector('[data-security-contact-manager="' + kind + '"][data-security-index="' + index + '"]');
       return {
         name: name ? name.value.trim() : contact.name,
         mobile: mobile ? mobile.value.trim() : contact.mobile,
-        shift: shift ? shift.value : contact.shift
+        shift: shift ? shift.value : contact.shift,
+        reportingManager: manager ? manager.value.trim() : contact.reportingManager
       };
     });
   }
@@ -498,7 +519,7 @@
     });
   }
 
-  function checkedContacts(rows, label) {
+  function checkedContacts(rows, label, includeManager) {
     var checked = [];
     for (var index = 0; index < rows.length; index += 1) {
       var name = String(rows[index].name || "").trim();
@@ -512,7 +533,15 @@
       if (shift !== "day" && shift !== "night") {
         return { error: label + " " + (index + 1) + " has an invalid duty shift." };
       }
-      checked.push({ name: name, mobile_no: mobile, shift: shift });
+      var person = { name: name, mobile_no: mobile, shift: shift };
+      if (includeManager) {
+        var manager = String(rows[index].reportingManager || "").trim();
+        if (manager.length > 160) {
+          return { error: label + " " + (index + 1) + "'s reporting manager is too long." };
+        }
+        person.reporting_manager = manager;
+      }
+      checked.push(person);
     }
     return { contacts: checked };
   }
@@ -526,7 +555,7 @@
     for (var index = 0; index < changed.length; index += 1) {
       var plant = changed[index];
       var draft = drafts[plant.siteCode];
-      var engineers = checkedContacts(draft.engineers, "Site engineer");
+      var engineers = checkedContacts(draft.engineers, "Site engineer", true);
       var guards = checkedContacts(draft.guards, "Guard");
       var error = engineers.error || guards.error;
       if (error) {
@@ -764,7 +793,9 @@
         applyEditorFilters(container);
         return;
       }
-      var field = event.target.closest("[data-security-contact-name], [data-security-contact-mobile]");
+      var field = event.target.closest(
+        "[data-security-contact-name], [data-security-contact-mobile], [data-security-contact-manager]"
+      );
       if (field) {
         var row = field.closest("[data-security-row]");
         if (row) {

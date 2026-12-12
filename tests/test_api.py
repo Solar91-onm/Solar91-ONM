@@ -100,8 +100,8 @@ def test_security_contacts_support_multiple_people_and_day_night_shifts(client, 
     assert saved.status_code == 200, saved.text
     assert saved.json()['custom_fields']['security_contacts'] == {
         'site_engineers': [
-            {'name': 'Engineer A', 'mobile_no': '9876543210', 'shift': 'night'},
-            {'name': 'Engineer B', 'mobile_no': '', 'shift': 'day'},
+            {'name': 'Engineer A', 'mobile_no': '9876543210', 'shift': 'night', 'reporting_manager': ''},
+            {'name': 'Engineer B', 'mobile_no': '', 'shift': 'day', 'reporting_manager': ''},
         ],
         'guards': [
             {'name': 'Guard A', 'mobile_no': '9123456780', 'shift': 'day'},

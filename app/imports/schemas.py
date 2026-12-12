@@ -65,6 +65,18 @@ def validate_custom_fields(value: dict[str, Any] | None) -> dict[str, Any] | Non
                 person["name"] = name
                 person["mobile_no"] = mobile
                 person["shift"] = shift
+                if group == "site_engineers":
+                    # Who this engineer reports to -- optional free text, shown as its own column
+                    # next to "Site Engineer" on the register. Guards have no such field.
+                    reporting_manager = person.get("reporting_manager", "")
+                    if not isinstance(reporting_manager, str):
+                        raise ValueError(f"{label} {index} reporting manager must be text")
+                    reporting_manager = reporting_manager.strip()
+                    if len(reporting_manager) > 160:
+                        raise ValueError(
+                            f"{label} {index} reporting manager must be 160 characters or fewer"
+                        )
+                    person["reporting_manager"] = reporting_manager
                 validated.append(person)
             contacts[group] = validated
         fields["security_contacts"] = contacts

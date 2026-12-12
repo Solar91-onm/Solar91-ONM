@@ -47,11 +47,16 @@ def test_security_contact_move_returns_both_plants_and_preserves_other_fields(cl
 
     assert response.status_code == 200, response.text
     body = response.json()
+    # The moved person's own dict is untouched (the move endpoint relocates it as-is); the plant it
+    # lands on is re-read through PlantOut, whose custom_fields validator normalizes every engineer
+    # entry to carry a reporting_manager key, defaulting legacy data (without one) to "".
     assert body["person"] == {"name": "Asha", "mobile_no": "9876543210", "shift": "day"}
     assert body["from_plant"]["custom_fields"]["design_link"] == "https://example.test/source"
     assert body["to_plant"]["custom_fields"]["liasoning"] == {"folder": "destination"}
     assert body["from_plant"]["custom_fields"]["security_contacts"]["site_engineers"] == []
-    assert body["to_plant"]["custom_fields"]["security_contacts"]["site_engineers"] == [body["person"]]
+    assert body["to_plant"]["custom_fields"]["security_contacts"]["site_engineers"] == [
+        dict(body["person"], reporting_manager="")
+    ]
     assert head.role == "O&M Head"
 
 
