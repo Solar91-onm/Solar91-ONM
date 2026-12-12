@@ -175,11 +175,19 @@ def test_confirming_without_a_matching_register_entry_still_confirms_but_explain
     body = confirmed.json()
     assert body["status"] == "confirmed"
     assert "Asha" in body["decisionNote"]
-    assert "not changed" in body["decisionNote"]
+    # The note names who the register does hold there, so the reviewer can see at a glance
+    # whether this is a different spelling of the same person or a genuinely missing entry.
+    assert "Someone Else" in body["decisionNote"]
 
-    # The register is untouched (no matching name there)...
+    # The old plant keeps its entry -- nothing there matched, so nothing there is removed...
     from_plant = _by_code(client, source.site_code)
     assert [p["name"] for p in from_plant["custom_fields"]["security_contacts"]["site_engineers"]] == ["Someone Else"]
+
+    # ...but the engineer is at the destination now, so the register there says so without
+    # anyone having to add the row by hand. The details it cannot know are left empty.
+    arrived = _by_code(client, destination.site_code)["custom_fields"]["security_contacts"]["site_engineers"]
+    assert [p["name"] for p in arrived] == ["Asha"]
+    assert arrived[0]["mobile_no"] == "" and arrived[0]["reporting_manager"] == ""
 
     # ...but the account's own plant access still moves: that is a fact about the account, not
     # about whether the directory happened to list this engineer by name.
@@ -242,3 +250,97 @@ def test_plant_options_lists_every_plant_for_any_signed_in_role(client, db):
     # Each row names the plant, not just the code, so the dropdown can show a readable label.
     assert any(row["site_code"] == destination.site_code and row["plant_name"] == "Destination"
                for row in response.json())
+
+
+def test_a_register_name_typed_with_different_spacing_or_an_initials_dot_still_matches(client, db):
+    """The register is typed by hand, so letter case, double spaces and the dot after an initial
+    are noise rather than a different person; the entry still travels with the confirmation."""
+    source, destination = _plants(db, engineer_name="pranjal  r. DAVE ")
+    head = login_user(client, db, role="O&M Head", email="relo-head-spacing@example.com")
+    engineer = login_user(client, db, role="Site Engineer", name="Pranjal R Dave",
+                          email="relo-eng-spacing@example.com")
+    grant_assignee_plants(db, engineer.id, source.id)
+    created = client.post("/api/relocation-requests", json={
+        "from_site_code": source.site_code, "to_site_code": destination.site_code,
+    }).json()
+
+    _login_as(head)
+    confirmed = client.post(f"/api/relocation-requests/{created['id']}/confirm")
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["decisionNote"] is None
+
+    assert [p["name"] for p in _by_code(client, source.site_code)["custom_fields"]["security_contacts"]["site_engineers"]] == []
+    arrived = _by_code(client, destination.site_code)["custom_fields"]["security_contacts"]["site_engineers"]
+    # Stored as it was typed (the API trims the ends); it is the same entry, moved.
+    assert [p["name"] for p in arrived] == ["pranjal  r. DAVE"]
+
+
+def test_a_middle_name_is_not_treated_as_noise(client, db):
+    """"Asha Patel" is not "Asha": matching past a name the register does not hold could carry
+    someone else's entry to another plant, so this reports no match instead of guessing."""
+    source, destination = _plants(db, engineer_name="Asha Patel")
+    head = login_user(client, db, role="O&M Head", email="relo-head-middle@example.com")
+    engineer = login_user(client, db, role="Site Engineer", name="Asha", email="relo-eng-middle@example.com")
+    grant_assignee_plants(db, engineer.id, source.id)
+    created = client.post("/api/relocation-requests", json={
+        "from_site_code": source.site_code, "to_site_code": destination.site_code,
+    }).json()
+
+    _login_as(head)
+    confirmed = client.post(f"/api/relocation-requests/{created['id']}/confirm")
+    assert confirmed.status_code == 200, confirmed.text
+    assert "Asha Patel" in confirmed.json()["decisionNote"]
+    assert [p["name"] for p in _by_code(client, source.site_code)["custom_fields"]["security_contacts"]["site_engineers"]] == ["Asha Patel"]
+
+
+def test_an_empty_source_register_still_lists_the_engineer_at_the_destination(client, db):
+    source, destination = _plants(db)
+    source.custom_fields = {"security_contacts": {"site_engineers": [], "guards": []}}
+    db.add(source)
+    db.commit()
+    head = login_user(client, db, role="O&M Head", email="relo-head-empty@example.com")
+    engineer = login_user(client, db, role="Site Engineer", name="Asha", email="relo-eng-empty@example.com")
+    grant_assignee_plants(db, engineer.id, source.id)
+    created = client.post("/api/relocation-requests", json={
+        "from_site_code": source.site_code, "to_site_code": destination.site_code,
+    }).json()
+
+    _login_as(head)
+    confirmed = client.post(f"/api/relocation-requests/{created['id']}/confirm")
+    assert confirmed.status_code == 200, confirmed.text
+    note = confirmed.json()["decisionNote"]
+    assert "no Site Engineer listed at all" in note
+    arrived = _by_code(client, destination.site_code)["custom_fields"]["security_contacts"]["site_engineers"]
+    assert [p["name"] for p in arrived] == ["Asha"]
+    # Access still moves, whatever the register does or does not hold.
+    assert _assigned_plant_ids(db, engineer.id) == {destination.id}
+
+
+def test_an_engineer_already_listed_at_the_destination_is_not_added_twice(client, db):
+    source, destination = _plants(db, engineer_name="Someone Else")
+    destination.custom_fields = {
+        "security_contacts": {
+            "site_engineers": [{"name": "Asha", "mobile_no": "9998887776", "shift": "day",
+                                "reporting_manager": "R. Mehta"}],
+            "guards": [],
+        }
+    }
+    db.add(destination)
+    db.commit()
+    head = login_user(client, db, role="O&M Head", email="relo-head-dup@example.com")
+    engineer = login_user(client, db, role="Site Engineer", name="Asha", email="relo-eng-dup@example.com")
+    grant_assignee_plants(db, engineer.id, source.id)
+    created = client.post("/api/relocation-requests", json={
+        "from_site_code": source.site_code, "to_site_code": destination.site_code,
+    }).json()
+
+    _login_as(head)
+    confirmed = client.post(f"/api/relocation-requests/{created['id']}/confirm")
+    assert confirmed.status_code == 200, confirmed.text
+    assert "already listed" in confirmed.json()["decisionNote"]
+
+    # The row that was already there keeps the details someone had filled in; no empty duplicate
+    # is appended beside it.
+    arrived = _by_code(client, destination.site_code)["custom_fields"]["security_contacts"]["site_engineers"]
+    assert [p["name"] for p in arrived] == ["Asha"]
+    assert arrived[0]["mobile_no"] == "9998887776"
