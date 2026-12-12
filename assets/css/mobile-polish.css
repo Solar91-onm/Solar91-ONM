@@ -288,9 +288,9 @@
   .ep-requirements__pagination .ep-issues__button { min-height: 44px; }
 
   /* The Requirements status tabs (Active / Completed) and the Module Cleaning photo-policy
-     disclosure, both measured in the low 30s and low 20s. */
+     toggle button, both measured in the low 30s and low 20s. */
   .ep-requirements__tabs button,
-  .ep-wb__photo-policy > summary { min-height: 44px; display: inline-flex; align-items: center; }
+  [data-wb-photo-policy-toggle] { min-height: 44px; display: inline-flex; align-items: center; }
 }
 
 /* ---- 9. an open overlay must be the only thing that scrolls --------------

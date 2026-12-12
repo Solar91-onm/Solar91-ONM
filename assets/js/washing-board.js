@@ -32,7 +32,7 @@
     dayActivity: null, dayActivityDate: "", dayActivityLoading: false, dayActivityError: "",
     // The month's extra-cleaning entries, read only while the filter that shows them is on.
     // null = not asked for. extraNotice is what the form says after a save.
-    extraEntries: null, extraNotice: "", photoPolicyPlant: "", photoPolicySaving: false, photoPolicyMessage: ""
+    extraEntries: null, extraNotice: "", photoPolicyOpen: false, photoPolicyPlant: "", photoPolicySaving: false, photoPolicyMessage: ""
   };
   // The state assets/js/extra-cleaning.js keeps for its form and for the three per-entry actions.
   // The field names are the ones the plant calendar uses, because the same module reads them.
@@ -821,15 +821,28 @@
     }).join("");
   }
 
-  function photoPolicyHTML() {
+  function canSetPhotoPolicy() {
     var user = api().currentUser && api().currentUser();
-    if (!user || user.role !== "O&M Head") return "";
+    return !(!user || user.role !== "O&M Head");
+  }
+
+  // A labelled toolbar button, next to "+ Extra cleaning", rather than a plain text link buried
+  // below the filter row -- that link was easy to miss, which is how a setting an O&M Head
+  // believed was saved could go unnoticed as never actually opened in the first place.
+  function photoPolicyToggleHTML() {
+    if (!canSetPhotoPolicy()) return "";
+    return '<button type="button" class="ep-calendar__extra-open" data-wb-photo-policy-toggle aria-expanded="' +
+      (st.photoPolicyOpen ? "true" : "false") + '">Photo requirements</button>';
+  }
+
+  function photoPolicyHTML() {
+    if (!canSetPhotoPolicy() || !st.photoPolicyOpen) return "";
     var plants = st.rows.filter(function(row) { return !row.washing_unconfigured && row.table_count > 0; });
     var selected = plants.find(function(row) { return row.plant_id === st.photoPolicyPlant; });
-    return '<details class="ep-wb__photo-policy"' + (selected ? ' open' : '') + '><summary>Photo requirements</summary>' +
+    return '<div class="ep-wb__photo-policy">' +
       '<div class="ep-wb__filters"><label><span>Plant</span><select data-wb-photo-policy-plant><option value="">Choose plant</option>' + plants.map(function(row) {
         return '<option value="' + escape(row.plant_id) + '"' + (selected === row ? ' selected' : '') + '>' + escape(row.plant || row.site_code) + '</option>';
-      }).join('') + '</select></label>' + (selected ? '<label><span>Cleaning photos</span><select data-wb-photo-policy-mode' + (st.photoPolicySaving ? ' disabled' : '') + '><option value="optional"' + (!selected.photo_required ? ' selected' : '') + '>Optional</option><option value="required"' + (selected.photo_required ? ' selected' : '') + '>Required (4 before + 4 after)</option></select></label><button type="button" data-wb-photo-policy-save' + (st.photoPolicySaving ? ' disabled' : '') + '>Save</button>' : '') + '</div>' + (st.photoPolicyMessage ? '<p role="status">' + escape(st.photoPolicyMessage) + '</p>' : '') + '</details>';
+      }).join('') + '</select></label>' + (selected ? '<label><span>Cleaning photos</span><select data-wb-photo-policy-mode' + (st.photoPolicySaving ? ' disabled' : '') + '><option value="optional"' + (!selected.photo_required ? ' selected' : '') + '>Optional</option><option value="required"' + (selected.photo_required ? ' selected' : '') + '>Required (4 before + 4 after)</option></select></label><button type="button" data-wb-photo-policy-save' + (st.photoPolicySaving ? ' disabled' : '') + '>Save</button>' : '') + '</div>' + (st.photoPolicyMessage ? '<p role="status">' + escape(st.photoPolicyMessage) + '</p>' : '') + '</div>';
   }
 
   function render(container) {
@@ -892,6 +905,7 @@
           ? '<button type="button" class="ep-calendar__extra-open" data-wb-extra-action="open-extra">' +
             '+ Extra cleaning</button>'
           : "") +
+        photoPolicyToggleHTML() +
         '<button type="button" class="ep-wb__export-btn" data-wb-export-summary title="Export visible plants as XLSX">Export XLSX</button>' +
         '<button type="button" class="ep-wb__view-toggle" data-wb-view-toggle aria-pressed="' +
           (ui.view === "table" ? "true" : "false") + '" aria-label="Switch to ' +
@@ -932,6 +946,12 @@
   }
 
   function wire(container) {
+    var policyToggle = container.querySelector('[data-wb-photo-policy-toggle]');
+    if (policyToggle) policyToggle.addEventListener('click', function() {
+      st.photoPolicyOpen = !st.photoPolicyOpen;
+      if (!st.photoPolicyOpen) { st.photoPolicyPlant = ''; st.photoPolicyMessage = ''; }
+      render(container);
+    });
     var policyPlant = container.querySelector('[data-wb-photo-policy-plant]');
     if (policyPlant) policyPlant.addEventListener('change', function() {
       st.photoPolicyPlant = policyPlant.value; st.photoPolicyMessage = ''; render(container);

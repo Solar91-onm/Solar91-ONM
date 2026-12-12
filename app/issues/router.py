@@ -20,7 +20,8 @@ from app.issues.deadlines import deadline_settings, save_deadline_hours
 from app.issues.repository import OPEN_ISSUE_STATUSES, EQUIPMENT_PRIORITY, IssueRepository
 from app.issues.schemas import AssignmentRequest, BulkAssignRequest, CloseRequest, StepBackRequest, IssueCommentCreate, IssueCommentReview, IssueCreate, IssueDatesUpdate, IssueDeadlinesUpdate, IssueETCUpdate, IssueExportSelection, IssueOut, IssueStatusRequest, IssueStepCreate, IssueStepUpdate, IssueUpdate, IssueDeleteRequest, IssueRestoreRequest, ProgressRequest, ResolveRequest, ReopenRequest, normalize_issue_severity
 from app.issues.service import IssueService
-from app.photos.imaging import header_matches
+from app.photos.imaging import header_matches, optimize_photo
+from app.photos.router import _photo_settings
 from app.storage.service import SupabaseStorage
 
 router=APIRouter(prefix="/api/issues",tags=["Site Issues"])
@@ -141,14 +142,22 @@ def equipment_summary(db:Annotated[Session,Depends(get_db)],user:Annotated[User,
       as a breakdown (``equipment_running IS FALSE``) lowers the running count. A Running or unanswered inverter
       ticket stays open without reducing running units.
 
+    ``breakdown_tickets`` is the same split applied to the ticket count rather than the unit count: for Strings it
+    is every open ticket (there is no other kind), and for everything else it is only the tickets recorded as a
+    breakdown. The Overview's "Open tickets" figure reads this field, not ``open``, so a dashboard with every
+    inverter running reads 0 even while a non-breakdown ticket (documentation, a firmware note, and so on) is open.
+
     Scope is the caller's: a role without portfolio scope sees only its assigned plants, and a plant with no open
     ticket in this category is simply absent.
     """
     unit_total=func.coalesce(Issue.unit_count,1)
+    is_string=(vertical or "").casefold()=="string"
     # CASE, not a WHERE: the open count must still include tickets whose equipment is running.
-    units=(func.sum(unit_total) if (vertical or "").casefold()=="string"
+    units=(func.sum(unit_total) if is_string
            else func.sum(case((Issue.equipment_running.is_(False),unit_total),else_=0)))
-    stmt=(select(Plant.site_code,func.count(Issue.id),units)
+    breakdown_tickets=(func.count(Issue.id) if is_string
+           else func.sum(case((Issue.equipment_running.is_(False),1),else_=0)))
+    stmt=(select(Plant.site_code,func.count(Issue.id),units,breakdown_tickets)
           .join(Plant,Plant.id==Issue.plant_id)
           .where(Issue.deleted_at.is_(None),Issue.status.in_(OPEN_ISSUE_STATUSES))
           .group_by(Plant.site_code))
@@ -157,12 +166,14 @@ def equipment_summary(db:Annotated[Session,Depends(get_db)],user:Annotated[User,
     if not has_portfolio_scope(user):
         plant_scope=user_scoped_plant_ids(db,user)
         if not plant_scope:
-            return {"vertical":vertical,"plants":[],"open":0,"units":0,"plants_affected":0}
+            return {"vertical":vertical,"plants":[],"open":0,"units":0,"breakdown_tickets":0,"plants_affected":0}
         stmt=stmt.where(Issue.plant_id.in_(plant_scope))
-    rows=[{"site_code":code,"open":int(count or 0),"units":int(unit_total or 0)}
-          for code,count,unit_total in db.execute(stmt).all()]
+    rows=[{"site_code":code,"open":int(count or 0),"units":int(unit_total or 0),
+           "breakdown_tickets":int(breakdown or 0)}
+          for code,count,unit_total,breakdown in db.execute(stmt).all()]
     return {"vertical":vertical,"plants":sorted(rows,key=lambda row:row["site_code"]),
             "open":sum(row["open"] for row in rows),"units":sum(row["units"] for row in rows),
+            "breakdown_tickets":sum(row["breakdown_tickets"] for row in rows),
             "plants_affected":len(rows)}
 
 @router.get("/equipment-units")
@@ -455,14 +466,22 @@ def upload_issue_evidence(issue_id:UUID,db:Annotated[Session,Depends(get_db)],us
         if len(data)<32: raise HTTPException(422,"A selected photo is empty or invalid")
         if not header_matches(content_type, data[:12]):
             raise HTTPException(415, "The selected file content does not match its image type")
-        prepared.append((file,data,content_type,accepted[content_type]))
-    # Checks are done: hand the pooled connection back before the Storage uploads, which are slow
-    # on a field connection. Holding it here is what makes the portal feel hung for other users.
+        prepared.append((file,data,content_type))
+    # Checks are done: hand the pooled connection back before the re-encode and the Storage
+    # uploads, which are both slow on a field connection. Holding it here is what makes the
+    # portal feel hung for other users.
     release_connection(db)
     storage=SupabaseStorage()
     uploaded=[]
     try:
-        for file,data,content_type,ext in prepared:
+        for file,raw_data,raw_content_type in prepared:
+            # Re-encoded the same way as every other evidence photo in the app (WebP, EXIF/GPS
+            # stripped, brought under the storage byte budget) -- this was the one upload left
+            # storing the original bytes byte-for-byte, so the biggest camera photos of a
+            # ticket's close-out were also the ones never getting the saving the rest of the
+            # app already has.
+            photo=optimize_photo(raw_data,raw_content_type,_photo_settings("issue"))
+            data,content_type,ext=photo.data,photo.content_type,"webp"
             evidence_id="ISSUEEV-"+uuid.uuid4().hex[:12].upper()
             path=f"issues/{row.id}/{uuid.uuid4().hex}.{ext}"
             storage.upload(path,data,content_type)

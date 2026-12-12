@@ -136,16 +136,24 @@
     if(!n.total)return s.layout==='cards'?'<span class="s91pm-muted">—</span>':`<button class="s91pm-cell-link s91pm-muted" data-pmx="equipment-detail" data-code="${e(p.site_code)}" data-cat="${e(cat)}" title="${l.length?'Not assigned / existing plan':'Not planned'}">—</button>`;
     const counts={approved:0,review:0,returned:0,overdue:0,scheduled:0};
     r.forEach(a=>{const key=a.status==='Approved'?'approved':a.status==='Returned'?'returned':a.status==='Pending approval'?'review':a.late?'overdue':'scheduled';counts[key]++;});
-    const labels={approved:'Approved',review:'Review',returned:'Returned',overdue:'Overdue',scheduled:'Scheduled'};
+    const labels={approved:'Approved',review:'Awaiting review',returned:'Returned',overdue:'Overdue',scheduled:'Scheduled'};
     const description=Object.entries(counts).filter(([,v])=>v).map(([k,v])=>`${v} ${labels[k]}`).join(' · ')+(n.locked?` · ${n.locked} locked`:'' )+(n.late?` · ${n.late} past due (may overlap)`:'');
     const tone=n.approved===n.total?'green':n.late?'red':n.returned?'red':n.pending?'amber':'blue';
     if(s.layout==='cards'){
       const body=`<strong>${n.approved}/${n.total}</strong><span class="s91pm-compact-dot s91pm-accent-${tone}" aria-label="${e(description)}"></span>`;
       return `<div class="s91pm-compact-cell" title="${e(description)}">${body}</div>`;
     }
-    const percent=pct(n),state=n.approved===n.total?["Done","green"]:n.late?["Overdue","red"]:n.returned?["Returned","orange"]:n.pending?["Review","amber"]:n.locked?["Locked","purple"]:["Pending","blue"];
+    // "Awaiting review" (amber) is its own status, separate from "Pending" (blue: not yet
+    // due) -- a record that was submitted but is not yet approved by the O&M Head. The cell
+    // also carries its tone class (s91pm-{tone}) on the button itself, not only on the inner
+    // pill, so the box's border/background/progress-bar colors (--pm-edge/--pm-light/--pm-line)
+    // actually switch with the status instead of always resolving to the CSS's green default.
+    const percent=pct(n),state=n.approved===n.total?["Done","green","Approved","Done"]:n.late?["Overdue","red","Overdue","Overdue"]:n.returned?["Returned","orange","Returned","Returned"]:n.pending?["Awaiting review","amber","Pending approval","Review"]:n.locked?["Locked","purple","Locked","Locked"]:["Pending","blue","Scheduled","Pending"];
     const label=`${cat} at ${p.name}: ${n.approved} of ${n.total} approved, ${percent}%, ${state[0]}`;
-    return `<button type="button" class="s91pm-cell-link s91pm-matrix-cell" title="${e(description)}" aria-label="${e(label)}" data-pmx="equipment-detail" data-code="${e(p.site_code)}" data-cat="${e(cat)}"><span class="s91pm-matrix-cell-count"><strong>${n.approved} / ${n.total}</strong><small>${percent}%</small></span><span class="s91pm-matrix-cell-track" aria-hidden="true"><i style="width:${percent}%"></i></span>${pill(state[0],state[1])}</button>`;
+    // The pill keeps a short word (state[3]) so it fits this tight cell at a glance without
+    // wrapping or spilling past the column; the full name (state[0]) still carries the
+    // accessible label and the hover tooltip's description.
+    return `<button type="button" class="s91pm-cell-link s91pm-matrix-cell s91pm-cell-${state[1]}" title="${e(description)}" aria-label="${e(label)}" data-pmx="equipment-detail" data-code="${e(p.site_code)}" data-cat="${e(cat)}" data-status="${e(state[2])}"><span class="s91pm-matrix-cell-count"><strong>${n.approved} / ${n.total}</strong><small>${percent}%</small></span><span class="s91pm-matrix-cell-track" aria-hidden="true"><i style="width:${percent}%"></i></span>${pill(state[3],state[1])}</button>`;
   }
   function matrixIcon(cat) {
     const bolt='<path d="M13 2 4 14h6l-1 8 11-12h-7l1-8z"/>';
@@ -175,7 +183,7 @@
         (!s.status&&!s.equipment||[...r,...l].some(a=>matches(a,{...s,query:""})));
     }).sort((a,b)=>a.site_code.localeCompare(b.site_code,undefined,{numeric:true,sensitivity:"base"}));
     const cats=s.equipment?[s.equipment]:s.data.categories;
-    return header(s)+kpis(s,s.activities,true)+`<div class="s91pm-panel s91pm-portfolio-clean"><div class="s91pm-section-head"><div><h2>Plant-wise maintenance</h2></div>${viewToggle(s)}</div>${s.selectedDate?`<div class="s91pm-note s91pm-date-scope" role="status">Showing work scheduled on ${e(dlabel(s.selectedDate))}.${btn("Clear date","clear-date")}</div>`:""}${filters(s,true)}<div class="s91pm-compact-legend"><span>Approved / assigned</span><span><i class="s91pm-track-approved"></i> Approved</span><span><i class="s91pm-track-review"></i> Review</span><span><i class="s91pm-track-returned"></i> Returned</span><span><i class="s91pm-track-overdue"></i> Overdue</span><span><i class="s91pm-track-scheduled"></i> Scheduled</span></div>`+
+    return header(s)+kpis(s,s.activities,true)+`<div class="s91pm-panel s91pm-portfolio-clean"><div class="s91pm-section-head"><div><h2>Plant-wise maintenance</h2></div>${viewToggle(s)}</div>${s.selectedDate?`<div class="s91pm-note s91pm-date-scope" role="status">Showing work scheduled on ${e(dlabel(s.selectedDate))}.${btn("Clear date","clear-date")}</div>`:""}${filters(s,true)}<div class="s91pm-compact-legend"><span>Approved / assigned</span><span><i class="s91pm-track-approved"></i> Approved</span><span><i class="s91pm-track-review"></i> Awaiting review</span><span><i class="s91pm-track-returned"></i> Returned</span><span><i class="s91pm-track-overdue"></i> Overdue</span><span><i class="s91pm-track-scheduled"></i> Scheduled</span></div>`+
       (!rows.length?`<div class="s91pm-empty" role="status">${s.selectedDate?`No plants have work scheduled on ${e(dlabel(s.selectedDate))} that matches these filters.`:"No plants match these filters."}</div>`:
       s.layout==="cards"?`<div class="s91pm-cards">${rows.map(p=>{const r=rollup(s,p),st=plantStatus(r,p);return `<button type="button" class="s91pm-plantcard s91pm-accent-${plantTone(st)}" data-pmx="plant" data-code="${e(p.site_code)}"><div class="s91pm-cardhead"><strong>${e(p.name)}</strong><small>${e(p.site_code)} · ${e(p.pm_assignee||"PM unassigned")}</small></div>${progress(r)}<div class="s91pm-mini-grid">${cats.map(c=>`<div><small>${e(short[c]||c)}</small>${compactPortfolioCell(s,p,c)}</div>`).join("")}</div><div class="s91pm-compact-attention">${compactAttention(r,p)}</div></button>`;}).join("")}</div>`:
       `<div class="s91pm-scroll" tabindex="0" role="region" aria-label="Plant maintenance matrix, scroll for more columns"><table class="s91pm-matrix"><thead><tr><th>Plant</th><th>PM Progress</th>${cats.map(c=>`<th class="s91pm-matrix-category" title="${e(c)}"><span>${matrixIcon(c)}</span><b>${e(short[c]||c)}</b></th>`).join("")}<th class="s91pm-matrix-overall">Overall Status</th></tr></thead><tbody>${rows.map(p=>{const r=rollup(s,p),st=plantStatus(r,p);return `<tr><th><button class="s91pm-plant-link" data-pmx="plant" data-code="${e(p.site_code)}">${e(p.name)}<small>${e(p.site_code)} · ${e(p.pm_assignee||"PM unassigned")}</small></button></th><td>${matrixProgress(r)}</td>${cats.map(c=>`<td>${compactPortfolioCell(s,p,c)}</td>`).join("")}<td><div class="s91pm-compact-attention">${compactAttention(r,p)}</div></td></tr>`;}).join("")}</tbody></table></div>`)+equipmentDetail(s)+`</div>`;
@@ -838,7 +846,13 @@
         render(s);
       }
       else if(a==='plant'){const p=s.data.plants.find(x=>x.site_code===b.dataset.code);if(p){keepPortfolio(s);nav().selectPlantPage(p.site_code,'pm',null,{siteCode:p.site_code,displayName:p.name,plantName:p.name,displayCode:p.site_code},{pmParent:'overview',pmCalendar:true,pmCalendarMonth:s.month,pmCalendarDate:s.selectedDate});toTop();}}
-      else if(a==='equipment-detail'){s.matrixPlant=b.dataset.code;s.matrixCat=b.dataset.cat;render(s);host.querySelector('.s91pm-matrix-detail')?.scrollIntoView({block:'nearest'});}
+      else if(a==='equipment-detail'){s.matrixPlant=b.dataset.code;s.matrixCat=b.dataset.cat;
+        // A matrix cell's status (e.g. "Awaiting review") also drives the Status filter, the
+        // same way the KPI cards above the matrix already do -- so this plant+category's
+        // detail opens already scoped to the status the box was showing, not just to that one
+        // cell in isolation.
+        if(b.dataset.status)s.status=b.dataset.status;
+        render(s);host.querySelector('.s91pm-matrix-detail')?.scrollIntoView({block:'nearest'});}
       else if(a==='equipment-close'){s.matrixPlant=s.matrixCat='';render(s);}
       else if(a==='calendar')nav().openPMCalendar(s.month,null);
       else if(a==='event'){if(b.dataset.code&&!s.siteCode){const p=s.data.plants.find(x=>x.site_code===b.dataset.code);if(p){keepPortfolio(s);nav().selectPlantPage(p.site_code,'pm',null,{siteCode:p.site_code,displayName:p.name,plantName:p.name,displayCode:p.site_code},{pmParent:'overview',pmCalendar:true,pmCalendarMonth:s.month,pmCalendarEventId:b.dataset.id});toTop();}}else nav().openPMCalendar(s.month,b.dataset.id);}

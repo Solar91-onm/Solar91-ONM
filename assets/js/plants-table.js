@@ -1,4 +1,3 @@
-
 (function (global) {
   "use strict";
 
@@ -109,8 +108,15 @@
       var content = cell.querySelector("[data-compact-content]");
       var button = cell.querySelector("[data-compact-cell-toggle]");
       if (!content || !button) return;
+      // Collapsed is always one line (max-height: 1.4em in the stylesheet), so the "More"
+      // toggle should appear whenever the content would not fit in that many lines — not only
+      // once it would take more than two. A cell that needs only a second line (the Location
+      // column's address is the common case) was otherwise clipped to its first line with no
+      // way to reach the rest. A cell may opt into more lines before truncating, via
+      // data-compact-lines (Site Engineer keeps its two: a name plus a number is routine).
+      var maxLines = Number(cell.getAttribute("data-compact-lines")) || 2;
       var lineHeight = parseFloat(global.getComputedStyle(content).lineHeight);
-      var hasMore = lineHeight > 0 && content.scrollHeight > lineHeight * 2 + 1;
+      var hasMore = lineHeight > 0 && content.scrollHeight > lineHeight * maxLines + 1;
       var expanded = hasMore && button.getAttribute("aria-expanded") === "true";
       button.hidden = !hasMore;
       content.classList.toggle("is-collapsed", !expanded);
@@ -313,7 +319,7 @@
       : '<td class="ep-pt__codecell" data-label="Plant"><button type="button" class="ep-plantlink" data-open-plant="' +
         fmt.escape(p.siteCode) + '" title="Open ' + fmt.escape(p.displayName || p.plantName) +
         ' in the Plants tab">' + codeInner + "</button></td>";
-    var locationCell = '<td data-label="Location"><div class="ep-pt__loccell ep-compact-cell" data-compact-cell>' +
+    var locationCell = '<td data-label="Location"><div class="ep-pt__loccell ep-compact-cell" data-compact-cell data-compact-lines="1">' +
       '<div class="ep-compact-cell__content is-collapsed" data-compact-content>' +
         (p.address ? fmt.escape(p.address) : dash("No address recorded")) +
       '</div><button type="button" class="ep-compact-cell__toggle" data-compact-cell-toggle ' +

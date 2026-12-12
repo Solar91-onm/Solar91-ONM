@@ -434,7 +434,9 @@
     let affected = 0;
     (issueRows || []).forEach((row) => {
       if (row.site_code && !codes.has(row.site_code)) return;
-      tickets += Number(row.open) || 0;
+      // Breakdown tickets only: a running inverter with a non-breakdown open ticket must not
+      // read as unhealthy when every inverter is up.
+      tickets += Number(row.breakdown_tickets != null ? row.breakdown_tickets : row.open) || 0;
       down += Number(row.units) || 0;
       affected += 1;
     });
@@ -562,9 +564,9 @@
     });
   }
 
-  function openInverterHealth(fromHistory) {
+  function openInverterHealth(fromHistory, opts) {
     if (!state) return;
-    inverterHealthPanel().then((ih) => ih.open(fromHistory)).catch((error) => {
+    inverterHealthPanel().then((ih) => ih.open(fromHistory, opts)).catch((error) => {
       overviewNotice("Inverter Health could not be opened: " +
         fmt.escape((error && error.message) || "please retry.") +
         ' <button type="button" data-overview-retry>Retry</button>', "error");
@@ -939,10 +941,10 @@
           ? [
             { dot: "green", label: "Total inverters", value: fmt.formatNumber(inv.total) },
             { dot: inv.down > 0 ? "red" : "", label: "Not running", value: fmt.formatNumber(inv.down), bad: inv.down > 0 },
-            { dot: inv.tickets > 0 ? "red" : "", label: "Open tickets", value: fmt.formatNumber(inv.tickets), bad: inv.tickets > 0 }
+            { dot: inv.tickets > 0 ? "red" : "", label: "Open tickets", value: fmt.formatNumber(inv.tickets), bad: inv.tickets > 0, metric: "inverter_open_tickets" }
           ]
           : [
-            { dot: inv.tickets > 0 ? "red" : "", label: "Open tickets", value: fmt.formatNumber(inv.tickets), bad: inv.tickets > 0 },
+            { dot: inv.tickets > 0 ? "red" : "", label: "Open tickets", value: fmt.formatNumber(inv.tickets), bad: inv.tickets > 0, metric: "inverter_open_tickets" },
             { dot: "", label: "Plants affected", value: fmt.formatNumber(inv.plants) },
             { dot: "", label: "Units configured", value: fmt.formatNumber(inv.total) }
           ]
@@ -991,7 +993,7 @@
           { dot: issueUnsolved > 0 ? "red" : "", label: "Unsolved", value: fmt.formatNumber(issueUnsolved), bad: issueUnsolved > 0, metric: "issues_unsolved" },
           { dot: "", label: "In progress", value: fmt.formatNumber(totals.inProgressIssues), metric: "issues_in_progress" },
           { dot: "", label: "Raised Today", value: totals.issuesRaisedToday == null ? "—" : fmt.formatNumber(totals.issuesRaisedToday || 0), metric: "issues_raised_today" },
-          { dot: "green", label: "Solved Today", value: totals.issuesSolvedToday == null ? "—" : fmt.formatNumber(totals.issuesSolvedToday || 0), metric: "issues_solved_today" }
+          { dot: "green", label: "Closed Today", value: totals.issuesSolvedToday == null ? "—" : fmt.formatNumber(totals.issuesSolvedToday || 0), metric: "issues_solved_today" }
         ]
       },
       {
@@ -1076,6 +1078,20 @@
                 " " + current[0].toFixed(2) + "," + current[1].toFixed(2);
       }
       const last = xy[xy.length - 1];
+      // An invisible hover column per point with a native SVG tooltip: the drawn line, fill and
+      // end dot never change, the date only shows while the pointer is over a point.
+      const colWidth = points.length > 1 ? W / (points.length - 1) : W;
+      const hoverAreas = points.map((point, index) => {
+        if (!point.date) return "";
+        const x = xy[index][0];
+        const left = Math.max(0, x - colWidth / 2);
+        const right = Math.min(BOX, x + colWidth / 2);
+        const dateLabel = dateValue(point.date)
+          ? dateValue(point.date).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
+          : point.date;
+        const valueLabel = kilowattText(point.value) + " " + (generation.unit || "kWh");
+        return `<rect class="ep-generation__hover" x="${left.toFixed(2)}" y="0" width="${(right - left).toFixed(2)}" height="${H}" fill="transparent"><title>${fmt.escape(dateLabel + " · " + valueLabel)}</title></rect>`;
+      }).join("");
       return `<div class="ep-generation__chart">
         <svg viewBox="0 0 ${BOX} ${H}" preserveAspectRatio="none" role="img"
              aria-label="Daily generation trend for the period">
@@ -1085,6 +1101,7 @@
           </linearGradient></defs>
           <path class="ep-generation__area" d="${line} L${BOX},${H} L0,${H} Z"></path>
           <path class="ep-generation__line" d="${line}"></path>
+          ${hoverAreas}
         </svg>
         <span class="ep-generation__dot" aria-hidden="true" style="left:${
           (last[0] / BOX * 100).toFixed(2)}%;top:${(last[1] / H * 100).toFixed(2)}%"></span>
@@ -1250,12 +1267,19 @@
           const key = metric.getAttribute("data-overview-metric");
           const dateRange = { startDate: state.rangeStart, endDate: state.rangeEnd };
           if (key === "approved" || key === "awaiting_review" || key === "overdue") {
+            // No `date`: this opens the status across the whole selected month, not narrowed to
+            // today (the range's end date, which for "This month" is always today).
             global.Solar91PMPrefill = {
               status: key === "approved" ? "Approved" : key === "awaiting_review" ? "Awaiting review" : "Overdue",
-              date: state.rangeEnd,
               plant: filters.plant
             };
             global.Solar91PortalNav.selectView("pm", dateRange);
+            ev.stopPropagation();
+            return;
+          }
+          if (key === "inverter_open_tickets") {
+            // Opens Inverter Health pre-filtered to breakdown tickets only.
+            openInverterHealth(false, { breakdownOnly: true });
             ev.stopPropagation();
             return;
           }

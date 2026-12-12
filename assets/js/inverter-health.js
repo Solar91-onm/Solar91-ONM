@@ -43,13 +43,19 @@
       open: false, loading: false, units: [], summary: null, tickets: [],
       unitsRestricted: false, unitsError: "", summaryError: "", ticketsError: "",
       canEdit: false, plantFilter: "", search: "", severity: "", status: "",
+      // Set when the panel is opened from the Dashboard's "Open tickets" figure: that figure
+      // counts breakdown tickets only, so the ticket list below it opens narrowed the same way.
+      breakdownOnly: false,
       plantSearch: "", onlyIssues: true,
       saveMessage: "", saveError: false, navigationError: "",
       expanded: [],
       plantSort: { key: "", dir: "" },
+      ticketSort: { key: "", dir: "" },
       plantFilters: {},
       ticketFilters: {}
     };
+
+    const SEVERITY_RANK = ["Critical", "High", "Medium", "Low"];
 
     const PLANT_COLUMNS = [
       { key: "plant", label: "Plant", sort: (row) => row.plant.siteCode },
@@ -61,18 +67,26 @@
     ];
     const PLANT_COLUMN_COUNT = PLANT_COLUMNS.length;
 
+    // Every column also carries a `sort` reader now: the headings only drew a filter funnel
+    // before, with no click-to-sort at all, so a click never did anything no matter which way
+    // the operator expected the arrows to go. Severity sorts by its Critical..Low rank, not
+    // alphabetically (which would read Critical, High, Low, Medium -- Low out of place).
     const TICKET_COLUMNS = [
-      { key: "plant", label: "Plant", value: (t) => { const p = detailsPlant(t); return p ? (p.displayName || p.plantName) : "Plant unavailable"; } },
-      { key: "inverter", label: typeConfig.unitLabel, value: (t) => t.serial_no || "Unit not recorded" },
-      { key: "units", label: "Units", align: "num", filter: false },
-      { key: "subpart", label: "Sub-problem", value: (t) => t.subcategory || "—" },
-      { key: "problem", label: "Issue description", value: (t) => t.description || "—" },
-      { key: "severity", label: "Severity", value: (t) => t.severity || "—" },
-      { key: "status", label: "Status", value: (t) => t.status || "—" },
-      { key: "reported", label: "Reported", filter: false },
-      { key: "etc", label: "ETC", filter: false },
-      { key: "assignee", label: "Assignee", value: (t) => t.assignee_text || "—" },
-      { key: "ticket", label: "Ticket", filter: false }
+      { key: "plant", label: "Plant", value: (t) => { const p = detailsPlant(t); return p ? (p.displayName || p.plantName) : "Plant unavailable"; },
+        sort: (t) => { const p = detailsPlant(t); return p ? (p.displayName || p.plantName) : ""; } },
+      { key: "inverter", label: typeConfig.unitLabel, value: (t) => t.serial_no || "Unit not recorded",
+        sort: (t) => t.serial_no || "" },
+      { key: "units", label: "Units", align: "num", filter: false,
+        sort: (t) => t.unit_count == null ? 1 : Number(t.unit_count) || 0 },
+      { key: "subpart", label: "Sub-problem", value: (t) => t.subcategory || "—", sort: (t) => t.subcategory || "" },
+      { key: "problem", label: "Issue description", value: (t) => t.description || "—", sort: (t) => t.description || "" },
+      { key: "severity", label: "Severity", value: (t) => t.severity || "—",
+        sort: (t) => { const i = SEVERITY_RANK.indexOf(t.severity); return i === -1 ? SEVERITY_RANK.length : i; } },
+      { key: "status", label: "Status", value: (t) => t.status || "—", sort: (t) => t.status || "" },
+      { key: "reported", label: "Reported", filter: false, sort: (t) => t.occurred_at ? String(t.occurred_at).slice(0, 10) : "" },
+      { key: "etc", label: "ETC", filter: false, sort: (t) => t.etc_at ? String(t.etc_at).slice(0, 10) : "" },
+      { key: "assignee", label: "Assignee", value: (t) => t.assignee_text || "—", sort: (t) => t.assignee_text || "" },
+      { key: "ticket", label: "Ticket", filter: false, sort: (t) => t.ticket_no || "" }
     ];
 
     const PLANT_COLUMN_VALUE = {
@@ -236,10 +250,11 @@
         const plant = detailsPlant(ticket);
         const code = plant ? plant.siteCode : "";
         if (!code || !codes.has(code)) return;
-        const count = ticketCounts.get(code) || { open: 0, units: 0 };
+        const count = ticketCounts.get(code) || { open: 0, units: 0, breakdown_tickets: 0 };
         count.open += 1;
         if (isDownTicket(ticket)) {
           count.units += ticket.unit_count == null ? 1 : Number(ticket.unit_count) || 0;
+          count.breakdown_tickets += 1;
         }
         ticketCounts.set(code, count);
       });
@@ -452,6 +467,7 @@
     function filteredTickets() {
       const query = panelState.search.trim().toLowerCase();
       return scopedTickets().filter((ticket) => {
+        if (panelState.breakdownOnly && !isDownTicket(ticket)) return false;
         const plant = detailsPlant(ticket);
         const code = plant ? plant.siteCode : "";
         if (panelState.plantFilter && code !== panelState.plantFilter) return false;
@@ -464,6 +480,13 @@
           ticket.status, ticket.severity, ticket.assignee_text, code]
           .join(" ").toLowerCase().indexOf(query) !== -1;
       });
+    }
+
+    function sortedTickets() {
+      const rows = filteredTickets();
+      const Sort = global.Solar91PortalSort;
+      if (!Sort || !panelState.ticketSort.key) return rows;
+      return Sort.apply(rows, panelState.ticketSort, TICKET_COLUMNS);
     }
 
     function getHost() {
@@ -480,7 +503,7 @@
       // leaving the filter stuck on "only plants with issues" with no control to clear it --
       // and a plant with no open ticket is exactly the one whose units are still unconfigured.
       const plants = plantRows(totals);
-      const filtered = filteredTickets();
+      const filtered = sortedTickets();
       const hasCounts = !panelState.unitsRestricted && !panelState.unitsError;
       const severityCounts = { Critical: 0, High: 0, Medium: 0, Low: 0 };
       scopedTickets().forEach((ticket) => {
@@ -517,16 +540,23 @@
         const code = plant ? plant.siteCode : "";
         const occurred = ticket.occurred_at ? String(ticket.occurred_at).slice(0, 10) : "—";
         const etc = ticket.etc_at ? String(ticket.etc_at).slice(0, 10) : "—";
+        const unit = ticket.serial_no || "Unit not recorded";
+        const subpart = ticket.subcategory || "—";
+        const assignee = ticket.assignee_text || "—";
+        // Every plain-text cell is a span the stylesheet truncates to one line with an ellipsis,
+        // same as Issue description already was -- otherwise a long serial number, sub-problem
+        // or name wraps to a second line while the rest of that row stays one, reading as
+        // columns out of alignment with each other.
         return `<tr>
           <td><div class="ep-plant-cell"><span class="ep-plant-cell__name">${fmt.escape(plantName)}</span><span class="ep-plant-cell__code">${fmt.escape(code)}</span></div></td>
-          <td>${fmt.escape(ticket.serial_no || "Unit not recorded")}</td>
+          <td><span title="${fmt.escape(unit)}">${fmt.escape(unit)}</span></td>
           <td>${fmt.formatNumber(ticket.unit_count == null ? 1 : Number(ticket.unit_count) || 0)}</td>
-          <td>${fmt.escape(ticket.subcategory || "—")}</td>
+          <td><span title="${fmt.escape(subpart)}">${fmt.escape(subpart)}</span></td>
           <td><span class="ep-ih__description" title="${fmt.escape(ticket.description || "")}">${fmt.escape(ticket.description || "—")}</span></td>
           <td>${severityChip(ticket.severity)}</td>
           <td><span class="ep-chip ep-chip--grey">${fmt.escape(ticket.status || "—")}</span></td>
           <td>${fmt.escape(occurred)}</td><td>${fmt.escape(etc)}</td>
-          <td>${fmt.escape(ticket.assignee_text || "—")}</td>
+          <td><span title="${fmt.escape(assignee)}">${fmt.escape(assignee)}</span></td>
           <td><button type="button" class="ep-ih__ticket" data-ih-ticket="${fmt.escape(ticket.ticket_no || "")}" data-ih-site="${fmt.escape(code)}">${fmt.escape(ticket.ticket_no || "Open ticket")}</button></td>
           ${panelState.canEdit ? `<td><button type="button" class="ep-ih__button" data-ih-edit="${fmt.escape(ticket.ticket_no || "")}" data-ih-site="${fmt.escape(code)}" aria-label="Edit ticket ${fmt.escape(ticket.ticket_no || "")}">Edit</button></td>` : ""}
         </tr>`;
@@ -602,11 +632,12 @@
           <section class="ep-panel"><div class="ep-panel__head"><span class="ep-panel__title">Open ${labelLower} tickets</span>
             ${panelState.plantFilter ? `<button type="button" class="ep-ih__button" data-ih-clear-plant>All plants</button>` : ""}
             <button type="button" class="ep-ih__button" data-ih-export>Export CSV</button></div>
+            ${panelState.breakdownOnly ? `<p class="ep-ih__reason">Showing only tickets where a ${labelLower} is not running. <button type="button" class="ep-ih__button" data-ih-clear-breakdown>Show all tickets</button></p>` : ""}
             <div class="ep-ih__toolbar"><input type="search" placeholder="Search tickets" aria-label="Search ${labelLower} tickets" data-ih-search value="${fmt.escape(panelState.search)}">
               <select aria-label="Filter by severity" data-ih-severity><option value="">All severities</option>${["Critical","High","Medium","Low"].map((item) => `<option${panelState.severity === item ? " selected" : ""}>${item}</option>`).join("")}</select>
               <select aria-label="Filter by status" data-ih-status><option value="">All statuses</option>${OPEN_STATUSES.map((item) => `<option${panelState.status === item ? " selected" : ""}>${item}</option>`).join("")}</select>
             </div>
-            <div class="ep-table-wrap"><table class="ep-table ep-ih__tickets"><thead><tr>${TICKET_COLUMNS.map((column) => columnHeader(column, "ticket")).join("")}${panelState.canEdit ? "<th>Edit</th>" : ""}</tr></thead>
+            <div class="ep-table-wrap"><table class="ep-table ep-ih__tickets"><thead><tr>${TICKET_COLUMNS.map((column) => columnHeader(column, "ticket", "data-ih-ticket-sort", panelState.ticketSort)).join("")}${panelState.canEdit ? "<th>Edit</th>" : ""}</tr></thead>
               <tbody>${ticketRows || `<tr><td colspan="${TICKET_COLUMNS.length + (panelState.canEdit ? 1 : 0)}"><div class="ep-ih__empty">${panelState.ticketsError
                 ? `<strong>Tickets unavailable</strong><span>Open ${labelLower} tickets could not be loaded.</span>`
                 : panelState.loading
@@ -643,7 +674,7 @@
       if (tile && restoreHistory !== false) tile.focus();
     }
 
-    function openHealth(fromHistory) {
+    function openHealth(fromHistory, opts) {
       if (!S()) return;
       if (!fromHistory) {
         const current = global.history.state;
@@ -659,8 +690,10 @@
         panelState.search = "";
         panelState.severity = "";
         panelState.status = "";
+        panelState.breakdownOnly = !!(opts && opts.breakdownOnly);
         panelState.expanded = [];
         panelState.plantSort = { key: "", dir: "" };
+        panelState.ticketSort = { key: "", dir: "" };
       }
       panelState.navigationError = "";
       const host = getHost();
@@ -798,6 +831,17 @@
           }
           return;
         }
+        const ticketSortBy = event.target.closest("[data-ih-ticket-sort]");
+        if (ticketSortBy) {
+          const Sort = global.Solar91PortalSort;
+          if (Sort) {
+            Sort.next(panelState.ticketSort, ticketSortBy.getAttribute("data-ih-ticket-sort"));
+            renderHealth();
+            const again = host.querySelector('[data-ih-ticket-sort="' + panelState.ticketSort.key + '"]');
+            if (again) again.focus();
+          }
+          return;
+        }
         const unfold = event.target.closest("[data-ih-unfold]");
         if (unfold) {
           const code = unfold.dataset.ihUnfold;
@@ -813,6 +857,7 @@
         const plant = event.target.closest("[data-ih-plant-row]");
         if (plant) { panelState.plantFilter = plant.dataset.ihPlantRow; renderHealth(); return; }
         if (event.target.closest("[data-ih-clear-plant]")) { panelState.plantFilter = ""; renderHealth(); return; }
+        if (event.target.closest("[data-ih-clear-breakdown]")) { panelState.breakdownOnly = false; renderHealth(); return; }
         if (event.target.closest("[data-ih-export-plants]")) { exportPlantCsv(); return; }
         if (event.target.closest("[data-ih-export]")) { exportTicketCsv(); return; }
         const save = event.target.closest("[data-ih-save]");

@@ -301,9 +301,11 @@ def test_equipment_summary_counts_open_tickets_per_plant(db, client):
     db.commit()
 
     body = client.get("/api/issues/equipment-summary?vertical=Inverter").json()
-    assert body["plants"] == [{"site_code": "EQ01", "open": 4, "units": 3},
-                              {"site_code": "EQ02", "open": 1, "units": 3}]
-    assert body["open"] == 5 and body["units"] == 6
+    # breakdown_tickets is the same running-is-False split as units, counted as tickets rather
+    # than units: EQ01's two breakdown tickets (rows 0 and 1) vs. its two open-but-running ones.
+    assert body["plants"] == [{"site_code": "EQ01", "open": 4, "units": 3, "breakdown_tickets": 2},
+                              {"site_code": "EQ02", "open": 1, "units": 3, "breakdown_tickets": 1}]
+    assert body["open"] == 5 and body["units"] == 6 and body["breakdown_tickets"] == 3
     assert body["plants_affected"] == 2
 
     # Without a category it counts every open ticket.

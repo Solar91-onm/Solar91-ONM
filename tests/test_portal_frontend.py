@@ -2092,7 +2092,11 @@ def test_long_site_engineer_and_issue_description_cells_start_collapsed():
     styles = (PORTAL_ASSETS / "css" / "components.css").read_text(encoding="utf-8")
     assert 'class="ep-compact-cell__content ep-pt__engcell-lines is-collapsed"' in plants
     assert 'class="ep-compact-cell__content is-collapsed" data-compact-content' in issues
-    assert "content.scrollHeight > lineHeight * 2 + 1" in plants
+    # Site Engineer keeps its two-line allowance (a name plus a number); Location opts into a
+    # single line (data-compact-lines="1") since an address that merely wraps to a second line
+    # must still offer "More" instead of being clipped with no way to reach the rest.
+    assert "content.scrollHeight > lineHeight * maxLines + 1" in plants
+    assert 'data-compact-lines="1"' in plants
     assert "content.scrollHeight > lineHeight * 2 + 1" in issues
     assert 'container.querySelectorAll("[data-compact-cell-toggle]")' in plants
     assert 'event.target.closest("[data-compact-cell-toggle]")' in issues

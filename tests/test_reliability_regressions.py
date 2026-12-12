@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import io
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from fastapi import HTTPException
+from PIL import Image
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import OperationalError
 
@@ -174,7 +176,12 @@ def test_issue_evidence_upload_failure_rolls_back_metadata_and_cleans_uploaded_o
 
     storage = FailingStorage()
     monkeypatch.setattr(issue_router, "SupabaseStorage", lambda: storage)
-    image = b"\xff\xd8\xff" + b"A" * 45
+    # A genuine, decodable JPEG: the evidence endpoint now runs every upload through the same
+    # optimize_photo re-encoding as the rest of the app, which opens the image rather than just
+    # sniffing its header, so a magic-bytes-only stub no longer makes it past that step.
+    buffer = io.BytesIO()
+    Image.new("RGB", (40, 30), "#224488").save(buffer, format="JPEG")
+    image = buffer.getvalue()
     response = client.post(
         f"/api/issues/{created.json()['id']}/evidence",
         files=[

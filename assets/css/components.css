@@ -2036,29 +2036,41 @@
 .ep-ih__tickets thead th {
   font-size: var(--ep-fs-mini);
   line-height: 1.3;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  /* A single line, clipped with an ellipsis rather than wrapped: a narrow column (Units,
+     Severity, Ticket) has no space to break a one-word heading at a space, so it used to break
+     mid-word ("SEVERI" / "TY") instead. The header's full text stays in its title attribute. */
+  white-space: nowrap;
 }
+/* Same idiom as .ep-pm__th-content/.ep-issues__th-content elsewhere: the sort button itself
+   (not only its label) needs to be a shrinkable flex item, or it keeps its full content width
+   and the label's own ellipsis rule below never gets the chance to apply. */
+.ep-ih__tickets .ep-ih__th-content { overflow: hidden; }
+.ep-ih__tickets .ep-ih__th-content .ep-sort { min-width: 0; width: auto; flex: 1 1 0; }
 .ep-ih__tickets .ep-ih__th-content .ep-sort__label {
-  overflow-wrap: anywhere;
-  text-overflow: clip;
-  white-space: normal;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ep-ih__tickets .ep-ih__th-filtered { padding: 5px 3px !important; }
 .ep-ih__tickets td > span:not(.ep-chip):not(.ep-ih__ticket-actions),
 .ep-ih__tickets td > .ep-plant-cell > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ep-ih__tickets th:nth-child(1), .ep-ih__tickets td:nth-child(1) { width: 12%; }
+/* Every plain-text cell is one of these spans too (not just Issue description), so a long value
+   truncates the same way instead of wrapping to a second line while its row's other cells do
+   not -- that mismatch is what read as columns "overlapping" at a glance. */
+.ep-ih__tickets th:nth-child(1), .ep-ih__tickets td:nth-child(1) { width: 11%; }
 .ep-ih__tickets th:nth-child(2), .ep-ih__tickets td:nth-child(2) { width: 9%; }
-.ep-ih__tickets th:nth-child(3), .ep-ih__tickets td:nth-child(3) { width: 5%; }
+.ep-ih__tickets th:nth-child(3), .ep-ih__tickets td:nth-child(3) { width: 6%; }
 .ep-ih__tickets th:nth-child(4), .ep-ih__tickets td:nth-child(4) { width: 10%; }
-.ep-ih__tickets th:nth-child(5), .ep-ih__tickets td:nth-child(5) { width: 15%; }
-.ep-ih__tickets th:nth-child(6), .ep-ih__tickets td:nth-child(6) { width: 7%; }
+.ep-ih__tickets th:nth-child(5), .ep-ih__tickets td:nth-child(5) { width: 13%; }
+.ep-ih__tickets th:nth-child(6), .ep-ih__tickets td:nth-child(6) { width: 8%; }
 .ep-ih__tickets th:nth-child(7), .ep-ih__tickets td:nth-child(7) { width: 10%; overflow: hidden; }
 .ep-ih__tickets td:nth-child(7) .ep-chip { max-width: 100%; }
 .ep-ih__tickets th:nth-child(8), .ep-ih__tickets td:nth-child(8) { width: 7%; }
 .ep-ih__tickets th:nth-child(9), .ep-ih__tickets td:nth-child(9) { width: 7%; }
 .ep-ih__tickets th:nth-child(10), .ep-ih__tickets td:nth-child(10) { width: 8%; }
-.ep-ih__tickets th:nth-child(11), .ep-ih__tickets td:nth-child(11) { width: 5%; }
+.ep-ih__tickets th:nth-child(11), .ep-ih__tickets td:nth-child(11) { width: 6%; }
 .ep-ih__tickets th:nth-child(12), .ep-ih__tickets td:nth-child(12) { width: 5%; }
 /* Running / Not running traffic light: the portal's own .ep-hint-light, spaced off the count.
    The red one is only emitted when something IS down, so an all-running plant shows a bare zero. */
