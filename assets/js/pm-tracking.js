@@ -104,13 +104,16 @@
   const canManageSchedule = s => !s.siteCode && s.view === "overview" && ["O&M Head","Assignee"].includes(s.data?.role);
   function header(s,p) {
     const title=s.view==="calendar"?(p?p.name+" · PM calendar":"PM calendar"):p?p.name:"Preventive Maintenance";
-    const eyebrow=s.view==="calendar"?"PLANT CALENDAR":p?"PLANT PREVENTIVE MAINTENANCE":"PORTFOLIO VIEW";
+    // Portfolio view (all plants, not the calendar) no longer carries a "PORTFOLIO VIEW" eyebrow
+    // label -- the page title already says what it is, same reasoning as the subtitle below.
+    const isPortfolioHome=!p&&s.view!=="calendar";
+    const eyebrow=s.view==="calendar"?"PLANT CALENDAR":p?"PLANT PREVENTIVE MAINTENANCE":"";
     // Portfolio view carries no subtitle: the page title says what it is. A plant still names
     // its site code and PM Assignee, which are facts about that plant and not a description.
     const sub=p?p.site_code+" · PM Assignee: "+(p.pm_assignee||"Unassigned"):"";
     const back=s.view==="calendar"?btn(s.calendarParent==="overview"?"← Back to all plants":"← Back to plant tracker","back-calendar"):p?btn(s.parent==="plants"?"← Plant details":"← All plants","back-plant"):"";
     const summaryExportBtn=!p?`<button type="button" class="s91pm-btn s91pm-outline" data-pmx-export-summary title="Export plant summary as XLSX (two sheets: summary + equipment matrix)">Export Summary XLSX</button>`:"";
-    return `<header class="s91pm-head"><div><div class="s91pm-breadcrumb">${back}</div><small class="s91pm-eyebrow">${eyebrow}</small><h1>${e(title)}</h1>${sub?`<p>${e(sub)}</p>`:''}</div><div class="s91pm-head-actions">${!p&&s.view!=="calendar"?"":`<label>Period<input type="month" data-pmx-filter="month" value="${e(s.month)}" aria-label="Month"></label>`}${p&&s.view!=="calendar"?btn("Open PM calendar →","calendar","",true):""}${canManageSchedule(s)?btn("Manage PM schedule","schedule-editor","",true):""}${summaryExportBtn}${btn("Export","export")}${btn("Refresh","reload")}</div></header>`;
+    return `<header class="s91pm-head${isPortfolioHome?" s91pm-head--portfolio":""}"><div><div class="s91pm-breadcrumb">${back}</div>${eyebrow?`<small class="s91pm-eyebrow">${eyebrow}</small>`:""}<h1>${e(title)}</h1>${sub?`<p>${e(sub)}</p>`:''}</div><div class="s91pm-head-actions">${!p&&s.view!=="calendar"?"":`<label>Period<input type="month" data-pmx-filter="month" value="${e(s.month)}" aria-label="Month"></label>`}${p&&s.view!=="calendar"?btn("Open PM calendar →","calendar","",true):""}${canManageSchedule(s)?btn("Manage PM schedule","schedule-editor","",true):""}${summaryExportBtn}${btn("Export","export")}${btn("Refresh","reload")}</div></header>`;
   }
   function legend() {return `<div class="s91pm-legend">${["Approved","Pending approval","Overdue","Returned","Locked","Due today","Scheduled","Not assigned"].map(x=>pill(x)).join("")}${pill("Permission granted","blue")}${pill("Existing plan / work order","neutral")}</div>`;}
   function viewToggle(s){return `<div class="s91pm-toggle">${btn("Matrix","layout",`data-layout="matrix" aria-pressed="${s.layout==='matrix'}"`)}${btn("Cards","layout",`data-layout="cards" aria-pressed="${s.layout==='cards'}"`)}</div>`;}
@@ -186,7 +189,14 @@
         (s.plan==="all"||(s.plan==="planned"?planned:!planned))&&
         (!s.query||`${p.name} ${p.site_code} ${p.district} ${p.pm_assignee||""}`.toLowerCase().includes(s.query.toLowerCase()))&&
         (!s.status&&!s.equipment||[...r,...l].some(a=>matches(a,{...s,query:""})));
-    }).sort((a,b)=>a.site_code.localeCompare(b.site_code,undefined,{numeric:true,sensitivity:"base"}));
+    }).sort((a,b)=>{
+      // A plant with a PM submitted and awaiting O&M Head review comes first -- that is the
+      // work that needs attention right now. Plants tie alphabetically within each group.
+      const awaiting=p=>stats(rollup(s,p)).pending>0;
+      const aw=awaiting(a),bw=awaiting(b);
+      if(aw!==bw)return aw?-1:1;
+      return a.site_code.localeCompare(b.site_code,undefined,{numeric:true,sensitivity:"base"});
+    });
     const cats=s.equipment?[s.equipment]:s.data.categories;
     return header(s)+kpis(s,s.activities,true)+`<div class="s91pm-panel s91pm-portfolio-clean"><div class="s91pm-section-head"><div><h2>Plant-wise maintenance</h2></div>${viewToggle(s)}</div>${s.selectedDate?`<div class="s91pm-note s91pm-date-scope" role="status">Showing work scheduled on ${e(dlabel(s.selectedDate))}.${btn("Clear date","clear-date")}</div>`:""}${filters(s,true)}<div class="s91pm-compact-legend"><span>Approved / assigned</span><span><i class="s91pm-track-approved"></i> Approved</span><span><i class="s91pm-track-review"></i> Awaiting review</span><span><i class="s91pm-track-returned"></i> Returned</span><span><i class="s91pm-track-overdue"></i> Overdue</span><span><i class="s91pm-track-scheduled"></i> Scheduled</span></div>`+
       (!rows.length?`<div class="s91pm-empty" role="status">${s.selectedDate?`No plants have work scheduled on ${e(dlabel(s.selectedDate))} that matches these filters.`:"No plants match these filters."}</div>`:

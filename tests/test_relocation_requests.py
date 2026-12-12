@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from sqlalchemy import select
+
 import tests.conftest as conftest
-from app.core.models import Plant
+from app.core.models import Plant, UserPlantAssignment
 from tests.conftest import grant_assignee_plants, login_user
 
 
@@ -14,6 +16,12 @@ def _login_as(user):
 def _by_code(client, site_code):
     rows = client.get("/api/plants").json()
     return next(row for row in rows if row["site_code"] == site_code)
+
+
+def _assigned_plant_ids(db, user_id):
+    return set(db.scalars(
+        select(UserPlantAssignment.plant_id).where(UserPlantAssignment.user_id == user_id)
+    ))
 
 
 def _plants(db, *, engineer_name="Asha"):
@@ -145,6 +153,9 @@ def test_om_head_confirms_and_the_register_entry_moves_with_it(client, db):
     assert from_plant["custom_fields"]["security_contacts"]["site_engineers"] == []
     assert [p["name"] for p in to_plant["custom_fields"]["security_contacts"]["site_engineers"]] == ["Asha"]
 
+    # The account's own plant access moved too -- what used to be a manual Login access edit.
+    assert _assigned_plant_ids(db, engineer.id) == {destination.id}
+
     # A decided request can no longer be acted on again.
     assert client.post(f"/api/relocation-requests/{created['id']}/confirm").status_code == 400
 
@@ -166,9 +177,13 @@ def test_confirming_without_a_matching_register_entry_still_confirms_but_explain
     assert "Asha" in body["decisionNote"]
     assert "not changed" in body["decisionNote"]
 
-    # Nothing moved: the register is untouched.
+    # The register is untouched (no matching name there)...
     from_plant = _by_code(client, source.site_code)
     assert [p["name"] for p in from_plant["custom_fields"]["security_contacts"]["site_engineers"]] == ["Someone Else"]
+
+    # ...but the account's own plant access still moves: that is a fact about the account, not
+    # about whether the directory happened to list this engineer by name.
+    assert _assigned_plant_ids(db, engineer.id) == {destination.id}
 
 
 def test_assignee_can_reject_with_a_note(client, db):
@@ -190,6 +205,40 @@ def test_assignee_can_reject_with_a_note(client, db):
     assert body["status"] == "rejected"
     assert body["decisionNote"] == "Not approved yet"
 
-    # Rejecting never touches the register.
+    # Rejecting never touches the register, or the account's plant access.
     from_plant = _by_code(client, source.site_code)
     assert [p["name"] for p in from_plant["custom_fields"]["security_contacts"]["site_engineers"]] == ["Asha"]
+    assert _assigned_plant_ids(db, engineer.id) == {source.id}
+
+
+def test_confirming_does_not_duplicate_an_assignment_already_at_the_destination(client, db):
+    """An engineer already granted both plants (e.g. covering two sites) keeps a single row for
+    the destination -- the composite primary key would reject a second insert outright."""
+    source, destination = _plants(db)
+    head = login_user(client, db, role="O&M Head", email="relo-head4@example.com")
+    engineer = login_user(client, db, role="Site Engineer", name="Asha", email="relo-eng8@example.com")
+    grant_assignee_plants(db, engineer.id, source.id, destination.id)
+    created = client.post("/api/relocation-requests", json={
+        "from_site_code": source.site_code, "to_site_code": destination.site_code,
+    }).json()
+
+    _login_as(head)
+    confirmed = client.post(f"/api/relocation-requests/{created['id']}/confirm")
+    assert confirmed.status_code == 200, confirmed.text
+    assert _assigned_plant_ids(db, engineer.id) == {destination.id}
+
+
+def test_plant_options_lists_every_plant_for_any_signed_in_role(client, db):
+    """The destination dropdown needs the whole portfolio, not just the plants a Site Engineer's
+    account can already see -- that is exactly the one plant they are trying to leave."""
+    source, destination = _plants(db)
+    engineer = login_user(client, db, role="Site Engineer", name="Asha", email="relo-eng9@example.com")
+    grant_assignee_plants(db, engineer.id, source.id)
+
+    response = client.get("/api/relocation-requests/plant-options")
+    assert response.status_code == 200, response.text
+    codes = {row["site_code"] for row in response.json()}
+    assert {source.site_code, destination.site_code} <= codes
+    # Each row names the plant, not just the code, so the dropdown can show a readable label.
+    assert any(row["site_code"] == destination.site_code and row["plant_name"] == "Destination"
+               for row in response.json())

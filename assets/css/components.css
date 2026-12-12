@@ -2465,3 +2465,13 @@ th.num .ep-sort { justify-content: center; }
 .ep-relocation__review p { margin: 0 0 10px; font-size: var(--ep-fs-sm); color: var(--ep-text-strong); }
 .ep-relocation__note { font-style: italic; color: var(--ep-text-muted); }
 .ep-relocation__hint { font-size: var(--ep-fs-xs) !important; color: var(--ep-text-faint) !important; }
+.ep-issues__wizard-error button[data-relocation-action="retry-plants"] {
+  margin-left: 6px;
+  border: 0;
+  background: none;
+  color: var(--ep-accent-strong);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+  text-decoration: underline;
+}

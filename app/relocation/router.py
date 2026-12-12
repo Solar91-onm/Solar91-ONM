@@ -6,12 +6,12 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, aliased
 
 from app.core.database import get_db
-from app.core.models import PlantRelocationRequest, User
-from app.core.security import require_csrf, require_permission, user_scoped_plant_ids
+from app.core.models import Plant, PlantRelocationRequest, User, UserPlantAssignment
+from app.core.security import get_current_user, require_csrf, require_permission, user_scoped_plant_ids
 from app.plants.codes import find_plant_by_code, normalize_site_code
 from app.plants.service import PlantService
 
@@ -76,6 +76,23 @@ def _dict(request: PlantRelocationRequest, user_name: str | None, decided_by_nam
         "decision_note": request.decision_note,
         "created_at": request.created_at,
     }
+
+
+@router.get("/plant-options")
+def list_plant_options(
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+):
+    """Every plant's site code and name, with no portfolio scoping.
+
+    Used only to fill the "current plant" / "new plant" dropdowns on the relocation request
+    form: a Site Engineer's own plant list (``/api/portal/plants``) holds only the plant(s)
+    already assigned to them, which is exactly the wrong list for picking where they are
+    moving to, and the current plant may no longer be the one their account is scoped to
+    either. Any signed-in role may read this; a site code and a name are not sensitive.
+    """
+    rows = db.execute(select(Plant.site_code, Plant.plant_name).order_by(Plant.site_code)).all()
+    return [{"site_code": site_code, "plant_name": plant_name} for site_code, plant_name in rows]
 
 
 @router.get("", response_model=list[RelocationRequestOut])
@@ -163,7 +180,7 @@ def confirm_relocation_request(
 
     moved_note = None
     if requester_name:
-        _source, _destination, person = PlantService(db).move_site_engineer_by_name(
+        source, destination, person = PlantService(db).move_site_engineer_by_name(
             request.from_site_code, request.to_site_code, requester_name
         )
         if person is None:
@@ -171,6 +188,19 @@ def confirm_relocation_request(
                 f"No Site Engineer named \"{requester_name}\" was found at {request.from_site_code}; "
                 "the register was not changed. Move it manually if needed."
             )
+        # The account's own plant access moves too -- this used to be a manual step on the Login
+        # access (Settings) page: remove the assignment to the old plant, grant one to the new
+        # plant with the same role, leave any other plant the account is assigned to untouched.
+        db.execute(
+            delete(UserPlantAssignment).where(
+                UserPlantAssignment.user_id == requester.id,
+                UserPlantAssignment.plant_id == source.id,
+            )
+        )
+        if not db.get(UserPlantAssignment, (requester.id, destination.id)):
+            db.add(UserPlantAssignment(
+                user_id=requester.id, plant_id=destination.id, assignment_role=requester.role
+            ))
     else:
         moved_note = "The requester's account no longer exists; the register was not changed."
 

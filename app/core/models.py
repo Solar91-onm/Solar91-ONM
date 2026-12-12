@@ -156,11 +156,12 @@ class PlantRelocationRequest(Base, TimestampMixin):
     """A Site Engineer's self-reported "I'm moving to a different plant" request.
 
     They type the plant they are currently on and the plant they are moving to; an O&M Head or
-    Assignee reviews it from the Site Engineer and Security page. Confirming does not touch
-    ``user_plant_assignments`` (account access) -- it only tries to carry the matching entry in
-    the FROM plant's ``security_contacts.site_engineers`` register over to the TO plant, the same
-    directory move the "Move" button already performs by hand, so the register reflects it without
-    anyone having to retype it.
+    Assignee reviews it from the Site Engineer and Security page. Confirming does two things:
+    it moves the account's own ``user_plant_assignments`` row from the FROM plant to the TO
+    plant (what used to be a manual step on the Login access / Settings page), and it tries to
+    carry the matching entry in the FROM plant's ``security_contacts.site_engineers`` register
+    over to the TO plant too, the same directory move the "Move" button already performs by
+    hand, so the register reflects it without anyone having to retype it.
     """
 
     __tablename__ = "plant_relocation_requests"

@@ -434,8 +434,33 @@
     open: false, step: "form", fromCode: "", toCode: "", note: "", submitting: false, error: null,
     readOnly: false
   };
+  // Both dropdowns are filled from the whole portfolio (GET .../plant-options), not from the
+  // signed-in person's own plant list: a Site Engineer's own plants API only has the plant(s)
+  // already assigned to them, which cannot offer the plant they are moving TO, and may not even
+  // be the right list for the plant they are moving FROM once they are mid-move. Loaded once per
+  // page load and cached: the portfolio's plant list does not change while someone is filling
+  // this in.
+  let relocationPlantOptions = null;
+  let relocationPlantOptionsLoading = false;
+  let relocationPlantOptionsError = null;
 
   function relocationHost() { return document.querySelector("[data-relocation-request-host]"); }
+
+  function loadRelocationPlantOptions() {
+    if (relocationPlantOptionsLoading || relocationPlantOptions) return;
+    relocationPlantOptionsLoading = true;
+    relocationPlantOptionsError = null;
+    global.Solar91PortalAPI.request("/api/relocation-requests/plant-options").then((rows) => {
+      relocationPlantOptionsLoading = false;
+      relocationPlantOptions = (rows || []).slice().sort((a, b) =>
+        a.site_code.localeCompare(b.site_code, undefined, { numeric: true, sensitivity: "base" }));
+      renderRelocationForm();
+    }).catch((error) => {
+      relocationPlantOptionsLoading = false;
+      relocationPlantOptionsError = (error && error.message) || "Could not load the plant list.";
+      renderRelocationForm();
+    });
+  }
 
   function closeRelocationForm() {
     relocation = {
@@ -454,22 +479,37 @@
       open: true, step: "form", fromCode: "", toCode: "", note: "", submitting: false, error: null,
       readOnly: !user || user.role !== "Site Engineer"
     };
+    loadRelocationPlantOptions();
     renderRelocationForm();
+  }
+
+  function plantSelectOptions(selectedCode) {
+    if (!relocationPlantOptions) {
+      return '<option value="">' + (relocationPlantOptionsError ? "Could not load plants" : "Loading plants…") + '</option>';
+    }
+    const opts = ['<option value="">Select a plant…</option>'];
+    relocationPlantOptions.forEach((p) => {
+      const label = p.plant_name ? p.plant_name + " (" + p.site_code + ")" : p.site_code;
+      opts.push('<option value="' + fmt.escape(p.site_code) + '"' +
+        (p.site_code === selectedCode ? " selected" : "") + '>' + fmt.escape(label) + '</option>');
+    });
+    return opts.join("");
   }
 
   function renderRelocationFormFields() {
     const readOnly = relocation.readOnly;
-    const fieldAttr = readOnly ? " disabled" : " required";
+    const loading = !relocationPlantOptions && !relocationPlantOptionsError;
+    const fieldAttr = (readOnly || loading ? " disabled" : "") + (readOnly ? "" : " required");
     return '<form data-relocation-form>' +
-      '<label class="ep-issues__wizard-field">Current plant code' +
-        '<input type="text" name="fromCode" maxlength="80" value="' + fmt.escape(relocation.fromCode) +
-        '" placeholder="e.g. ABH01" autocomplete="off"' + fieldAttr + '></label>' +
-      '<label class="ep-issues__wizard-field">New plant code' +
-        '<input type="text" name="toCode" maxlength="80" value="' + fmt.escape(relocation.toCode) +
-        '" placeholder="e.g. DDS01" autocomplete="off"' + fieldAttr + '></label>' +
+      '<label class="ep-issues__wizard-field">Current plant' +
+        '<select name="fromCode"' + fieldAttr + '>' + plantSelectOptions(relocation.fromCode) + '</select></label>' +
+      '<label class="ep-issues__wizard-field">New plant' +
+        '<select name="toCode"' + fieldAttr + '>' + plantSelectOptions(relocation.toCode) + '</select></label>' +
       '<label class="ep-issues__wizard-field">Note (optional)' +
         '<textarea name="note" maxlength="1000" rows="3" placeholder="Anything the reviewer should know"' +
         (readOnly ? " disabled" : "") + '>' + fmt.escape(relocation.note) + '</textarea></label>' +
+      (relocationPlantOptionsError ? '<p class="ep-issues__wizard-error" role="alert">' + fmt.escape(relocationPlantOptionsError) +
+        ' <button type="button" data-relocation-action="retry-plants">Try again</button></p>' : '') +
       (readOnly ? '<p class="ep-relocation__hint">Only a Site Engineer can fill in and send this ' +
         'request -- everyone else can open it to see what it asks for.</p>' : '') +
       (relocation.error ? '<p class="ep-issues__wizard-error" role="alert">' + fmt.escape(relocation.error) + '</p>' : '') +
@@ -548,6 +588,7 @@
       const action = actionEl ? actionEl.getAttribute("data-relocation-action") : null;
       if (!action) return;
       if (action === "close") { closeRelocationForm(); return; }
+      if (action === "retry-plants") { loadRelocationPlantOptions(); return; }
       if (action === "back") {
         relocation.step = "form";
         relocation.error = null;

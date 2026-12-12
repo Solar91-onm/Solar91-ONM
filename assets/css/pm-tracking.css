@@ -116,6 +116,13 @@
 /* Compact operational workspace. Keep all labels, numbers and controls available. */
 .s91pm{gap:10px;padding-top:0}
 .s91pm-head{gap:8px}.s91pm-head h1{margin:2px 0 3px}
+/* Portfolio home only (the "Preventive Maintenance" all-plants page): no eyebrow label above
+   the title any more, the title itself is half its previous size, and the header buttons/period
+   label shrink a step to stay in proportion with it. The plant and calendar headers, which keep
+   their own eyebrow and full-size title, are untouched. */
+.s91pm-head--portfolio h1{font-size:clamp(13px,1.3vw,16px)}
+.s91pm-head--portfolio .s91pm-head-actions .s91pm-btn{font-size: var(--ep-fs-sm);padding:6px 11px;min-height:32px}
+.s91pm-head--portfolio .s91pm-head-actions label{font-size: var(--ep-fs-mini)}
 .s91pm-kpis{grid-template-columns:repeat(6,minmax(0,1fr));gap:7px}
 .s91pm .s91pm-kpi{padding:7px 10px;border-radius:9px;border-top-width:2px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:5px;row-gap:2px}
 .s91pm button.s91pm-kpi{width:100%;font:inherit;text-align:left;color:inherit;cursor:pointer;transition:box-shadow 120ms ease,transform 120ms ease}
