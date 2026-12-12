@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -17,6 +19,33 @@ def _invalidate_washing_overview_cache() -> None:
     from app.scheduled.washing_cycles import invalidate_overview_cache
 
     invalidate_overview_cache()
+
+
+def normalized_person_name(value: str | None) -> str:
+    """A hand-typed person's name reduced to what two spellings of it have in common.
+
+    The register is typed in by hand across every site, so one engineer turns up as
+    "Pranjal Dave", "pranjal  dave", "Pranjal Dave " and "Pranjal R. Dave" -- letter case, runs
+    of spaces, the non-breaking spaces that arrive with a paste from Excel, and the dots and
+    commas around an initial are all noise, and are removed here.
+
+    Initials and middle names themselves are not noise: "Pranjal Dave" and "Pranjal R Dave" stay
+    different names. Matching past that would risk carrying the wrong person's entry to another
+    plant, which is worse than reporting no match and letting someone look.
+    """
+    cleaned = str(value or "").replace(" ", " ")
+    cleaned = re.sub(r"[.,]+", " ", cleaned)
+    return " ".join(cleaned.split()).casefold()
+
+
+def listed_site_engineer_names(plant: Plant) -> list[str]:
+    """The Site Engineer names a plant's register holds, in the order they are stored."""
+    contacts = (plant.custom_fields or {}).get("security_contacts") or {}
+    return [
+        str(entry.get("name") or "").strip()
+        for entry in (contacts.get("site_engineers") or [])
+        if isinstance(entry, dict) and str(entry.get("name") or "").strip()
+    ]
 
 
 class PlantService:
@@ -163,13 +192,13 @@ class PlantService:
         source = by_id[source.id]
         destination = by_id[destination.id]
 
-        needle = name.strip().casefold()
+        needle = normalized_person_name(name)
         source_fields = dict(source.custom_fields or {})
         source_contacts = dict(source_fields.get("security_contacts") or {})
         people = list(source_contacts.get("site_engineers") or [])
         index = next(
             (i for i, person in enumerate(people)
-             if isinstance(person, dict) and str(person.get("name") or "").strip().casefold() == needle),
+             if isinstance(person, dict) and normalized_person_name(person.get("name")) == needle),
             None,
         )
         if index is None:
@@ -198,3 +227,38 @@ class PlantService:
         self.db.refresh(source)
         self.db.refresh(destination)
         return source, destination, person
+
+    def add_site_engineer_entry(self, plant: Plant, name: str) -> dict | None:
+        """Put a Site Engineer into a plant's register by name, if not already listed there.
+
+        Used when a confirmed relocation found no entry to carry over: the engineer is genuinely
+        at the destination now, so the register should say so rather than stay silent until
+        someone remembers to add them. Only the name is known from the account -- the mobile
+        number, shift and reporting manager are left blank for whoever keeps the register.
+
+        Returns the entry added, or ``None`` when that name is already listed there.
+        """
+        clean = " ".join(str(name or "").split())
+        if not clean:
+            return None
+        fields = dict(plant.custom_fields or {})
+        contacts = dict(fields.get("security_contacts") or {})
+        people = list(contacts.get("site_engineers") or [])
+        needle = normalized_person_name(clean)
+        if any(isinstance(person, dict) and normalized_person_name(person.get("name")) == needle
+               for person in people):
+            return None
+
+        entry = {"name": clean[:160], "mobile_no": "", "shift": "day", "reporting_manager": ""}
+        people.append(entry)
+        contacts["site_engineers"] = people
+        fields["security_contacts"] = contacts
+        plant.custom_fields = fields
+        self.db.add(plant)
+        try:
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
+        self.db.refresh(plant)
+        return entry
