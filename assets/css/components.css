@@ -2484,11 +2484,17 @@ th.num .ep-sort { justify-content: center; }
     .ep-metrics > .ep-metric-wrap[data-tile="wash"] .ep-metric__secondary-icon svg { width: 22px; height: 22px; }
     .ep-metrics > .ep-metric-wrap[data-tile="wash"] .ep-metric__secondary-value { font-size: clamp(13px, 1.1vw, 16px); }
     /* The target/day-before line under PV Tables Cleaned needs a bit more room than this card's
-       two neighbours (which still match each other's height exactly). Letting just this card's
-       own height follow its content -- instead of sharing the row's fixed height above -- is what
-       keeps that line from spilling past the card's bottom edge into the Completed/Pending/Overdue
-       row underneath it. */
-    .ep-metrics > .ep-metric-wrap[data-tile="wash"],
+       two neighbours (which still match each other's height exactly). "height: auto" alone is not
+       enough here: the grid's own "align-items: stretch" (set above) re-stretches any item whose
+       height computes to auto back to the row's height, which is exactly what "auto" means, so the
+       card would still be cut to the row's size. "align-self: start" is what actually opts this one
+       card out of that stretch, so it renders at its own content height instead of the row's, which
+       is what stops its last line from spilling past its bottom edge into the Completed/Pending/
+       Overdue row underneath it. */
+    .ep-metrics > .ep-metric-wrap[data-tile="wash"] {
+      height: auto;
+      align-self: start;
+    }
     .ep-metrics > .ep-metric-wrap[data-tile="wash"] > .ep-metric {
       height: auto;
     }
