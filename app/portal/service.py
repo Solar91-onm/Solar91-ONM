@@ -81,6 +81,35 @@ HEALTH_THRESHOLDS = {
 ACTIVITY_WINDOW_DAYS = 45
 WASHING_PRODUCTIVITY_TARGET_SETTING = "washing_productivity_target_tables_per_person_per_day"
 WASHING_PRODUCTIVITY_TARGET_DEFAULT = 3.35
+# A different target from the one above: that one is tables cleaned per washer per day: this one
+# is the share of the WHOLE portfolio's tables that should get cleaned on a typical day, so that
+# a full cleaning cycle finishes roughly on schedule (100% / ~30 days ≈ 3.35%/day). Stored as an
+# AppSetting rather than fixed in code so an O&M Head can change it from the Dashboard tile
+# itself (see set_daily_cleaning_percent_target below) without a new deploy.
+WASHING_DAILY_PERCENT_TARGET_SETTING = "washing_daily_cleaning_target_percent"
+WASHING_DAILY_PERCENT_TARGET_DEFAULT = 3.35
+
+
+def get_daily_cleaning_percent_target(db: Session) -> float:
+    setting = db.get(AppSetting, WASHING_DAILY_PERCENT_TARGET_SETTING)
+    try:
+        return float(setting.setting_value) if setting is not None else WASHING_DAILY_PERCENT_TARGET_DEFAULT
+    except (TypeError, ValueError):
+        return WASHING_DAILY_PERCENT_TARGET_DEFAULT
+
+
+def set_daily_cleaning_percent_target(db: Session, user_id, percent: float) -> float:
+    """Store the portfolio's daily cleaning-percent target. Caller checks ``washing.manage``."""
+    clamped = round(min(max(float(percent), 0.01), 100.0), 2)
+    setting = db.get(AppSetting, WASHING_DAILY_PERCENT_TARGET_SETTING)
+    if setting is None:
+        db.add(AppSetting(setting_key=WASHING_DAILY_PERCENT_TARGET_SETTING,
+                          setting_value=clamped, updated_by=user_id))
+    else:
+        setting.setting_value = clamped
+        setting.updated_by = user_id
+    db.commit()
+    return clamped
 
 
 # ── Scope ───────────────────────────────────────────────────────────────────
@@ -837,16 +866,30 @@ def portfolio_for_range(db: Session, user: User, start: date, end: date,
             .group_by(WashingTable.plant_id)
         ).all():
             registered_counts[row_plant_id] = int(count or 0)
+    # The whole portfolio's tables, not just the tables at the plants that happened to report
+    # that day: a day's cleaning is always a small slice of the whole, and comparing it against
+    # only the plants that reported made the tile's percentage answer a different question each
+    # day (whatever plants reported, out of themselves) instead of the one the target is set
+    # against (today's slice, out of everything there is to clean).
+    total_pv_tables = sum(
+        int(config.tables_per_cycle or registered_counts.get(plant_id, 0))
+        for plant_id, config in configs.items()
+    )
+
     # The day before the range ends, not the range's last day itself. On the default view that
     # last day is today, and a day's cleaning is only reported and confirmed as the day goes on,
     # so the tile spent every morning showing a near-empty count of work that had not happened
     # yet. The previous day is settled: what it shows is the whole day's cleaning, confirmed.
     # The response keys below keep their old names so an older frontend still reads them.
     washing_day = end - timedelta(days=1)
-    report_rows = db.execute(
+    day_before_that = washing_day - timedelta(days=1)
+    # Both days in one query (not one query per day, which the portfolio-growth budget test
+    # caps): the Dashboard tile's day-over-day arrow is the only thing that needs the second day,
+    # so it is cheap only if reading it costs nothing extra.
+    two_day_rows = db.execute(
         select(
             WashingDailyReport.plant_id,
-            WashingDailyReport.id,
+            WashingDailyReport.report_date,
             WashingDailyReport.tables_cleaned,
             WashingDailyReport.cleaned_table_codes,
             WashingDailyReport.reported_by,
@@ -854,46 +897,71 @@ def portfolio_for_range(db: Session, user: User, start: date, end: date,
         )
         .where(
             WashingDailyReport.plant_id.in_(plant_ids),
-            WashingDailyReport.report_date == washing_day,
+            WashingDailyReport.report_date.in_((washing_day, day_before_that)),
             WashingDailyReport.job_status == "Done",
             WashingDailyReport.review_status == "Confirmed",
         )
     ).all() if configs else []
 
-    reported_plant_ids = {report.plant_id for report in report_rows}
-    total_pv_tables = sum(
-        int(configs[plant_id].tables_per_cycle or registered_counts.get(plant_id, 0))
-        for plant_id in reported_plant_ids
-    )
-
-    cleaned_codes_by_plant: dict[UUID, set[str]] = {}
-    reporters: set[str] = set()
-    fallback_by_plant: dict[UUID, int] = {}
-    for report in report_rows:
-        if report.reported_by_id:
-            reporters.add(str(report.reported_by_id))
-        elif report.reported_by:
-            reporters.add(str(report.reported_by).strip())
-        codes = [str(code).strip() for code in (report.cleaned_table_codes or []) if str(code).strip()]
-        if codes:
-            cleaned_codes_by_plant.setdefault(report.plant_id, set()).update(codes)
-        else:
-            fallback_by_plant[report.plant_id] = fallback_by_plant.get(report.plant_id, 0) + int(report.tables_cleaned or 0)
-    pv_tables_cleaned = sum(
-        min(
-            len(cleaned_codes_by_plant.get(plant_id, set())) + fallback_by_plant.get(plant_id, 0),
-            int(configs[plant_id].tables_per_cycle or registered_counts.get(plant_id, 0)),
+    def _cleaned_from(rows):
+        """Tables cleaned portfolio-wide from a set of already-fetched report rows, and who
+        reported them. ``any_reports`` is False only when the set is empty, which is what tells
+        the caller a comparison has nothing to compare against (as opposed to a real, confirmed
+        zero)."""
+        reporting_plant_ids = {row.plant_id for row in rows}
+        cleaned_codes_by_plant: dict[UUID, set[str]] = {}
+        reporters: set[str] = set()
+        fallback_by_plant: dict[UUID, int] = {}
+        for row in rows:
+            if row.reported_by_id:
+                reporters.add(str(row.reported_by_id))
+            elif row.reported_by:
+                reporters.add(str(row.reported_by).strip())
+            codes = [str(code).strip() for code in (row.cleaned_table_codes or []) if str(code).strip()]
+            if codes:
+                cleaned_codes_by_plant.setdefault(row.plant_id, set()).update(codes)
+            else:
+                fallback_by_plant[row.plant_id] = fallback_by_plant.get(row.plant_id, 0) + int(row.tables_cleaned or 0)
+        cleaned = sum(
+            min(
+                len(cleaned_codes_by_plant.get(plant_id, set())) + fallback_by_plant.get(plant_id, 0),
+                int(configs[plant_id].tables_per_cycle or registered_counts.get(plant_id, 0)),
+            )
+            for plant_id in reporting_plant_ids
         )
-        for plant_id in reported_plant_ids
-    )
+        return cleaned, reporters, reporting_plant_ids, bool(rows)
 
-    target_setting = db.get(AppSetting, WASHING_PRODUCTIVITY_TARGET_SETTING)
+    washing_day_rows = [row for row in two_day_rows if row.report_date == washing_day]
+    previous_day_rows = [row for row in two_day_rows if row.report_date == day_before_that]
+    pv_tables_cleaned, reporters, reported_plant_ids, _ = _cleaned_from(washing_day_rows)
+    previous_cleaned, _, _, previous_had_reports = _cleaned_from(previous_day_rows)
+
+    # Both targets in one query: the productivity-per-person target this app already had, and the
+    # new portfolio-percent target, are unrelated numbers that happen to both live in AppSetting.
+    target_rows = {
+        row.setting_key: row.setting_value
+        for row in db.execute(
+            select(AppSetting).where(AppSetting.setting_key.in_(
+                (WASHING_PRODUCTIVITY_TARGET_SETTING, WASHING_DAILY_PERCENT_TARGET_SETTING)
+            ))
+        ).scalars()
+    }
     try:
-        productivity_target = float(target_setting.setting_value) if target_setting is not None else WASHING_PRODUCTIVITY_TARGET_DEFAULT
+        productivity_target = float(target_rows[WASHING_PRODUCTIVITY_TARGET_SETTING]) \
+            if WASHING_PRODUCTIVITY_TARGET_SETTING in target_rows else WASHING_PRODUCTIVITY_TARGET_DEFAULT
     except (TypeError, ValueError):
         productivity_target = WASHING_PRODUCTIVITY_TARGET_DEFAULT
+    try:
+        pv_tables_percent_target = float(target_rows[WASHING_DAILY_PERCENT_TARGET_SETTING]) \
+            if WASHING_DAILY_PERCENT_TARGET_SETTING in target_rows else WASHING_DAILY_PERCENT_TARGET_DEFAULT
+    except (TypeError, ValueError):
+        pv_tables_percent_target = WASHING_DAILY_PERCENT_TARGET_DEFAULT
     productivity_actual = round(pv_tables_cleaned / len(reporters), 2) if reporters else None
     pv_tables_percent = round(100 * pv_tables_cleaned / total_pv_tables, 1) if total_pv_tables else 0.0
+    pv_tables_percent_previous = (
+        round(100 * previous_cleaned / total_pv_tables, 1)
+        if previous_had_reports and total_pv_tables else None
+    )
 
     due = func.coalesce(OMTask.planned_due_on, OMTask.due_on)
     task_rows = db.execute(
@@ -1029,13 +1097,13 @@ def portfolio_for_range(db: Session, user: User, start: date, end: date,
         })
     totals = aggregate(rows)
     totals.update({
-        "plantsCleanedToday": len({
-            report.plant_id for report in report_rows
-        }),
+        "plantsCleanedToday": len(reported_plant_ids),
         "eligiblePlants": len(configs),
         "pvTablesCleaned": pv_tables_cleaned,
         "totalPvTables": total_pv_tables,
         "pvTablesCleanedPercent": pv_tables_percent,
+        "pvTablesCleanedPercentTarget": pv_tables_percent_target,
+        "pvTablesCleanedPercentPrevious": pv_tables_percent_previous,
         "productivityActual": productivity_actual,
         "productivityTarget": productivity_target,
         "productivityUnit": "tables/person/day",

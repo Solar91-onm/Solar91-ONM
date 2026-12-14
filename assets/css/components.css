@@ -256,6 +256,34 @@
   color: var(--ep-text-muted);
   font-weight: 650;
 }
+/* Two small comparisons under the PV Tables tile's own count: yesterday's share of the whole
+   portfolio against the daily target, and against the day before it. Kept to an arrow and a
+   two-letter label so the tile stays tile-sized; the full sentence is the title tooltip. */
+.ep-metric__trends { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 1px; }
+.ep-metric__trend {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: var(--ep-fs-mini);
+  font-weight: 650;
+  color: var(--ep-text-muted);
+  cursor: default;
+}
+.ep-metric__trend-arrow { font-size: 9px; line-height: 1; }
+.ep-metric__trend--green .ep-metric__trend-arrow { color: #16a34a; }
+.ep-metric__trend--red .ep-metric__trend-arrow { color: var(--ep-red); }
+.ep-metric__trend--neutral .ep-metric__trend-arrow { color: var(--ep-text-faint); }
+.ep-metric__trend-edit {
+  border: 0;
+  background: none;
+  padding: 0 0 0 2px;
+  margin: 0;
+  font-size: var(--ep-fs-mini);
+  color: var(--ep-text-faint);
+  cursor: pointer;
+  line-height: 1;
+}
+.ep-metric__trend-edit:hover { color: var(--ep-accent-strong); }
 @media (max-width: 760px) {
   .ep-metric__secondary { grid-template-columns: 1fr; }
   .ep-metric__secondary-panel { min-height: 82px; }

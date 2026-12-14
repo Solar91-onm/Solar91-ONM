@@ -616,6 +616,107 @@
     });
   }
 
+  // ─── Module Cleaning daily target editor ───────────────────────────────
+  // A tiny dialog, not a page: only the number the Dashboard tile compares yesterday's cleaning
+  // against. Only an O&M Head holds washing.manage, so only they ever see the pencil that opens
+  // it; everyone else just reads the target the tile already shows.
+  let cleaningTarget = { open: false, value: "", saving: false, error: null };
+
+  function canEditCleaningTarget() {
+    const user = global.Solar91PortalAPI && global.Solar91PortalAPI.currentUser
+      ? global.Solar91PortalAPI.currentUser() : null;
+    return !!(user && user.role === "O&M Head");
+  }
+
+  function cleaningTargetHost() {
+    let host = document.querySelector("[data-cleaning-target-host]");
+    if (!host) {
+      host = document.createElement("div");
+      host.setAttribute("data-cleaning-target-host", "");
+      document.body.appendChild(host);
+      wireCleaningTargetEditor(host);
+    }
+    return host;
+  }
+
+  function closeCleaningTargetEditor() {
+    cleaningTarget = { open: false, value: "", saving: false, error: null };
+    renderCleaningTargetEditor();
+  }
+
+  function openCleaningTargetEditor() {
+    if (!canEditCleaningTarget()) return;
+    const current = state && state.serverTotals ? state.serverTotals.pvTablesCleanedPercentTarget : null;
+    cleaningTarget = { open: true, value: current == null ? "" : String(current), saving: false, error: null };
+    renderCleaningTargetEditor();
+  }
+
+  function renderCleaningTargetEditor() {
+    const host = cleaningTargetHost();
+    if (!cleaningTarget.open) { host.innerHTML = ""; return; }
+    host.innerHTML =
+      '<div class="ep-issues__overlay" data-cleaning-target-overlay>' +
+        '<button type="button" class="ep-issues__backdrop" data-cleaning-target-action="close" aria-label="Close"></button>' +
+        '<aside class="ep-issues__drawer" role="dialog" aria-modal="true" aria-labelledby="cleaning-target-title">' +
+          '<header class="ep-issues__drawer-head"><div><p>Module Cleaning</p>' +
+            '<h2 id="cleaning-target-title">Daily cleaning target</h2></div>' +
+            '<button type="button" class="ep-issues__drawer-x" data-cleaning-target-action="close" aria-label="Close">×</button>' +
+          '</header>' +
+          '<div class="ep-issues__drawer-content">' +
+            '<form data-cleaning-target-form>' +
+              '<label class="ep-issues__wizard-field">Share of the whole portfolio’s tables that should get cleaned on a typical day (%)' +
+                '<input type="number" name="percent" min="0.01" max="50" step="0.01" inputmode="decimal" ' +
+                'value="' + fmt.escape(cleaningTarget.value) + '" required' + (cleaningTarget.saving ? " disabled" : "") + '></label>' +
+              '<p class="ep-relocation__hint">A full cleaning cycle finishes roughly on schedule when this is set to ' +
+                '100 divided by the cycle length in days -- 3.35% for a 30-day cycle.</p>' +
+              (cleaningTarget.error ? '<p class="ep-issues__wizard-error" role="alert">' + fmt.escape(cleaningTarget.error) + '</p>' : '') +
+              '<div class="ep-issues__wizard-actions">' +
+                '<button type="button" class="ep-issues__button" data-cleaning-target-action="close">Cancel</button>' +
+                '<button type="submit" class="ep-issues__button ep-issues__button--primary"' + (cleaningTarget.saving ? " disabled" : "") + '>' +
+                  (cleaningTarget.saving ? "Saving…" : "Save") + '</button>' +
+              '</div>' +
+            '</form>' +
+          '</div>' +
+        '</aside>' +
+      '</div>';
+    const field = host.querySelector('[name="percent"]');
+    if (field) { field.focus(); field.select(); }
+  }
+
+  function wireCleaningTargetEditor(host) {
+    host.addEventListener("click", (ev) => {
+      if (ev.target.closest('[data-cleaning-target-action="close"]')) closeCleaningTargetEditor();
+    });
+    host.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && cleaningTarget.open) closeCleaningTargetEditor();
+    });
+    host.addEventListener("submit", (ev) => {
+      const form = ev.target.closest("[data-cleaning-target-form]");
+      if (!form) return;
+      ev.preventDefault();
+      const percent = parseFloat(form.percent.value);
+      if (!(percent > 0) || percent > 50) {
+        cleaningTarget.error = "Enter a number greater than 0 and at most 50.";
+        renderCleaningTargetEditor();
+        return;
+      }
+      cleaningTarget.saving = true;
+      cleaningTarget.error = null;
+      renderCleaningTargetEditor();
+      global.Solar91PortalAPI.request("/api/scheduled/washing/daily-target", {
+        method: "PUT",
+        body: { percent: percent }
+      }).then(() => {
+        closeCleaningTargetEditor();
+        loadPortfolio(true);
+      }).catch((error) => {
+        cleaningTarget.saving = false;
+        cleaningTarget.error = (error && error.message) || "Could not save the target. Try again.";
+        renderCleaningTargetEditor();
+      });
+    });
+  }
+
   // ─── Inverters ───────────────────────────────────────────────────────
   const INVERTER = "inverter";
   const STRING = "string";
@@ -1013,6 +1114,16 @@
     }).length);
     const openIss = totals.openIssues;
 
+    // Up when the share cleaned beats what it is being measured against, down when it falls
+    // short, flat within half a rounding step of it (the figures on screen are already rounded
+    // to one decimal, so two numbers that print the same should never disagree about direction).
+    function cleaningTrend(current, compare) {
+      if (current == null || compare == null) return null;
+      const diff = current - compare;
+      if (Math.abs(diff) < 0.05) return { arrow: "flat", tone: "neutral" };
+      return diff > 0 ? { arrow: "up", tone: "green" } : { arrow: "down", tone: "red" };
+    }
+
     function pill(label, pct, overdueCount) {
       if (pct === null || pct === undefined) return { dot: "", tag: "N/A" };
       if (overdueCount > 0 || pct < 70) return { dot: "red",   tag: "Unhealthy" };
@@ -1122,7 +1233,26 @@
           { title: "Plants Cleaned Yesterday", icon: ICON_PLANTS_CLEANED, value: totals.plantsCleanedToday == null ? "—" : fmt.formatNumber(totals.plantsCleanedToday || 0) + " / " + fmt.formatNumber(totals.eligiblePlants || 0), metric: "washing_plants_today", tone: "green" },
           { title: "PV Tables Cleaned Yesterday", icon: ICON_TABLES_CLEANED, value: totals.pvTablesCleaned == null ? "—" : fmt.formatNumber(totals.pvTablesCleaned || 0) + " / " + fmt.formatNumber(totals.totalPvTables || 0),
             percent: (totals.pvTablesCleanedPercent == null ? "" : " (" + Number(totals.pvTablesCleanedPercent).toFixed(1) + "%)"),
-            metric: "washing_tables_today", tone: "green" }
+            metric: "washing_tables_today", tone: "green",
+            // Yesterday's share of the WHOLE portfolio's tables (not just the plants that
+            // reported), set against the daily target and against the day before it. Either
+            // comparison can be absent -- the target only once a server has ever been asked
+            // for it, the previous day only when nothing at all was confirmed for it.
+            trends: totals.pvTablesCleanedPercent == null ? [] : [
+              Object.assign({
+                label: "Target",
+                title: totals.pvTablesCleanedPercentTarget == null ? "No target set yet" :
+                  Number(totals.pvTablesCleanedPercent).toFixed(1) + "% cleaned vs a " +
+                  Number(totals.pvTablesCleanedPercentTarget).toFixed(2) + "% daily target",
+                editable: true
+              }, cleaningTrend(totals.pvTablesCleanedPercent, totals.pvTablesCleanedPercentTarget) || { arrow: null, tone: "neutral" }),
+              Object.assign({
+                label: "Yday",
+                title: totals.pvTablesCleanedPercentPrevious == null ? "Nothing was reported the day before" :
+                  Number(totals.pvTablesCleanedPercent).toFixed(1) + "% cleaned vs " +
+                  Number(totals.pvTablesCleanedPercentPrevious).toFixed(1) + "% the day before"
+              }, cleaningTrend(totals.pvTablesCleanedPercent, totals.pvTablesCleanedPercentPrevious) || { arrow: null, tone: "neutral" })
+            ] }
         ]
       },
       {
@@ -1385,6 +1515,13 @@
                   <b class="ep-metric__secondary-value">${fmt.escape(panel.value)}</b>
                   ${panel.percent ? `<small class="ep-metric__secondary-percent">${fmt.escape(panel.percent)}</small>` : ""}
                 </span>
+                ${panel.trends && panel.trends.length ? `<span class="ep-metric__trends">
+                  ${panel.trends.map((trend) => `<span class="ep-metric__trend ep-metric__trend--${trend.tone}" title="${fmt.escape(trend.title || "")}">
+                    <span class="ep-metric__trend-arrow">${trend.arrow === "up" ? "&#9650;" : trend.arrow === "down" ? "&#9660;" : trend.arrow === "flat" ? "&#8211;" : "&#183;"}</span>
+                    <span class="ep-metric__trend-label">${fmt.escape(trend.label)}</span>
+                    ${trend.editable && canEditCleaningTarget() ? `<button type="button" class="ep-metric__trend-edit" data-overview-edit-cleaning-target title="Change the daily target">&#9998;</button>` : ""}
+                  </span>`).join("")}
+                </span>` : ""}
               </span>
               ${SECONDARY_CHEVRON}
             </span>`;
@@ -1467,6 +1604,14 @@
     }
     if (metrics) {
       metrics.addEventListener("click", (ev) => {
+        // Checked first and stopped here: the edit button sits inside the same
+        // `[data-overview-metric]` element the handler below opens the washing board from, and
+        // without this it would both open the drawer and navigate away from the page it opens on.
+        if (ev.target.closest("[data-overview-edit-cleaning-target]")) {
+          ev.stopPropagation();
+          openCleaningTargetEditor();
+          return;
+        }
         const metric = ev.target.closest("[data-overview-metric]");
         if (metric && state) {
           const key = metric.getAttribute("data-overview-metric");

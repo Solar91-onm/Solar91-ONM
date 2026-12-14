@@ -184,10 +184,100 @@ def test_overview_range_daily_cleaning_and_issue_metrics(client, db):
     assert response.status_code == 200, response.text
     totals = response.json()["totals"]
     assert totals["plantsCleanedToday"] == 2
-    assert totals["totalPvTables"] == 16
+    # The whole portfolio's tables (10 + 6 + 20), not just the two plants that reported
+    # yesterday: the unreported plant's 20 tables still count towards the denominator, because
+    # the percentage answers "how much of everything did we get to", not "of what reported".
+    assert totals["totalPvTables"] == 36
     assert totals["pvTablesCleaned"] == 3
-    assert totals["pvTablesCleanedPercent"] == 18.8
+    assert totals["pvTablesCleanedPercent"] == 8.3
     assert totals["productivityActual"] == 1.5
     assert totals["productivityUnit"] == "tables/person/day"
     assert totals["issuesRaisedToday"] == 1
     assert totals["issuesSolvedToday"] == 1
+
+
+def test_pv_tables_percent_compares_against_target_and_the_day_before(client, db):
+    """The Dashboard tile's two arrows: yesterday's share of the portfolio against the daily
+    target, and against the day before it. Both numbers ride on the same request the tile
+    already makes, and both can be missing (no target ever set, no report two days back)."""
+    user = login_user(client, db, role="O&M Head")
+    today = business_today()
+    cleaning_day = today - timedelta(days=1)
+    day_before_that = cleaning_day - timedelta(days=1)
+    plant = Plant(site_code="TREND01", plant_name="Trend test plant")
+    db.add(plant)
+    db.flush()
+    db.add(WashingConfig(plant_id=plant.id, tables_per_cycle=100))
+    db.add(WashingDailyReport(
+        plant_id=plant.id, cycle_month=today.strftime("%Y-%m"), cycle_no=1,
+        report_date=cleaning_day, job_status="Done", tables_cleaned=4,
+        cleaned_table_codes=[f"T-{i}" for i in range(4)], reported_by="Worker A",
+        review_status="Confirmed",
+    ))
+    db.commit()
+
+    response = client.get(
+        "/api/portal/overview/range",
+        params={"start_date": today.isoformat(), "end_date": today.isoformat()},
+    )
+    totals = response.json()["totals"]
+    assert totals["pvTablesCleanedPercent"] == 4.0
+    # No one has ever set a target, so the built-in default (3.35%) is what the tile compares
+    # against, and 4.0 > 3.35 is an "up" (the frontend computes the arrow; this just pins the
+    # number the arrow is computed from).
+    assert totals["pvTablesCleanedPercentTarget"] == 3.35
+    # Nothing was reported two days back at all -- not a confirmed zero -- so there is nothing
+    # to compare yesterday against, and the frontend shows no arrow rather than invent one.
+    assert totals["pvTablesCleanedPercentPrevious"] is None
+
+    db.add(WashingDailyReport(
+        plant_id=plant.id, cycle_month=today.strftime("%Y-%m"), cycle_no=1,
+        report_date=day_before_that, job_status="Done", tables_cleaned=2,
+        cleaned_table_codes=["T-90", "T-91"], reported_by="Worker A",
+        review_status="Confirmed",
+    ))
+    db.commit()
+    totals = client.get(
+        "/api/portal/overview/range",
+        params={"start_date": today.isoformat(), "end_date": today.isoformat()},
+    ).json()["totals"]
+    # Two days back cleaned 2 of the same 100 tables: 2.0%, now a real number to compare against.
+    assert totals["pvTablesCleanedPercentPrevious"] == 2.0
+
+
+def test_an_om_head_can_change_the_daily_cleaning_target(client, db):
+    user = login_user(client, db, role="O&M Head")
+    today = business_today()
+    # A portfolio with zero plants takes an early-exit path that skips every washing total, the
+    # target included -- so this needs at least one plant with a washing config to reach them.
+    plant = Plant(site_code="TARGET01", plant_name="Target test plant")
+    db.add(plant)
+    db.flush()
+    db.add(WashingConfig(plant_id=plant.id, tables_per_cycle=10))
+    db.commit()
+
+    changed = client.put("/api/scheduled/washing/daily-target", json={"percent": 4.2})
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["percent"] == 4.2
+
+    read_back = client.get("/api/scheduled/washing/daily-target")
+    assert read_back.json()["percent"] == 4.2
+
+    # The Dashboard tile reads the same stored value on its next request.
+    overview = client.get(
+        "/api/portal/overview/range",
+        params={"start_date": today.isoformat(), "end_date": today.isoformat()},
+    ).json()
+    assert overview["totals"]["pvTablesCleanedPercentTarget"] == 4.2
+
+
+def test_only_an_om_head_can_change_the_daily_cleaning_target(client, db):
+    login_user(client, db, role="Site Engineer")
+    response = client.put("/api/scheduled/washing/daily-target", json={"percent": 5})
+    assert response.status_code == 403
+
+
+def test_the_daily_cleaning_target_rejects_an_unreasonable_value(client, db):
+    login_user(client, db, role="O&M Head")
+    assert client.put("/api/scheduled/washing/daily-target", json={"percent": 0}).status_code == 422
+    assert client.put("/api/scheduled/washing/daily-target", json={"percent": 75}).status_code == 422

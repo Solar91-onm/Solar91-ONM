@@ -26,8 +26,9 @@ from app.pmplan.alerts import alert_log_out, task_alert_scope
 from app.core.fastjson import json_response
 from app.scheduled.history import history_since, recent_or_open
 from app.scheduled.washing_cycles import add_excused_reason, confirm_sheet_reports, create_daily_report, create_sheet_reports, day_activity, delete_daily_report, export_summary_bytes, get_overview, list_assignees, list_excused_reasons, month_cycles, recount_month, remove_excused_reason, review_daily_report, save_cycle_schedule, save_excused_reasons, set_cycle_date, setup_plant, update_daily_report
-from app.scheduled.schemas import WashingPhotoPolicyRequest
+from app.scheduled.schemas import WashingPhotoPolicyRequest, WashingDailyPercentTargetRequest
 from app.scheduled.washing_cycles import set_washing_photo_policy
+from app.portal import service as portal_service
 from app.scheduled.washing_import import MAX_IMPORT_BYTES, export_bytes, import_setup, template_bytes
 
 router = APIRouter(prefix="/api/scheduled", tags=["Preventive Maintenance"])
@@ -657,6 +658,23 @@ def remove_washing_compliance_reason(reason: str, db: Annotated[Session, Depends
 @router.put("/washing/plants/{plant_id}/photo-policy", dependencies=[Depends(require_csrf)])
 def change_washing_photo_policy(plant_id: UUID, payload: WashingPhotoPolicyRequest, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(get_current_user)]):
     return set_washing_photo_policy(db, user, plant_id, payload.required)
+
+
+@router.get("/washing/daily-target")
+def washing_daily_percent_target(db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(get_current_user)]):
+    """The Dashboard's "cleaned so far" tile already carries this value; this is only for the
+    small editor itself, so it can show the current number before anyone changes it."""
+    return {"percent": portal_service.get_daily_cleaning_percent_target(db)}
+
+
+@router.put("/washing/daily-target", dependencies=[Depends(require_csrf)])
+def set_washing_daily_percent_target(
+    payload: WashingDailyPercentTargetRequest,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_permission("washing.manage"))],
+):
+    percent = portal_service.set_daily_cleaning_percent_target(db, user.id, payload.percent)
+    return {"percent": percent}
 
 
 @router.post("/washing/setup", dependencies=[Depends(require_csrf)])

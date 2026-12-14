@@ -154,6 +154,13 @@ class WashingPhotoPolicyRequest(BaseModel):
     required: bool
 
 
+class WashingDailyPercentTargetRequest(BaseModel):
+    # The share of the whole portfolio's tables that should be cleaned on a typical day. 50% would
+    # mean clearing half the portfolio in a single day, which no plant's cycle calls for, so that
+    # is kept as the ceiling rather than 100.
+    percent: float = Field(gt=0, le=50)
+
+
 class WashingSetupRequest(BaseModel):
     plant_id: UUID
     table_count: int = Field(ge=1, le=5000)
