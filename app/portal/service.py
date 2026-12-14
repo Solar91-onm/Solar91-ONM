@@ -852,17 +852,24 @@ def portfolio_for_range(db: Session, user: User, start: date, end: date,
 
     # Physical table denominator: the configured tables-per-cycle value is authoritative;
     # registered WashingTable rows remain the fallback for older plants.
-    config_rows = db.execute(
+    # Read every washing config for these plants once, not the active ones here and all of them
+    # again further down for the cycle counts: the second read asked for a superset of this one,
+    # so one query answers both and the active-only view is a dict comprehension. Each query
+    # saved is a full round trip to the database, which is in another region from the server.
+    all_config_rows = db.execute(
         select(WashingConfig, Plant)
         .join(Plant, Plant.id == WashingConfig.plant_id)
-        .where(WashingConfig.plant_id.in_(plant_ids), WashingConfig.active.is_(True))
+        .where(WashingConfig.plant_id.in_(plant_ids))
     ).all()
-    configs = {plant.id: config for config, plant in config_rows}
+    all_configs = {plant.id: config for config, plant in all_config_rows}
+    configs = {pid: config for pid, config in all_configs.items() if config.active}
+    # Table counts likewise: keyed by plant for every config, so the active-only lookups below
+    # read the same dict rather than repeating the GROUP BY for a subset of the same rows.
     registered_counts: dict[UUID, int] = {}
-    if configs:
+    if all_configs:
         for row_plant_id, count in db.execute(
             select(WashingTable.plant_id, func.count(WashingTable.id))
-            .where(WashingTable.plant_id.in_(list(configs)))
+            .where(WashingTable.plant_id.in_(list(all_configs)))
             .group_by(WashingTable.plant_id)
         ).all():
             registered_counts[row_plant_id] = int(count or 0)
@@ -991,20 +998,10 @@ def portfolio_for_range(db: Session, user: User, start: date, end: date,
     if user.role in {"O&M Head", "Assignee", "Site Engineer", "Supervisor"}:
         from app.scheduled.washing_cycles import _cycle_due_dates, _cycle_start_dates
 
-        config_rows = db.execute(
-            select(WashingConfig, Plant)
-            .join(Plant, Plant.id == WashingConfig.plant_id)
-            .where(WashingConfig.plant_id.in_(plant_ids))
-        ).all()
-        configs = {plant.id: config for config, plant in config_rows}
-        table_counts: dict[UUID, int] = {}
-        if configs:
-            for plant_id, table_count in db.execute(
-                select(WashingTable.plant_id, func.count(WashingTable.id))
-                .where(WashingTable.plant_id.in_(list(configs)))
-                .group_by(WashingTable.plant_id)
-            ).all():
-                table_counts[plant_id] = int(table_count or 0)
+        # Both already read above, for every config of these plants and not only the active
+        # ones, which is exactly what this block wants: two round trips saved per request.
+        configs = all_configs
+        table_counts = registered_counts
 
         first_month = start.strftime("%Y-%m")
         last_month = end.strftime("%Y-%m")

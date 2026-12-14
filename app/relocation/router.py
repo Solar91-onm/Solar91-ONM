@@ -13,7 +13,7 @@ from app.core.database import get_db
 from app.core.models import Plant, PlantRelocationRequest, User, UserPlantAssignment
 from app.core.security import get_current_user, require_csrf, require_permission, user_scoped_plant_ids
 from app.plants.codes import find_plant_by_code, normalize_site_code
-from app.plants.service import PlantService
+from app.plants.service import PlantService, listed_site_engineer_names
 
 router = APIRouter(prefix="/api/relocation-requests", tags=["Relocation requests"])
 
@@ -180,14 +180,39 @@ def confirm_relocation_request(
 
     moved_note = None
     if requester_name:
-        source, destination, person = PlantService(db).move_site_engineer_by_name(
+        service = PlantService(db)
+        source, destination, person = service.move_site_engineer_by_name(
             request.from_site_code, request.to_site_code, requester_name
         )
         if person is None:
-            moved_note = (
-                f"No Site Engineer named \"{requester_name}\" was found at {request.from_site_code}; "
-                "the register was not changed. Move it manually if needed."
+            # Nothing to carry over, but the engineer is at the destination all the same, so the
+            # register there is given an entry for them rather than left to be updated by hand.
+            # Only their name is known from the account; the rest of the row stays empty.
+            added = service.add_site_engineer_entry(destination, requester_name)
+            # Name the engineers the register does hold at that plant. The register's only link
+            # to an account is the name someone typed into it, so the usual reason for no match
+            # is a different spelling, not a missing person -- and seeing both spellings side by
+            # side is what tells a reviewer which it is, instead of leaving them to go and look.
+            listed = listed_site_engineer_names(source)
+            arrival = (
+                f"\"{requester_name}\" has been added to {request.to_site_code}; fill in the "
+                "mobile number, shift and reporting manager there."
+                if added else
+                f"\"{requester_name}\" was already listed at {request.to_site_code}."
             )
+            if listed:
+                shown = ", ".join(listed[:6]) + (", …" if len(listed) > 6 else "")
+                moved_note = (
+                    f"Plant access has moved, and {arrival} Nothing was removed from "
+                    f"{request.from_site_code}: no Site Engineer named \"{requester_name}\" is "
+                    f"listed there — it has {shown}. If that is the same person under another "
+                    "spelling, delete the old entry by hand."
+                )
+            else:
+                moved_note = (
+                    f"Plant access has moved, and {arrival} {request.from_site_code} had no Site "
+                    "Engineer listed at all, so nothing was removed from it."
+                )
         # The account's own plant access moves too -- this used to be a manual step on the Login
         # access (Settings) page: remove the assignment to the old plant, grant one to the new
         # plant with the same role, leave any other plant the account is assigned to untouched.

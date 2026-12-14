@@ -45,7 +45,10 @@ def test_growth(client,db,monkeypatch,size):
                 print('GROWTH',size,key,json.dumps({'queries':len(statements),'bytes':len(r.content),'ms':round(median(times[1:]),2)}))
                 query_budget, byte_budget = {
                     'plants': (2, 80_000), 'overview': (12, 250_000), 'version': (3, 1_000),
-                    'dashboard_entry': (20, 250_000), 'inverter_summary': (2, 15_000),
+                    # 18, down from 20: the washing config and table-count reads were being made
+                    # twice per request (active-only, then all of them) and are now made once.
+                    # Tightened deliberately so putting either round trip back fails here.
+                    'dashboard_entry': (18, 250_000), 'inverter_summary': (2, 15_000),
                     'pm_month': (9, 550_000), 'pm_day': (11, 50_000),
                     'cleaning': (5, 250_000), 'issues': (2, 200_000),
                     'my_issues': (2, 200_000), 'head_notifications': (3, 8_000),

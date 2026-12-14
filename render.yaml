@@ -2,7 +2,16 @@ services:
   - type: web
     name: solar91-om
     runtime: docker
-    plan: free
+    # The live service is on the paid Starter plan (0.5 CPU / 512 MB). This file said "free"
+    # while the deployed service was paid: syncing the Blueprint from that state would have
+    # downgraded production to a plan that sleeps after 15 minutes idle.
+    plan: starter
+    # Singapore is the closest region Render offers to the users and to Supabase; Render has no
+    # India region (Oregon, Ohio, Virginia, Frankfurt, Singapore are the only choices), so this
+    # is already the best available here. The latency that matters is this service's distance
+    # from the Supabase project: a Mumbai database is ~65 ms away per round trip, and a page that
+    # makes 20 queries pays that 20 times. Keep the database in ap-southeast-1 (Singapore) so the
+    # two sit in the same region; see docs/PERFORMANCE_AUDIT.md.
     region: singapore
     dockerfilePath: ./Dockerfile
     healthCheckPath: /health/ready
@@ -42,10 +51,18 @@ services:
         value: "4"
       - key: STATE_SYNC_ENABLED
         value: "true"
+      # Five connections was sized for a free Supabase project. Supabase allows 60 direct
+      # connections (200 through the pooler) on both Nano and Micro compute, so five left ~90%
+      # of the database unused while requests queued for one. It matters most because this service is a region
+      # away from the database: a request spends most of its life waiting on the network with the
+      # CPU idle, so concurrency here is limited by how many connections may wait at once, not by
+      # the 0.5 CPU. 15 + 5 burst = 20 at most from one worker, a third of the direct limit, which
+      # leaves room for Supabase's own services (PostgREST, Auth, admin) and for the migration
+      # client. Raise further only alongside measured pool-wait times and instance memory.
       - key: DB_POOL_SIZE
-        value: "5"
+        value: "15"
       - key: DB_MAX_OVERFLOW
-        value: "0"
+        value: "5"
       - key: DB_POOL_RECYCLE_SECONDS
         value: "1800"
       - key: BOOTSTRAP_CLOSED_ISSUE_DAYS
