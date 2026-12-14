@@ -1,7 +1,7 @@
-"""The Supabase Free-plan photo budget: thresholds, field-evidence thumbnails, slot
+"""The Supabase photo budget: thresholds, field-evidence thumbnails, slot
 replacement, retention and the issue photo count.
 
-The bucket is 1 GB. Three things keep it inside that: every photo is stored as a WebP
+The bucket is 100 GB (the Pro plan's allowance). Three things keep it inside that: every photo is stored as a WebP
 display copy rather than a camera original, field evidence carries a 480px/q65 thumbnail
 (the shared gallery keeps its 640px/q70 default), and full-resolution originals are purged
 after the retention window while the thumbnail and the record remain; PDF evidence
@@ -495,8 +495,8 @@ def test_only_an_administrator_can_read_usage_or_run_the_sweep(client, db):
     usage = client.get("/api/photos/storage-usage")
     assert usage.status_code == 200, usage.text
     body = usage.json()
-    assert body["capacity_bytes"] == 1_000_000_000
-    assert body["warn_bytes"] == 800_000_000 and body["block_bytes"] == 950_000_000
+    assert body["capacity_bytes"] == 100_000_000_000
+    assert body["warn_bytes"] == 80_000_000_000 and body["block_bytes"] == 95_000_000_000
     assert client.post("/api/photos/retention/purge").status_code == 200
 
 

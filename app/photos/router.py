@@ -382,14 +382,14 @@ def storage_usage(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
         # Not a failure: show the admin screen a clear configured=false state rather than an error.
         return {
             "configured": False, "used_bytes": None,
-            "capacity_bytes": 1_000_000_000,
+            "capacity_bytes": settings.storage_capacity_bytes,
             "warn_bytes": settings.storage_warn_bytes,
             "block_bytes": settings.storage_block_bytes,
         }
     used = bucket_usage_bytes(SupabaseStorage(), force_refresh=refresh)
     return {
         "configured": True, "used_bytes": used,
-        "capacity_bytes": 1_000_000_000,
+        "capacity_bytes": settings.storage_capacity_bytes,
         "warn_bytes": settings.storage_warn_bytes,
         "block_bytes": settings.storage_block_bytes,
     }

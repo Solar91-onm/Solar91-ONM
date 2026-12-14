@@ -59,12 +59,17 @@ class Settings(BaseSettings):
     photo_webp_method: int = 4  # 0 fastest … 6 smallest; 4 balances CPU on the small Render instance
     # Storage budget for one stored photo. The browser already aims under 300 KB; this is the backstop that
     # keeps an oversized upload (Safari's JPEG fallback, an older app version, a direct API call) from
-    # taking a permanent share of a bucket blocked at under a gigabyte. 0 disables the ladder.
+    # taking a permanent share of the bucket. 0 disables the ladder.
     photo_max_bytes: int = 400_000
     photo_min_quality: int = 45  # the budget never pushes a stored photo below this
     photo_retention_days: int = 30
-    storage_warn_bytes: int = 800_000_000
-    storage_block_bytes: int = 950_000_000
+    # The Supabase Storage bucket's size, and the two thresholds inside it that the Photo storage panel's
+    # meter and the upload-time warning are measured against. Supabase's Pro plan includes 100 GB of file
+    # storage (the Free plan's was 1 GB); update all three together if the plan or the bucket's own size
+    # limit changes, so the panel, the warning text and this budget agree with what the account actually has.
+    storage_capacity_bytes: int = 100_000_000_000
+    storage_warn_bytes: int = 80_000_000_000
+    storage_block_bytes: int = 95_000_000_000
 
     allowed_origins: str = "http://localhost:8000,http://127.0.0.1:8000"
     trust_proxy_headers: bool = False

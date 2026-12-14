@@ -292,10 +292,13 @@
     var canClear = canClearPhotoStorage();
     if (!canManage && !canClear) return "";
     var usage = storageUsage;
-    var capacity = usage ? Number(usage.capacity_bytes) : 1000000000;
+    // These three only matter for an instant before the real reading arrives from the server
+    // (below, "usage &&" already handles the loading state): they are a reasonable guess at
+    // today's plan, not a second place that has to be kept in step with it.
+    var capacity = usage ? Number(usage.capacity_bytes) : 100000000000;
     var used = usage ? Number(usage.used_bytes) : 0;
-    var warn = usage ? Number(usage.warn_bytes) : 800000000;
-    var block = usage ? Number(usage.block_bytes) : 950000000;
+    var warn = usage ? Number(usage.warn_bytes) : 80000000000;
+    var block = usage ? Number(usage.block_bytes) : 95000000000;
     var usedPercent = Math.min(100, Math.max(0, used / capacity * 100));
     var warnPercent = Math.min(100, Math.max(0, warn / capacity * 100));
     var blockPercent = Math.min(100, Math.max(0, block / capacity * 100));
@@ -321,7 +324,7 @@
                 '<i class="is-warn" style="left:' + warnPercent + '%" aria-hidden="true"></i>' +
                 '<i class="is-block" style="left:' + blockPercent + '%" aria-hidden="true"></i>' +
               '</div><div class="ep-settings__storage-legend"><strong>' + formatBytes(used) +
-                ' / 1 GB used</strong><span>Warn ' + formatBytes(warn) + '</span><span>Block ' +
+                ' / ' + formatBytes(capacity) + ' used</strong><span>Warn ' + formatBytes(warn) + '</span><span>Block ' +
                 formatBytes(block) + '</span></div>' +
               // The same figure in one glance, large enough to read from the field.
               '<p class="ep-settings__storage-headline"><strong>' + formatBytes(used) + '</strong>' +
