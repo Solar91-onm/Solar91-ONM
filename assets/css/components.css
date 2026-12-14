@@ -2483,6 +2483,16 @@ th.num .ep-sort { justify-content: center; }
     .ep-metrics > .ep-metric-wrap[data-tile="wash"] .ep-metric__secondary-chevron { display: none; }
     .ep-metrics > .ep-metric-wrap[data-tile="wash"] .ep-metric__secondary-icon svg { width: 22px; height: 22px; }
     .ep-metrics > .ep-metric-wrap[data-tile="wash"] .ep-metric__secondary-value { font-size: clamp(13px, 1.1vw, 16px); }
+    /* The target/day-before line under PV Tables Cleaned needs a bit more room than this card's
+       two neighbours (which still match each other's height exactly). Letting just this card's
+       own height follow its content -- instead of sharing the row's fixed height above -- is what
+       keeps that line from spilling past the card's bottom edge into the Completed/Pending/Overdue
+       row underneath it. */
+    .ep-metrics > .ep-metric-wrap[data-tile="wash"],
+    .ep-metrics > .ep-metric-wrap[data-tile="wash"] > .ep-metric {
+      height: auto;
+    }
+    .ep-metrics > .ep-metric-wrap[data-tile="wash"] .ep-metric__trends { flex-wrap: nowrap; }
 
     /* Generation is now a regular tile: the two figures sit side by side, trend line along the foot. */
     .ep-metrics > .ep-metric--placeholder { min-height: 0; padding-bottom: 14px; }
