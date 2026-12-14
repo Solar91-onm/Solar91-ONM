@@ -1235,9 +1235,10 @@
             percent: (totals.pvTablesCleanedPercent == null ? "" : " (" + Number(totals.pvTablesCleanedPercent).toFixed(1) + "%)"),
             metric: "washing_tables_today", tone: "green",
             // Yesterday's share of the WHOLE portfolio's tables (not just the plants that
-            // reported), set against the daily target and against the day before it. Either
-            // comparison can be absent -- the target only once a server has ever been asked
-            // for it, the previous day only when nothing at all was confirmed for it.
+            // reported), set against the daily target. The target is absent until a server has
+            // ever been asked for one. The day-before comparison used to sit beside it and was
+            // taken out of the tile on request; the figure it read is still sent by the server
+            // (pvTablesCleanedPercentPrevious) for anything else that wants it.
             trends: totals.pvTablesCleanedPercent == null ? [] : [
               Object.assign({
                 label: "Target",
@@ -1245,13 +1246,7 @@
                   Number(totals.pvTablesCleanedPercent).toFixed(1) + "% cleaned vs a " +
                   Number(totals.pvTablesCleanedPercentTarget).toFixed(2) + "% daily target",
                 editable: true
-              }, cleaningTrend(totals.pvTablesCleanedPercent, totals.pvTablesCleanedPercentTarget) || { arrow: null, tone: "neutral" }),
-              Object.assign({
-                label: "Yday",
-                title: totals.pvTablesCleanedPercentPrevious == null ? "Nothing was reported the day before" :
-                  Number(totals.pvTablesCleanedPercent).toFixed(1) + "% cleaned vs " +
-                  Number(totals.pvTablesCleanedPercentPrevious).toFixed(1) + "% the day before"
-              }, cleaningTrend(totals.pvTablesCleanedPercent, totals.pvTablesCleanedPercentPrevious) || { arrow: null, tone: "neutral" })
+              }, cleaningTrend(totals.pvTablesCleanedPercent, totals.pvTablesCleanedPercentTarget) || { arrow: null, tone: "neutral" })
             ] }
         ]
       },
