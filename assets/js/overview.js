@@ -1466,6 +1466,12 @@
         `<span class="ep-meter__seg ep-meter__seg--${segment.tone}" style="width:${clamp(segment.width)}%"></span>`).join("")}</span>`;
 
     // Action tiles are real buttons; the empty Generation scaffold is deliberately non-interactive.
+    // Because a tile is a <button>, nothing inside it may be a <button> as well: the HTML parser
+    // closes an open button at the start tag of a nested one, and everything after that start tag
+    // lands outside the card. That is what put Module Cleaning's cleaning-target pencil, its second
+    // trend and its whole Completed/Pending/Overdue legend on the page background under the tile.
+    // Controls inside a tile (the pencil) therefore use role="button" on a span instead, and the
+    // delegated handlers below match on their data attribute rather than on a tag name.
     document.querySelector("[data-overview-metrics]").innerHTML = cards.map((c) => {
       // Which grid slot the tile fills. The stylesheet places the six tiles by these names, so
       // the Module Cleaning tile (the tallest) can span two rows instead of stretching one.
@@ -1519,7 +1525,7 @@
                   ${panel.trends.map((trend) => `<span class="ep-metric__trend ep-metric__trend--${trend.tone}" title="${fmt.escape(trend.title || "")}">
                     <span class="ep-metric__trend-arrow">${trend.arrow === "up" ? "&#9650;" : trend.arrow === "down" ? "&#9660;" : trend.arrow === "flat" ? "&#8211;" : "&#183;"}</span>
                     <span class="ep-metric__trend-label">${fmt.escape(trend.label)}</span>
-                    ${trend.editable && canEditCleaningTarget() ? `<button type="button" class="ep-metric__trend-edit" data-overview-edit-cleaning-target title="Change the daily target">&#9998;</button>` : ""}
+                    ${trend.editable && canEditCleaningTarget() ? `<span role="button" tabindex="0" class="ep-metric__trend-edit" data-overview-edit-cleaning-target title="Change the daily target" aria-label="Change the daily cleaning target">&#9998;</span>` : ""}
                   </span>`).join("")}
                 </span>` : ""}
               </span>
@@ -1671,6 +1677,14 @@
       });
       metrics.addEventListener("keydown", (ev) => {
         if (ev.key !== "Enter" && ev.key !== " ") return;
+        // The cleaning-target pencil carries role="button" rather than being one, so Enter and
+        // Space have to be turned into its activation here.
+        if (ev.target.closest("[data-overview-edit-cleaning-target]")) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          openCleaningTargetEditor();
+          return;
+        }
         const card = ev.target.closest("[data-overview-destination]");
         // A <button> already fires a click for Enter and Space; handling the key here as well
         // would open the destination twice.

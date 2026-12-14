@@ -2483,21 +2483,10 @@ th.num .ep-sort { justify-content: center; }
     .ep-metrics > .ep-metric-wrap[data-tile="wash"] .ep-metric__secondary-chevron { display: none; }
     .ep-metrics > .ep-metric-wrap[data-tile="wash"] .ep-metric__secondary-icon svg { width: 22px; height: 22px; }
     .ep-metrics > .ep-metric-wrap[data-tile="wash"] .ep-metric__secondary-value { font-size: clamp(13px, 1.1vw, 16px); }
-    /* The target/day-before line under PV Tables Cleaned needs a bit more room than this card's
-       two neighbours (which still match each other's height exactly). "height: auto" alone is not
-       enough here: the grid's own "align-items: stretch" (set above) re-stretches any item whose
-       height computes to auto back to the row's height, which is exactly what "auto" means, so the
-       card would still be cut to the row's size. "align-self: start" is what actually opts this one
-       card out of that stretch, so it renders at its own content height instead of the row's, which
-       is what stops its last line from spilling past its bottom edge into the Completed/Pending/
-       Overdue row underneath it. */
-    .ep-metrics > .ep-metric-wrap[data-tile="wash"] {
-      height: auto;
-      align-self: start;
-    }
-    .ep-metrics > .ep-metric-wrap[data-tile="wash"] > .ep-metric {
-      height: auto;
-    }
+    /* Keep the target/day-before line on one row: it reads as one comparison, and wrapping it
+       was what made this card run taller than its two neighbours. The card stretches to the row
+       like every other tile; it no longer spills past its own bottom edge, now that its contents
+       stay inside it (see the nested-button note in overview.js). */
     .ep-metrics > .ep-metric-wrap[data-tile="wash"] .ep-metric__trends { flex-wrap: nowrap; }
 
     /* Generation is now a regular tile: the two figures sit side by side, trend line along the foot. */
