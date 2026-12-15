@@ -9,16 +9,18 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.fastjson import json_response
 from app.core.models import Plant, User
-from app.core.security import get_current_user, require_permission, user_scoped_plant_ids
+from app.core.security import get_current_user, has_portfolio_scope, require_permission, user_scoped_plant_ids
 from app.generation import service as generation_service
 from app.plants.codes import normalize_site_code
-from app.portal import service
+from app.portal import daily_report, service
+
+XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 router = APIRouter(prefix="/api/portal", tags=["Portal"])
 
@@ -113,6 +115,39 @@ def overview_trend(
     else:
         plant_ids = [plant.id for plant in plants]
     return json_response(service.portfolio_trend(db, plant_ids, start_date, end_date))
+
+
+@router.get("/daily-report")
+def daily_report_export(
+    db: DB,
+    user: OverviewUser,
+    site_code: list[str] | None = Query(default=None),
+):
+    """The dashboard's "Report" button: one workbook with Washing, PM and Site Issues sheets.
+
+    Restricted to the three portfolio-wide roles, the same ones the Overview's own fleet-wide
+    views (and ``has_portfolio_scope``) already single out — a Site Engineer or Supervisor holds
+    ``plants.view`` too, but has no business pulling a portfolio-wide report.
+
+    ``site_code`` mirrors ``overview_trend``: omit it for every plant in the caller's scope, or
+    repeat it to match the dashboard's current filters. A code outside that scope 404s rather
+    than silently widening what the report reads.
+    """
+    if not has_portfolio_scope(user):
+        raise HTTPException(403, "Only an O&M Head, Assignee or Administration user may download this report.")
+    try:
+        content = daily_report.build_daily_report_bytes(db, user, site_codes=site_code)
+    except ValueError:
+        raise HTTPException(404, "Plant not found")
+    filename = f"Solar91_Daily_Portfolio_Report_{service.business_today().isoformat()}.xlsx"
+    return Response(
+        content=content,
+        media_type=XLSX_MEDIA_TYPE,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 @router.get("/generation")

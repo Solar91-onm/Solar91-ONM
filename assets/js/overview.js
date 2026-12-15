@@ -423,6 +423,12 @@
       relocateBtn.addEventListener("click", openRelocationForm);
       wireRelocationForm();
     }
+
+    const reportBtn = document.querySelector("[data-overview-report-btn]");
+    if (reportBtn) {
+      reportBtn.hidden = !canDownloadDailyReport();
+      reportBtn.addEventListener("click", () => downloadDailyReport(reportBtn));
+    }
   }
 
   // ─── Site Engineer relocation request ──────────────────────────────
@@ -626,6 +632,51 @@
     const user = global.Solar91PortalAPI && global.Solar91PortalAPI.currentUser
       ? global.Solar91PortalAPI.currentUser() : null;
     return !!(user && user.role === "O&M Head");
+  }
+
+  // ─── Daily Portfolio Report download ───────────────────────────────
+  // Same three roles as the server's `has_portfolio_scope` (app/core/security.py): a Site
+  // Engineer or Supervisor holds plants.view too, but has no business pulling a portfolio-wide
+  // workbook, so the button stays hidden for them rather than relying on the 403 alone.
+  const DAILY_REPORT_ROLES = { "O&M Head": true, "Assignee": true, "Administration": true };
+
+  function canDownloadDailyReport() {
+    const user = global.Solar91PortalAPI && global.Solar91PortalAPI.currentUser
+      ? global.Solar91PortalAPI.currentUser() : null;
+    return !!(user && DAILY_REPORT_ROLES[user.role]);
+  }
+
+  /** Site codes the current dashboard filters leave visible, or null for "every plant in scope". */
+  function reportSiteCodes() {
+    if (!state || !Array.isArray(state.rows)) return null;
+    const allFiltersClear = Object.keys(filters).every((key) => filters[key] === "__all");
+    if (allFiltersClear) return null;
+    return state.rows.map(({ plant }) => plant.siteCode).filter(Boolean);
+  }
+
+  function downloadDailyReport(button) {
+    const api = global.Solar91PortalAPI;
+    if (!api) return;
+    const codes = reportSiteCodes();
+    // The current filters match no plant at all: there is nothing to put in the workbook.
+    // Leaving `codes` empty here would send no site_code and get back every plant in scope
+    // instead of none, so this stops before that request goes out.
+    if (codes && codes.length === 0) {
+      global.alert("No plants match the current filters, so there is nothing to put in the report.");
+      return;
+    }
+    let url = "/api/portal/daily-report";
+    if (codes) {
+      const query = codes.map((code) => "site_code=" + encodeURIComponent(code)).join("&");
+      url += query ? "?" + query : "";
+    }
+    const today = (state && state.businessDate) || new Date().toISOString().slice(0, 10);
+    button.disabled = true;
+    api.downloadFile(url, "Solar91_Daily_Portfolio_Report_" + today + ".xlsx").catch((error) => {
+      global.alert((error && error.message) || "The daily report could not be downloaded.");
+    }).then(() => {
+      button.disabled = false;
+    });
   }
 
   function cleaningTargetHost() {
@@ -1093,6 +1144,8 @@
     const ac = document.querySelector("[data-cap-ac]");
     if (dc) dc.textContent = totals.dcCapacityMw ? totals.dcCapacityMw.toFixed(2) + " MWp" : "—";
     if (ac) ac.textContent = totals.acCapacityMw ? totals.acCapacityMw.toFixed(2) + " MW"  : "—";
+    const reportBtn = document.querySelector("[data-overview-report-btn]");
+    if (reportBtn) reportBtn.hidden = !canDownloadDailyReport();
 
     // Three big neutral metric cards: PM, Washing, Issues. Status is signalled
     // only by a 6px dot in the pill — number stays in primary text colour.

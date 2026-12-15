@@ -20,7 +20,7 @@ from fastapi import HTTPException
 from openpyxl import Workbook
 from openpyxl.styles import Font
 from openpyxl.worksheet.datavalidation import DataValidation
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -519,3 +519,133 @@ def _notify_upload(db: Session, user: User, issues: list[Issue], site_codes: dic
     except Exception:
         db.rollback()
         logger.exception("Issue upload notification failed; the tickets were created")
+
+# ── Daily portfolio report (December 2026) ───────────────────────────────────
+#
+# The Site Issues worksheet of the Report button's combined workbook (app/portal/daily_report.py).
+# Reuses this module's own plant scoping (_scoped_plants) and resolution-date rule
+# (_resolution_export_date), so the register here can never disagree with the register's own
+# Export XLSX about which issues are visible or when one counts as resolved.
+
+def issues_report_data(db: Session, user: User, plant_ids: set[UUID] | None = None,
+                       today: date | None = None) -> dict:
+    """Current Site Issues summary and register rows for the daily portfolio report.
+
+    "Current" is the open backlog -- the same OPEN_ISSUE_STATUSES the register's status chips and
+    the Overview's "Open Site Issues" tile both count. "Raised Today" / "Solved Today" are always
+    today in Asia/Kolkata (``issue_local_today``), never the Overview's date filter: the report
+    asked for the day it was generated, not whatever period the dashboard happened to be showing.
+    ``plant_ids``, given, narrows the register (still inside the caller's own scope).
+    """
+    from app.issues.repository import OPEN_ISSUE_STATUSES
+
+    today = today or issue_local_today()
+    start_at = datetime.combine(today, time.min, tzinfo=PLANT_TIMEZONE)
+    end_at = datetime.combine(today + timedelta(days=1), time.min, tzinfo=PLANT_TIMEZONE)
+
+    allowed = _scoped_plants(db, user)
+    scope: set | None = allowed
+    if plant_ids is not None:
+        scope = set(plant_ids) if scope is None else (scope & set(plant_ids))
+
+    plants = {plant.id: plant for plant in db.scalars(select(Plant))}
+    statement = select(Issue).where(Issue.deleted_at.is_(None))
+    if scope is not None:
+        if not scope:
+            statement = statement.where(False)
+        else:
+            statement = statement.where(Issue.plant_id.in_(scope))
+    rows = list(db.scalars(statement.order_by(Issue.created_at.desc()).limit(MAX_EXPORT_ROWS)))
+
+    current_open = sum(1 for issue in rows if issue.status in OPEN_ISSUE_STATUSES)
+
+    raised_stmt = select(func.count(Issue.id)).where(
+        Issue.deleted_at.is_(None), Issue.created_at >= start_at, Issue.created_at < end_at)
+    if scope is not None:
+        raised_stmt = raised_stmt.where(False) if not scope else raised_stmt.where(Issue.plant_id.in_(scope))
+    raised_today = db.scalar(raised_stmt) or 0
+
+    solved_stmt = select(IssueHistory.issue_id).join(Issue, Issue.id == IssueHistory.issue_id).where(
+        Issue.deleted_at.is_(None), IssueHistory.created_at >= start_at, IssueHistory.created_at < end_at,
+        IssueHistory.status_to.in_(("Resolved", "Solved", "Closed")),
+    ).distinct()
+    if scope is not None:
+        solved_stmt = solved_stmt.where(False) if not scope else solved_stmt.where(Issue.plant_id.in_(scope))
+    solved_today = len(set(db.scalars(solved_stmt).all()))
+
+    register = []
+    for issue in rows:
+        plant = plants.get(issue.plant_id)
+        register.append({
+            "site_code": plant.site_code if plant else None,
+            "plant_name": plant.plant_name if plant else None,
+            "ticket_no": issue.ticket_no,
+            "vertical": issue.vertical,
+            "description": issue.description,
+            "status": issue.status,
+            "severity": normalize_issue_severity(issue.severity),
+            "occurred_on": issue.occurred_at.astimezone(PLANT_TIMEZONE).date() if issue.occurred_at else None,
+            "assignee_text": issue.assignee_text,
+            "resolved_on": _resolution_export_date(issue),
+        })
+    return {"today": today.isoformat(), "current_open": current_open, "raised_today": raised_today,
+            "solved_today": solved_today, "register": register}
+
+
+def populate_issues_report_sheet(sheet, data: dict) -> None:
+    """Write the Site Issues worksheet: the summary KPIs first, then the detailed register.
+
+    Columns: Site Code | Plant Name | Issue ID | Issue Category | Issue Title | Status | Priority |
+             Raised Date | Assigned Person | Resolved Date
+
+    "Priority" is the ticket's own Severity (Critical / Medium): the only triage field the live
+    register and the Raise Issue form actually use. ``app/issues/priority.py`` defines a separate
+    1-5 generation-impact tier, but nothing in the application calls it, so this report does not
+    invent a column around dead code.
+    """
+    from openpyxl.styles import Alignment as _Align, Font as _Font, PatternFill as _PF
+
+    _RED = _PF(fill_type="solid", fgColor="FFCCCC")
+    _HEAD_FILL = _PF(fill_type="solid", fgColor="1F6F43")
+    _HEAD_FONT = _Font(bold=True, color="FFFFFF")
+
+    sheet.append([f"Site Issues · {data['today']}"])
+    sheet.cell(sheet.max_row, 1).font = _Font(bold=True, size=13, color="1F6F43")
+    sheet.append([])
+    sheet.append(["Total Current Site Issues", data["current_open"]])
+    sheet.cell(sheet.max_row, 1).font = _Font(bold=True)
+    sheet.append(["Issues Raised Today", data["raised_today"]])
+    sheet.cell(sheet.max_row, 1).font = _Font(bold=True)
+    sheet.append(["Issues Solved Today", data["solved_today"]])
+    sheet.cell(sheet.max_row, 1).font = _Font(bold=True)
+    sheet.append([])
+    sheet.append([])
+
+    headers = ("Site Code", "Plant Name", "Issue ID", "Issue Category", "Issue Title", "Status",
+              "Priority", "Raised Date", "Assigned Person", "Resolved Date")
+    header_row = sheet.max_row + 1
+    sheet.append(headers)
+    for cell in sheet[header_row]:
+        cell.font = _HEAD_FONT
+        cell.fill = _HEAD_FILL
+        cell.alignment = _Align(horizontal="center")
+    sheet.freeze_panes = sheet.cell(header_row + 1, 1).coordinate
+    sheet.auto_filter.ref = f"A{header_row}:{sheet.cell(header_row, len(headers)).column_letter}{header_row}"
+
+    for row in data["register"]:
+        sheet.append([
+            row["site_code"], row["plant_name"], row["ticket_no"], row["vertical"],
+            row["description"], row["status"], row["severity"], row["occurred_on"],
+            row["assignee_text"], row["resolved_on"],
+        ])
+        ri = sheet.max_row
+        if row["severity"] == "Critical" and row["status"] not in ("Resolved", "Closed"):
+            for ci in range(1, len(headers) + 1):
+                sheet.cell(ri, ci).fill = _RED
+
+    for column in ("H", "J"):
+        for row in range(header_row + 1, header_row + 1 + len(data["register"])):
+            sheet[f"{column}{row}"].number_format = "DD-MM-YYYY"
+    for idx, width in enumerate((12, 24, 16, 20, 42, 16, 10, 13, 20, 13), start=1):
+        sheet.column_dimensions[sheet.cell(header_row, idx).column_letter].width = width
+    sheet.sheet_view.showGridLines = False

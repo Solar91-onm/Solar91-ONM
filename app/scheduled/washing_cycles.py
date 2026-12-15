@@ -3266,8 +3266,32 @@ def check_washing_overdue(db: Session, today: date | None = None) -> int:
 
 # ── Module Cleaning Summary XLSX Export ──────────────────────────────────────
 
-def export_summary_bytes(db: Session, user: User, month: str | None = None) -> bytes:
-    """One row per plant XLSX for the Module Cleaning summary board.
+def washing_summary_rows(db: Session, user: User, month: str | None = None,
+                         plant_ids: set | None = None) -> list[dict]:
+    """The Module Cleaning summary board's own rows, ordered exactly as the board orders them:
+    every green (all cycles done) plant, then yellow (on track), then behind, then late.
+
+    ``plant_ids``, when given, narrows the overview to those plants (still within the caller's
+    scope -- ``get_overview`` enforces that). Shared by ``export_summary_bytes`` and the daily
+    portfolio report, so the two can never compute this differently.
+    """
+    def _colour_rank(row: dict) -> int:
+        """Green first, then yellow, then behind, then late -- the order the colours read in."""
+        if row.get("cycles_this_month", 0) >= MONTHLY_CYCLE_TARGET:
+            return 0
+        bucket = row.get("overdue_bucket", "on_track")
+        if bucket == "on_track":
+            return 1
+        return 2 if bucket in ("1d", "3d") else 3
+
+    overview = get_overview(db, user, month=month, include_reports=False, summary=True,
+                           plant_ids=plant_ids)
+    # Stable, so plants sharing a colour keep the order the board showed them in.
+    return sorted(overview.get("plants", []), key=_colour_rank)
+
+
+def populate_washing_summary_sheet(sheet, plants: list[dict]) -> None:
+    """Write the Module Cleaning summary's header, rows and column widths into ``sheet``.
 
     Columns: S.No | Site code | Total Tables | C1% | C2% | C3% | Overall% | Cycles Complete |
              Cycles Remaining | Dashboard Status
@@ -3275,18 +3299,11 @@ def export_summary_bytes(db: Session, user: User, month: str | None = None) -> b
     Row colours: green = all done, yellow = on track, light pink = behind (1d/3d),
     red-pink = late (7d). Upcoming cycle cells get a grey fill instead of a percentage.
 
-    Rows are ordered by that colour -- every green plant, then yellow, then behind, then late --
-    rather than by site code, so the plants needing attention are together at the bottom instead
-    of scattered through an alphabetical list. Within a colour the board's own order is kept.
-    Calls neutralise_formulas() before saving.
+    Does not create the workbook, neutralise formulas or save -- the caller owns that, so this
+    sheet can be one of several in a larger workbook (the daily portfolio report) as well as the
+    whole of ``export_summary_bytes``'s own file.
     """
-    import io as _io
-    from openpyxl import Workbook as _Workbook
     from openpyxl.styles import Font as _Font, PatternFill as _PatternFill, Alignment as _Alignment
-    from app.core.spreadsheet import neutralise_formulas as _neutralise
-
-    overview = get_overview(db, user, month=month, include_reports=False, summary=True)
-    plants = overview.get("plants", [])
 
     _FILL_GREEN = _PatternFill(fill_type="solid", fgColor="C6EFCE")
     _FILL_YELLOW = _PatternFill(fill_type="solid", fgColor="FFEB9C")
@@ -3317,31 +3334,16 @@ def export_summary_bytes(db: Session, user: User, month: str | None = None) -> b
             return _FILL_PINK
         return _FILL_RED
 
-    def _colour_rank(row: dict) -> int:
-        """Green first, then yellow, then behind, then late -- the order the colours read in."""
-        if row.get("cycles_this_month", 0) >= MONTHLY_CYCLE_TARGET:
-            return 0
-        bucket = row.get("overdue_bucket", "on_track")
-        if bucket == "on_track":
-            return 1
-        return 2 if bucket in ("1d", "3d") else 3
-
     headers = ("S.No", "Site code", "Total Tables", "C1%", "C2%", "C3%",
                "Overall%", "Cycles Complete", "Cycles Remaining", "Dashboard Status")
     col_widths = (6, 14, 14, 10, 10, 10, 10, 16, 18, 20)
 
-    workbook = _Workbook()
-    sheet = workbook.active
-    sheet.title = "Module Cleaning Summary"
     sheet.append(headers)
     for cell in sheet[1]:
         cell.font = _Font(bold=True)
         cell.alignment = _Alignment(horizontal="center")
     sheet.freeze_panes = "A2"
     sheet.auto_filter.ref = f"A1:{sheet.cell(1, len(headers)).column_letter}1"
-
-    # Stable, so plants sharing a colour keep the order the board showed them in.
-    plants = sorted(plants, key=_colour_rank)
 
     for sno, row in enumerate(plants, start=1):
         cycle_grades = row.get("cycle_grades", [])
@@ -3386,6 +3388,22 @@ def export_summary_bytes(db: Session, user: User, month: str | None = None) -> b
 
     for idx, width in enumerate(col_widths, start=1):
         sheet.column_dimensions[sheet.cell(1, idx).column_letter].width = width
+
+
+def export_summary_bytes(db: Session, user: User, month: str | None = None,
+                         plant_ids: set | None = None) -> bytes:
+    """One row per plant XLSX for the Module Cleaning summary board. See
+    ``populate_washing_summary_sheet`` for the columns and colours. Calls
+    neutralise_formulas() before saving."""
+    import io as _io
+    from openpyxl import Workbook as _Workbook
+    from app.core.spreadsheet import neutralise_formulas as _neutralise
+
+    plants = washing_summary_rows(db, user, month=month, plant_ids=plant_ids)
+    workbook = _Workbook()
+    sheet = workbook.active
+    sheet.title = "Module Cleaning Summary"
+    populate_washing_summary_sheet(sheet, plants)
 
     _neutralise(workbook)
     buf = _io.BytesIO()

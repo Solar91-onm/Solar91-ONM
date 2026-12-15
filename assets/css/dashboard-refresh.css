@@ -123,6 +123,22 @@
 .ep-top .ep-hero h1 { font-size: 22px; line-height: 1.2; margin: 0; }
 .ep-top .ep-hero p:last-child { display: none; }
 [data-tab-view="overview"] .ep-top .ep-headstrip { flex: 1; min-width: 420px; margin: 0; padding: 8px 16px; gap: 0; }
+/* Report button: a sibling of the KPI strip inside .ep-top, so the strip's own flex:1 simply
+   yields the button's width back from its right edge — the title and both capacity chips keep
+   their position and size inside what's left. Wraps to its own line on a narrow screen, same as
+   every other control in this flex-wrap row. */
+.ep-report-btn {
+  display: inline-flex; flex: 0 0 auto; align-items: center; gap: 8px;
+  min-height: 44px; padding: 0 18px; margin: 0;
+  border: 1px solid var(--ep-accent-strong); border-radius: var(--ep-radius-md, 10px);
+  background: var(--ep-accent-strong); color: var(--ep-text-inverse);
+  font: inherit; font-size: var(--ep-fs-sm); font-weight: 700; white-space: nowrap; cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.ep-report-btn:hover { background: var(--ep-accent); border-color: var(--ep-accent); }
+.ep-report-btn:disabled { opacity: .6; cursor: wait; }
+.ep-report-btn svg { flex: none; }
+@media (max-width: 760px) { .ep-report-btn { width: 100%; justify-content: center; } }
 [data-tab-view="overview"] .ep-headstrip__title { display: flex; align-items: center; gap: 10px; padding-right: 28px; text-transform: none; letter-spacing: 0; }
 [data-tab-view="overview"] .ep-headstrip__title::before { content: "\2630"; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: #eef7f0; color: #0a7a37; }
 [data-tab-view="overview"] .ep-headstrip__title em { font-size: 22px; }

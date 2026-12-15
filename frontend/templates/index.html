@@ -300,6 +300,13 @@
               <span class="ep-chip-stat"><span class="ep-chip-stat__k">DC capacity</span><span class="ep-chip-stat__v" data-cap-dc>—</span></span>
               <span class="ep-chip-stat"><span class="ep-chip-stat__k">AC capacity</span><span class="ep-chip-stat__v" data-cap-ac>—</span></span>
             </div>
+            <!-- Only an O&M Head, Assignee or Administration user may pull the portfolio-wide
+                 workbook (overview.js); hidden here by default and shown once the signed-in
+                 role is known, matching every other role-gated control on this page. -->
+            <button type="button" class="ep-report-btn" data-overview-report-btn hidden>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"></path><path d="m7 11 5 5 5-5"></path><path d="M5 19h14"></path></svg>
+              <span data-overview-report-label>Report</span>
+            </button>
             </div>
 
             <!-- Filter bar -->

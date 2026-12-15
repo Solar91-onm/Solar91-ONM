@@ -336,3 +336,216 @@ def export_tracking_summary_bytes(db, user, month: str) -> bytes:
     buf = io.BytesIO()
     workbook.save(buf)
     return buf.getvalue()
+
+
+# ── Daily portfolio report (December 2026) ───────────────────────────────────
+#
+# The PM worksheet of the Report button's combined workbook (app/portal/daily_report.py). It
+# reuses the exact tracking engine the live module and its own Export Summary use
+# (``_rows``/``_out``/``_blocker``/``_first_open_by_plant``), so "achieved" always means the same
+# thing here as it does on the PM Tracking page and the PM portfolio matrix -- status "Approved".
+
+# Mirrors the header short codes assets/js/pm-tracking.js shows on the PM matrix, so the report's
+# equipment column and the on-screen matrix name the same equipment the same way.
+PM_EQUIPMENT_SHORT = {
+    "Inverter": "INV", "ACCB": "AC", "IDT Transformer": "IDT", "VCB": "VCB",
+    "4 Pole + ACDB + Aux. TX": "4P", "Transmission line": "TX", "GSS visit": "GSS",
+    "Earth pit": "EP", "Miscellaneous": "MISC",
+}
+
+
+def pm_portfolio_report_data(db: Session, user: User, plant_ids=None, today=None) -> dict:
+    """Month-to-date PM achievement -- first of the current month through ``today`` -- as a
+    portfolio total plus one row per plant.
+
+    "Achieved" is status ``Approved``; "Overdue" is ``late`` (scheduled on or before today and not
+    yet approved -- the same flag the live PM module calls Overdue everywhere, including the PM
+    Progress column and the portfolio matrix); "Pending" is every other scheduled activity (not
+    yet due, Locked, Returned or Pending approval, provided its date has not passed). A completed
+    activity is never counted as pending or overdue.
+
+    ``plant_ids``, when given, narrows the plants read (still inside the caller's own PM scope).
+    """
+    from app.core.timeutil import business_today
+    from app.pmplan.tracking import CATEGORIES, _blocker, _first_open_by_plant, _out, _rows
+
+    today = today or business_today()
+    first = today.replace(day=1)
+
+    allowed = None if has_portfolio_scope(user) else (user_scoped_plant_ids(db, user) or set())
+    q = select(Plant).order_by(Plant.plant_name, Plant.site_code)
+    if allowed is not None:
+        q = q.where(Plant.id.in_(allowed))
+    if plant_ids is not None:
+        q = q.where(Plant.id.in_(plant_ids))
+    plants_list = list(db.scalars(q))
+    ids = [plant.id for plant in plants_list]
+
+    rows = _rows(db, ids, first, today, summary=True)
+    first_open = _first_open_by_plant(rows)
+    act_by_plant: dict = {}
+    for row in rows:
+        blocker = _blocker(row, first_open.get(row.plant_id), today)
+        act_by_plant.setdefault(row.plant_id, []).append(_out(row, blocker, user, today, summary=True))
+
+    def _plant_row(plant: Plant) -> dict:
+        acts = act_by_plant.get(plant.id, [])
+        scheduled = len(acts)
+        achieved = sum(1 for a in acts if a["status"] == "Approved")
+        overdue = sum(1 for a in acts if a["late"])
+        pending = scheduled - achieved - overdue
+
+        eq_counts: dict[str, dict[str, int]] = {}
+        for a in acts:
+            counts = eq_counts.setdefault(a["equipment"], {"achieved": 0, "pending": 0, "overdue": 0})
+            if a["status"] == "Approved":
+                counts["achieved"] += 1
+            elif a["late"]:
+                counts["overdue"] += 1
+            else:
+                counts["pending"] += 1
+        eq_parts = []
+        for equipment in CATEGORIES:
+            counts = eq_counts.get(equipment)
+            if not counts:
+                continue
+            eq_total = counts["achieved"] + counts["pending"] + counts["overdue"]
+            label = PM_EQUIPMENT_SHORT.get(equipment, equipment)
+            part = f"{label} {counts['achieved']}/{eq_total}"
+            if counts["overdue"]:
+                part += f" ({counts['overdue']} overdue)"
+            eq_parts.append(part)
+
+        def _pct(count: int) -> int | None:
+            return round(100 * count / scheduled) if scheduled else None
+
+        return {
+            "site_code": plant.site_code, "plant_name": plant.plant_name,
+            "scheduled": scheduled, "achieved": achieved, "pending": pending, "overdue": overdue,
+            "achieved_pct": _pct(achieved), "pending_pct": _pct(pending), "overdue_pct": _pct(overdue),
+            "equipment_summary": " | ".join(eq_parts),
+        }
+
+    plant_rows = [_plant_row(plant) for plant in plants_list]
+    totals = {
+        "scheduled": sum(row["scheduled"] for row in plant_rows),
+        "achieved": sum(row["achieved"] for row in plant_rows),
+        "pending": sum(row["pending"] for row in plant_rows),
+        "overdue": sum(row["overdue"] for row in plant_rows),
+    }
+    scheduled_total = totals["scheduled"]
+    # Portfolio percentages are the aggregate counts above, divided once -- never an average of
+    # the per-plant percentages, which the report's own spec calls out by name.
+    totals["achieved_pct"] = round(100 * totals["achieved"] / scheduled_total) if scheduled_total else 0
+    totals["pending_pct"] = round(100 * totals["pending"] / scheduled_total) if scheduled_total else 0
+    totals["overdue_pct"] = round(100 * totals["overdue"] / scheduled_total) if scheduled_total else 0
+    return {"period_start": first.isoformat(), "period_end": today.isoformat(),
+            "totals": totals, "plants": plant_rows}
+
+
+def populate_pm_report_sheet(sheet, data: dict) -> None:
+    """Write the PM worksheet of the daily portfolio report: the combined portfolio KPIs first,
+    a compact green/amber/red segmented bar under them, then one row per plant.
+
+    Columns: Site Code | Plant Name | Total Planned PM | Achieved | Achieved% | Pending |
+             Pending% | Overdue | Overdue% | Equipment-wise PM Status
+    """
+    from openpyxl.styles import Alignment as _Align, Font as _Font, PatternFill as _PF
+    from openpyxl.worksheet.properties import PageSetupProperties
+
+    _GREEN = _PF(fill_type="solid", fgColor="C6EFCE")
+    _AMBER = _PF(fill_type="solid", fgColor="FFEB9C")
+    _RED = _PF(fill_type="solid", fgColor="FF9999")
+    _HEAD_FILL = _PF(fill_type="solid", fgColor="1F6F43")
+    _HEAD_FONT = _Font(bold=True, color="FFFFFF")
+
+    totals = data["totals"]
+
+    def _kpi(label: str, value, fill=None):
+        sheet.append([label, value])
+        row = sheet.max_row
+        sheet.cell(row, 1).font = _Font(bold=True)
+        if fill:
+            sheet.cell(row, 2).fill = fill
+
+    sheet.append([f"Preventive Maintenance · {data['period_start']} to {data['period_end']}"])
+    sheet.cell(sheet.max_row, 1).font = _Font(bold=True, size=13, color="1F6F43")
+    sheet.append([])
+    _kpi("Total PM tasks scheduled", totals["scheduled"])
+    _kpi("Total PM tasks achieved", totals["achieved"], _GREEN)
+    _kpi("Overall PM achievement %", f"{totals['achieved_pct']}%", _GREEN)
+    _kpi("Total pending tasks", totals["pending"], _AMBER)
+    _kpi("Pending %", f"{totals['pending_pct']}%", _AMBER)
+    _kpi("Total overdue tasks", totals["overdue"], _RED)
+    _kpi("Overdue %", f"{totals['overdue_pct']}%", _RED)
+    sheet.append([])
+
+    # A compact segmented bar: three adjoining cells, each coloured and widthed to its own share
+    # of the scheduled total, merged into one visual strip. 24 cells is plenty of resolution for a
+    # KPI strip and keeps the sheet from growing hundreds of columns wide.
+    bar_row = sheet.max_row + 1
+    segments = 24
+    scheduled_total = totals["scheduled"] or 1
+    green_n = round(segments * totals["achieved"] / scheduled_total)
+    amber_n = round(segments * totals["pending"] / scheduled_total)
+    red_n = max(0, segments - green_n - amber_n)
+    col = 1
+    for _ in range(green_n):
+        sheet.cell(bar_row, col).fill = _GREEN
+        col += 1
+    for _ in range(amber_n):
+        sheet.cell(bar_row, col).fill = _AMBER
+        col += 1
+    for _ in range(red_n):
+        sheet.cell(bar_row, col).fill = _RED
+        col += 1
+    sheet.row_dimensions[bar_row].height = 8
+    sheet.append([])
+    sheet.append([])
+
+    headers = ("S.No", "Site Code", "Plant Name", "Total Planned PM", "Achieved", "Achieved%",
+              "Pending", "Pending%", "Overdue", "Overdue%", "Equipment-wise PM Status")
+    header_row = sheet.max_row + 1
+    sheet.append(headers)
+    for cell in sheet[header_row]:
+        cell.font = _HEAD_FONT
+        cell.fill = _HEAD_FILL
+        cell.alignment = _Align(horizontal="center")
+    sheet.freeze_panes = sheet.cell(header_row + 1, 1).coordinate
+    sheet.auto_filter.ref = f"A{header_row}:{sheet.cell(header_row, len(headers)).column_letter}{header_row}"
+
+    def _dash(value):
+        return "—" if value is None else value
+
+    for sno, row in enumerate(data["plants"], start=1):
+        values = [
+            sno, row["site_code"], row["plant_name"], row["scheduled"], row["achieved"],
+            _dash(row["achieved_pct"]) if row["achieved_pct"] is None else f"{row['achieved_pct']}%",
+            row["pending"], _dash(row["pending_pct"]) if row["pending_pct"] is None else f"{row['pending_pct']}%",
+            row["overdue"], _dash(row["overdue_pct"]) if row["overdue_pct"] is None else f"{row['overdue_pct']}%",
+            row["equipment_summary"] or "—",
+        ]
+        sheet.append(values)
+        ri = sheet.max_row
+        if row["overdue"]:
+            fill = _RED
+        elif row["scheduled"] and row["achieved"] == row["scheduled"]:
+            fill = _GREEN
+        elif row["pending"]:
+            fill = _AMBER
+        else:
+            fill = None
+        for ci in range(1, len(headers) + 1):
+            cell = sheet.cell(ri, ci)
+            if fill:
+                cell.fill = fill
+            cell.alignment = _Align(horizontal="left" if ci in (2, 3, 11) else "center",
+                                    wrap_text=ci == 11)
+
+    for idx, width in enumerate((6, 12, 24, 14, 10, 11, 9, 11, 9, 10, 46), start=1):
+        sheet.column_dimensions[sheet.cell(header_row, idx).column_letter].width = width
+    sheet.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+    sheet.page_setup.orientation = "landscape"
+    sheet.page_setup.fitToWidth = 1
+    sheet.page_setup.fitToHeight = 0
+    sheet.sheet_view.showGridLines = False
