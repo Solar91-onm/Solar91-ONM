@@ -280,16 +280,20 @@ def _rows(db, plant_ids, first, last, summary=False):
     where = (PMTrackingActivity.plant_id.in_(plant_ids),
              PMTrackingActivity.scheduled_on >= first, PMTrackingActivity.scheduled_on <= last)
     if summary:
-        # Read the seven columns as plain rows rather than as ORM activities. The summary reads
+        # Read the columns as plain rows rather than as ORM activities. The summary reads
         # nothing else off a row -- _out(summary=True), _blocker and _first_open_by_plant touch only
         # these, by the same attribute names a Row answers to -- and a 72-plant month is ~13,000 rows,
         # each of which otherwise gets an instance, an identity-map entry and a loader callable per
         # unloaded column. That object construction measured as the largest single cost of the
         # portfolio PM month. Values, ordering and JSON are unchanged.
+        # submitted_at/reviewed_at ride along on this same query so the portfolio's "Recently
+        # updated" sort has a timestamp per row with no second round trip; see tracking_month's
+        # last_pm computation below, which folds them into one stamp per plant.
         return db.execute(select(
             PMTrackingActivity.id, PMTrackingActivity.plant_id, PMTrackingActivity.equipment,
             PMTrackingActivity.equipment_id, PMTrackingActivity.scheduled_on,
             PMTrackingActivity.status, PMTrackingActivity.permission,
+            PMTrackingActivity.submitted_at, PMTrackingActivity.reviewed_at,
         ).where(*where).order_by(*order)).all()
     return list(db.scalars(select(PMTrackingActivity).where(*where).order_by(*order)))
 
@@ -561,6 +565,16 @@ def tracking_month(db: Annotated[Session, Depends(get_db)], user: Annotated[User
         )
     portfolio_plants = [plant for plant in plants if plant.id in selected_plant_ids]
     rows = [row for row in rows if row.plant_id in selected_plant_ids]
+    # One "last PM movement" stamp per plant, for the portfolio's "Recently updated" sort: the
+    # later of that plant's own most recent submission or review within the rows already read
+    # above (scoped to whatever date range this request covers -- the month, or a single day
+    # when `date` is given). No extra query: submitted_at/reviewed_at came back on the same
+    # rows read for the table itself.
+    last_pm: dict[uuid.UUID, datetime] = {}
+    for row in rows:
+        for stamp in (row.submitted_at, row.reviewed_at):
+            if stamp is not None and (row.plant_id not in last_pm or stamp > last_pm[row.plant_id]):
+                last_pm[row.plant_id] = stamp
     photo_metadata = {}
     if not summary and rows:
         activity_ids = [str(row.id) for row in rows]
@@ -633,7 +647,8 @@ def tracking_month(db: Annotated[Session, Depends(get_db)], user: Annotated[User
     return json_response({"month": month, "as_of": datetime.now(timezone.utc).isoformat(), "today": _iso(today), "role": user.role, "categories": CATEGORIES,
             "covered": list(CHECKLISTS), "plants": [{"id": str(p.id), "site_code": p.site_code,
                 "name": p.plant_name, "district": p.district or "", "supervisor": p.supervisor or "",
-                "configured": p.id in configured, "compliance": compliance_by_plant[p.id], "pm_assignee": pm_owners[p.id]} for p in portfolio_plants],
+                "configured": p.id in configured, "compliance": compliance_by_plant[p.id], "pm_assignee": pm_owners[p.id],
+                "last_pm_at": _iso(last_pm.get(p.id))} for p in portfolio_plants],
             "activities": activities, **({"templates": templates} if templates else {}),
             "legacy": legacy[:20000], "legacy_truncated": legacy_truncated})
 
