@@ -36,7 +36,8 @@ from app.core.models import (BomItem, Issue, MovableAsset, PMCyclePlan, Plant,
                              PlantDailyGeneration, RequirementTicket, User,
                              UserPlantAssignment, WashingConfig, WashingDailyReport,
                              WashingTable)
-from app.photos.router import PM_CHECKPOINT_SLOTS, WASHING_SLOTS
+from app.photos.router import (PM_CHECKPOINT_SLOTS, WASHING_AFTER_SLOTS, WASHING_SLOTS,
+                               WASHING_STAFF_SLOTS)
 from tests.conftest import login_user, seed_work_categories
 from tests.mobile_portal import (PHONE_VIEWPORTS, VIEWPORTS, chromium, click_nav,
                                  measure_layout, measure_modal, measure_overflow, open_portal,
@@ -349,7 +350,8 @@ def test_browser_back_and_forward_still_move_between_pages(browser, portal):
 @pytest.mark.parametrize("label,width,height", [("320x568", 320, 568), ("390x844", 390, 844)])
 def test_module_cleaning_record_sheet_offers_every_photo_slot_on_a_phone(browser, portal, label,
                                                                          width, height):
-    """Four Before and four After per day, all on screen, inside a sheet that fits."""
+    """Every slot a day takes -- two Before, three After, one Staff Entry, one Staff Exit --
+    on screen, inside a sheet that fits."""
     with open_portal(browser, portal, width, height) as (page, errors):
         assert select_plant_page(page, PLANT_CODE, "washing") == "ok"
         page.wait_for_timeout(2200)
@@ -368,6 +370,7 @@ def test_module_cleaning_record_sheet_offers_every_photo_slot_on_a_phone(browser
         assert fit["pageLocked"], "the page behind the open Record sheet must not scroll"
         assert not fit["offscreenControls"], f"controls off screen at {label}: {fit}"
         slots = page.evaluate("""() => {
+            const panel = document.querySelector('.ep-calendar__photo-panel');
             const rows = [...document.querySelectorAll('.ep-calendar__photo-row')];
             const slots = [...document.querySelectorAll('.ep-calendar__photo-slot')];
             return {
@@ -377,12 +380,28 @@ def test_module_cleaning_record_sheet_offers_every_photo_slot_on_a_phone(browser
                 clipped: slots.filter(slot =>
                     slot.getBoundingClientRect().right > window.innerWidth + 1).length,
                 captureControls: document.querySelectorAll(
-                    '[data-record-draft-photo], [data-washing-photo-file]').length
+                    '[data-record-draft-photo], [data-washing-photo-file]').length,
+                // The sheet lists every day of the month, each with its own panel; one panel
+                // is what the structure is read from.
+                groups: panel ? panel.querySelectorAll('.ep-calendar__photo-group').length : 0,
+                staffRows: panel ? panel.querySelectorAll(
+                    '.ep-calendar__photo-rows--staff .ep-calendar__photo-row').length : 0,
+                staffLabels: panel ? [...panel.querySelectorAll(
+                    '.ep-calendar__photo-rows--staff .ep-calendar__photo-row > strong')]
+                    .map(node => node.textContent.trim()) : []
             };
         }""")
-        assert slots["rows"] > 0, "the Record sheet showed no Before/After photo rows"
-        assert slots["perRow"] == [WASHING_SLOTS], (
-            f"each phase must offer {WASHING_SLOTS} slots; found {slots['perRow']}")
+        assert slots["rows"] > 0, "the Record sheet showed no photo rows"
+        # One row per phase: Before, After, Staff Entry, Staff Exit, each with its own count.
+        assert sorted(slots["perRow"]) == sorted({WASHING_SLOTS, WASHING_AFTER_SLOTS, WASHING_STAFF_SLOTS}), (
+            f"Before must offer {WASHING_SLOTS} slots, After {WASHING_AFTER_SLOTS} and each staff "
+            f"phase {WASHING_STAFF_SLOTS}; found {slots['perRow']}")
+        assert slots["staffRows"] == 2 and slots["groups"] == 2, (
+            "one day's panel must hold Site Photos and Cleaning Staff Photos, the staff section "
+            f"with an Entry and an Exit row; found {slots['groups']} groups, "
+            f"{slots['staffRows']} staff rows")
+        assert [label.split("(")[0].strip() for label in slots["staffLabels"]] == ["Staff Entry", "Staff Exit"], (
+            f"the staff rows must be labelled Staff Entry and Staff Exit; found {slots['staffLabels']}")
         assert slots["clipped"] == 0, f"{slots['clipped']} photo slots clipped at {label}"
         assert slots["captureControls"] > 0, "no photo capture control on the Record sheet"
         assert not errors, f"JavaScript errors on the Record sheet: {errors}"

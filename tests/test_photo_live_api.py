@@ -858,14 +858,16 @@ def test_a_checkpoint_recorded_under_the_old_count_can_still_be_retaken(client, 
 
 
 def test_cleaning_confirmation_requires_every_slot_when_photo_policy_applies():
-    from app.photos.router import WASHING_SLOT_TUPLE, WASHING_SLOTS
+    from app.photos.router import (WASHING_AFTER_SLOT_TUPLE, WASHING_AFTER_SLOTS,
+                                   WASHING_SLOT_TUPLE, WASHING_SLOTS)
     from app.scheduled.washing_cycles import _missing_photo_kinds
     from datetime import datetime, timedelta, timezone
     from types import SimpleNamespace
     report = SimpleNamespace(job_status='Done', tables_cleaned=10, is_extra=False, created_at=datetime.now(timezone.utc), report_date=datetime.now(timezone.utc).date(), evidence=[])
     assert _missing_photo_kinds(report, 10) == []
-    assert len(_missing_photo_kinds(report, 10, True)) == WASHING_SLOTS * 2
-    report.evidence = [{'kind':phase,'slot':slot,'photo_id':str(uuid.uuid4())} for phase in ('before','after') for slot in WASHING_SLOT_TUPLE]
+    assert len(_missing_photo_kinds(report, 10, True)) == WASHING_SLOTS + WASHING_AFTER_SLOTS
+    report.evidence = ([{'kind':'before','slot':slot,'photo_id':str(uuid.uuid4())} for slot in WASHING_SLOT_TUPLE]
+                       + [{'kind':'after','slot':slot,'photo_id':str(uuid.uuid4())} for slot in WASHING_AFTER_SLOT_TUPLE])
     assert _missing_photo_kinds(report, 10, True) == []
     report.report_date -= timedelta(days=4)
     assert _missing_photo_kinds(report, 10, True) == []

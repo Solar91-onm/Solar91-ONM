@@ -76,6 +76,12 @@ errors.** What the sweep did find, and what each fix was:
 | Dashboard unit label, PM cell status line | 10px and 10.4px, under the 11px floor section 1 sets | hard-coded sizes that escape the token scale | raised to 12.5px (`assets/css/mobile-polish.css`) |
 | App shell and sidebar | `height: 100vh` is taller than the visible viewport while a mobile browser shows its toolbars | a fixed viewport unit | paired `100vh` then `100dvh`, the convention the mobile drawer already uses (`assets/css/layout.css`) |
 
+Since **December 2026** the "Module Cleaning day detail" surface is no longer a drawer: a date on
+the plant's Module Cleaning calendar opens a card anchored below it (no overlay at all, see
+`docs/SCHEDULED_OM_WORKFLOW.md`). The card is `calc(100vw - 16px)` wide on a phone, stacks each
+label over its value under 760px, and its controls carry the same 44px floor as the rest of that
+surface. The row above stays as the record of what the drawer was measured at.
+
 Several findings were **not** defects, and are recorded here so they are not "fixed" later.
 The probe in `tests/mobile_portal.py` was taught each one, because a measurement that reports
 correct behaviour as a fault is worse than no measurement:
@@ -150,7 +156,8 @@ Still one number per workflow, in the same two places as before:
 | Workflow | Number | Read by |
 | --- | --- | --- |
 | PM checkpoint | `PM_CHECKPOINT_SLOTS = 1` in `app/photos/router.py` | the upload API, the per-checkpoint ceiling, the submission gate in `app/pmplan/tracking.py`, and `PM_SLOTS` in `assets/js/pm-tracking.js` |
-| Module Cleaning day | `WASHING_SLOTS = 2` in `app/photos/router.py` | the upload API, the auto-slot picker in `app/scheduled/router.py`, the missing-evidence list in `app/scheduled/washing_cycles.py`, and `WASHING_SLOTS` in `assets/js/operations-calendar.js` |
+| Module Cleaning day, site photos | `WASHING_SLOTS = 2` (Before) and `WASHING_AFTER_SLOTS = 3` (After) in `app/photos/router.py` | the upload API, the auto-slot picker in `app/scheduled/router.py`, the missing-evidence list in `app/scheduled/washing_cycles.py`, and the same two numbers in `assets/js/operations-calendar.js` |
+| Module Cleaning day, staff photos | `WASHING_STAFF_PHASES = ("entry", "exit")`, one slot each, in `app/photos/router.py` | the upload API, the draft adoption in `app/scheduled/washing_cycles.py`, and the Cleaning Staff Photos section in `assets/js/operations-calendar.js`; needs migration 070 for `site_photos_phase_check` |
 
 What this does **not** do:
 
@@ -176,7 +183,7 @@ two or three slots per phase were offered can carry historical photos. That ceil
 replacement: it is never lower than what the checkpoint held when the request arrived, so a
 retake of one of those historical photographs is accepted and a new growth slot is not. Without that, an older
 record would have become uneditable because the rule changed under it. Submission is unaffected
-either way: the gate asks for two Before and two After, which such a checkpoint already has.
+either way: the gate asks for the site photographs -- two Before and three After -- which such a checkpoint already has.
 
 ## Four boxes sized by a rule that no longer described them (2026-12-09)
 

@@ -28,7 +28,8 @@ from pathlib import Path
 import pytest
 from sqlalchemy import create_engine, text
 
-from app.photos.router import PM_CHECKPOINT_SLOTS, WASHING_SLOTS
+from app.photos.router import (PM_CHECKPOINT_SLOTS, WASHING_AFTER_SLOTS, WASHING_SLOTS,
+                               WASHING_STAFF_PHASES, WASHING_STAFF_SLOTS)
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = ROOT / "database" / "migrations"
@@ -73,11 +74,14 @@ EXPRESSION, SOURCE = _final_slot_check()
 # What the application writes. Mirrors app/photos/router.py create_photos: a Module Cleaning
 # photo is a washing or washing_draft link with a phase and no checkpoint; a PM checkpoint photo
 # always carries its checklist_item_id; everything else leaves phase and slot unset.
+WASHING_PHASE_SLOTS = {"before": WASHING_SLOTS, "after": WASHING_AFTER_SLOTS}
+WASHING_PHASE_SLOTS.update({phase: WASHING_STAFF_SLOTS for phase in WASHING_STAFF_PHASES})
+
 ACCEPTED = (
     [("washing", phase, slot, None)
-     for phase in ("before", "after") for slot in range(1, WASHING_SLOTS + 1)]
+     for phase, count in WASHING_PHASE_SLOTS.items() for slot in range(1, count + 1)]
     + [("washing_draft", phase, slot, None)
-       for phase in ("before", "after") for slot in range(1, WASHING_SLOTS + 1)]
+       for phase, count in WASHING_PHASE_SLOTS.items() for slot in range(1, count + 1)]
     + [("pm", phase, slot, "item-1")
        for phase in ("before", "after") for slot in range(1, PM_CHECKPOINT_SLOTS + 1)]
     + [("issue", None, None, None), ("pm", None, None, None), ("inventory", None, None, None)]
@@ -179,6 +183,8 @@ def test_the_configured_sets_stay_within_what_the_constraint_permits():
         "raising PM_CHECKPOINT_SLOTS needs a migration widening site_photos_slot_check first")
     assert WASHING_SLOTS <= HISTORICAL_CEILING, (
         "raising WASHING_SLOTS needs a migration widening site_photos_slot_check first")
+    assert WASHING_AFTER_SLOTS <= HISTORICAL_CEILING, (
+        "raising WASHING_AFTER_SLOTS needs a migration widening site_photos_slot_check first")
 
 
 def test_pm_checkpoint_slots_need_their_checkpoint_id(sqlite_probe):
@@ -207,23 +213,37 @@ def test_the_number_the_browser_uses_is_the_number_the_api_enforces():
 
 
 def test_the_module_cleaning_sheet_offers_exactly_the_slots_the_api_accepts():
-    """WASHING_SLOTS in operations-calendar.js is the same rule as WASHING_SLOTS, written twice.
+    """The sheet's slot counts are the API's, written twice: two Before, three After, one each
+    for the cleaning staff's Entry and Exit.
 
-    The sheet draws its slots from one list built from that number, for the draft and for the
-    saved record alike. A literal slot list in either grid is what this refuses: the sheet
-    offering a slot the upload API rejects is a cleaning day no engineer can finish.
+    Every grid -- the draft day and the saved entry -- draws its slots through one panel built
+    from those numbers. A literal slot list in either is what this refuses: the sheet offering a
+    slot the upload API rejects is a cleaning day no engineer can finish.
     """
     source = (ROOT / "assets" / "js" / "operations-calendar.js").read_text(encoding="utf-8")
-    match = re.search(r"var WASHING_SLOTS = (\d+);", source)
-    assert match, "operations-calendar.js must declare WASHING_SLOTS"
-    assert int(match.group(1)) == WASHING_SLOTS, (
-        "the Record sheet offers a different number of photo slots than the upload API accepts; "
-        "a cleaning day becomes impossible to complete for whichever is larger"
+    for name, expected in (("WASHING_SLOTS", WASHING_SLOTS),
+                           ("WASHING_AFTER_SLOTS", WASHING_AFTER_SLOTS),
+                           ("WASHING_STAFF_SLOTS", WASHING_STAFF_SLOTS)):
+        match = re.search(rf"var {name} = (\d+);", source)
+        assert match, f"operations-calendar.js must declare {name}"
+        assert int(match.group(1)) == expected, (
+            f"the Record sheet offers a different number of {name} photo slots than the upload "
+            "API accepts; a cleaning day becomes impossible to complete for whichever is larger"
+        )
+    staff = re.search(r"var WASHING_STAFF_PHASES = \[([^\]]*)\];", source)
+    assert staff, "operations-calendar.js must declare WASHING_STAFF_PHASES"
+    assert [value.strip().strip('"') for value in staff.group(1).split(",")] == list(WASHING_STAFF_PHASES), (
+        "the staff photo phases on the sheet are not the ones the upload API accepts"
     )
-    assert source.count("WASHING_SLOT_LIST.map(function (slot)") == 2, (
-        "both grids -- the draft and the saved record -- must draw WASHING_SLOT_LIST"
+    # One panel draws both grids, so the slot list is read in exactly one place.
+    assert source.count("washingSlotList(phase).map(") == 1, (
+        "the sheet must build every phase's slots from washingSlotList(phase), in one place"
     )
-    for literal in ("[1, 2].map(function (slot)", "[1, 2, 3, 4].map(function (slot)"):
+    assert source.count("photoEvidencePanel(") == 3, (
+        "both grids -- the draft and the saved record -- must draw photoEvidencePanel"
+    )
+    for literal in ("[1, 2].map(function (slot)", "[1, 2, 3].map(function (slot)",
+                    "[1, 2, 3, 4].map(function (slot)"):
         assert literal not in source, f"a literal slot list is a second rule: {literal}"
 
 

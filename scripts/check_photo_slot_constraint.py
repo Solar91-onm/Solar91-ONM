@@ -13,14 +13,15 @@ migrations have widened in turn:
   068  ... the same, for link_type IN ('washing', 'washing_draft')
 
 Since 2026-12-11 PM checkpoints write slot 1 only -- one Before and one After photograph per
-checkpoint. Module Cleaning remains at slots 1 and 2 for each phase. On any database carrying
-migrations 042/061/068 these writes are covered and this check asks for no migration. 060, 061
-and 068 remain harmless where applied: they preserve rows recorded in historical slots 2-4.
+checkpoint. Since 2026-12-15 a Module Cleaning day writes Before slots 1-2 and After slots 1-3,
+so the After phase needs the widened constraint migrations 061 and 068 define: on a database
+without them the third After photograph is refused by the database itself. 060 remains harmless
+where applied: it preserves rows recorded in historical PM slots 2-3.
 
 What this script still answers is the question it was written for, and it answers it from the
 configured sets rather than from a fixed list: does the live constraint accept every slot
-PM_CHECKPOINT_SLOTS and WASHING_SLOTS produce? Raise either constant above 2 and the rows below
-reappear, naming the migration that has to be applied first.
+PM_CHECKPOINT_SLOTS, WASHING_SLOTS and WASHING_AFTER_SLOTS produce? Raise a constant above 2 and
+the rows below reappear, naming the migration that has to be applied first.
 
 Migrations in this project are applied by hand in the Supabase SQL editor, and there is no
 ledger table, so nothing in the repository can tell you which of them a given database has.
@@ -59,7 +60,9 @@ WHERE schemaname = 'public' AND tablename = 'site_photos'
 ORDER BY indexname
 """
 
-from app.photos.router import PM_CHECKPOINT_SLOTS, WASHING_SLOTS
+from app.photos.router import PM_CHECKPOINT_SLOTS, WASHING_AFTER_SLOTS, WASHING_SLOTS
+
+WASHING_WIDEST = max(WASHING_SLOTS, WASHING_AFTER_SLOTS)
 
 # What the application writes today, and the migration that permits each one. Derived from the
 # configured sets, so this script cannot go on demanding a migration for a slot the portal has
@@ -67,13 +70,13 @@ from app.photos.router import PM_CHECKPOINT_SLOTS, WASHING_SLOTS
 EXPECTED_IN_CONSTRAINT = [
     (label, migration, present) for label, migration, present, needed in (
         ("washing slots 3-4 (a saved Module Cleaning entry)", "061_washing_four_photo_slots.sql",
-         lambda d: "'washing'" in d and "3 AND 4" in d, WASHING_SLOTS > 2),
+         lambda d: "'washing'" in d and "3 AND 4" in d, WASHING_WIDEST > 2),
         # Checked separately, and deliberately not by searching for the substring "washing":
         # every database carrying 061 contains that, while only 068 names washing_draft, which
         # is what the Record sheet actually writes before the entry exists.
         ("washing_draft slots 3-4 (the Record sheet, before the entry is saved)",
          "068_washing_draft_four_photo_slots.sql",
-         lambda d: "'washing_draft'" in d and "3 AND 4" in d, WASHING_SLOTS > 2),
+         lambda d: "'washing_draft'" in d and "3 AND 4" in d, WASHING_WIDEST > 2),
         ("PM checkpoint slot 3", "060_pm_checkpoint_photo_sets.sql",
          lambda d: "'pm'" in d and "checklist_item_id" in d, PM_CHECKPOINT_SLOTS > 2),
     ) if needed
@@ -119,8 +122,8 @@ def main() -> int:
         return 1
 
     missing: list[str] = []
-    print(f"\nSlots the application writes (PM 1-{PM_CHECKPOINT_SLOTS}, "
-          f"Module Cleaning 1-{WASHING_SLOTS} per phase)")
+    print(f"\nSlots the application writes (PM 1-{PM_CHECKPOINT_SLOTS}, Module Cleaning "
+          f"Before 1-{WASHING_SLOTS}, After 1-{WASHING_AFTER_SLOTS})")
     if not EXPECTED_IN_CONSTRAINT:
         print("  [OK ] every slot the portal writes is 1 or 2, which migration 042 establishes")
     for label, migration, present in EXPECTED_IN_CONSTRAINT:

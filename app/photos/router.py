@@ -113,13 +113,50 @@ PM_CHECKPOINT_SLOTS = 1
 PM_SLOT_SET = frozenset(range(1, PM_CHECKPOINT_SLOTS + 1))
 PM_SLOT_TUPLE = tuple(sorted(PM_SLOT_SET))
 MAX_CHECKPOINT_PHOTOS = PM_CHECKPOINT_SLOTS * 2   # one Before and one After set per checkpoint
-# How many Before and After photos one Module Cleaning day takes, in each phase. The same rule:
-# one number, and it must not exceed the highest washing slot site_photos_slot_check permits.
-# TWO, by the same requirement: two Before and two After for a cleaning day. Migrations 061/068
-# widened the constraint to slots 3-4; those slots are simply no longer written.
+# How many photos one Module Cleaning day takes, per phase. The same rule: one number per
+# phase, and neither may exceed the highest washing slot site_photos_slot_check permits.
+# TWO Before and THREE After, by the requirement of 2026-12-15: the state of the modules before
+# the work is proven by two photographs, the work done by three. Migrations 061/068 widened the
+# constraint to slots 3-4 for washing and washing_draft in both phases, so the third After slot
+# needs no new migration -- it writes a slot the live constraint already accepts. Slot 4 is
+# still never written; days recorded while four were offered keep theirs, read-only.
 WASHING_SLOTS = 2
+WASHING_AFTER_SLOTS = 3
 WASHING_SLOT_SET = frozenset(range(1, WASHING_SLOTS + 1))
 WASHING_SLOT_TUPLE = tuple(sorted(WASHING_SLOT_SET))
+WASHING_AFTER_SLOT_SET = frozenset(range(1, WASHING_AFTER_SLOTS + 1))
+WASHING_AFTER_SLOT_TUPLE = tuple(sorted(WASHING_AFTER_SLOT_SET))
+WASHING_STAFF_SLOT_SET = frozenset({1})
+WASHING_STAFF_SLOT_TUPLE = (1,)
+
+
+# The cleaning staff's own attendance evidence: one photograph as they arrive, one as they
+# leave. Stored on the same day (link_type washing / washing_draft) under their own phase, never
+# in a Before or After slot, so staff evidence and site evidence can never be read as each other.
+# site_photos_phase_check must name them: database/migrations/070_washing_staff_photo_phases.sql.
+WASHING_STAFF_PHASES = ("entry", "exit")
+WASHING_SITE_PHASES = ("before", "after")
+WASHING_PHASES = WASHING_SITE_PHASES + WASHING_STAFF_PHASES
+WASHING_STAFF_SLOTS = 1
+
+
+def washing_slots(phase: str | None) -> int:
+    """How many slots that phase offers. One place decides, for the API and every caller."""
+    if phase in WASHING_STAFF_PHASES:
+        return WASHING_STAFF_SLOTS
+    return WASHING_AFTER_SLOTS if phase == "after" else WASHING_SLOTS
+
+
+def washing_slot_set(phase: str | None) -> frozenset[int]:
+    if phase in WASHING_STAFF_PHASES:
+        return WASHING_STAFF_SLOT_SET
+    return WASHING_AFTER_SLOT_SET if phase == "after" else WASHING_SLOT_SET
+
+
+def washing_slot_tuple(phase: str | None) -> tuple[int, ...]:
+    if phase in WASHING_STAFF_PHASES:
+        return WASHING_STAFF_SLOT_TUPLE
+    return WASHING_AFTER_SLOT_TUPLE if phase == "after" else WASHING_SLOT_TUPLE
 MAX_SIZE = 15 * 1024 * 1024
 MAX_WASHING_PDF_SIZE = 10 * 1024 * 1024
 PHOTO_STORAGE_FULL = "Photo storage is full — contact an administrator."
@@ -280,7 +317,7 @@ def list_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User, D
         stmt = stmt.where(
             SitePhoto.category == "washing",
             SitePhoto.phase.is_not(None),
-            SitePhoto.phase.in_(("before", "after")),
+            SitePhoto.phase.in_(WASHING_PHASES),
         )
     if q.strip():
         words = q.strip().split()[:8]
@@ -1244,15 +1281,21 @@ def _check_washing_draft_write(
 
 
 def _refuse_orphaning_after_photo(db: Session, photo: SitePhoto) -> None:
-    """Removing a Before photo whose After photo exists would leave evidence that proves nothing."""
+    """Removing a Before photo whose After photo exists would leave evidence that proves nothing.
+
+    After slots 1 to WASHING_SLOTS are the pair of the Before slot with the same number. The
+    After slots above that (there is no Before photograph numbered the same) rest on the whole
+    Before set, so any Before photo still holding one up is refused too.
+    """
     if photo.phase != "before" or photo.slot is None:
         return
-    paired = db.scalar(select(SitePhoto.id).where(
+    held = db.scalars(select(SitePhoto.slot).where(
         SitePhoto.link_type == photo.link_type, SitePhoto.link_id == photo.link_id,
-        SitePhoto.phase == "after", SitePhoto.slot == photo.slot,
-    ).limit(1))
+        SitePhoto.phase == "after", SitePhoto.slot.is_not(None),
+    )).all()
+    paired = next((slot for slot in sorted(held) if slot == photo.slot or slot > WASHING_SLOTS), None)
     if paired is not None:
-        raise HTTPException(409, f"Remove After photo {photo.slot} first; it is the pair of this Before photo")
+        raise HTTPException(409, f"Remove After photo {paired} first; it rests on this Before photo")
 
 
 def _require_saved_before_photo(db: Session, kind: str, ref: str, slot: int) -> None:
@@ -1261,13 +1304,23 @@ def _require_saved_before_photo(db: Session, kind: str, ref: str, slot: int) -> 
     Before and After used to arrive together at the end of the day, which proved nothing about the state
     of the modules before the work. The Before photo now has to be on the server -- as a draft on the day,
     or on the entry once it exists -- before its After photo is accepted.
+
+    After slot 1 to WASHING_SLOTS pairs with the Before slot of the same number. A day takes more
+    After photographs than Before ones, and the extra After slots have no numbered pair: each of
+    those waits for the whole Before set, so the work can still only be photographed as finished
+    once the state it started from is on the server.
     """
-    saved = db.scalar(select(SitePhoto.id).where(
+    required = [slot] if slot <= WASHING_SLOTS else list(WASHING_SLOT_TUPLE)
+    saved = set(db.scalars(select(SitePhoto.slot).where(
         SitePhoto.link_type == kind, SitePhoto.link_id == ref,
-        SitePhoto.phase == "before", SitePhoto.slot == slot,
-    ).limit(1))
-    if saved is None:
-        raise HTTPException(409, f"Capture and save Before photo {slot} before the After photo for that slot")
+        SitePhoto.phase == "before", SitePhoto.slot.in_(required),
+    )).all())
+    missing = [value for value in required if value not in saved]
+    if missing:
+        if slot <= WASHING_SLOTS:
+            raise HTTPException(409, f"Capture and save Before photo {slot} before the After photo for that slot")
+        wanted = ", ".join(str(value) for value in missing)
+        raise HTTPException(409, f"Capture and save Before photo {wanted} before After photo {slot}")
 
 
 def _sync_issue_photo_count(db: Session, ticket_no: str | None) -> int | None:
@@ -1432,15 +1485,15 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
     washing_report = None
     if kind == "washing":
         if phase is not None or slot is not None:
-            if category != "washing" or phase not in {"before", "after"} or slot is None:
+            if category != "washing" or phase not in WASHING_PHASES or slot is None:
                 raise HTTPException(422, "Module cleaning photos require category, phase and slot")
-            if slot not in WASHING_SLOT_SET:
+            if slot not in washing_slot_set(phase):
                 occupied = sorted(db.scalars(select(SitePhoto.slot).where(
                     SitePhoto.link_type == "washing", SitePhoto.link_id == ref,
                     SitePhoto.phase == phase, SitePhoto.slot.is_not(None)
                 )))
                 used = ", ".join(str(value) for value in occupied) or "none"
-                raise HTTPException(409, f"Only slots 1 to {WASHING_SLOTS} are available for {phase}; occupied slots: {used}")
+                raise HTTPException(409, f"Only slots 1 to {washing_slots(phase)} are available for {phase}; occupied slots: {used}")
             if len(files) != 1:
                 raise HTTPException(409, f"Upload one photo at a time to {phase} slot {slot}")
             washing_report = _check_washing_photo_write(db, user, ref)
@@ -1450,8 +1503,10 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
             # A generic attachment through the report evidence flow uses the same write scope.
             washing_report = _check_washing_photo_write(db, user, ref)
     elif kind == "washing_draft":
-        if category != "washing" or phase not in {"before", "after"} or slot not in WASHING_SLOT_SET or len(files) != 1:
-            raise HTTPException(422, f"A Module Cleaning draft accepts one Before or After photo in slots 1 to {WASHING_SLOTS}")
+        if category != "washing" or phase not in WASHING_PHASES or slot not in washing_slot_set(phase) or len(files) != 1:
+            raise HTTPException(422, "A Module Cleaning draft accepts one photo per slot: Before slots 1 to "
+                                     f"{WASHING_SLOTS}, After slots 1 to {WASHING_AFTER_SLOTS}, "
+                                     "Staff entry and Staff exit slot 1")
         washing_draft_date = _check_washing_draft_write(db, user, plant.id, ref)
         if phase == "after":
             _require_saved_before_photo(db, "washing_draft", ref, slot)
@@ -1608,7 +1663,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
         mime = (file.content_type or "").lower()
         size = _upload_size(file)
         if mime == "application/pdf":
-            if category != "washing" or phase not in {"before", "after"} or slot not in WASHING_SLOT_SET:
+            if category != "washing" or phase not in {"before", "after"} or slot not in washing_slot_set(phase):
                 raise HTTPException(415, "PDF files are only allowed in module cleaning Before/After slots")
             if size > MAX_WASHING_PDF_SIZE:
                 raise HTTPException(413, "Each module cleaning PDF must be 10 MB or smaller")

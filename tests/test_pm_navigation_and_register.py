@@ -216,7 +216,7 @@ def test_portfolio_matrix_uses_progress_cells_and_overall_status_column():
         assert(host.html.includes('class="s91pm-matrix-category"'), 'equipment headers are not grouped');
         assert(host.html.includes('class="s91pm-matrix-progress-track"'), 'plant completion bar is missing');
         assert(host.html.includes('class="s91pm-matrix-cell-count"'), 'equipment completion counts are missing');
-        assert(host.html.includes('class="s91pm-matrix-cell-track"'), 'equipment completion bars are missing');
+        assert(host.html.includes('class="s91pm-matrix-cell-state"'), 'equipment status lines are missing');
         assert(host.html.includes('Overall Status'), 'overall status column is missing');
         assert(host.html.includes('aria-label="Plant maintenance matrix, scroll for more columns"'),
           'the matrix scroll region lost its accessible label');

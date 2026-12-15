@@ -2455,27 +2455,27 @@ def test_plant_table_uses_balanced_shared_columns_and_numeric_spv_label():
     assert run.returncode == 0, run.stderr
 
 
-def test_plant_washing_calendar_has_date_cycle_hover_and_setup_action():
+def test_plant_washing_calendar_shows_a_date_on_a_card_and_keeps_its_setup_action():
+    """The date drawer and the overlay inside it are gone: a date is read on the card anchored
+    beside it, built from the month already loaded. Details: tests/test_washing_calendar_hover_card.py."""
     calendar = (PORTAL_ASSETS / "js" / "operations-calendar.js").read_text(encoding="utf-8")
     styles = (PORTAL_ASSETS / "css" / "calendar.css").read_text(encoding="utf-8")
     page = TEMPLATE.read_text(encoding="utf-8")
     assert "renderWashingHoverCard(state, day.dataset.date)" in calendar
-    assert 'event.kind === "report" && event.date <= date' in calendar
-    assert 'return event.date === date;' in calendar
-    assert 'if (reportsOnDate.length && !hasCleaning)' in calendar
-    assert '(report.remarks || "").trim() || (report.exceptionReason || "").trim()' in calendar
+    # the day's own saved records, out of state -- no request is made while hovering
+    assert 'event.kind === "report" && event.date === date' in calendar
     assert 'exceptionReason: report.exception_reason' in calendar
-    assert "ep-calendar__wash-hover-card--reason" in calendar
-    assert ".ep-calendar__wash-reason" in styles
-    assert 'report.jobStatus === "Done"' in calendar
-    assert 'report.reviewStatus === "Confirmed"' in calendar
-    assert "ep-wash-cycle-card__ring" in calendar
-    assert "ep-calendar__wash-tip-foot" in calendar and "plant.assignee_name" in calendar
+    assert 'event.jobStatus !== "Done"' in calendar          # a day not done shows its reason
+    assert 'event.status === "Awaiting confirmation"' in calendar
+    # the card's sections, and the action that replaced the drawer's footer button
+    assert "ep-calendar__hover-facts" in calendar and ".ep-calendar__hover-facts" in styles
+    assert 'data-calendar-action="record-selected-day"' in calendar
     assert 'tooltip.dataset.requestId === String(state.requestId)' in calendar
     assert 'data-calendar-action="open-setup">Set up module cleaning' in calendar
     assert '"/api/scheduled/washing/assignees"' in calendar
     assert '"/api/scheduled/washing/setup"' in calendar
     assert "ep-calendar__wash-hover-card" in styles
+    assert "ep-calendar__wash-hover-card--day" in styles
     assert "ep-calendar__setup-button" in styles
     assert "renderCycleSummary(state)" not in calendar
     assert "/assets/js/operations-calendar.js" in page
@@ -2799,12 +2799,16 @@ def test_plant_washing_range_sheet_and_health_issue_wizard_are_wired():
     assert 'data-record-draft-photo data-date="' in calendar
     # Both phases persist on their own, in order: an After slot stays shut until its Before photo
     # is saved, and neither waits for the daily entry (tests/test_washing_current_date_entry_ui.py).
-    assert "Before photos · " in calendar and "After photos · " in calendar
+    # Four counters now: the two site phases and the cleaning staff's entry and exit photo.
+    assert "function draftPhotoCounts(state, row)" in calendar
+    assert '["before", "Before photos"], ["after", "After photos"]' in calendar
+    assert '["entry", "Staff entry"], ["exit", "Staff exit"]' in calendar
     assert 'linkType: "washing_draft"' in calendar
     # The instruction paragraph that used to explain this was removed; the rule it described is
     # still enforced in the markup below, which is what actually matters.
     assert "each one saves the moment it is taken" not in calendar
-    assert "'<span class=\"ep-calendar__photo-empty\">Save Before ' + slot + ' first</span>'" in calendar
+    assert '"Save Before " + slot + " first"' in calendar
+    assert '"Save all " + WASHING_SLOTS + " Before photos first"' in calendar
     assert "function draftBeforeSaved(state, row, slot)" in calendar
     # The gallery summary counts the slots the sheet offers and names any above them
     # separately, so a day recorded under a larger slot set never reads "4/2 captured".

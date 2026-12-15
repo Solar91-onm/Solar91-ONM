@@ -1,14 +1,19 @@
 from pathlib import Path
 
 from app.core.timeutil import business_today
-from app.photos.router import WASHING_SLOTS
+from app.photos.router import WASHING_AFTER_SLOTS, WASHING_SLOTS
 from tests.test_site_issue_responsibility_dialog import chromium
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# The plant's Module Cleaning calendar has no date drawer and no "View details" overlay any more:
+# a date is read on the card anchored beside it (tests/test_washing_calendar_hover_card.py), and
+# that card carries the day's own actions -- "Record this date", and Approve / Reject for a day
+# awaiting a decision. These drive the real workflow through it.
 
-def test_site_engineer_can_open_and_submit_missing_current_day_from_date_drawer(chromium):
+
+def test_site_engineer_can_open_and_submit_missing_current_day_from_the_date_card(chromium):
     today = business_today().isoformat()
     month = today[:7]
     page = chromium.new_page(viewport={"width": 430, "height": 900})
@@ -87,14 +92,16 @@ def test_site_engineer_can_open_and_submit_missing_current_day_from_date_drawer(
         page.locator(
             f'[data-calendar-action="open-date"][data-date="{today}"]'
         ).click()
-        page.get_by_text("No Module Cleaning report recorded for this date.").wait_for()
+        page.get_by_text("No Module Cleaning report has been saved for this date.").wait_for()
+        assert page.locator(".ep-calendar__modal").count() == 0, "clicking a date opens no overlay"
         page.get_by_role("button", name="Record this date").click()
         row = page.locator(f'[data-record-date="{today}"]')
         photos = page.locator(f'[data-record-draft-photos="{today}"]')
         # Today's step is open on arrival: the Before photos are taken before there is any reason
         # to open the day's entry, so the engineer must not have to go looking for them.
         assert photos.evaluate("node=>node.open") is True
-        assert (f"Before photos · 0/{WASHING_SLOTS} saved · After photos · 0/{WASHING_SLOTS} saved"
+        assert (f"Before photos · 0/{WASHING_SLOTS} saved · After photos · 0/{WASHING_AFTER_SLOTS} saved"
+                " · Staff entry · 0/1 saved · Staff exit · 0/1 saved"
                 in photos.locator("summary").inner_text())
         assert photos.locator('[data-record-draft-photo][data-phase="before"]').count() == WASHING_SLOTS
         assert photos.locator('[data-record-draft-photo][data-phase="after"]').count() == 0,             "no After photo can be taken before its Before photo is saved"
@@ -114,7 +121,7 @@ def test_site_engineer_can_open_and_submit_missing_current_day_from_date_drawer(
         page.locator(
             f'[data-calendar-action="open-date"][data-date="{today}"]'
         ).click()
-        page.get_by_text("No Module Cleaning report recorded for this date.").wait_for()
+        page.get_by_text("No Module Cleaning report has been saved for this date.").wait_for()
         page.get_by_role("button", name="Record this date").click()
         photos = page.locator(f'[data-record-draft-photos="{today}"]')
         page.wait_for_function(
@@ -130,15 +137,22 @@ def test_site_engineer_can_open_and_submit_missing_current_day_from_date_drawer(
         })
         # The After photo saves when it is taken, not when the entry is written.
         page.wait_for_function("window.uploaded.length===2")
-        assert f"After photos · 1/{WASHING_SLOTS} saved" in photos.locator("summary").inner_text()
+        assert f"After photos · 1/{WASHING_AFTER_SLOTS} saved" in photos.locator("summary").inner_text()
         row.locator("[data-record-list]").fill("1")
         assert f"Before photos · 1/{WASHING_SLOTS} saved" in page.locator(
             f'[data-record-draft-photos="{today}"] summary'
         ).inner_text()
         photo_date = today[8:10] + "/" + today[5:7] + "/" + today[:4]
         tags = page.locator(f'[data-record-draft-photos="{today}"] .ep-calendar__photo-tag').all_inner_texts()
-        assert tags.count("Before · " + photo_date) == WASHING_SLOTS
-        assert tags.count("After · " + photo_date) == WASHING_SLOTS
+        # Every slot is captioned with its own number and date; the two that hold a photograph
+        # also carry the time it was taken, and the staff slots are named by their row instead.
+        assert len([tag for tag in tags if tag.startswith("Before ")]) == WASHING_SLOTS, tags
+        assert len([tag for tag in tags if tag.startswith("After ")]) == WASHING_AFTER_SLOTS, tags
+        assert len([tag for tag in tags if tag == photo_date]) == 2, tags
+        assert "Before 2 · " + photo_date in tags, "an empty slot has no capture time"
+        taken = [tag for tag in tags if tag.count(" · ") == 2]
+        assert sorted(tag.split(" · ")[0] for tag in taken) == ["After 1", "Before 1"], tags
+        assert all(tag.split(" · ")[1] == photo_date and tag.split(" · ")[2] for tag in taken), tags
         page.locator('[data-calendar-action="save-record"]').click()
         page.wait_for_timeout(250)
         assert page.evaluate("window.uploaded.length") == 2, "both photos were already saved before the entry"
@@ -233,8 +247,11 @@ def test_om_head_can_confirm_pending_module_cleaning_report(chromium):
         page.locator(
             f'[data-calendar-action="open-date"][data-date="{today}"]'
         ).click()
-        page.locator("[data-calendar-event-index]").click()
-        page.get_by_role("button", name="Approve").click()
+        card = page.locator("[data-calendar-hover-card]")
+        card.wait_for(state="visible")
+        assert page.locator(".ep-calendar__modal").count() == 0, "no drawer, and no overlay inside one"
+        assert "Awaiting review" in card.inner_text()
+        card.get_by_role("button", name="Approve").click()
         page.wait_for_function("window.confirmed === true")
         assert page.evaluate("window.reviewRequest") == {
             "method": "POST",

@@ -21,14 +21,46 @@
   var states = {};
   var active = null;
   var WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  // Before and After photographs one Module Cleaning day takes, in each phase. Must equal
-  // WASHING_SLOTS in app/photos/router.py, which enforces it server-side: a sheet that offers a
-  // slot the upload API refuses is a day no engineer can finish.
+  // Photographs one Module Cleaning day takes, per phase: two Before, three After. Must equal
+  // WASHING_SLOTS and WASHING_AFTER_SLOTS in app/photos/router.py, which enforce them
+  // server-side: a sheet that offers a slot the upload API refuses is a day no engineer can
+  // finish. Every grid draws washingSlotList(phase); a literal list here would be a second rule.
   var WASHING_SLOTS = 2;
+  var WASHING_AFTER_SLOTS = 3;
   var WASHING_SLOT_LIST = Array.from({ length: WASHING_SLOTS }, function (_unused, index) {
     return index + 1;
   });
-  var WASHING_PHOTOS_PER_DAY = WASHING_SLOTS * 2;
+  var WASHING_AFTER_SLOT_LIST = Array.from({ length: WASHING_AFTER_SLOTS }, function (_unused, index) {
+    return index + 1;
+  });
+  var WASHING_STAFF_SLOT_LIST = [1];
+  function washingSlots(phase) {
+    if (isStaffPhase(phase)) return WASHING_STAFF_SLOTS;
+    return phase === "after" ? WASHING_AFTER_SLOTS : WASHING_SLOTS;
+  }
+  function washingSlotList(phase) {
+    if (isStaffPhase(phase)) return WASHING_STAFF_SLOT_LIST;
+    return phase === "after" ? WASHING_AFTER_SLOT_LIST : WASHING_SLOT_LIST;
+  }
+  // The cleaning staff's own attendance evidence: one photograph arriving, one leaving. Its own
+  // phase on the same day, never a Before or After slot, so staff evidence and site evidence are
+  // never read as each other. Needs site_photos_phase_check to name them (migration 070).
+  var WASHING_STAFF_PHASES = ["entry", "exit"];
+  var WASHING_SITE_PHASES = ["before", "after"];
+  var WASHING_STAFF_SLOTS = 1;
+  var WASHING_PHOTOS_PER_DAY = WASHING_SLOTS + WASHING_AFTER_SLOTS +
+    WASHING_STAFF_PHASES.length * WASHING_STAFF_SLOTS;
+  var PHASE_LABELS = { before: "Before", after: "After", entry: "Staff Entry", exit: "Staff Exit" };
+  function isStaffPhase(phase) {
+    return WASHING_STAFF_PHASES.indexOf(phase) !== -1;
+  }
+  function phaseLabel(phase) {
+    return PHASE_LABELS[phase] || phase;
+  }
+  /** What one slot is called on its button and in its aria-label: "Before 1", "Staff Entry". */
+  function slotLabel(phase, slot) {
+    return isStaffPhase(phase) ? phaseLabel(phase) : phaseLabel(phase) + " " + slot;
+  }
   // How many of a day's photographs one request asks for. Deliberately above
   // WASHING_PHOTOS_PER_DAY: days recorded while four slots per phase were offered hold up to
   // eight, and asking for fewer than a day holds drops its oldest photographs out of the sheet.
@@ -55,6 +87,29 @@
   function photoDateLabel(key) {
     var match = String(key || "").slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
     return match ? match[3] + "/" + match[2] + "/" + match[1] : "Date unavailable";
+  }
+
+  /** When a photograph was taken, in plant time (Asia/Kolkata), as "02:38 pm".
+   *
+   *  A cleaning photograph is captured and uploaded in the same step, so the upload stamp the
+   *  server returns is the time it was clicked. The tag already names the day; what a reviewer
+   *  asks next is when in that day the Before and the After were taken.
+   */
+  function photoTimeLabel(photo) {
+    var raw = photo && (photo.uploadedAt || photo.at);
+    if (!raw) return "";
+    var when = new Date(raw);
+    if (isNaN(when.getTime())) return "";
+    return when.toLocaleTimeString("en-IN", {
+      timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit"
+    });
+  }
+
+  /** "Before · 15/12/2026 · 02:38 pm" once there is a photograph with a time to name. */
+  function photoTag(label, dateKey, photo) {
+    var time = photoTimeLabel(photo);
+    return (label ? escape(label) + ' · ' : "") + escape(photoDateLabel(dateKey)) +
+      (time ? ' · ' + escape(time) : "");
   }
 
   /** The Sunday of the week holding `date` (the grid's first column), as YYYY-MM-DD. */
@@ -141,6 +196,7 @@
         statusFilter: "all",
         search: "",
         modalDate: "",
+        pinnedDate: "",
         modalPlant: "",
         modalStatus: "all",
         modalEquipment: "",
@@ -524,145 +580,148 @@
     '</div>';
   }
 
+  /** The status glyphs the day card carries: inline, drawn in currentColor, no asset to load. */
+  var HOVER_ICONS = {
+    done: '<path d="m5 12.5 4.5 4.5L19 7"/>',
+    pending: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.2V12l3 2"/>',
+    rejected: '<circle cx="12" cy="12" r="8.5"/><path d="m9 9 6 6m0-6-6 6"/>',
+    missed: '<path d="M12 4.5 2.6 20h18.8L12 4.5Z"/><path d="M12 10v4m0 2.4v.1"/>',
+    none: '<circle cx="12" cy="12" r="8.5"/><path d="M8.2 12h7.6"/>'
+  };
+
+  function hoverIcon(kind) {
+    return '<svg class="ep-calendar__hover-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+      (HOVER_ICONS[kind] || HOVER_ICONS.none) + '</svg>';
+  }
+
+  /** One fact of a saved day. A value the record does not carry draws nothing at all: the card
+   *  never shows an empty row, and never stands in example text for a remark nobody wrote. */
+  function hoverFact(label, value) {
+    var text = value === null || value === undefined ? "" : String(value).trim();
+    if (!text) return "";
+    return "<div><dt>" + escape(label) + "</dt><dd>" + escape(text) + "</dd></div>";
+  }
+
+  /** The day's saved Module Cleaning records, out of the month already loaded. */
+  function washingHoverEntries(state, date) {
+    return state.events.filter(function (event) {
+      return event.kind === "report" && event.date === date;
+    });
+  }
+
+  /** How one saved day reads: its own status, never a status invented for it. */
+  function washingHoverTone(event) {
+    if (event.status === "Awaiting confirmation") return ["pending", "Awaiting review"];
+    if (event.status === "Rejected") return ["rejected", "Rejected"];
+    if (event.jobStatus !== "Done") return ["missed", "Not done"];
+    return ["done", "Completed"];
+  }
+
+  /** The cycle a date belongs to: the one its record was saved against, else the one it falls in. */
+  function washingCycleForDate(state, date, event) {
+    var cycles = (state.washingPlant && state.washingPlant.cycles) || [];
+    var saved = event && event.cycleNo
+      ? cycles.find(function (cycle) { return Number(cycle.cycle_no) === Number(event.cycleNo); })
+      : null;
+    return saved || cycles.find(function (cycle) {
+      return date >= cycle.start_date && date <= cycle.due_date;
+    }) || null;
+  }
+
+  /** "Record this date", on the card itself, under exactly the conditions the drawer used to
+   *  apply: the viewer may record, the day holds no report, and the date is one the sheet takes. */
+  function washingHoverActions(state, date) {
+    if (!(state.liveWashing && state.washingPlant)) return "";
+    if (!canRecordWashing() || hasWashingReport(washingHoverEntries(state, date))) return "";
+    if (date < earliestRecordDate(state) || date > (state.washingDataToday || "")) return "";
+    return '<div class="ep-calendar__hover-actions">' +
+      '<button type="button" class="ep-calendar__setup-submit" data-calendar-action="record-selected-day" ' +
+      'data-date="' + escape(date) + '">Record this date</button></div>';
+  }
+
+  /**
+   * The actions a saved day carries, under exactly the conditions the removed detail overlay
+   * applied: Approve / Reject for an entry awaiting a decision this viewer may make, and extra
+   * cleaning's Edit / Count as cleaning / Remove for one the server says this viewer may change.
+   * The markup is assets/js/extra-cleaning.js's own, so the card, the record sheet and the Module
+   * Cleaning board can never offer different actions or different wording.
+   */
+  function washingEntryActions(state, event) {
+    var reviewReport = (state.washingReports || []).find(function (report) {
+      return String(report.id) === String(event.reportId);
+    });
+    if (reviewReport && reviewReport.can_review) {
+      return extras().reviewHTML(reviewReport, state, { attr: "data-calendar-action" });
+    }
+    if (event.isExtra && event.reportId && event.canEdit) {
+      return extras().actionsHTML(event, state, { attr: "data-calendar-action" });
+    }
+    return "";
+  }
+
+  /**
+   * The Module Cleaning day card, anchored beside the date it describes.
+   *
+   * Every value is read from the month already in hand (`state.events` and `state.washingPlant`),
+   * so hovering a date asks the server for nothing. Each section is drawn only when the saved
+   * record carries it: a day has a remark, a reason, both or neither, and the card says only what
+   * was saved. It replaces the date drawer -- there is no overlay on this calendar any more -- so
+   * it also carries the day's one action, "Record this date", when the date is eligible for one.
+   */
   function renderWashingHoverCard(state, date) {
     var plant = state.washingPlant;
-    if (!plant) return "";
-
-    var reportsThroughDate = state.events.filter(function (event) {
-      return event.kind === "report" && event.date <= date;
-    });
-    var reportsOnDate = reportsThroughDate.filter(function (event) {
-      return event.date === date;
-    });
-    var hasCleaning = reportsOnDate.some(function (report) {
-      return report.jobStatus === "Done";
-    });
-    if (reportsOnDate.length && !hasCleaning) {
-      var reasons = [];
-      reportsOnDate.forEach(function (report) {
-        var reason = (report.remarks || "").trim() || (report.exceptionReason || "").trim();
-        if (reason && reasons.indexOf(reason) === -1) reasons.push(reason);
-      });
-      return reasons.length
-        ? '<div class="ep-calendar__wash-reason">' + escape(reasons.join(" · ")) + '</div>'
-        : "";
-    }
-    var cycleDefinitions = (plant.cycles || []).slice().sort(function (a, b) {
-      return Number(a.cycle_no) - Number(b.cycle_no);
-    });
-    var tableCount = Number(plant.table_count) || 0;
-    var recordedCarry = 0;
-    var confirmedCarry = 0;
-    var cycleProgress = cycleDefinitions.map(function (cycle) {
-      var cycleNumber = Number(cycle.cycle_no);
-      var reports = reportsThroughDate.filter(function (report) {
-        return Number(report.cycleNo) === cycleNumber &&
-          (report.reviewStatus === "Pending" || report.reviewStatus === "Confirmed") &&
-          report.jobStatus === "Done";
-      });
-      var confirmedTotal = confirmedCarry + reports.reduce(function (sum, report) {
-        return report.reviewStatus === "Confirmed"
-          ? sum + (Number(report.tablesCleaned) || 0)
-          : sum;
-      }, 0);
-      var recordedTotal = recordedCarry + reports.reduce(function (sum, report) {
-        return sum + (Number(report.tablesCleaned) || 0);
-      }, 0);
-      var capCarry = cycleNumber < 3 && tableCount > 0;
-      var confirmed = capCarry ? Math.min(confirmedTotal, tableCount) : confirmedTotal;
-      var recorded = capCarry ? Math.min(recordedTotal, tableCount) : recordedTotal;
-      confirmedCarry = capCarry ? Math.max(0, confirmedTotal - tableCount) : 0;
-      recordedCarry = capCarry ? Math.max(0, recordedTotal - tableCount) : 0;
-      var percent = tableCount ? Math.min(100, Math.round(confirmed * 100 / tableCount)) : 0;
-      var overtaken = recorded < tableCount && reportsThroughDate.some(function (report) {
-        return Number(report.cycleNo) > cycleNumber &&
-          (report.reviewStatus === "Pending" || report.reviewStatus === "Confirmed");
-      });
-      var status = !tableCount
-        ? "Unavailable"
-        : cycle.state === "Upcoming"
-          ? "Upcoming"
-        : confirmed >= tableCount
-          ? "Completed"
-          : overtaken
-            ? "Incomplete"
-          : recorded > confirmed
-            ? "Awaiting confirmation"
-            : date < cycle.start_date
-              ? "Upcoming"
-              : date > cycle.due_date
-                ? "Overdue"
-                : "On track";
-      return {
-        cycle: cycle,
-        cycleNumber: cycleNumber,
-        confirmed: confirmed,
-        pending: Math.max(0, recorded - confirmed),
-        percent: percent,
-        status: status
-      };
-    });
-
-    var selected = null;
-    reportsOnDate.some(function (report) {
-      selected = cycleProgress.find(function (item) {
-        return item.cycleNumber === Number(report.cycleNo);
-      }) || null;
-      return !!selected;
-    });
-    if (!selected) selected = cycleProgress.find(function (item) {
-      return item.cycle.state === "In progress" || item.cycle.state === "Missed";
-    }) || null;
-    if (!selected) selected = cycleProgress[0] || null;
-
-    var pills = cycleProgress.map(function (item) {
-      var stateClass = item.status === "Completed" ? "is-done" :
-        item === selected ? "is-current" : "";
-      return '<span class="ep-wash-cycle-card__pill' +
-        (stateClass ? " " + stateClass : "") + '" title="' +
-        escape("Cycle " + item.cycleNumber + ": " + item.status) + '">' +
-        escape(item.cycleNumber) + "</span>";
-    }).join("");
-    var dayStatus = reportsOnDate.some(function (report) {
-      return report.reviewStatus === "Pending";
-    }) ? "Awaiting confirmation" :
-      reportsOnDate.some(function (report) {
-        return report.reviewStatus === "Confirmed" && report.jobStatus === "Done";
-      }) ? "Report confirmed today" :
-        reportsOnDate.some(function (report) {
-          return report.reviewStatus === "Rejected";
-        }) ? "Report rejected" :
-          reportsOnDate.length ? "No tables cleaned" : "No report on this date";
-    var percent = selected ? selected.percent : 0;
-    var assignee = plant.assignee_name || "No Assignee";
-    var statusClass = selected && (selected.status === "Overdue" || selected.status === "Incomplete") ? " is-overdue" :
-      selected && selected.status === "Awaiting confirmation" ? " is-awaiting" : "";
-
-    return '<div class="ep-calendar__wash-tip-head"><strong>' +
-        escape(plant.plant || plant.plantName ||
-          (state.washingSetup && state.washingSetup.plantName) || "Selected plant") + '</strong>' +
-        '<span>' + escape(plant.site_code || "") + '</span></div>' +
-      '<p class="ep-calendar__wash-tip-date">' + escape(displayDate(date)) + '</p>' +
-      '<div class="ep-wash-cycle-card__body ep-calendar__wash-tip-summary">' +
-        '<div class="ep-wash-cycle-card__ring" style="--ep-wash-angle:' + Math.round(percent * 3.6) +
-          'deg"><span><b>' + percent + '%</b><small>' +
-          escape(selected ? "Cycle " + selected.cycleNumber : "No cycle") + '</small></span></div>' +
-        '<div class="ep-wash-cycle-card__details">' +
-          '<div class="ep-wash-cycle-card__pills">' + pills + '</div>' +
-          '<span>' + (selected && tableCount
-            ? selected.confirmed + " of " + tableCount + " tables"
-            : "Table count unavailable") + '</span>' +
-          (selected && selected.pending
-            ? '<span>' + selected.pending + ' tables awaiting confirmation</span>'
+    if (!plant || !date) return "";
+    var dayEvents = washingHoverEntries(state, date);
+    var today = state.washingDataToday || "";
+    var entries = dayEvents.map(function (event) {
+      var tone = washingHoverTone(event);
+      return '<article class="ep-calendar__hover-entry ep-calendar__hover-entry--' + tone[0] + '">' +
+        '<p class="ep-calendar__hover-status">' + hoverIcon(tone[0]) +
+          '<strong>' + escape(extras().cycleLabel(event) || "Module Cleaning") + '</strong>' +
+          '<span>' + escape(tone[1]) + '</span></p>' +
+        '<dl class="ep-calendar__hover-facts">' +
+          hoverFact("Tables cleaned", event.jobStatus === "Done" ? event.tablesCleaned : null) +
+          hoverFact("Table range", event.jobStatus === "Done" ? event.tablesList : "") +
+          hoverFact("Reason", event.exceptionReason) +
+          hoverFact("Remark", event.remarks) +
+          hoverFact("Recorded by", event.reportedBy) +
+        '</dl>' +
+        (event.isExtra
+          ? '<p class="ep-calendar__hover-note">Re-cleaning · calendar record only, never counted</p>'
+          : event.isPostCycle
+            ? '<p class="ep-calendar__hover-note">Cleaning after the three cycles · counts towards the month</p>'
             : "") +
-          '<span>' + escape(dayStatus) + '</span>' +
-        '</div>' +
-      '</div>' +
-      '<div class="ep-calendar__wash-tip-foot">' +
-        '<span class="ep-wash-cycle-card__status' + statusClass + '">' +
-          escape(selected ? selected.status : "Unavailable") + '</span>' +
-        '<span>' + escape(assignee) + '</span>' +
-      '</div>';
+        washingEntryActions(state, event) +
+      '</article>';
+    }).join("");
+    if (!entries) {
+      // Nothing was saved for this date. A day that has been and gone is "Not recorded"; a date
+      // still ahead is missing nothing, and neither is given a reason nobody wrote.
+      var past = !!today && date <= today;
+      entries = '<article class="ep-calendar__hover-entry ep-calendar__hover-entry--none">' +
+        '<p class="ep-calendar__hover-status">' + hoverIcon("none") +
+          '<strong>' + (past ? "Not recorded" : "Nothing recorded yet") + '</strong></p>' +
+        '<p class="ep-calendar__hover-empty">' +
+          (past
+            ? "No Module Cleaning report has been saved for this date."
+            : "This date has not arrived yet.") +
+        '</p></article>';
+    }
+    var cycle = washingCycleForDate(state, date, dayEvents[0]);
+    var tableCount = Number(plant.table_count) || 0;
+    var cycleLine = cycle
+      ? [
+          "Cycle " + cycle.cycle_no,
+          tableCount ? cycle.confirmed + " of " + tableCount + " tables confirmed" : "",
+          Number(cycle.pending) ? cycle.pending + " awaiting review" : "",
+          cycle.due_date ? "due " + displayDate(cycle.due_date) : ""
+        ].filter(Boolean).join(" · ")
+      : "";
+    return '<div class="ep-calendar__hover-head"><strong>' + escape(displayDate(date)) + '</strong>' +
+        '<span>' + escape(plant.site_code || "") + '</span></div>' +
+      entries +
+      (cycleLine ? '<p class="ep-calendar__hover-cycle">' + escape(cycleLine) + '</p>' : "") +
+      washingHoverActions(state, date);
   }
 
   function renderPreventiveHoverCard(state, date) {
@@ -726,8 +785,16 @@
     var tipRect = tooltip.getBoundingClientRect();
     var gap = 10;
     var left = Math.max(8, Math.min(rect.left, global.innerWidth - tipRect.width - 8));
-    var top = rect.top - tipRect.height - gap;
-    if (top < 8) top = rect.bottom + gap;
+    // The Module Cleaning day card sits below its date, so the date it describes stays in sight;
+    // it goes above only when there is no room below. The PM card keeps its original placement.
+    var below = tooltip.classList.contains("ep-calendar__wash-hover-card--day");
+    var top = below ? rect.bottom + gap : rect.top - tipRect.height - gap;
+    if (below && top + tipRect.height > global.innerHeight - 8 &&
+        rect.top - tipRect.height - gap >= 8) {
+      top = rect.top - tipRect.height - gap;
+    } else if (!below && top < 8) {
+      top = rect.bottom + gap;
+    }
     if (top + tipRect.height > global.innerHeight - 8) {
       top = Math.max(8, global.innerHeight - tipRect.height - 8);
     }
@@ -735,10 +802,15 @@
     tooltip.style.top = top + "px";
   }
 
-  function showCalendarHoverCard(host, state, context, day) {
+  /** The plant's own Module Cleaning calendar: the one whose dates open no drawer, only a card. */
+  function isPlantWashingCalendar(state, context) {
+    return !!(context && context.type === "washing" && context.plantCode &&
+      state.liveWashing && state.washingPlant);
+  }
+
+  function showCalendarHoverCard(host, state, context, day, pinned) {
     if (!day) return;
-    if (state.liveWashing && state.washingPlant) return;
-    var isWashing = state.liveWashing && state.washingPlant;
+    var isWashing = isPlantWashingCalendar(state, context);
     var isPlantPM = context.type === "pm" && !!context.plantCode;
     if (!isWashing && !isPlantPM) return;
     var tooltip = host.querySelector("[data-calendar-hover-card]");
@@ -747,28 +819,51 @@
       ? renderWashingHoverCard(state, day.dataset.date)
       : renderPreventiveHoverCard(state, day.dataset.date);
     if (!content) {
-      hideWashingTooltip(host);
+      hideWashingTooltip(host, state);
       return;
     }
-    if (!tooltip || (tooltip.dataset.date === day.dataset.date &&
-        tooltip.dataset.requestId === String(state.requestId))) return;
-    tooltip.innerHTML = content;
-    tooltip.dataset.hoverKind = isWashing ? "washing" : "pm";
-    tooltip.dataset.date = day.dataset.date;
-    tooltip.dataset.requestId = String(state.requestId);
-    tooltip.classList.toggle(
-      "ep-calendar__wash-hover-card--reason",
-      isWashing && content.indexOf("ep-calendar__wash-reason") !== -1
-    );
-    tooltip.hidden = false;
+    // Already showing this very date off this very load: leave it alone rather than rebuild it
+    // under the pointer. A pin still has to be applied -- the card itself does not change.
+    var unchanged = tooltip.dataset.date === day.dataset.date &&
+      tooltip.dataset.requestId === String(state.requestId) && !tooltip.hidden;
+    if (!unchanged) {
+      tooltip.innerHTML = content;
+      tooltip.dataset.hoverKind = isWashing ? "washing" : "pm";
+      tooltip.dataset.date = day.dataset.date;
+      tooltip.dataset.requestId = String(state.requestId);
+      tooltip.classList.toggle(
+        "ep-calendar__wash-hover-card--reason",
+        isWashing && content.indexOf("ep-calendar__wash-reason") !== -1
+      );
+      tooltip.classList.toggle("ep-calendar__wash-hover-card--day", isWashing);
+      tooltip.hidden = false;
+    }
+    // Pinned (a click, or a tap on a touch screen, where there is no hovering): the card stays
+    // until the date is tapped again, Escape, or a click away from it.
+    if (pinned) {
+      tooltip.dataset.pinned = "1";
+      tooltip.classList.add("is-pinned");
+      if (state) state.pinnedDate = day.dataset.date;
+    } else if (!tooltip.dataset.pinned) {
+      tooltip.classList.remove("is-pinned");
+    }
     positionWashingTooltip(host, day);
   }
 
-  function hideWashingTooltip(host) {
+  function hideWashingTooltip(host, state) {
     var tooltip = host.querySelector("[data-calendar-hover-card]");
+    if (state) state.pinnedDate = "";
     if (!tooltip) return;
     tooltip.hidden = true;
     tooltip.dataset.date = "";
+    delete tooltip.dataset.pinned;
+    tooltip.classList.remove("is-pinned");
+  }
+
+  /** True while the card is held open by a click or tap, so hovering away must not close it. */
+  function hoverCardPinned(host) {
+    var tooltip = host.querySelector("[data-calendar-hover-card]");
+    return !!(tooltip && !tooltip.hidden && tooltip.dataset.pinned);
   }
 
   function renderCalendarGrid(state, events, hoverEnabled, hoverId, context) {
@@ -1012,6 +1107,11 @@
   }
 
   function renderEventDetail(state, context) {
+    // The plant's Module Cleaning calendar has no date drawer, so it has no "View details" overlay
+    // inside one either. Its dates are read on the card anchored beside them; the saved record and
+    // its own actions stay where they have always also been -- the record sheet and the Module
+    // Cleaning board, with the same role checks.
+    if (isPlantWashingCalendar(state, context)) return "";
     if (!state.modalDate || state.detailEventIndex === null) return "";
     var event = state.events[Number(state.detailEventIndex)];
     if (!event || event.date !== state.modalDate) return "";
@@ -1122,6 +1222,7 @@
   }
 
   function renderModal(state, context) {
+    if (isPlantWashingCalendar(state, context)) return "";   // the day card replaced this drawer
     if (!state.modalDate) return "";
     var events = modalEvents(state, context);
     var typeLabel = context.type === "pm" ? "Preventive Maintenance" : "Module Cleaning";
@@ -1900,11 +2001,26 @@
     });
   }
 
-  /** Is this slot's Before photo already saved on the server? The After photo waits for it. */
+  /** What an After slot with no Before photo yet asks the engineer to do first. */
+  function beforeWaitLabel(slot) {
+    return slot <= WASHING_SLOTS
+      ? "Save Before " + slot + " first"
+      : "Save all " + WASHING_SLOTS + " Before photos first";
+  }
+
+  /** Is the Before photo this After slot rests on already saved on the server?
+   *
+   *  After slots 1 to WASHING_SLOTS wait for the Before photo of the same number. A day takes
+   *  three After photographs and two Before ones, so the third has no numbered pair: it waits
+   *  for the whole Before set. Same rule as _require_saved_before_photo in app/photos/router.py,
+   *  which enforces it; the form only avoids offering a capture the API would refuse.
+   */
   function draftBeforeSaved(state, row, slot) {
-    return (state.recordPhotos["draft:" + row.date] || []).some(function (item) {
-      return item.phase === "before" && Number(item.slot) === slot;
-    });
+    var saved = (state.recordPhotos["draft:" + row.date] || []).filter(function (item) {
+      return item.phase === "before" && Number(item.slot) >= 1;
+    }).map(function (item) { return Number(item.slot); });
+    if (slot <= WASHING_SLOTS) return saved.indexOf(slot) !== -1;
+    return WASHING_SLOT_LIST.every(function (value) { return saved.indexOf(value) !== -1; });
   }
 
   function renderDraftPhotoSlot(state, row, phase, slot) {
@@ -1917,20 +2033,21 @@
     var pending = state.recordPendingPhotos[key];
     var busy = state.recordPhotoBusy[key];
     var error = state.recordPhotoErrors[key] || "";
-    var label = phase === "before" ? "Before" : "After";
+    var label = phaseLabel(phase);
+    var named = slotLabel(phase, slot);
     var waits = phase === "after" && !photo && !draftBeforeSaved(state, row, slot);
     var controls = "";
     if (photo) {
       controls = '<button type="button" class="ep-calendar__photo-preview" data-washing-photo-open="' +
-        escape(photo.id) + '" data-washing-report="' + escape(draftId) + '" aria-label="Open ' + label +
-        ' photo slot ' + slot + '"><img data-photo-src="' + escape(photo.thumbnailUrl) +
+        escape(photo.id) + '" data-washing-report="' + escape(draftId) + '" aria-label="Open ' +
+        escape(named) + ' photo"><img data-photo-src="' + escape(photo.thumbnailUrl) +
         '" loading="lazy" width="' + Math.max(1, Number(photo.width) || 480) +
         '" height="' + Math.max(1, Number(photo.height) || 360) +
-        '" alt="' + label + ' photo ' + slot + '" /></button>' +
-        '<small class="ep-calendar__photo-file">Saved · ' + escape(photo.uploader || "Unknown uploader") +
+        '" alt="' + escape(named) + ' photo" /></button>' +
+        '<small class="ep-calendar__photo-file ep-calendar__photo-saved">Saved · ' + escape(photo.uploader || "Unknown uploader") +
         (photo.uploadedAt ? ' · ' + escape(new Date(photo.uploadedAt).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})) : "") +
         '</small><div class="ep-calendar__photo-actions">' +
-        draftPhotoSource(row, phase, slot, "Replace " + label + " " + slot) +
+        draftPhotoSource(row, phase, slot, "Replace " + named) +
         '<button type="button" class="ep-calendar__photo-remove" data-record-draft-photo-saved-remove="' +
         escape(photo.id) + '" data-date="' + escape(row.date) + '" data-phase="' + phase +
         '" data-slot="' + slot + '">Remove</button></div>';
@@ -1943,17 +2060,17 @@
         '</span>';
     } else if (waits) {
       // The pair is the point: an After photo with no saved Before proves nothing about the work.
-      controls = '<span class="ep-calendar__photo-empty">Save Before ' + slot + ' first</span>';
+      controls = '<span class="ep-calendar__photo-empty">' + escape(beforeWaitLabel(slot)) + '</span>';
     } else {
-      controls = draftPhotoSource(row, phase, slot, "Take " + label + " " + slot);
+      controls = draftPhotoSource(row, phase, slot, "Take " + named);
     }
     if (busy) {
       return '<div class="ep-calendar__photo-slot is-busy" role="status">' +
         escape(state.recordPhotoProgress[key] || "Preparing photo…") + '</div>';
     }
     return '<div class="ep-calendar__photo-slot">' +
-      '<small class="ep-calendar__photo-tag">' + label +
-        ' · ' + escape(photoDateLabel(row.date)) + '</small>' + controls +
+      '<small class="ep-calendar__photo-tag">' +
+        photoTag(isStaffPhase(phase) ? "" : named, row.date, photo) + '</small>' + controls +
       (pending && error
         ? '<button type="button" class="ep-calendar__photo-remove" data-record-draft-photo-retry="' +
           escape(row.date) + '" data-phase="' + phase + '" data-slot="' + slot + '">Retry upload</button>' +
@@ -1988,37 +2105,43 @@
       return '<div class="ep-calendar__photo-slot is-filled">' +
         '<button type="button" class="ep-calendar__photo-preview" data-washing-photo-open="' +
           escape(photo.id) + '" data-washing-report="' + escape(report.id) + '" aria-label="Open ' +
-          escape(phase) + (isPdf ? " PDF" : " photo") + ' slot ' + slot + '">' +
+          escape(slotLabel(phase, slot)) + (isPdf ? " PDF" : " photo") + '">' +
           '<img data-photo-src="' + escape(photo.thumbnailUrl) + '" loading="lazy" width="' +
             Math.max(1, Number(photo.width) || 480) + '" height="' +
-            Math.max(1, Number(photo.height) || 360) + '" alt="' + escape(phase) +
-            (isPdf ? " PDF file" : " photo") + ' ' + slot + '" />' +
+            Math.max(1, Number(photo.height) || 360) + '" alt="' + escape(slotLabel(phase, slot)) +
+            (isPdf ? " PDF file" : " photo") + '" />' +
         '</button>' +
-        '<small class="ep-calendar__photo-tag">' + (phase === "before" ? "Before" : "After") +
-          ' · ' + escape(photoDateLabel(report.report_date)) + '</small>' +
+        '<small class="ep-calendar__photo-tag">' +
+          photoTag(isStaffPhase(phase) ? "" : slotLabel(phase, slot), report.report_date, photo) +
+          '</small>' +
         (isPdf ? '<small class="ep-calendar__photo-file">PDF · ' + escape(photo.fileName || "evidence.pdf") + '</small>' : "") +
-        '<small class="ep-calendar__photo-file">Captured · ' + escape(photo.uploader || "Unknown uploader") +
+        '<small class="ep-calendar__photo-file ep-calendar__photo-saved">Captured · ' + escape(photo.uploader || "Unknown uploader") +
           (photo.uploadedAt ? ' · ' + escape(new Date(photo.uploadedAt).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})) : "") + '</small>' +
         (photo.originalPurgedAt ? '<small class="ep-calendar__photo-file">Original purged · thumbnail retained</small>' : "") +
         (report.can_add_evidence
             ? '<div class="ep-calendar__photo-actions">' + photoSource(report.id, phase, slot, "Replace") +
               '<button type="button" class="ep-calendar__photo-remove" data-washing-photo-remove="' +
             escape(photo.id) + '" data-washing-report="' + escape(report.id) + '" aria-label="Remove ' +
-              escape(phase) + ' photo slot ' + slot + '">Remove</button>' + retryAction + '</div>'
+              escape(slotLabel(phase, slot)) + ' photo">Remove</button>' + retryAction + '</div>'
           : "") +
         (error ? '<small class="ep-calendar__photo-error" role="alert">' + escape(error) + '</small>' : "") +
       '</div>';
     }
-    // Same pairing rule as the day with no entry yet: the After photo waits for its Before photo.
-    var beforeSaved = phase !== "after" || photos.some(function (item) {
-      return item.phase === "before" && Number(item.slot) === slot;
-    });
+    // Same pairing rule as the day with no entry yet: the After photo waits for its Before
+    // photo, and the third After photo -- which has no Before of the same number -- waits for
+    // the whole Before set.
+    var savedBeforeSlots = photos.filter(function (item) {
+      return item.phase === "before" && Number(item.slot) >= 1;
+    }).map(function (item) { return Number(item.slot); });
+    var beforeSaved = phase !== "after" || (slot <= WASHING_SLOTS
+      ? savedBeforeSlots.indexOf(slot) !== -1
+      : WASHING_SLOT_LIST.every(function (value) { return savedBeforeSlots.indexOf(value) !== -1; }));
     return '<div class="ep-calendar__photo-slot">' +
       (!report.can_add_evidence
         ? '<span class="ep-calendar__photo-empty">Not captured</span>'
         : !beforeSaved
-          ? '<span class="ep-calendar__photo-empty">Save Before ' + slot + ' first</span>'
-          : photoSource(report.id, phase, slot, "Capture " + phase + " " + slot)) +
+          ? '<span class="ep-calendar__photo-empty">' + escape(beforeWaitLabel(slot)) + '</span>'
+          : photoSource(report.id, phase, slot, "Capture " + slotLabel(phase, slot))) +
       retryAction +
       (error ? '<small class="ep-calendar__photo-error" role="alert">' + escape(error) + '</small>' : "") +
     '</div>';
@@ -2033,11 +2156,11 @@
    */
   function renderArchivedPhotoSlots(state, report, phase) {
     var extra = (state.recordPhotos[report.id] || []).filter(function (item) {
-      return item.phase === phase && Number(item.slot) > WASHING_SLOTS;
+      return item.phase === phase && Number(item.slot) > washingSlots(phase);
     }).sort(function (a, b) { return Number(a.slot) - Number(b.slot); });
     if (!extra.length) return "";
     return '<div class="ep-calendar__photo-row"><strong>' +
-      (phase === "before" ? "Before" : "After") + ' · earlier</strong><div>' +
+      escape(phaseLabel(phase)) + ' · earlier</strong><div>' +
       extra.map(function (photo) {
         var isPdf = photo.contentType === "application/pdf";
         return '<div class="ep-calendar__photo-slot is-filled">' +
@@ -2049,9 +2172,10 @@
               Math.max(1, Number(photo.height) || 360) + '" alt="' + escape(phase) +
               (isPdf ? " PDF file" : " photo") + ' ' + escape(String(photo.slot)) + '" />' +
           '</button>' +
-          '<small class="ep-calendar__photo-tag">' + (phase === "before" ? "Before" : "After") +
-            ' ' + escape(String(photo.slot)) + ' · recorded earlier</small>' +
-          '<small class="ep-calendar__photo-file">Captured · ' + escape(photo.uploader || "Unknown uploader") +
+          '<small class="ep-calendar__photo-tag">' + escape(phaseLabel(phase)) +
+            ' ' + escape(String(photo.slot)) + ' · recorded earlier' +
+            (photoTimeLabel(photo) ? ' · ' + escape(photoTimeLabel(photo)) : "") + '</small>' +
+          '<small class="ep-calendar__photo-file ep-calendar__photo-saved">Captured · ' + escape(photo.uploader || "Unknown uploader") +
             (photo.uploadedAt ? ' · ' + escape(new Date(photo.uploadedAt).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})) : "") + '</small>' +
           (photo.originalPurgedAt ? '<small class="ep-calendar__photo-file">Original purged · thumbnail retained</small>' : "") +
         '</div>';
@@ -2078,7 +2202,7 @@
    */
   function draftPhotosAbove(state, row, phase) {
     return (state.recordPhotos["draft:" + row.date] || []).filter(function (photo) {
-      return photo.phase === phase && Number(photo.slot) > WASHING_SLOTS;
+      return photo.phase === phase && Number(photo.slot) > washingSlots(phase);
     }).sort(function (a, b) { return Number(a.slot) - Number(b.slot); });
   }
 
@@ -2086,11 +2210,12 @@
     var extra = draftPhotosAbove(state, row, phase);
     if (!extra.length) return "";
     return '<div class="ep-calendar__photo-row"><strong>' +
-      (phase === "before" ? "Before" : "After") + ' · earlier</strong><div>' +
+      escape(phaseLabel(phase)) + ' · earlier</strong><div>' +
       extra.map(function (photo) {
         return '<div class="ep-calendar__photo-slot is-filled">' +
-          '<small class="ep-calendar__photo-tag">' + (phase === "before" ? "Before" : "After") +
-            ' ' + escape(String(photo.slot)) + ' · saved earlier</small>' +
+          '<small class="ep-calendar__photo-tag">' + escape(phaseLabel(phase)) +
+            ' ' + escape(String(photo.slot)) + ' · saved earlier' +
+            (photoTimeLabel(photo) ? ' · ' + escape(photoTimeLabel(photo)) : "") + '</small>' +
           '<button type="button" class="ep-calendar__photo-preview" data-washing-photo-open="' +
             escape(photo.id) + '" data-washing-report="draft:' + escape(row.date) +
             '" aria-label="Open ' + escape(phase) + ' photo from earlier slot ' +
@@ -2098,7 +2223,7 @@
             '" loading="lazy" width="' + Math.max(1, Number(photo.width) || 480) +
             '" height="' + Math.max(1, Number(photo.height) || 360) + '" alt="' + escape(phase) +
             ' photo ' + escape(String(photo.slot)) + '" /></button>' +
-          '<small class="ep-calendar__photo-file">Saved · ' + escape(photo.uploader || "Unknown uploader") +
+          '<small class="ep-calendar__photo-file ep-calendar__photo-saved">Saved · ' + escape(photo.uploader || "Unknown uploader") +
             (photo.uploadedAt ? ' · ' + escape(new Date(photo.uploadedAt).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})) : "") +
           '</small></div>';
       }).join("") +
@@ -2109,8 +2234,63 @@
    *  day recorded under an earlier, larger slot set never reads "4/2 saved". */
   function savedDraftCount(state, row, phase) {
     return (state.recordPhotos["draft:" + row.date] || []).filter(function (photo) {
-      return photo.phase === phase && Number(photo.slot) <= WASHING_SLOTS;
+      return photo.phase === phase && Number(photo.slot) <= washingSlots(phase);
     }).length;
+  }
+
+  var SITE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" ' +
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
+    '<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="m3.5 16 4.5-4.5 3.5 3.5 3-3 6 6"/>' +
+    '<circle cx="8.6" cy="9.2" r="1.4"/></svg>';
+  var STAFF_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" ' +
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
+    '<path d="M4.5 20v-1.6a4 4 0 0 1 4-4h7a4 4 0 0 1 4 4V20"/><circle cx="12" cy="7.8" r="3.4"/>' +
+    '<path d="M6.6 6.6a5.6 5.6 0 0 1 10.8 0"/></svg>';
+
+  /** One phase's row of slots: its name, how many photographs it takes, and the slots. */
+  function photoPhaseRow(phase, slotsHTML, extraHTML) {
+    var count = washingSlots(phase);
+    return '<div class="ep-calendar__photo-row" data-photo-phase="' + escape(phase) + '">' +
+      '<strong>' + escape(phaseLabel(phase)) +
+        '<small>(' + count + (count === 1 ? ' photo' : ' photos') + ')</small></strong>' +
+      '<div>' + slotsHTML + '</div></div>' + (extraHTML || "");
+  }
+
+  /** The photo evidence panel: Site Photos beside Cleaning Staff Photos, one card.
+   *
+   *  `slotFor(phase, slot)` draws one slot and `archivedFor(phase)` the read-only tiles of a day
+   *  recorded when a phase offered more slots than it does now, so the draft day and the saved
+   *  entry share this layout instead of writing it twice.
+   */
+  function photoEvidencePanel(slotFor, archivedFor) {
+    function rowsFor(phases) {
+      return phases.map(function (phase) {
+        return photoPhaseRow(phase, washingSlotList(phase).map(function (slot) {
+          return slotFor(phase, slot);
+        }).join(""), archivedFor ? archivedFor(phase) : "");
+      }).join("");
+    }
+    return '<div class="ep-calendar__photo-panel">' +
+      '<section class="ep-calendar__photo-group">' +
+        '<h4 class="ep-calendar__photo-group-head"><span aria-hidden="true">' + SITE_ICON +
+          '</span>Site Photos</h4>' +
+        '<div class="ep-calendar__photo-rows">' + rowsFor(WASHING_SITE_PHASES) + '</div>' +
+      '</section>' +
+      '<section class="ep-calendar__photo-group ep-calendar__photo-group--staff">' +
+        '<h4 class="ep-calendar__photo-group-head"><span aria-hidden="true">' + STAFF_ICON +
+          '</span>Cleaning Staff Photos</h4>' +
+        '<div class="ep-calendar__photo-rows ep-calendar__photo-rows--staff">' +
+          rowsFor(WASHING_STAFF_PHASES) + '</div>' +
+      '</section>' +
+    '</div>';
+  }
+
+  /** The four counters, each from the photographs actually saved for that phase. */
+  function draftPhotoCounts(state, row) {
+    return [["before", "Before photos"], ["after", "After photos"],
+            ["entry", "Staff entry"], ["exit", "Staff exit"]].map(function (pair) {
+      return pair[1] + ' · ' + savedDraftCount(state, row, pair[0]) + '/' + washingSlots(pair[0]) + ' saved';
+    }).join(" · ");
   }
 
   function renderDraftRecordPhotos(state, row) {
@@ -2118,31 +2298,29 @@
     var opened = state.recordPhotoOpenId === draftId;
     var savedBefore = savedDraftCount(state, row, "before");
     var savedAfter = savedDraftCount(state, row, "after");
-    var earlier = draftPhotosAbove(state, row, "before").length +
-      draftPhotosAbove(state, row, "after").length;
+    var savedStaff = WASHING_STAFF_PHASES.reduce(function (total, phase) {
+      return total + savedDraftCount(state, row, phase);
+    }, 0);
+    var earlier = WASHING_SITE_PHASES.reduce(function (total, phase) {
+      return total + draftPhotosAbove(state, row, phase).length;
+    }, 0);
     var loading = state.recordPhotoLoading[draftId];
     var error = state.recordPhotoErrors[draftId];
     // Today's row opens the step by default: the Before photos are taken before the work, which is
     // before there is any reason to open the day's entry at all.
     var today = state.washingDataToday || new Date().toISOString().slice(0, 10);
     return '<details class="ep-calendar__record-photos" data-record-draft-photos="' + escape(row.date) + '"' +
-      (opened || row.date === today || savedBefore || savedAfter ? " open" : "") +
-      '><summary>Before photos · ' + savedBefore + '/' + WASHING_SLOTS +
-      ' saved · After photos · ' + savedAfter + '/' + WASHING_SLOTS + ' saved' +
+      (opened || row.date === today || savedBefore || savedAfter || savedStaff ? " open" : "") +
+      '><summary>' + escape(draftPhotoCounts(state, row)) +
       (earlier ? ' · ' + earlier + ' earlier' : '') + '</summary>' +
       (loading ? '<p class="ep-calendar__photo-message" role="status">Loading saved Before photos…</p>' : "") +
       (error ? '<p class="ep-calendar__photo-error" role="alert">' + escape(error) +
         ' <button type="button" data-record-draft-photo-retry-load="' + escape(row.date) + '">Retry</button></p>' : "") +
-      '<div class="ep-calendar__photo-rows">' +
-        ["before", "after"].map(function (phase) {
-          return '<div class="ep-calendar__photo-row"><strong>' +
-            (phase === "before" ? "Before" : "After") + '</strong><div>' +
-            WASHING_SLOT_LIST.map(function (slot) {
-              return renderDraftPhotoSlot(state, row, phase, slot);
-            }).join("") +
-          '</div></div>' + renderArchivedDraftSlots(state, row, phase);
-        }).join("") +
-      '</div></details>';
+      photoEvidencePanel(function (phase, slot) {
+        return renderDraftPhotoSlot(state, row, phase, slot);
+      }, function (phase) {
+        return renderArchivedDraftSlots(state, row, phase);
+      }) + '</details>';
   }
 
   function renderRecordPhotoContent(state, report) {
@@ -2156,36 +2334,44 @@
           ? '<p class="ep-calendar__photo-error" role="alert">' + escape(error) +
             ' <button type="button" data-washing-photo-retry="' + escape(report.id) + '">Retry</button></p>'
           : loaded
-            ? '<div class="ep-calendar__photo-rows">' +
-                ["before", "after"].map(function (phase) {
-                  return '<div class="ep-calendar__photo-row"><strong>' +
-                    (phase === "before" ? "Before" : "After") + '</strong><div>' +
-                    WASHING_SLOT_LIST.map(function (slot) {
-                      return renderRecordPhotoSlot(state, report, phase, slot);
-                    }).join("") +
-                    '</div></div>' +
-                    renderArchivedPhotoSlots(state, report, phase);
-                }).join("") +
-              '</div>'
+            ? photoEvidencePanel(function (phase, slot) {
+                return renderRecordPhotoSlot(state, report, phase, slot);
+              }, function (phase) {
+                return renderArchivedPhotoSlots(state, report, phase);
+              })
             : '<p class="ep-calendar__photo-message">Open to load this day’s photos.</p>';
   }
 
-  /** "3/4 captured", plus "- 2 earlier" when a day holds photographs above today's slots. */
+  /** "3/7 captured", plus "- 2 earlier" when a day holds photographs above today's slots. */
   function washingPhotoTally(state, report) {
     var photos = (state.recordPhotos[report.id] || []).filter(function (p) {
       return p.phase && p.slot;
     });
-    var current = photos.filter(function (p) { return Number(p.slot) <= WASHING_SLOTS; }).length;
+    var current = photos.filter(function (p) { return Number(p.slot) <= washingSlots(p.phase); }).length;
     var earlier = photos.length - current;
     return current + '/' + WASHING_PHOTOS_PER_DAY + ' captured' +
       (earlier ? ' · ' + earlier + ' earlier' : '');
+  }
+
+  /** The saved day's four counters, from the photographs the server actually holds. */
+  function savedPhotoCounts(state, report) {
+    var photos = state.recordPhotos[report.id] || [];
+    return [["before", "Before"], ["after", "After"], ["entry", "Staff entry"], ["exit", "Staff exit"]]
+      .map(function (pair) {
+        var saved = photos.filter(function (photo) {
+          return photo.phase === pair[0] && Number(photo.slot) <= washingSlots(pair[0]);
+        }).length;
+        return pair[1] + ' ' + saved + '/' + washingSlots(pair[0]);
+      }).join(" · ");
   }
 
   function renderRecordPhotos(state, report) {
     var opened = state.recordPhotoOpenId === report.id;
     return '<details class="ep-calendar__record-photos" data-record-photos="' + escape(report.id) + '"' +
       (opened ? " open" : "") + '><summary>Photo gallery' +
-      (state.recordPhotosLoaded[report.id] ? ' · ' + washingPhotoTally(state, report) : '') + '</summary>' +
+      (state.recordPhotosLoaded[report.id]
+        ? ' · ' + washingPhotoTally(state, report) + ' · ' + savedPhotoCounts(state, report)
+        : '') + '</summary>' +
       '<div data-record-photo-content="' + escape(report.id) + '">' +
         renderRecordPhotoContent(state, report) +
       '</div>' +
@@ -2311,7 +2497,7 @@
   function uploadDraftPhoto(host, state, reportDate, phase, slot, file) {
     var draftId = "draft:" + reportDate;
     var key = recordPhotoKey(draftId, phase, slot);
-    var label = phase === "before" ? "Before" : "After";
+    var label = slotLabel(phase, slot);
     if (!file || state.recordPhotoBusy[key]) return Promise.resolve(false);
     if (!global.Solar91PhotoEvidence) {
       state.recordPendingPhotos[key] = file;
@@ -2845,6 +3031,13 @@
     if (recordScrollTop !== null) {
       var recordBodyAfter = host.querySelector(".ep-calendar__record-body");
       if (recordBodyAfter) recordBodyAfter.scrollTop = recordScrollTop;
+    }
+    // A pinned day card is part of the host that was just rebuilt. Put it back, with the values
+    // this render carries, so saving or reviewing a day does not close the date being read.
+    if (state.pinnedDate) {
+      var pinnedDay = host.querySelector('.ep-calendar__day[data-date="' + state.pinnedDate + '"]');
+      if (pinnedDay) showCalendarHoverCard(host, state, context, pinnedDay, true);
+      else state.pinnedDate = "";
     }
     if (global.Solar91PhotoEvidence) global.Solar91PhotoEvidence.watch(host);
   }
@@ -3443,6 +3636,17 @@
         });
         return;
       }
+      var clickedCard = event.target.closest("[data-calendar-hover-card]");
+      if (clickedCard && !clickedCard.hidden && !clickedCard.dataset.pinned) {
+        clickedCard.dataset.pinned = "1";
+        clickedCard.classList.add("is-pinned");
+        active.state.pinnedDate = clickedCard.dataset.date || "";
+      }
+      if (hoverCardPinned(host) && !event.target.closest("[data-calendar-hover-card]") &&
+          !event.target.closest('.ep-calendar__day[data-calendar-action="open-date"]')) {
+        hideWashingTooltip(host, active.state);
+        active.state.modalDate = "";
+      }
       var eventCard = event.target.closest("[data-calendar-event-index]");
       if (eventCard && active.state.modalDate) {
         active.state.detailEventIndex = Number(eventCard.dataset.calendarEventIndex);
@@ -3475,12 +3679,14 @@
           state.weekStart = weekStartOf(new Date(monthParts(state.month).year, monthParts(state.month).month - 1, 1));
         }
         state.modalDate = "";
+        state.pinnedDate = "";
         state.detailEventIndex = null;
         loadEvents(host, state, context);
       } else if (action.dataset.calendarAction === "today") {
         state.month = monthKey(new Date());
         state.weekStart = weekStartOf(new Date());
         state.modalDate = "";
+        state.pinnedDate = "";
         state.detailEventIndex = null;
         loadEvents(host, state, context);
       } else if (action.dataset.calendarAction === "span-week" ||
@@ -3491,9 +3697,29 @@
           state.weekStart = weekStartOf(new Date(monthParts(state.month).year, monthParts(state.month).month - 1, 1));
         }
         state.modalDate = "";
+        state.pinnedDate = "";
         state.detailEventIndex = null;
         renderView(host, state, context);
       } else if (action.dataset.calendarAction === "open-date") {
+        if (isPlantWashingCalendar(state, context)) {
+          // No drawer and no modal on this calendar: the date's own card carries what was saved
+          // and the one action the day has. A click pins it (a tap is the only way to see it at
+          // all on a touch screen); the same date again puts it away. `modalDate` still names the
+          // selected date, which is what "Record this date" opens the sheet on.
+          var alreadyPinned = state.pinnedDate === action.dataset.date && hoverCardPinned(host);
+          if (alreadyPinned) {
+            state.modalDate = "";
+            hideWashingTooltip(host, state);
+          } else {
+            state.modalDate = action.dataset.date;
+            showCalendarHoverCard(host, state, context, action, true);
+            // The drawer used to take focus; the card does the same when it has something to do,
+            // so "Record this date" or a review decision is one key away from the date itself.
+            var firstAction = host.querySelector("[data-calendar-hover-card] button");
+            if (firstAction) firstAction.focus();
+          }
+          return;
+        }
         state.modalDate = action.dataset.date;
         state.modalPlant = "";
         state.modalStatus = "all";
@@ -3578,7 +3804,9 @@
       } else if (action.dataset.calendarAction === "open-record" ||
                  action.dataset.calendarAction === "record-selected-day") {
         if (!canRecordWashing() || !state.washingPlant) return;
-        var focusDate = action.dataset.calendarAction === "record-selected-day" ? state.modalDate : "";
+        var focusDate = action.dataset.calendarAction === "record-selected-day"
+          ? (action.dataset.date || state.modalDate) : "";
+        if (focusDate) hideWashingTooltip(host, state);
         clearDraftRecordPhotos(state);
         var cycles = state.washingPlant.cycles || [];
         var selectedCycle = cycles.find(function (cycle) { return cycle.state === "In progress"; }) ||
@@ -3882,11 +4110,14 @@
     host.addEventListener("pointerover", function (event) {
       if (!active || active.host !== host) return;
       var day = event.target.closest(".ep-calendar__day[data-date]");
-      if (day) showCalendarHoverCard(host, active.state, active.context, day);
+      // A pinned card follows the date under the pointer and stays pinned there; moving onto the
+      // card itself (to read it, or to press its button) changes nothing.
+      if (day) showCalendarHoverCard(host, active.state, active.context, day, hoverCardPinned(host));
     });
 
     host.addEventListener("pointerout", function (event) {
       if (!active || active.host !== host) return;
+      if (hoverCardPinned(host)) return;
       var tooltip = event.target.closest("[data-calendar-hover-card]");
       var day = event.target.closest(".ep-calendar__day[data-date]");
       var related = event.relatedTarget;
@@ -3897,20 +4128,22 @@
         relatedElement.closest(".ep-calendar__day[data-date]") ||
         relatedElement.closest("[data-calendar-hover-card]")
       )) return;
-      hideWashingTooltip(host);
+      hideWashingTooltip(host, active.state);
     });
 
     host.addEventListener("focusin", function (event) {
       if (!active || active.host !== host) return;
       var day = event.target.closest(".ep-calendar__day[data-date]");
-      if (day) showCalendarHoverCard(host, active.state, active.context, day);
+      if (day) showCalendarHoverCard(host, active.state, active.context, day, hoverCardPinned(host));
     });
 
     host.addEventListener("focusout", function (event) {
       var related = event.relatedTarget;
       if (related && typeof related.closest === "function" &&
-          related.closest(".ep-calendar__day[data-date]")) return;
-      hideWashingTooltip(host);
+          (related.closest(".ep-calendar__day[data-date]") ||
+           related.closest("[data-calendar-hover-card]"))) return;
+      if (hoverCardPinned(host)) return;
+      hideWashingTooltip(host, active && active.state);
     });
 
     host.addEventListener("input", function (event) {
@@ -4004,6 +4237,15 @@
     });
 
     host.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && active && active.host === host && hoverCardPinned(host)) {
+        var pinnedDate = active.state.pinnedDate;
+        hideWashingTooltip(host, active.state);
+        active.state.modalDate = "";
+        var pinnedCell = pinnedDate &&
+          host.querySelector('.ep-calendar__day[data-date="' + pinnedDate + '"]');
+        if (pinnedCell) pinnedCell.focus();
+        return;
+      }
       if (event.key === "Escape" && active && active.host === host &&
           (active.state.detailEventIndex !== null || active.state.modalDate ||
             active.state.setupOpen || active.state.recordOpen || active.state.pmSetupOpen)) {
@@ -4056,6 +4298,7 @@
     } else {
       state.pendingEventId = null;
       state.modalDate = "";
+      state.pinnedDate = "";
       state.detailEventIndex = null;
     }
     active = { host: host, state: state, context: context };

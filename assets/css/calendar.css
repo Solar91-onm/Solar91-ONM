@@ -429,6 +429,197 @@
 
 .ep-calendar__wash-hover-card[hidden] { display: none; }
 
+/* The Module Cleaning day card: what was saved for one date, anchored beside it. It replaced the
+   date drawer and the "View details" overlay, so it carries the day's one action as well. Its box,
+   shadow and green edge come from .ep-calendar__wash-hover-card above; only the inside is new. */
+.ep-calendar__wash-hover-card--day {
+  display: grid;
+  gap: 8px;
+  width: min(336px, calc(100vw - 16px));
+  padding: 12px;
+  border-radius: 12px;
+}
+
+.ep-calendar__wash-hover-card--day.is-pinned {
+  border-top-color: var(--ep-accent-strong, #007a0d);
+  box-shadow: var(--ep-shadow-pop), 0 0 0 2px rgba(0, 122, 13, 0.14);
+}
+
+.ep-calendar__hover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ep-calendar__hover-head strong {
+  color: var(--ep-text-strong);
+  font-size: var(--ep-fs-md);
+}
+
+.ep-calendar__hover-head > span {
+  padding: 2px 7px;
+  border: 1px solid var(--ep-border);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ep-text-muted);
+  font-size: var(--ep-fs-xs);
+  font-weight: 700;
+}
+
+.ep-calendar__hover-entry {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--ep-border-soft);
+  border-left: 3px solid var(--ep-border);
+  border-radius: 9px;
+  background: #fff;
+}
+
+.ep-calendar__hover-entry--done { border-left-color: #56bd7e; }
+.ep-calendar__hover-entry--pending { border-left-color: #d9a406; }
+.ep-calendar__hover-entry--rejected { border-left-color: #c24b3f; }
+.ep-calendar__hover-entry--missed { border-left-color: #d58b23; }
+.ep-calendar__hover-entry--none { border-left-color: var(--ep-border); }
+
+.ep-calendar__hover-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--ep-text-strong);
+  font-size: var(--ep-fs-sm);
+  font-weight: 700;
+}
+
+.ep-calendar__hover-status > span {
+  margin-left: auto;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--ep-surface-muted, #f2f5f3);
+  color: var(--ep-text-muted);
+  font-size: var(--ep-fs-xs);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.ep-calendar__hover-icon {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ep-calendar__hover-entry--done .ep-calendar__hover-icon { color: #1f8a4c; }
+.ep-calendar__hover-entry--pending .ep-calendar__hover-icon { color: #9a7400; }
+.ep-calendar__hover-entry--rejected .ep-calendar__hover-icon { color: #a83a2e; }
+.ep-calendar__hover-entry--missed .ep-calendar__hover-icon { color: #9a5700; }
+.ep-calendar__hover-entry--none .ep-calendar__hover-icon { color: var(--ep-text-muted); }
+
+.ep-calendar__hover-facts {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+
+.ep-calendar__hover-facts:empty { display: none; }
+
+.ep-calendar__hover-facts > div {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+}
+
+.ep-calendar__hover-facts dt {
+  color: var(--ep-text-muted);
+  font-size: var(--ep-fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.ep-calendar__hover-facts dd {
+  margin: 0;
+  color: var(--ep-text-strong);
+  font-size: var(--ep-fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.ep-calendar__hover-note,
+.ep-calendar__hover-empty,
+.ep-calendar__hover-cycle {
+  margin: 0;
+  color: var(--ep-text-muted);
+  font-size: var(--ep-fs-xs);
+  line-height: 1.45;
+}
+
+.ep-calendar__hover-cycle {
+  padding-top: 7px;
+  border-top: 1px dashed var(--ep-border);
+}
+
+.ep-calendar__hover-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* The day's own actions, drawn by extra-cleaning.js, sit inside the card: the same buttons the
+   board shows, with the card's margins instead of a dialog's. */
+.ep-calendar__hover-entry .ep-calendar__extra-detail-actions {
+  margin: 2px 0 0;
+}
+
+.ep-calendar__hover-entry .ep-calendar__extra-detail-actions .ep-calendar__setup-submit,
+.ep-calendar__hover-entry .ep-calendar__extra-detail-actions .ep-calendar__close-button {
+  padding: 6px 10px;
+  font-size: var(--ep-fs-xs);
+}
+
+.ep-calendar__hover-entry .ep-calendar__extra-delete-warning,
+.ep-calendar__hover-entry .ep-calendar__setup-error {
+  margin: 2px 0 0;
+  font-size: var(--ep-fs-xs);
+}
+
+.ep-calendar__hover-entry .ep-calendar__extra-review-reason {
+  width: 100%;
+}
+
+
+.ep-calendar__hover-actions .ep-calendar__setup-submit {
+  padding: 6px 12px;
+  font-size: var(--ep-fs-sm);
+}
+
+@media (max-width: 760px) {
+  .ep-calendar__wash-hover-card--day {
+    width: calc(100vw - 16px);
+  }
+
+  .ep-calendar__hover-facts > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  /* Every control on the card is a thumb target on a phone (the 44px floor the mobile audit
+     holds every opened surface to). */
+  .ep-calendar__hover-actions .ep-calendar__setup-submit,
+  .ep-calendar__hover-entry .ep-calendar__extra-detail-actions .ep-calendar__setup-submit,
+  .ep-calendar__hover-entry .ep-calendar__extra-detail-actions .ep-calendar__close-button,
+  .ep-calendar__hover-entry .ep-calendar__review-btn {
+    min-height: 44px;
+    padding-inline: 14px;
+    font-size: var(--ep-fs-sm);
+  }
+}
+
 .ep-calendar__wash-hover-card--reason {
   width: max-content;
   max-width: min(280px, calc(100vw - 16px));
@@ -2149,6 +2340,23 @@
 
 .ep-calendar__record-photos { grid-column: 1 / -1; margin: 4px 0 8px; padding: 8px 10px; border: 1px solid var(--ep-border-soft); border-radius: var(--ep-radius-sm); }
 .ep-calendar__record-photos summary { cursor: pointer; color: var(--ep-text-muted); font-size: var(--ep-fs-xs); font-weight: 650; }
+/* The photo evidence panel: Site Photos (2 Before, 3 After) beside Cleaning Staff Photos
+   (1 Entry, 1 Exit), inside one card. Two columns while there is room for them; one column,
+   stacked in the same order, when there is not. The slots themselves are unchanged. */
+.ep-calendar__photo-panel { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); gap: 10px; margin-top: 8px; }
+.ep-calendar__photo-group { min-width: 0; padding: 8px 10px 10px; border: 1px solid var(--ep-border-soft); border-radius: var(--ep-radius-md, 8px); background: var(--ep-bg, #fff); }
+.ep-calendar__photo-group--staff { background: linear-gradient(180deg, var(--ep-bg-muted, #f7f8f7) 0%, var(--ep-bg, #fff) 46%); }
+.ep-calendar__photo-group-head { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; padding-bottom: 6px; border-bottom: 1px solid var(--ep-border-soft); color: var(--ep-text); font-size: var(--ep-fs-sm); font-weight: 700; }
+.ep-calendar__photo-group-head span { display: grid; place-items: center; width: 22px; height: 22px; border-radius: var(--ep-radius-sm); background: var(--ep-bg-muted, #f1f6f2); color: var(--ep-accent-strong, #007a0d); }
+.ep-calendar__photo-group-head svg { width: 15px; height: 15px; }
+.ep-calendar__photo-row > strong small { display: block; margin-top: 1px; color: var(--ep-text-faint); font-size: var(--ep-fs-micro, 10px); font-weight: 500; }
+/* Entry and Exit sit side by side: one photograph each, so the two rows read as a pair. */
+.ep-calendar__photo-rows--staff { grid-template-columns: repeat(2, minmax(0, auto)); justify-content: start; gap: 10px; }
+.ep-calendar__photo-rows--staff .ep-calendar__photo-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.ep-calendar__photo-rows--staff .ep-calendar__photo-row > strong { padding-top: 0; }
+@media (max-width: 900px) {
+  .ep-calendar__photo-panel { grid-template-columns: minmax(0, 1fr); }
+}
 .ep-calendar__photo-rows { display: grid; gap: 8px; margin-top: 8px; }
 .ep-calendar__photo-row { display: grid; grid-template-columns: 58px minmax(0, 1fr); align-items: start; gap: 10px; }
 .ep-calendar__photo-row > strong { padding-top: 5px; color: var(--ep-text-muted); font-size: var(--ep-fs-xs); }
@@ -2167,6 +2375,7 @@
 .ep-calendar__photo-empty,
 .ep-calendar__photo-message { color: var(--ep-text-faint); font-size: var(--ep-fs-xs); }
 .ep-calendar__photo-tag { color: var(--ep-text); font-size: var(--ep-fs-xs); font-weight: 650; }
+.ep-calendar__photo-saved::before { content: "\2713 "; color: var(--ep-accent-strong, #007a0d); font-weight: 700; }
 .ep-calendar__photo-file { display: block; max-width: 180px; overflow: hidden; color: var(--ep-text-muted); font-size: var(--ep-fs-xs); text-overflow: ellipsis; white-space: nowrap; }
 .ep-calendar__photo-error { max-width: 220px; color: var(--ep-red); font-size: var(--ep-fs-xs); }
 .ep-calendar__day:not(:disabled):not([data-calendar-action]):hover {

@@ -6,6 +6,8 @@
   const e = v => global.Solar91PortalFormat.escape(v == null ? "" : v);
   const todayMonth = () => new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit"}).format(new Date());
   const short = {"Inverter":"Inverter","ACCB":"ACCB","IDT Transformer":"IDT","VCB":"VCB","4 Pole + ACDB + Aux. TX":"4 Pole + ACDB + Aux","Transmission line":"TX line","GSS visit":"GSS","Earth pit":"Earth pit","Miscellaneous":"Misc."};
+  // The short code shown under each equipment column's name in the matrix header.
+  const shortCode = {"Inverter":"INV","ACCB":"AC","IDT Transformer":"IDT","VCB":"VCB","4 Pole + ACDB + Aux. TX":"4P","Transmission line":"TX","GSS visit":"GSS","Earth pit":"EP","Miscellaneous":"MISC"};
   const statuses = ["Approved","Pending approval","Overdue","Returned","Locked","Due today","Scheduled","Permission requested","Permission granted","Permission denied","Not assigned","Existing work order"];
   const tones = {"Approved":"green","Pending approval":"amber","Overdue":"red","Returned":"orange","Locked":"purple","Due today":"today-tone","Scheduled":"blue","Not assigned":"neutral","Existing work order":"neutral","Existing completed":"green","Existing plan":"neutral"};
   const statusTone = a => tones[a.label] || "neutral";
@@ -35,7 +37,7 @@
   function takePortfolio(s) {
     if(!portfolioMemo)return;
     const m=portfolioMemo; portfolioMemo=null;
-    s.query=m.query;s.status=m.status;s.equipment=m.equipment;s.day=m.day;s.selectedDate=m.selectedDate?.slice(0,7)===s.month?m.selectedDate:"";s.compliance=m.compliance;s.plan=m.plan;s.sort=m.sort||"code";s.kpiFilter=m.kpiFilter||"";s.layout=m.layout;s.filtersOpen=m.filtersOpen;s.restoreScroll=m.scroll;
+    s.query=m.query;s.status=m.status;s.equipment=m.equipment;s.day=m.day;s.selectedDate=m.selectedDate?.slice(0,7)===s.month?m.selectedDate:"";s.compliance=m.compliance;s.plan=m.plan;s.sort=m.sort||"progress";s.kpiFilter=m.kpiFilter||"";s.layout=m.layout;s.filtersOpen=m.filtersOpen;s.restoreScroll=m.scroll;
   }
   const toTop = () => {if(typeof global.scrollTo==="function")global.scrollTo(0,0);};
   const btn = (label,action,extra="",primary=false,cls="") => `<button type="button" class="s91pm-btn${primary?" s91pm-primary":""}${cls?" "+cls:""}" data-pmx="${e(action)}" ${extra}>${e(label)}</button>`;
@@ -120,7 +122,7 @@
   function filters(s,portfolio) {
     const cat=s.data.categories;
     const dateOptions=Array.from(new Set([...s.activities,...s.legacy].map(a=>a.date))).sort();
-    return `<div class="s91pm-filters${portfolio?' s91pm-filters-portfolio':''}${s.filtersOpen?' is-expanded':''}">${portfolio?`<label>Period<input type="month" data-pmx-filter="month" value="${e(s.month)}" aria-label="Month"></label><label>Date<input type="date" data-pmx-filter="selectedDate" value="${e(s.selectedDate)}" min="${e(s.month)}-01" max="${e(new Date(new Date(shift(s.month,1)+"-01T00:00:00Z").getTime()-86400000).toISOString().slice(0,10))}" aria-label="Scheduled date"></label>`:""}<input type="search" placeholder="${portfolio?'Search plant or code':'Search equipment or ID'}" aria-label="Search" data-pmx-filter="query" value="${e(s.query)}">${portfolio?`<button type="button" class="s91pm-btn s91pm-filter-toggle" data-pmx="filters-toggle" aria-expanded="${!!s.filtersOpen}">${s.filtersOpen?'Fewer filters':'More filters'}${[s.plan!=='all',s.equipment,s.status,s.compliance].filter(Boolean).length?' ('+[s.plan!=='all',s.equipment,s.status,s.compliance].filter(Boolean).length+')':''}</button>`:""}${portfolio?`<select aria-label="Plant planning filter" data-pmx-filter="plan">${option("planned","Planned plants",s.plan)}${option("all","All plants",s.plan)}${option("unplanned","Not planned",s.plan)}</select>`:""}${portfolio?`<select aria-label="Sort plants" data-pmx-filter="sort">${option("code","Sort: A–Z by site code",s.sort)}${option("updated","Sort: recently updated",s.sort)}</select>`:""}<select aria-label="Equipment" data-pmx-filter="equipment">${option("","All equipment",s.equipment)}${cat.map(x=>option(x,x,s.equipment)).join("")}</select><select aria-label="Status" data-pmx-filter="status">${option("","All statuses",s.status)}${statuses.concat(["Existing plan","Existing completed"]).map(x=>option(x,x,s.status)).join("")}</select>${portfolio?`<select aria-label="Compliance" data-pmx-filter="compliance">${option("","All compliance",s.compliance)}${option("on_schedule","On schedule",s.compliance)}${option("behind","Behind",s.compliance)}${option("not_started","Not started",s.compliance)}${option("not_planned","Not planned",s.compliance)}</select>`:`<select aria-label="Scheduled date" data-pmx-filter="day">${option("","All dates",s.day)}${dateOptions.map(x=>option(x,dlabel(x),s.day)).join("")}</select>`}${btn("Clear filters","clear")}</div>`;
+    return `<div class="s91pm-filters${portfolio?' s91pm-filters-portfolio':''}${s.filtersOpen?' is-expanded':''}">${portfolio?`<label>Period<input type="month" data-pmx-filter="month" value="${e(s.month)}" aria-label="Month"></label><label>Date<input type="date" data-pmx-filter="selectedDate" value="${e(s.selectedDate)}" min="${e(s.month)}-01" max="${e(new Date(new Date(shift(s.month,1)+"-01T00:00:00Z").getTime()-86400000).toISOString().slice(0,10))}" aria-label="Scheduled date"></label>`:""}<input type="search" placeholder="${portfolio?'Search plant or code':'Search equipment or ID'}" aria-label="Search" data-pmx-filter="query" value="${e(s.query)}">${portfolio?`<button type="button" class="s91pm-btn s91pm-filter-toggle" data-pmx="filters-toggle" aria-expanded="${!!s.filtersOpen}">${s.filtersOpen?'Fewer filters':'More filters'}${[s.plan!=='all',s.equipment,s.status,s.compliance].filter(Boolean).length?' ('+[s.plan!=='all',s.equipment,s.status,s.compliance].filter(Boolean).length+')':''}</button>`:""}${portfolio?`<select aria-label="Plant planning filter" data-pmx-filter="plan">${option("planned","Planned plants",s.plan)}${option("all","All plants",s.plan)}${option("unplanned","Not planned",s.plan)}</select>`:""}${portfolio?`<select aria-label="Sort plants" data-pmx-filter="sort">${option("progress","Sort: most completed first",s.sort)}${option("code","Sort: A–Z by site code",s.sort)}${option("updated","Sort: recently updated",s.sort)}</select>`:""}<select aria-label="Equipment" data-pmx-filter="equipment">${option("","All equipment",s.equipment)}${cat.map(x=>option(x,x,s.equipment)).join("")}</select><select aria-label="Status" data-pmx-filter="status">${option("","All statuses",s.status)}${statuses.concat(["Existing plan","Existing completed"]).map(x=>option(x,x,s.status)).join("")}</select>${portfolio?`<select aria-label="Compliance" data-pmx-filter="compliance">${option("","All compliance",s.compliance)}${option("on_schedule","On schedule",s.compliance)}${option("behind","Behind",s.compliance)}${option("not_started","Not started",s.compliance)}${option("not_planned","Not planned",s.compliance)}</select>`:`<select aria-label="Scheduled date" data-pmx-filter="day">${option("","All dates",s.day)}${dateOptions.map(x=>option(x,dlabel(x),s.day)).join("")}</select>`}${btn("Clear filters","clear")}</div>`;
   }
   function cell(s,p,cat,compact=false) {
     const filter=a=>a.equipment===cat&&(!s.selectedDate||matches(a,{...s,query:""}));const r=rollup(s,p).filter(filter), l=old(s,p).filter(filter), n=stats(r);
@@ -136,7 +138,10 @@
   function compactPortfolioCell(s,p,cat) {
     const match=a=>a.equipment===cat&&(!s.selectedDate||matches(a,{...s,query:""}));
     const r=rollup(s,p).filter(match),l=old(s,p).filter(match),n=stats(r);
-    if(!n.total)return s.layout==='cards'?'<span class="s91pm-muted">—</span>':`<button class="s91pm-cell-link s91pm-muted" data-pmx="equipment-detail" data-code="${e(p.site_code)}" data-cat="${e(cat)}" title="${l.length?'Not assigned / existing plan':'Not planned'}">—</button>`;
+    // Nothing assigned here. The cards keep their bare dash; the matrix gets a cell of the same
+    // size as every other one, hatched and in the neutral tone, so the grid stays aligned. It
+    // carries no data-status (there is no status to filter the board down to), exactly as before.
+    if(!n.total)return s.layout==='cards'?'<span class="s91pm-muted">—</span>':`<button type="button" class="s91pm-cell-link s91pm-matrix-cell s91pm-cell-neutral s91pm-matrix-cell-empty" data-pmx="equipment-detail" data-code="${e(p.site_code)}" data-cat="${e(cat)}" title="${l.length?'Not assigned / existing plan':'Not planned'}"><span class="s91pm-matrix-cell-count">${cellGlyph('none')}</span><span class="s91pm-matrix-cell-state">Not scheduled</span></button>`;
     const counts={approved:0,review:0,returned:0,overdue:0,scheduled:0};
     r.forEach(a=>{const key=a.status==='Approved'?'approved':a.status==='Returned'?'returned':a.status==='Pending approval'?'review':a.late?'overdue':'scheduled';counts[key]++;});
     const labels={approved:'Approved',review:'Awaiting review',returned:'Returned',overdue:'Overdue',scheduled:'Scheduled'};
@@ -148,21 +153,34 @@
     }
     // "Awaiting review" (amber) is its own status, separate from "Pending" (blue: not yet
     // due) -- a record that was submitted but is not yet approved by the O&M Head. The cell
-    // also carries its tone class (s91pm-{tone}) on the button itself, not only on the inner
-    // pill, so the box's border/background/progress-bar colors (--pm-edge/--pm-light/--pm-line)
+    // also carries its tone class (s91pm-{tone}) on the button itself, not only on its inner
+    // parts, so the box's border/background/glyph colors (--pm-edge/--pm-light/--pm-line)
     // actually switch with the status instead of always resolving to the CSS's green default.
-    // The pill's 4th slot is the short text shown inside the tight matrix cell itself; the 1st
-    // slot is the full name used in the tooltip, the aria-label and the legend. "Awaiting
-    // review" is now spelled out in the cell pill too (not abbreviated to "Review"): the pill
-    // CSS wraps it onto two lines rather than cutting it, so the full word reads at a glance
-    // instead of needing the hover tooltip to say what the color means.
-    const percent=pct(n),state=n.approved===n.total?["Done","green","Approved","Done"]:n.late?["Overdue","red","Overdue","Overdue"]:n.returned?["Returned","orange","Returned","Returned"]:n.pending?["Awaiting review","amber","Pending approval","Awaiting review"]:n.locked?["Locked","purple","Locked","Locked"]:["Pending","blue","Scheduled","Pending"];
+    // The slots are: full status name (tooltip, aria-label, legend), tone, the status this cell
+    // filters the board down to when clicked, the glyph, and the line printed under the count.
+    // That line names a number, not just a word, so "2 overdue" reads without the tooltip. The
+    // percentage still rides in the aria-label; on screen it belongs to the PM Progress column.
+    const percent=pct(n),state=n.approved===n.total?["Done","green","Approved","done","Complete"]
+      :n.late?["Overdue","red","Overdue","overdue",`${n.late} overdue`]
+      :n.returned?["Returned","orange","Returned","returned",`${n.returned} returned`]
+      :n.pending?["Awaiting review","amber","Pending approval","review",`${n.pending} approval`]
+      :n.locked?["Locked","purple","Locked","locked",`${n.locked} locked`]
+      :["Pending","blue","Scheduled","pending",`${counts.scheduled} pending`];
     const label=`${cat} at ${p.name}: ${n.approved} of ${n.total} approved, ${percent}%, ${state[0]}`;
-    // The pill keeps a short word (state[3]) so it fits this tight cell at a glance without
-    // wrapping or spilling past the column; the full name (state[0]) still carries the
-    // accessible label and the hover tooltip's description.
-    return `<button type="button" class="s91pm-cell-link s91pm-matrix-cell s91pm-cell-${state[1]}" title="${e(description)}" aria-label="${e(label)}" data-pmx="equipment-detail" data-code="${e(p.site_code)}" data-cat="${e(cat)}" data-status="${e(state[2])}"><span class="s91pm-matrix-cell-count"><strong>${n.approved} / ${n.total}</strong><small>${percent}%</small></span><span class="s91pm-matrix-cell-track" aria-hidden="true"><i style="width:${percent}%"></i></span>${pill(state[3],state[1])}</button>`;
+    return `<button type="button" class="s91pm-cell-link s91pm-matrix-cell s91pm-cell-${state[1]}" title="${e(description)}" aria-label="${e(label)}" data-pmx="equipment-detail" data-code="${e(p.site_code)}" data-cat="${e(cat)}" data-status="${e(state[2])}"><span class="s91pm-matrix-cell-count">${cellGlyph(state[3])}<strong>${n.approved}/${n.total}</strong></span><span class="s91pm-matrix-cell-state">${e(state[4])}</span></button>`;
   }
+  // One glyph per matrix cell state: inline SVG in currentColor, no icon font and no new
+  // asset. Decorative only -- the cell's own status line, title and aria-label say what it is.
+  const GLYPHS = {
+    done:'<path d="m5 12.5 4.5 4.5L19 7"/>',
+    pending:'<circle cx="12" cy="12" r="4.4" fill="currentColor" stroke="none"/>',
+    review:'<circle cx="12" cy="12" r="7.6"/><path d="M12 7.6V12l3 1.9"/>',
+    overdue:'<path d="M12 6.2v7"/><circle cx="12" cy="17.2" r="1.15" fill="currentColor" stroke="none"/>',
+    returned:'<path d="M4.4 11.2a7.6 7.6 0 1 1 2.5 6"/><path d="M4.4 5.6v5.6H10"/>',
+    locked:'<rect x="5.6" y="10.6" width="12.8" height="8.8" rx="1.6"/><path d="M8.6 10.6V8.2a3.4 3.4 0 0 1 6.8 0v2.4"/>',
+    none:'<path d="M7.5 12h9"/>'
+  };
+  const cellGlyph = kind => `<svg class="s91pm-cell-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${GLYPHS[kind]}</svg>`;
   function matrixIcon(cat) {
     const bolt='<path d="M13 2 4 14h6l-1 8 11-12h-7l1-8z"/>';
     const panel='<rect x="3" y="5" width="18" height="14" rx="1"/><path d="M3 11h18M9 5v14M15 5v14"/>';
@@ -189,21 +207,34 @@
         (s.plan==="all"||(s.plan==="planned"?planned:!planned))&&
         (!s.query||`${p.name} ${p.site_code} ${p.district} ${p.pm_assignee||""}`.toLowerCase().includes(s.query.toLowerCase()))&&
         (!s.status&&!s.equipment||[...r,...l].some(a=>matches(a,{...s,query:""})));
-    }).sort((a,b)=>{
-      // Default: plain alphabetical order by site code. The "updated" option instead puts
-      // whichever plant's PM moved most recently (a submission or a review) on top; plants
-      // with no movement this period keep their alphabetical place at the bottom.
-      const byCode=(x,y)=>x.site_code.localeCompare(y.site_code,undefined,{numeric:true,sensitivity:"base"});
-      if(s.sort!=="updated")return byCode(a,b);
+    });
+    // Default order: the plants furthest along this month come first -- ranked on the approved
+    // share of the work assigned to them, the very figure the PM Progress column shows. Equal
+    // shares fall to whoever approved more activities, then to site code. A plant with nothing
+    // assigned has no share to rank, so it keeps its alphabetical place at the bottom. The sort
+    // filter still offers "code" (plain A-Z) and "updated" (latest submission or review first).
+    const byCode=(x,y)=>x.site_code.localeCompare(y.site_code,undefined,{numeric:true,sensitivity:"base"});
+    if(s.sort==="code")rows.sort(byCode);
+    else if(s.sort==="updated")rows.sort((a,b)=>{
       const at=a.last_pm_at||"",bt=b.last_pm_at||"";
       if(at!==bt)return at&&bt?bt.localeCompare(at):(at?-1:1);
       return byCode(a,b);
     });
+    else{
+      // One stats pass per plant, kept outside the comparator so sorting stays O(n log n)
+      // comparisons over cached figures rather than re-counting a plant's rows each compare.
+      const done=new Map(rows.map(p=>{const n=stats(rollup(s,p));return [p.id,{percent:pct(n),approved:n.approved}];}));
+      rows.sort((a,b)=>{
+        const x=done.get(a.id),y=done.get(b.id);
+        if(x.percent===null||y.percent===null)return x.percent===y.percent?byCode(a,b):(x.percent===null?1:-1);
+        return y.percent-x.percent||y.approved-x.approved||byCode(a,b);
+      });
+    }
     const cats=s.equipment?[s.equipment]:s.data.categories;
     return header(s)+kpis(s,s.activities,true)+`<div class="s91pm-panel s91pm-portfolio-clean"><div class="s91pm-section-head"><div><h2>Plant-wise maintenance</h2></div>${viewToggle(s)}</div>${s.selectedDate?`<div class="s91pm-note s91pm-date-scope" role="status">Showing work scheduled on ${e(dlabel(s.selectedDate))}.${btn("Clear date","clear-date")}</div>`:""}${filters(s,true)}<div class="s91pm-compact-legend"><span>Approved / assigned</span><span><i class="s91pm-track-approved"></i> Approved</span><span><i class="s91pm-track-review"></i> Awaiting review</span><span><i class="s91pm-track-returned"></i> Returned</span><span><i class="s91pm-track-overdue"></i> Overdue</span><span><i class="s91pm-track-scheduled"></i> Scheduled</span></div>`+
       (!rows.length?`<div class="s91pm-empty" role="status">${s.selectedDate?`No plants have work scheduled on ${e(dlabel(s.selectedDate))} that matches these filters.`:"No plants match these filters."}</div>`:
       s.layout==="cards"?`<div class="s91pm-cards">${rows.map(p=>{const r=rollup(s,p),st=plantStatus(r,p);return `<button type="button" class="s91pm-plantcard s91pm-accent-${plantTone(st)}" data-pmx="plant" data-code="${e(p.site_code)}"><div class="s91pm-cardhead"><strong>${e(p.name)}</strong><small>${e(p.site_code)} · ${e(p.pm_assignee||"PM unassigned")}</small></div>${progress(r)}<div class="s91pm-mini-grid">${cats.map(c=>`<div><small>${e(short[c]||c)}</small>${compactPortfolioCell(s,p,c)}</div>`).join("")}</div><div class="s91pm-compact-attention">${compactAttention(r,p)}</div></button>`;}).join("")}</div>`:
-      `<div class="s91pm-scroll" tabindex="0" role="region" aria-label="Plant maintenance matrix, scroll for more columns"><table class="s91pm-matrix"><thead><tr><th>Plant</th><th>PM Progress</th>${cats.map(c=>`<th class="s91pm-matrix-category" title="${e(c)}"><span>${matrixIcon(c)}</span><b>${e(short[c]||c)}</b></th>`).join("")}<th class="s91pm-matrix-overall">Overall Status</th></tr></thead><tbody>${rows.map(p=>{const r=rollup(s,p),st=plantStatus(r,p);return `<tr><th><button class="s91pm-plant-link" data-pmx="plant" data-code="${e(p.site_code)}">${e(p.name)}<small>${e(p.site_code)} · ${e(p.pm_assignee||"PM unassigned")}</small></button></th><td>${matrixProgress(r)}</td>${cats.map(c=>`<td>${compactPortfolioCell(s,p,c)}</td>`).join("")}<td><div class="s91pm-compact-attention">${compactAttention(r,p)}</div></td></tr>`;}).join("")}</tbody></table></div>`)+equipmentDetail(s)+`</div>`;
+      `<div class="s91pm-scroll" tabindex="0" role="region" aria-label="Plant maintenance matrix, scroll for more columns"><table class="s91pm-matrix"><thead><tr><th>Plant</th><th>PM Progress</th>${cats.map(c=>`<th class="s91pm-matrix-category" title="${e(c)}"><span>${matrixIcon(c)}</span><b>${e(short[c]||c)}</b>${shortCode[c]?`<i>${e(shortCode[c])}</i>`:""}</th>`).join("")}<th class="s91pm-matrix-overall">Overall Status</th></tr></thead><tbody>${rows.map(p=>{const r=rollup(s,p),st=plantStatus(r,p);return `<tr><th><button class="s91pm-plant-link" data-pmx="plant" data-code="${e(p.site_code)}">${e(p.name)}<small>${e(p.site_code)} · ${e(p.pm_assignee||"PM unassigned")}</small></button></th><td>${matrixProgress(r)}</td>${cats.map(c=>`<td>${compactPortfolioCell(s,p,c)}</td>`).join("")}<td><div class="s91pm-compact-attention">${compactAttention(r,p)}</div></td></tr>`;}).join("")}</tbody></table></div>`)+equipmentDetail(s)+`</div>`;
   }
   function statusBadges(a) {return pill(a.label,statusTone(a))+(a.permission==="Granted"?pill("Permission granted","blue"):a.permission==="Requested"?pill("Permission requested","amber"):a.permission==="Denied"?pill("Permission denied","red"):"")+(a.late&&a.label!=="Overdue"?pill("Past due","red"):"");}
   const catTone = status => ({"Completed":"green","On track":"green","Pending approval":"amber","Overdue":"red","Returned":"orange","Locked":"purple"}[status]||"neutral");
@@ -296,11 +327,11 @@
     global.Solar91PhotoEvidence?.watch(body);
   }
   async function loadGallery(node,a,reset=false){if(!node.isConnected)return;let g=node._pmGallery;if(reset||!g)g=node._pmGallery={items:[],cursor:null,loading:false,error:''};if(g.loading)return;g.loading=true;g.error='';galleryRender(node,a);try{const result=await api().request('/api/photos?link=pm&link_id='+encodeURIComponent(a.id)+'&window=all&meta=false&limit=24'+(g.cursor?'&cursor='+encodeURIComponent(g.cursor):''));if(node._pmGallery!==g||!node.isConnected)return;const seen=new Set(g.items.map(p=>p.id));g.items.push(...(result.items||[]).filter(p=>!seen.has(p.id)));g.cursor=result.has_more?result.next_cursor:null;}catch(err){g.error=err?.message||'Photos could not be loaded.';}finally{g.loading=false;if(node._pmGallery===g&&node.isConnected)galleryRender(node,a);}}
-  function recordedPhotoCards(items,checkpoint,a){return `<div class="s91pm-inline-photos">${items.map(p=>`<figure><button type="button" data-pmx-recorded-photo="${e(p.id)}" aria-label="Open ${e(p.phase||'General evidence')} photo"><img data-photo-src="${e(p.thumbnailUrl)}" alt="${e(p.phase||'General evidence')} photo" loading="lazy"></button><figcaption><b>${e(p.phase==='before'?'Before':p.phase==='after'?'After':'General evidence')}</b>${photoContext(a,checkpoint)}<small>Uploaded: ${e(p.uploader||'Unknown')}${p.uploadedAt?' · '+e(dlabel(p.uploadedAt)):''}</small>${p.originalPurgedAt?'<small>Thumbnail retained</small>':''}</figcaption></figure>`).join('')}</div>`;}
+  function recordedPhotoCards(items,checkpoint,a){return `<div class="s91pm-inline-photos">${items.map(p=>`<figure><button type="button" data-pmx-recorded-photo="${e(p.id)}" aria-label="Open ${e(p.phase||'General evidence')} photo"><img data-photo-src="${e(p.thumbnailUrl)}" alt="${e(p.phase||'General evidence')} photo" loading="lazy"></button><figcaption><b>${e(p.phase==='before'?'Before':p.phase==='after'?'After':'General evidence')}</b>${photoContext(a,checkpoint)}<small>Uploaded: ${e(p.uploader||'Unknown')}${p.uploadedAt?' · '+e(stamp(p.uploadedAt)||dlabel(p.uploadedAt)):''}</small>${p.originalPurgedAt?'<small>Thumbnail retained</small>':''}</figcaption></figure>`).join('')}</div>`;}
   function recordedUnassignedPhotoCards(items,a,allowAssign){
     if(!allowAssign)return recordedPhotoCards(items,null,a);
     const choices=(a.checklist||[]).map((c,i)=>{const id=c.id||a.checklistItemIds?.[i]||'';return id?`<option value="${e(id)}">${i+1}. ${e(c.task)}</option>`:'';}).join('');
-    return `<div class="s91pm-inline-photos s91pm-unassigned-photos">${items.map(p=>`<figure><button type="button" data-pmx-recorded-photo="${e(p.id)}" aria-label="Open unassigned PM photo"><img data-photo-src="${e(p.thumbnailUrl)}" alt="Unassigned PM evidence" loading="lazy"></button><figcaption><b>${e(p.phase==='before'?'Before':p.phase==='after'?'After':'General evidence')} · Unassigned checkpoint</b>${photoContext(a,null)}<small>Uploaded: ${e(p.uploader||'Unknown')}${p.uploadedAt?' · '+e(dlabel(p.uploadedAt)):''}</small>${p.description?`<small>${e(p.description)}</small>`:''}<label class="s91pm-photo-link-label">Assign to checkpoint<select data-pmx-assign-checkpoint><option value="">Choose checkpoint…</option>${choices}</select></label><label class="s91pm-photo-link-label">Stage<select data-pmx-assign-phase><option value="">No stage</option><option value="before">Before</option><option value="after">After</option></select></label><button type="button" class="s91pm-btn s91pm-outline" data-pmx-assign-photo="${e(p.id)}" disabled>Assign photo</button></figcaption></figure>`).join('')}</div>`;
+    return `<div class="s91pm-inline-photos s91pm-unassigned-photos">${items.map(p=>`<figure><button type="button" data-pmx-recorded-photo="${e(p.id)}" aria-label="Open unassigned PM photo"><img data-photo-src="${e(p.thumbnailUrl)}" alt="Unassigned PM evidence" loading="lazy"></button><figcaption><b>${e(p.phase==='before'?'Before':p.phase==='after'?'After':'General evidence')} · Unassigned checkpoint</b>${photoContext(a,null)}<small>Uploaded: ${e(p.uploader||'Unknown')}${p.uploadedAt?' · '+e(stamp(p.uploadedAt)||dlabel(p.uploadedAt)):''}</small>${p.description?`<small>${e(p.description)}</small>`:''}<label class="s91pm-photo-link-label">Assign to checkpoint<select data-pmx-assign-checkpoint><option value="">Choose checkpoint…</option>${choices}</select></label><label class="s91pm-photo-link-label">Stage<select data-pmx-assign-phase><option value="">No stage</option><option value="before">Before</option><option value="after">After</option></select></label><button type="button" class="s91pm-btn s91pm-outline" data-pmx-assign-photo="${e(p.id)}" disabled>Assign photo</button></figcaption></figure>`).join('')}</div>`;
   }
   function renderRecordedPhotos(node){
     const items=node._photos||[],activity=node._activity||{},stage=node._stageFilter||'all';
@@ -911,7 +942,7 @@
       else if(a==='export')exportRows(s);
       else if(a==='prev'||a==='next')changeMonth(s,shift(s.month,a==='prev'?-1:1));
       else if(a==='today')changeMonth(s,s.data.today.slice(0,7));
-      else if(a==='clear'){s.query=s.equipment=s.status=s.day=s.selectedDate=s.compliance='';s.plan='all';s.sort='code';s.kpiFilter='';s.data=null;load(s);}
+      else if(a==='clear'){s.query=s.equipment=s.status=s.day=s.selectedDate=s.compliance='';s.plan='all';s.sort='progress';s.kpiFilter='';s.data=null;load(s);}
       else if(a==='clear-date'){changeSelectedDate(s,'');}
       else if(a==='filters-toggle'){s.filtersOpen=!s.filtersOpen;const bar=b.closest(".s91pm-filters");bar.classList.toggle("is-expanded",s.filtersOpen);b.setAttribute("aria-expanded",String(s.filtersOpen));const n=[s.plan!=="all",s.equipment,s.status,s.compliance].filter(Boolean).length;b.textContent=(s.filtersOpen?"Fewer filters":"More filters")+(n?" ("+n+")":"");}
       else if(a==='layout'){s.layout=b.dataset.layout==='cards'?'cards':'matrix';render(s);}
@@ -1022,7 +1053,7 @@
       finally{s.saving=false;Array.from(form.querySelectorAll('button')).forEach(b=>b.disabled=false);}
     });
   }
-  function show(host,opts={}){if(!host)return;const month=monthKey(opts.initialMonth)||rememberedMonth||todayMonth();rememberedMonth=month;const siteCode=opts.siteCode||null;const prefill=opts.prefill||null;if(prefill&&global.Solar91PMPrefill)global.Solar91PMPrefill=null;const s={host,siteCode,parent:opts.parent||'overview',view:opts.calendar?'calendar':'overview',calendarParent:opts.calendarParent==='overview'?'overview':'plant',month,selected:opts.eventId||'',form:'',recordedOpen:'',query:'',status:prefill?.status||'',equipment:'',day:dateKey(opts.initialDate,month),selectedDate:prefill?.date||'',compliance:'',plan:'all',sort:'code',kpiFilter:'',layout:'matrix',filtersOpen:false,open:new Set(),loading:true,error:'',notice:'',saving:false,token:0};if(prefill?.status==='Approved')s.status='Approved';if(prefill?.status==='Awaiting review')s.status='Pending approval';if(prefill?.status==='Overdue')s.status='Overdue';if(!siteCode&&!opts.calendar&&!prefill)takePortfolio(s);const cached=recent.get(cacheKey(s));if(cached&&Date.now()-cached.at<60000){s.data=cached.data;s.loading=false;enrich(s);}active=s;wire(host);if(s.data){render(s);planPoll(s);}else load(s);}
+  function show(host,opts={}){if(!host)return;const month=monthKey(opts.initialMonth)||rememberedMonth||todayMonth();rememberedMonth=month;const siteCode=opts.siteCode||null;const prefill=opts.prefill||null;if(prefill&&global.Solar91PMPrefill)global.Solar91PMPrefill=null;const s={host,siteCode,parent:opts.parent||'overview',view:opts.calendar?'calendar':'overview',calendarParent:opts.calendarParent==='overview'?'overview':'plant',month,selected:opts.eventId||'',form:'',recordedOpen:'',query:'',status:prefill?.status||'',equipment:'',day:dateKey(opts.initialDate,month),selectedDate:prefill?.date||'',compliance:'',plan:'all',sort:'progress',kpiFilter:'',layout:'matrix',filtersOpen:false,open:new Set(),loading:true,error:'',notice:'',saving:false,token:0};if(prefill?.status==='Approved')s.status='Approved';if(prefill?.status==='Awaiting review')s.status='Pending approval';if(prefill?.status==='Overdue')s.status='Overdue';if(!siteCode&&!opts.calendar&&!prefill)takePortfolio(s);const cached=recent.get(cacheKey(s));if(cached&&Date.now()-cached.at<60000){s.data=cached.data;s.loading=false;enrich(s);}active=s;wire(host);if(s.data){render(s);planPoll(s);}else load(s);}
   function resume(){if(active&&visible(active)&&!busy(active)&&!active.loading&&global.navigator?.onLine!==false)load(active,true);}
   document.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&active?.recordedOpen&&!document.querySelector('.ep-photo-viewer,.ep-camera-capture[open]')){active.recordedOpen='';render(active);return;}if(ev.key==='Escape'&&active&&active.form==='submit'&&!active.saving&&!active.photoBusy&&!document.querySelector('.ep-photo-viewer,.ep-camera-capture[open]')){if(active.photoPending?.size||active.photoDrafts?.size)return;active.form='';render(active);}});
   document.addEventListener('portal:data-invalidated',()=>{recent.clear();});

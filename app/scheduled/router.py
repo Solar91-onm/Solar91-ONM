@@ -774,7 +774,7 @@ def upload_washing_evidence(
     if kind not in {"before", "after", "other"}:
         raise HTTPException(422, "Photo kind must be before, after or other")
     from app.core.models import SitePhoto
-    from app.photos.router import WASHING_SLOT_TUPLE, WASHING_SLOTS, create_photos
+    from app.photos.router import create_photos, washing_slot_tuple, washing_slots
 
     phase = kind if kind in {"before", "after"} else None
     slot = None
@@ -783,11 +783,11 @@ def upload_washing_evidence(
             SitePhoto.link_type == "washing", SitePhoto.link_id == str(report.id),
             SitePhoto.phase == phase, SitePhoto.slot.is_not(None)
         )))
-        # The slot set is WASHING_SLOTS in app/photos/router.py, never a list written again here:
-        # a day that offers more slots than the upload API accepts cannot be completed.
-        slot = next((candidate for candidate in WASHING_SLOT_TUPLE if candidate not in occupied), None)
+        # The slot set is the phase's own, from app/photos/router.py, never a list written again
+        # here: a day that offers more slots than the upload API accepts cannot be completed.
+        slot = next((candidate for candidate in washing_slot_tuple(phase) if candidate not in occupied), None)
         if slot is None:
-            raise HTTPException(409, f"All {WASHING_SLOTS} {phase} photo slots are in use; "
+            raise HTTPException(409, f"All {washing_slots(phase)} {phase} photo slots are in use; "
                                      "choose a slot to replace")
     result = create_photos(
         db, user, plant_id=report.plant_id,

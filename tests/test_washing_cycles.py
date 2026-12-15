@@ -130,12 +130,16 @@ def test_summary_overview_includes_saved_daily_and_cycle_table_ranges(client, db
 
 
 def _upload_every_washing_slot(client, report_id):
-    """Fill every Before and After slot a cleaning day takes, before confirmation."""
-    from app.photos.router import WASHING_SLOT_TUPLE
+    """Fill every Before and After slot a cleaning day takes, before confirmation.
+
+    Each phase has its own count -- two Before, three After -- so this walks the phase's own
+    slots rather than one shared list.
+    """
+    from app.photos.router import washing_slot_tuple
 
     png = tiny_png_bytes()
     for kind in ("before", "after"):
-        for index in WASHING_SLOT_TUPLE:
+        for index in washing_slot_tuple(kind):
             response = client.post(
                 f"{BASE}/daily-reports/{report_id}/evidence",
                 files=[("files", (f"{kind}-{index}.png", png, "image/png"))],
@@ -177,9 +181,9 @@ def test_cycle_requires_daily_reports_and_reviewer_confirmation(client, db, monk
     confirmed = client.post(f"{BASE}/daily-reports/{first_report_id}/review", json={"decision": "Confirm"})
     # The refusal names every slot still missing.
     assert confirmed.status_code == 409
-    from app.photos.router import WASHING_SLOT_TUPLE
+    from app.photos.router import washing_slot_tuple
     every_slot = " and ".join(f"{kind} {slot}" for kind in ("before", "after")
-                              for slot in WASHING_SLOT_TUPLE)
+                              for slot in washing_slot_tuple(kind))
     assert every_slot in confirmed.json()["detail"]
     _act_as(engineer)
     _upload_every_washing_slot(client, first_report_id)

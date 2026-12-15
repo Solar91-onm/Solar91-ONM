@@ -623,12 +623,13 @@ def _photos_required(report: WashingDailyReport, total_tables: int, required: bo
 def _missing_photo_kinds(report: WashingDailyReport, total_tables: int, required: bool = False) -> list[str]:
     if not _photos_required(report, total_tables, required):
         return []
-    from app.photos.router import WASHING_SLOT_TUPLE
+    from app.photos.router import washing_slot_tuple
 
     slots = {(str(entry.get("kind", "")).lower(), str(entry.get("slot", ""))) for entry in (report.evidence or []) if isinstance(entry, dict) and entry.get("photo_id")}
-    # WASHING_SLOT_TUPLE, not a list repeated here: the slots a day must fill are the slots the
-    # upload API accepts, or a day can be refused for a photo it was never able to take.
-    return [f"{kind} {slot}" for kind in ("before", "after") for slot in WASHING_SLOT_TUPLE if (kind, str(slot)) not in slots]
+    # The phase's own slots, not a list repeated here: the slots a day must fill are the slots
+    # the upload API accepts, or a day can be refused for a photo it was never able to take.
+    return [f"{kind} {slot}" for kind in ("before", "after")
+            for slot in washing_slot_tuple(kind) if (kind, str(slot)) not in slots]
 
 
 def _post_cycle_ids(rows, total_tables: int) -> set:
@@ -1328,8 +1329,20 @@ def _build_overview(db: Session, user: User, include_tables: bool = False, repor
             plant_rows[-1]["table_codes"] = table_codes
             plant_rows[-1]["table_health"] = table_health
         # Every report still feeds the figures above; only recent ones (and any awaiting review) are sent to the browser.
-        overview_post_cycle = _post_cycle_ids(sorted(
-            reports, key=lambda r: (r.report_date, str(getattr(r, "created_at", "") or ""))), table_count)
+        # A month's three cycles are its own. The window read above spans about three months, and
+        # running the sequence over the whole of it carried one month's finished third cycle into
+        # the next, so ordinary days of a month whose cycles had barely started came back flagged
+        # as work done "after the three cycles". Derive the flag per cycle month, exactly as the
+        # per-plant cycle sheet does (`month_cycles`). A month only partly inside the window can
+        # still be read from its first day present; the months the board shows are read whole.
+        overview_post_cycle: set = set()
+        reports_by_cycle_month: dict[str, list] = {}
+        for report in reports:
+            reports_by_cycle_month.setdefault(report.cycle_month, []).append(report)
+        for cycle_month_rows in reports_by_cycle_month.values():
+            overview_post_cycle |= _post_cycle_ids(sorted(
+                cycle_month_rows,
+                key=lambda r: (r.report_date, str(getattr(r, "created_at", "") or ""))), table_count)
         for report in reports:
             if report.report_date >= send_cutoff or report.review_status == "Pending":
                 if report.review_status == "Pending":
@@ -2040,10 +2053,13 @@ def _add_report(
 def _attach_washing_photo_drafts(db: Session, report: WashingDailyReport) -> None:
     """Move the day's saved photo drafts onto their report in the same transaction.
 
-    Both phases are adopted. A Before photo is saved on its own before the work starts and an After
-    photo once the work is done, each the moment it is taken, so the entry that is created later
-    inherits evidence that already carries the times it was actually captured.
+    Every phase is adopted: the site's Before and After photographs, and the cleaning staff's
+    Entry and Exit photographs. Each is saved on its own the moment it is taken -- a Before photo
+    before the work starts, an After photo once it is done, Entry and Exit as the staff arrive and
+    leave -- so the entry that is created later inherits evidence that already carries the times
+    it was actually captured.
     """
+    from app.photos.router import WASHING_PHASES
     from app.photos.washing_drafts import washing_draft_ref
 
     draft_ref = washing_draft_ref(report.plant_id, report.report_date)
@@ -2053,7 +2069,7 @@ def _attach_washing_photo_drafts(db: Session, report: WashingDailyReport) -> Non
             SitePhoto.plant_id == report.plant_id,
             SitePhoto.link_type == "washing_draft",
             SitePhoto.link_id == draft_ref,
-            SitePhoto.phase.in_(("before", "after")),
+            SitePhoto.phase.in_(WASHING_PHASES),
         )
         .order_by(SitePhoto.phase.desc(), SitePhoto.slot, SitePhoto.created_at, SitePhoto.id)
         .with_for_update()

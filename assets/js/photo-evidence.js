@@ -428,8 +428,12 @@
     var status = overlay.querySelector(".ep-photo-viewer__status");
     var caption = overlay.querySelector("[data-photo-caption]");
     var captionParts = [];
-    if (photo.phase === "before" || photo.phase === "after") {
-      captionParts.push(photo.phase === "before" ? "Before" : "After");
+    // The cleaning staff's attendance photographs carry their own phase and are never a site
+    // Before or After, so the viewer names them as what they are.
+    var PHASE_CAPTIONS = { before: "Before", after: "After",
+                           entry: "Staff Entry", exit: "Staff Exit" };
+    if (PHASE_CAPTIONS[photo.phase]) {
+      captionParts.push(PHASE_CAPTIONS[photo.phase]);
     } else if (photo.linkType === "pm") {
       captionParts.push("General evidence");
     } else if (photo.linkType === "washing") {
