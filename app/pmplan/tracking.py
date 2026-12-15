@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, FiniteFloat
 from sqlalchemy import Date, DateTime, ForeignKey, JSON, String, Text, UniqueConstraint, select, func, or_, case
 from sqlalchemy.orm import Mapped, Session, aliased, mapped_column, load_only
 
+from app.core.fastjson import json_response
 from app.core.database import Base, get_db
 from app.core.models import AuditLog, Plant, PlantResponsibility, PMCyclePlan, SitePhoto, User, TimestampMixin, uuid_pk
 from app.core.security import get_current_user, require_csrf, user_scoped_plant_ids
@@ -274,14 +275,23 @@ def _out(row, blocker, user, today, summary=False, raised=None, pm_owner_id=None
 def _rows(db, plant_ids, first, last, summary=False):
     if not plant_ids:
         return []
-    stmt = select(PMTrackingActivity).where(PMTrackingActivity.plant_id.in_(plant_ids),
-        PMTrackingActivity.scheduled_on >= first, PMTrackingActivity.scheduled_on <= last)
+    order = (PMTrackingActivity.scheduled_on, PMTrackingActivity.equipment,
+             PMTrackingActivity.equipment_id, PMTrackingActivity.id)
+    where = (PMTrackingActivity.plant_id.in_(plant_ids),
+             PMTrackingActivity.scheduled_on >= first, PMTrackingActivity.scheduled_on <= last)
     if summary:
-        stmt = stmt.options(load_only(PMTrackingActivity.id, PMTrackingActivity.plant_id,
-            PMTrackingActivity.equipment, PMTrackingActivity.equipment_id, PMTrackingActivity.scheduled_on,
-            PMTrackingActivity.status, PMTrackingActivity.permission))
-    return list(db.scalars(stmt.order_by(PMTrackingActivity.scheduled_on, PMTrackingActivity.equipment,
-        PMTrackingActivity.equipment_id, PMTrackingActivity.id)))
+        # Read the seven columns as plain rows rather than as ORM activities. The summary reads
+        # nothing else off a row -- _out(summary=True), _blocker and _first_open_by_plant touch only
+        # these, by the same attribute names a Row answers to -- and a 72-plant month is ~13,000 rows,
+        # each of which otherwise gets an instance, an identity-map entry and a loader callable per
+        # unloaded column. That object construction measured as the largest single cost of the
+        # portfolio PM month. Values, ordering and JSON are unchanged.
+        return db.execute(select(
+            PMTrackingActivity.id, PMTrackingActivity.plant_id, PMTrackingActivity.equipment,
+            PMTrackingActivity.equipment_id, PMTrackingActivity.scheduled_on,
+            PMTrackingActivity.status, PMTrackingActivity.permission,
+        ).where(*where).order_by(*order)).all()
+    return list(db.scalars(select(PMTrackingActivity).where(*where).order_by(*order)))
 
 
 # ── Who is told about a checklist step ──────────────────────────────────────
@@ -620,12 +630,12 @@ def tracking_month(db: Annotated[Session, Depends(get_db)], user: Annotated[User
         for activity, row in zip(activities, rows):
             if not row.checklist:
                 templates.setdefault(row.equipment, activity.pop("checks"))
-    return {"month": month, "as_of": datetime.now(timezone.utc).isoformat(), "today": _iso(today), "role": user.role, "categories": CATEGORIES,
+    return json_response({"month": month, "as_of": datetime.now(timezone.utc).isoformat(), "today": _iso(today), "role": user.role, "categories": CATEGORIES,
             "covered": list(CHECKLISTS), "plants": [{"id": str(p.id), "site_code": p.site_code,
                 "name": p.plant_name, "district": p.district or "", "supervisor": p.supervisor or "",
                 "configured": p.id in configured, "compliance": compliance_by_plant[p.id], "pm_assignee": pm_owners[p.id]} for p in portfolio_plants],
             "activities": activities, **({"templates": templates} if templates else {}),
-            "legacy": legacy[:20000], "legacy_truncated": legacy_truncated}
+            "legacy": legacy[:20000], "legacy_truncated": legacy_truncated})
 
 
 @router.get("/guidance/{equipment}")

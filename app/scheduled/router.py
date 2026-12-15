@@ -622,9 +622,12 @@ def washing_overview(db: Annotated[Session, Depends(get_db)], user: Annotated[Us
     simply yields no row); ``include_reports=false`` omits the report list when only the figures are needed;
     ``summary=true`` also omits each plant's day-by-day status, cycle rows and productivity breakdown, which is most
     of the response and is needed only by a plant's own calendar."""
-    return get_overview(db, user, include_tables=include_tables, report_days=report_days, month=month,
-                        include_reports=include_reports, plant_ids={plant_id} if plant_id else None,
-                        summary=summary)
+    # Plain data (the figures below are built as dicts, dates and numbers), so it is serialised by
+    # json.dumps instead of walked by FastAPI's recursive encoder: the portfolio summary is ~190 KB
+    # and that walk measured about 21 ms of CPU per request. Same fields, same values.
+    return json_response(get_overview(db, user, include_tables=include_tables, report_days=report_days, month=month,
+                                      include_reports=include_reports, plant_ids={plant_id} if plant_id else None,
+                                      summary=summary))
 
 
 @router.get("/washing/day-activity")

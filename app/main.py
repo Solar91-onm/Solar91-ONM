@@ -60,6 +60,7 @@ SETUP_SCRIPT_TIMEOUT_SECONDS = 60
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     info = build_info(app.version, settings.app_env)
+    _size_request_threadpool()
     logger.info("Solar91 starting version=%s commit=%s frontend_bundle=%s", info["app_version"], info["commit_short"] or "unknown", info["frontend_bundle"])
     if settings.app_env != "test":
         # One line in the service log with the network round trip to the database: every SQL statement, new connection
@@ -138,7 +139,8 @@ app.state.bootstrap_ready = settings.app_env != "production"
 if settings.traffic_guard_enabled and settings.app_env != "test":
     app.add_middleware(TrafficGuard, max_active=settings.api_max_active,
                        ip_per_minute=settings.api_ip_per_minute, ip_burst=settings.api_ip_burst,
-                       global_per_minute=settings.api_global_per_minute, global_burst=settings.api_global_burst)
+                       global_per_minute=settings.api_global_per_minute, global_burst=settings.api_global_burst,
+                       max_queue=settings.api_max_queue, queue_seconds=settings.api_queue_seconds)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.origins,
@@ -205,6 +207,30 @@ from app.core.observability import install_connection_timing, install_query_coun
 install_query_counter(_engine_for_timing)
 install_connection_timing(_engine_for_timing)
 app.middleware("http")(make_timing_middleware(settings.slow_request_ms))  # added last = outermost, so it times everything
+
+def _size_request_threadpool() -> None:
+    """Match the worker threads that run endpoints to the database connections they must share.
+
+    Almost every endpoint here is a plain ``def``, so Starlette runs it in AnyIO's thread pool,
+    whose default is 40 threads. The pool of database connections is smaller than that, so at
+    saturation threads 21..40 could only sit in ``pool_timeout`` waiting for a connection and then
+    fail the request with 503 after eight seconds of holding it. Capping the threads at the
+    connection budget means a request waits to START instead of waiting half-done, which is what
+    the traffic guard's queue is for. A couple of spare threads cover the endpoints that do no
+    database work at all. Never raise this without raising DB_POOL_SIZE with it.
+    """
+    try:
+        from anyio import to_thread
+        limiter = to_thread.current_default_thread_limiter()
+    except Exception:  # a different async backend, or a version without the limiter: leave the default
+        logger.warning("Could not size the request thread pool; leaving the framework default.")
+        return
+    threads = settings.db_pool_size + settings.db_max_overflow + 2
+    if threads < limiter.total_tokens:
+        limiter.total_tokens = threads
+    logger.info("request_threadpool threads=%d db_connections=%d",
+                limiter.total_tokens, settings.db_pool_size + settings.db_max_overflow)
+
 
 async def _log_database_latency() -> None:
     from app.core.database import engine

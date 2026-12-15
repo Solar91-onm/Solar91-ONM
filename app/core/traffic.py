@@ -5,7 +5,8 @@ of defence protecting each worker and its database pool.
 """
 from __future__ import annotations
 
-from collections import OrderedDict
+import asyncio
+from collections import OrderedDict, deque
 from math import ceil
 from threading import Lock
 from time import monotonic
@@ -35,7 +36,8 @@ class TokenBuckets:
 
 class TrafficGuard:
     def __init__(self, app, *, max_active: int = 20, ip_per_minute: int = 600,
-                 ip_burst: int = 100, global_per_minute: int = 1800, global_burst: int = 150):
+                 ip_burst: int = 100, global_per_minute: int = 1800, global_burst: int = 150,
+                 max_queue: int = 0, queue_seconds: float = 0.0):
         self.app = app
         self.max_active = max_active
         self.ip_per_minute = ip_per_minute
@@ -47,6 +49,57 @@ class TrafficGuard:
         self.active = 0
         self.active_reads = 0
         self.read_limit = max(1, max_active - max(1, max_active // 5))
+        # Requests waiting for a slot, oldest first. Reads and writes queue separately so a burst of
+        # page loads cannot hold up a save. max_queue bounds each line; 0 rejects as soon as it is full.
+        self.max_queue = max_queue
+        self.queue_seconds = queue_seconds
+        self.waiting_reads: deque[asyncio.Future] = deque()
+        self.waiting_writes: deque[asyncio.Future] = deque()
+
+    def _has_room(self, read: bool) -> bool:
+        return self.active < self.max_active and not (read and self.active_reads >= self.read_limit)
+
+    def _take(self, read: bool) -> None:
+        self.active += 1
+        if read:
+            self.active_reads += 1
+
+    def _release(self, read: bool) -> None:
+        self.active -= 1
+        if read:
+            self.active_reads -= 1
+        # Hand free slots straight to whoever is waiting, writes first. The slot is taken here, on
+        # their behalf, so a request arriving in between cannot jump the line.
+        for waiting, is_read in ((self.waiting_writes, False), (self.waiting_reads, True)):
+            while waiting and self._has_room(is_read):
+                self._take(is_read)
+                waiting.popleft().set_result(None)
+
+    async def _admit(self, read: bool) -> bool:
+        """Take a slot, waiting up to queue_seconds for one. False = still full: reject.
+
+        No await between the check and the take: there is one event loop per worker.
+        """
+        waiting = self.waiting_reads if read else self.waiting_writes
+        if not waiting and self._has_room(read):
+            self._take(read)
+            return True
+        if len(waiting) >= self.max_queue or self.queue_seconds <= 0:
+            return False
+        turn = asyncio.get_running_loop().create_future()
+        waiting.append(turn)
+        try:
+            await asyncio.wait({turn}, timeout=self.queue_seconds)
+        except asyncio.CancelledError:
+            if turn.done():
+                self._release(read)  # the slot arrived as this request went away: pass it on
+            else:
+                waiting.remove(turn)
+            raise
+        if turn.done():
+            return True
+        waiting.remove(turn)
+        return False
 
     async def __call__(self, scope, receive, send):
         if (scope['type'] != 'http' or not scope.get('path', '').startswith('/api/')
@@ -61,19 +114,13 @@ class TrafficGuard:
             response = JSONResponse({'detail': 'Too many requests. Please try again shortly.'},
                                     status_code=429, headers={'Retry-After': str(wait), 'Cache-Control': 'no-store'})
             return await response(scope, receive, send)
-        # No await between the check and increment: one ASGI event loop per worker.
         # Do not cancel an in-progress write to make room for another request.
         read = scope.get('method') in {'GET', 'HEAD'}
-        if self.active >= self.max_active or (read and self.active_reads >= self.read_limit):
+        if not await self._admit(read):
             response = JSONResponse({'detail': 'The server is busy. Please try again shortly.'},
                                     status_code=503, headers={'Retry-After': '3', 'Cache-Control': 'no-store', 'X-Solar91-Overload': '1'})
             return await response(scope, receive, send)
-        self.active += 1
-        if read:
-            self.active_reads += 1
         try:
             await self.app(scope, receive, send)
         finally:
-            self.active -= 1
-            if read:
-                self.active_reads -= 1
+            self._release(read)

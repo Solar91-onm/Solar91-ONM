@@ -32,6 +32,7 @@ MAX_BACKDATE_DAYS = 45  # how far back a Site Engineer may enter a missed report
 PHOTO_REQUIRED_DAYS = 3  # days entered within 3 days of the work need before/after photos; older back-filled days do not
 OVERVIEW_REPORT_DAYS = 90  # the overview sends reports from the last 90 days (plus every report still awaiting review)
 OVERVIEW_CACHE_SECONDS = 20
+OVERVIEW_CACHE_MAX_ENTRIES = 256
 OVERVIEW_SEND_REPORT_DAYS = 35  # reports sent to the browser by default (this month + a little); ?report_days=90 sends the full window
 _OVERVIEW_CACHE: dict[tuple, tuple[float, dict]] = {}
 _OVERVIEW_VERSION = 0
@@ -849,16 +850,27 @@ def get_overview(db: Session, user: User, include_tables: bool = False, report_d
     ttl = 0 if get_settings().app_env == "test" else OVERVIEW_CACHE_SECONDS
     if ttl <= 0:
         return _build_overview(db, user, include_tables, report_days, as_of, include_reports, plant_ids, summary)
-    key = (str(user.id), user.role, include_tables, report_days, business_today().isoformat(), as_of,
+    # What the computed overview depends on about the caller. Without the report list it is only the
+    # manager flag and the plant scope (_build_overview reads nothing else off `user` but
+    # viewer_user_id, which is restored per request below), so every O&M Head and Assignee shares one
+    # computation instead of each recomputing the identical portfolio: at 72 plants that build costs
+    # about 130 ms of CPU, which on a 0.5-CPU instance was the portal's single largest cost under load.
+    # Plant-scoped roles keep a per-account key, because their scope is their own list of plants and
+    # their overview is a fraction of the size. With the report list the rows carry this viewer's own
+    # review/edit rights (_report_out), so that stays keyed to the account.
+    scoped_role = user.role in {"Site Engineer", "Supervisor"}
+    identity = (str(user.id) if include_reports or scoped_role
+                else ("manager" if _is_washing_manager(db, user) else "no-washing-scope"))
+    key = (identity, user.role, include_tables, report_days, business_today().isoformat(), as_of,
            include_reports, tuple(sorted(str(p) for p in plant_ids)) if plant_ids is not None else None, summary)
     hit = _OVERVIEW_CACHE.get(key)
     if hit and datetime.now(timezone.utc).timestamp() - hit[0] < ttl:
-        return hit[1]
+        return {**hit[1], "viewer_user_id": str(user.id)}
     version = _OVERVIEW_VERSION
     result = _build_overview(db, user, include_tables, report_days, as_of, include_reports, plant_ids, summary)
     if version == _OVERVIEW_VERSION:  # no write happened while this was being built
-        if len(_OVERVIEW_CACHE) > 50:
-            _OVERVIEW_CACHE.clear()
+        while len(_OVERVIEW_CACHE) >= OVERVIEW_CACHE_MAX_ENTRIES:
+            _OVERVIEW_CACHE.pop(next(iter(_OVERVIEW_CACHE)))  # oldest first; dicts keep insertion order
         _OVERVIEW_CACHE[key] = (datetime.now(timezone.utc).timestamp(), result)
     return result
 

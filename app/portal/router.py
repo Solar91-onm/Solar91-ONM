@@ -42,10 +42,10 @@ def _plant_or_404(db: Session, user: User, site_code: str) -> Plant:
 @router.get("/plants")
 def list_plants(db: DB, user: CurrentUser):
     """Every plant the user may see, with its full stored record (one query for plants and people)."""
-    return {"plants": [
+    return json_response({"plants": [
         service.plant_out(plant, engineers, washer, user, responsible)
         for plant, engineers, washer, responsible in service.visible_plants_with_people(db, user)
-    ]}
+    ]})
 
 
 @router.get("/overview")
@@ -53,7 +53,7 @@ def overview(db: DB, user: OverviewUser, version_only: bool = Query(default=Fals
     """Portfolio rows, except plant-scoped roles receive only their assigned plants."""
     if version_only:
         return {"dataVersion": service.overview_version(db, user)}
-    return service.portfolio(db, user)
+    return json_response(service.portfolio(db, user))
 
 
 @router.get("/overview/range")
@@ -84,7 +84,7 @@ def overview_range(
     if (end_date - start_date).days > 3660:
         raise HTTPException(422, "Overview date ranges cannot exceed 10 years.")
     plant_id = _plant_or_404(db, user, site_code).id if site_code else None
-    return service.portfolio_for_range(db, user, start_date, end_date, plant_id=plant_id)
+    return json_response(service.portfolio_for_range(db, user, start_date, end_date, plant_id=plant_id))
 
 
 @router.get("/overview/trend")
@@ -112,7 +112,7 @@ def overview_trend(
         plant_ids = [plant.id for plant in selected]
     else:
         plant_ids = [plant.id for plant in plants]
-    return service.portfolio_trend(db, plant_ids, start_date, end_date)
+    return json_response(service.portfolio_trend(db, plant_ids, start_date, end_date))
 
 
 @router.get("/generation")

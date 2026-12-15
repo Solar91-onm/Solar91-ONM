@@ -81,10 +81,17 @@ class Settings(BaseSettings):
     # Per-worker safety limits; tune after measuring deployment capacity.
     traffic_guard_enabled: bool = True
     api_max_active: int = 20
-    api_ip_per_minute: int = 600
-    api_ip_burst: int = 100
-    api_global_per_minute: int = 1800
-    api_global_burst: int = 150
+    # A request that finds every slot busy waits its turn instead of failing at once: opening the
+    # Dashboard sends eight reads, so a few people signing in together used to fill the slots and
+    # lose part of their page. Reads and writes queue separately; 0 in either turns waiting off.
+    api_max_queue: int = 200
+    api_queue_seconds: float = 10.0
+    # Request-rate ceilings are flood protection, set well above what one worker can serve, so that
+    # normal use is paced by the queue above and never by these.
+    api_ip_per_minute: int = 1200
+    api_ip_burst: int = 300
+    api_global_per_minute: int = 6000
+    api_global_burst: int = 600
     api_user_reads_per_minute: int = 180
     api_user_writes_per_minute: int = 60
 
@@ -94,6 +101,13 @@ class Settings(BaseSettings):
     def _positive_traffic_limits(cls, value):
         if value < 1:
             raise ValueError("Traffic limits must be positive")
+        return value
+
+    @field_validator("api_max_queue", "api_queue_seconds")
+    @classmethod
+    def _non_negative_queue_limits(cls, value):
+        if value < 0:
+            raise ValueError("Traffic queue limits cannot be negative")
         return value
 
     # Persistent hosted service: keep the application-side DB pool deliberately small.
