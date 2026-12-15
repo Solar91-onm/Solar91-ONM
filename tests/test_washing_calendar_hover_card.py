@@ -120,6 +120,24 @@ def test_a_completed_day_shows_its_status_tables_range_remark_and_recorder(rende
     assert "56 of 120 tables confirmed" in card and "24 awaiting review" in card
 
 
+def test_only_the_om_head_and_assignee_see_the_days_figures(render):
+    """Anyone else looking at the same plant calendar still sees the day's status, but not the
+    breakdown that only the O&M Head and the plant's Assignee review and confirm against."""
+    for role in ("Site Engineer", "Supervisor", "Administration", "Viewer"):
+        card = render([_event(remarks="Water pressure low in the afternoon")], "2026-12-14", role=role)["card"]
+        assert "Completed" in card, role
+        assert "Tables cleaned" not in card, role
+        assert "Table range" not in card, role
+        assert "Remark" not in card, role
+        assert "Recorded by" not in card, role
+        assert "awaiting review" not in card, role
+        assert "tables confirmed" not in card, role
+
+    for role in ("O&M Head", "Assignee"):
+        card = render([_event(remarks="Water pressure low in the afternoon")], "2026-12-14", role=role)["card"]
+        assert "Tables cleaned" in card and "Remark" in card and "Recorded by" in card, role
+
+
 def test_a_section_with_nothing_saved_is_not_drawn_at_all(render):
     out = render([_event()], "2026-12-14")
     card = out["card"]

@@ -673,19 +673,28 @@
     if (!plant || !date) return "";
     var dayEvents = washingHoverEntries(state, date);
     var today = state.washingDataToday || "";
+    // The breakdown a saved day carries (tables cleaned, which tables, the reason, the remark,
+    // who recorded it, and the cycle's running confirmation count) is for the O&M Head and the
+    // plant's Assignee -- the two roles who review and confirm these records -- not for a Site
+    // Engineer or anyone else glancing at the same calendar. Everyone keeps the status itself and
+    // the day's one action ("Record this date" when it has none yet, Approve/Reject when a
+    // decision is theirs to make): hiding the figures must never hide the ability to act.
+    var showFigures = canViewWashingHoverCard();
     var entries = dayEvents.map(function (event) {
       var tone = washingHoverTone(event);
       return '<article class="ep-calendar__hover-entry ep-calendar__hover-entry--' + tone[0] + '">' +
         '<p class="ep-calendar__hover-status">' + hoverIcon(tone[0]) +
           '<strong>' + escape(extras().cycleLabel(event) || "Module Cleaning") + '</strong>' +
           '<span>' + escape(tone[1]) + '</span></p>' +
-        '<dl class="ep-calendar__hover-facts">' +
-          hoverFact("Tables cleaned", event.jobStatus === "Done" ? event.tablesCleaned : null) +
-          hoverFact("Table range", event.jobStatus === "Done" ? event.tablesList : "") +
-          hoverFact("Reason", event.exceptionReason) +
-          hoverFact("Remark", event.remarks) +
-          hoverFact("Recorded by", event.reportedBy) +
-        '</dl>' +
+        (showFigures
+          ? '<dl class="ep-calendar__hover-facts">' +
+              hoverFact("Tables cleaned", event.jobStatus === "Done" ? event.tablesCleaned : null) +
+              hoverFact("Table range", event.jobStatus === "Done" ? event.tablesList : "") +
+              hoverFact("Reason", event.exceptionReason) +
+              hoverFact("Remark", event.remarks) +
+              hoverFact("Recorded by", event.reportedBy) +
+            '</dl>'
+          : "") +
         (event.isExtra
           ? '<p class="ep-calendar__hover-note">Re-cleaning · calendar record only, never counted</p>'
           : event.isPostCycle
@@ -709,7 +718,7 @@
     }
     var cycle = washingCycleForDate(state, date, dayEvents[0]);
     var tableCount = Number(plant.table_count) || 0;
-    var cycleLine = cycle
+    var cycleLine = cycle && showFigures
       ? [
           "Cycle " + cycle.cycle_no,
           tableCount ? cycle.confirmed + " of " + tableCount + " tables confirmed" : "",
@@ -1356,6 +1365,14 @@
   }
 
   function canManagePMSetup() {
+    var user = global.Solar91PortalAPI && global.Solar91PortalAPI.currentUser();
+    return !!(user && ["O&M Head", "Assignee"].indexOf(user.role) !== -1);
+  }
+
+  /** The Module Cleaning calendar's hover/tap card (cycle progress, table counts, remarks) is
+   *  for the O&M Head and the plant's Assignee only -- not Site Engineers, Supervisors or any
+   *  other role looking at the same plant calendar. */
+  function canViewWashingHoverCard() {
     var user = global.Solar91PortalAPI && global.Solar91PortalAPI.currentUser();
     return !!(user && ["O&M Head", "Assignee"].indexOf(user.role) !== -1);
   }

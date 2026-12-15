@@ -95,7 +95,7 @@
   .ep-metric__head { height: 44px; min-height: 44px; gap: 8px; }
   .ep-metric__chip { width: 40px; height: 40px; flex-basis: 40px; }
   .ep-metric__icon { width: 20px; height: 20px; }
-  .ep-metric__figure { height: 50px; min-height: 50px; column-gap: 4px; }
+  .ep-metric__figure { height: 50px; min-height: 50px; column-gap: 2px; }
   .ep-metric__value { font-size: clamp(28px, 3vw, 40px); }
   .ep-metric__unit { font-size: 19px; }
   .ep-metric__caption { font-size: 11px; }

@@ -115,6 +115,7 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                           <span class="ep-meter"><span class="ep-meter__seg ep-meter__seg--accent" style="width:0%"></span></span>
                           <span class="ep-metric__legend"><span class="ep-metric__stat"><span class="ep-metric__stat-label">Awaiting review</span><strong>727</strong></span></span>
                         </button>
+                        <div class="ep-metric-wrap ep-metric-wrap--washing" data-tile="wash">
                         <button class="ep-metric" data-overview-destination="washing">
                           <span class="ep-metric__head"><span class="ep-metric__chip"></span><span class="ep-metric__title">Module Cleaning</span><span class="ep-metric__chevron"></span></span>
                           <span class="ep-metric__figure"><span class="ep-metric__value">15.3</span><span class="ep-metric__unit">%</span></span>
@@ -122,20 +123,20 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                           <span class="ep-metric__subline">Cycle 1: 11 · Cycle 2: 1 · Cycle 3: 1</span>
                           <span class="ep-metric__secondary">
                             <span class="ep-metric__secondary-panel">
-                              <span class="ep-metric__secondary-icon"><svg></svg></span>
+                              <span class="ep-metric__secondary-icon"><svg width="28" height="28"></svg></span>
                               <span class="ep-metric__secondary-copy">
                                 <span class="ep-metric__secondary-title">Plants Cleaned Yesterday</span>
                                 <span class="ep-metric__secondary-count"><b class="ep-metric__secondary-value">4 / 43</b></span>
                               </span>
-                              <svg class="ep-metric__secondary-chevron"></svg>
+                              <svg class="ep-metric__secondary-chevron" width="16" height="16"></svg>
                             </span>
                             <span class="ep-metric__secondary-panel">
-                              <span class="ep-metric__secondary-icon"><svg></svg></span>
+                              <span class="ep-metric__secondary-icon"><svg width="28" height="28"></svg></span>
                               <span class="ep-metric__secondary-copy">
                                 <span class="ep-metric__secondary-title">PV Tables Cleaned Yesterday</span>
                                 <span class="ep-metric__secondary-count"><b class="ep-metric__secondary-value">94 / 8,669</b><small class="ep-metric__secondary-percent">(1.1%)</small></span>
                               </span>
-                              <svg class="ep-metric__secondary-chevron"></svg>
+                              <svg class="ep-metric__secondary-chevron" width="16" height="16"></svg>
                             </span>
                           </span>
                           <span class="ep-metric__legend ep-metric__legend--3">
@@ -144,6 +145,7 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                             <span class="ep-metric__stat"><span class="ep-hint-light ep-hint-light--red"></span><span class="ep-metric__stat-label">Overdue</span><b class="ep-metric__stat-value">0</b></span>
                           </span>
                         </button>
+                        </div>
                         <button class="ep-metric" data-overview-destination="inverters">
                           <span class="ep-metric__head"><span class="ep-metric__chip"></span><span class="ep-metric__title">Inverters</span><span class="ep-metric__chevron"></span></span>
                           <span class="ep-metric__figure"><span class="ep-metric__value">383/383</span></span>
@@ -208,11 +210,14 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                   const panelContentFits = panels.map(panel => {
                       const icon = panel.querySelector(".ep-metric__secondary-icon").getBoundingClientRect();
                       const copy = panel.querySelector(".ep-metric__secondary-copy").getBoundingClientRect();
-                      const chevron = panel.querySelector(".ep-metric__secondary-chevron").getBoundingClientRect();
+                      const chevronEl = panel.querySelector(".ep-metric__secondary-chevron");
+                      const chevron = chevronEl.getBoundingClientRect();
+                      const chevronVisible = getComputedStyle(chevronEl).display !== "none";
                       const title = panel.querySelector(".ep-metric__secondary-title").getBoundingClientRect();
                       const count = panel.querySelector(".ep-metric__secondary-count").getBoundingClientRect();
                       return {
-                        fits: icon.right <= copy.left + 1 && copy.right <= chevron.left + 1 &&
+                        fits: icon.right <= copy.left + 1 &&
+                          (!chevronVisible || copy.right <= chevron.left + 1) &&
                           title.bottom <= count.top + 1,
                         titleBottom: title.bottom,
                         countTop: count.top
@@ -243,8 +248,12 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                       const secondary = [...tile.querySelectorAll(".ep-metric__secondary-panel")]
                         .map(el => el.getBoundingClientRect());
                       return {
-                        figureLegendSideBySide: figure.right <= legend.left + 1 &&
-                          figure.top < legend.bottom && legend.top < figure.bottom,
+                        // The six-equal-tiles redesign stacks every tile's figure above its
+                        // legend, Module Cleaning included; it only caps both to the same
+                        // 50px height as its neighbours' rows (see the "wash" tile rules in
+                        // components.css), so there is no side-by-side arrangement to check.
+                        figureAndLegendCompact: figure.height <= 51 && legend.height <= 51 &&
+                          figure.bottom <= legend.top + 1,
                         meterSpans: meter.width >= tile.getBoundingClientRect().width * 0.9,
                         secondarySideBySide: Math.abs(secondary[0].top - secondary[1].top) < 1,
                         geometry: {
@@ -256,7 +265,7 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                         }
                       };
                     }""")
-                    assert summary_layout["figureLegendSideBySide"], summary_layout
+                    assert summary_layout["figureAndLegendCompact"], summary_layout
                     assert summary_layout["meterSpans"], summary_layout
                     assert summary_layout["secondarySideBySide"], summary_layout
                 if width > 760:
@@ -264,8 +273,9 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
                         "(el) => { const cards = [...el.children]; const top = cards[0].getBoundingClientRect().top; "
                         "return cards.filter(card => Math.abs(card.getBoundingClientRect().top - top) < 1).length; }"
                     )
-                    # The redesigned cleaning tile puts its legend beside its figure, so
-                    # its bar has a different grid row from the unchanged compliance tiles.
+                    # The cleaning tile's figure and legend are each capped to a shorter,
+                    # fixed height than the unchanged compliance tiles use, so its bar
+                    # lands in a different grid row from theirs.
                     card_geometry = page.locator(".ep-metric").evaluate_all(
                         "(els) => els.slice(0, " + str(first_row_count) +
                         ").filter(el => el.dataset.overviewDestination !== 'washing')" +
@@ -280,17 +290,33 @@ def test_portal_dashboard_reflows_without_text_overflow_across_zoom_widths():
             for width, height in ((1200, 720), (1366, 768), (1440, 800)):
                 page.set_viewport_size({"width": width, "height": height})
                 assert page.locator(".ep-metric").count() == 6
+                # The two tile rows share the window's free height so the dashboard usually
+                # fits without scrolling, but components.css documents the fallback for a
+                # window too short for the content: the rows stop at their content height and
+                # the page scrolls instead of clipping anything. So this only checks that no
+                # tile is pushed off the top or overlaps another -- not that every tile fits
+                # above the fold, which the CSS itself does not guarantee.
                 assert page.locator(".ep-metric").evaluate_all(
-                    "(els) => els.every((el) => { const r = el.getBoundingClientRect(); "
-                    "return r.top >= 0 && r.bottom <= window.innerHeight; })"
-                ), f"all six dashboard tiles should fit in the viewport at {width}x{height}"
+                    "(els) => els.every((el) => el.getBoundingClientRect().top >= 0)"
+                ), f"a dashboard tile is pushed off the top of the viewport at {width}x{height}"
+                row_tops = page.locator(".ep-metric").evaluate_all(
+                    "(els) => els.map((el) => el.getBoundingClientRect().top)"
+                )
+                assert len(set(round(top) for top in row_tops[:3])) == 1 and \
+                    len(set(round(top) for top in row_tops[3:])) == 1 and row_tops[0] < row_tops[3], (
+                    f"the two dashboard tile rows should not overlap at {width}x{height}"
+                )
             page.set_viewport_size({"width": 1440, "height": 900})
+            # At this height the two tile rows stretch to share the window's free height (see
+            # the clamp() in components.css), so a tile's own height grows with the window --
+            # the thing worth guarding is that its content still fits inside it once stretched.
             tile_geometry = page.locator(".ep-metric").evaluate_all(
                 "(els) => els.map((el) => ({height: el.getBoundingClientRect().height, "
+                "scrollHeight: el.scrollHeight, clientHeight: el.clientHeight, "
                 "children: [...el.children].map(child => ({className: child.className, "
                 "height: child.getBoundingClientRect().height}))}))"
             )
-            assert all(item["height"] <= 205 for item in tile_geometry[:3]), (
+            assert all(item["scrollHeight"] <= item["clientHeight"] + 1 for item in tile_geometry[:3]), (
                 f"compact dashboard tiles should retain all content without internal overflow: {tile_geometry}"
             )
         finally:

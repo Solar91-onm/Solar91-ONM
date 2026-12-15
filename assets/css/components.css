@@ -213,10 +213,10 @@
   min-width: 0;
   min-height: 56px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "title title" "count count";
+  grid-template-columns: 22px minmax(0, 1fr) 16px;
+  align-items: center;
   align-content: center;
-  gap: 2px 4px;
+  gap: 2px 6px;
   padding: 5px 6px;
   border: 1px solid var(--ep-border-soft);
   border-radius: 12px;
@@ -224,7 +224,14 @@
   text-align: left;
   cursor: pointer;
 }
+/* An icon svg carries its own width/height in the markup (see ICON_PLANTS_CLEANED etc. in
+   overview.js), but nothing here capped it before, so a future icon added without one -- or any
+   markup that omits the attributes, like a test fixture's placeholder -- rendered at the
+   browser's default replaced-element size and blew out the whole card. */
+.ep-metric__secondary-icon svg { width: 22px; height: 22px; }
+.ep-metric__secondary-copy { min-width: 0; }
 .ep-metric__secondary-title {
+  display: block;
   grid-area: title;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -319,7 +326,7 @@
   grid-template-rows: auto auto;
   align-content: start;
   align-items: baseline;
-  column-gap: 6px;
+  column-gap: 2px;
   row-gap: 2px;
   min-height: 44px;
 }

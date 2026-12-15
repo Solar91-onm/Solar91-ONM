@@ -42,7 +42,7 @@
 [data-tab-view="overview"] .ep-metrics .ep-metric__secondary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding-top: 12px; }
 [data-tab-view="overview"] .ep-metrics .ep-metric__secondary-panel { display: flex; align-items: center; min-height: 52px; padding: 6px 12px; border: 0; border-radius: var(--ep-radius-md); background: var(--ep-bg-muted); color: var(--ep-text); }
 [data-tab-view="overview"] .ep-metrics .ep-metric__secondary-icon, [data-tab-view="overview"] .ep-metrics .ep-metric__secondary-chevron { display: none; }
-[data-tab-view="overview"] .ep-metrics .ep-metric__secondary-copy { display: flex; flex: 1; flex-direction: column; }
+[data-tab-view="overview"] .ep-metrics .ep-metric__secondary-copy { display: flex; flex: 1; min-width: 0; flex-direction: column; }
 [data-tab-view="overview"] .ep-metrics .ep-metric__secondary-title { font-size: var(--ep-fs-xs); font-weight: 400; color: var(--ep-text-muted); }
 [data-tab-view="overview"] .ep-metrics .ep-metric__secondary-value { font-size: var(--ep-fs-md); color: var(--ep-text); }
 /* ring and tick sit in the same spot */
