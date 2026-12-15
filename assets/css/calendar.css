@@ -2360,8 +2360,13 @@
 .ep-calendar__photo-rows { display: grid; gap: 8px; margin-top: 8px; }
 .ep-calendar__photo-row { display: grid; grid-template-columns: 58px minmax(0, 1fr); align-items: start; gap: 10px; }
 .ep-calendar__photo-row > strong { padding-top: 5px; color: var(--ep-text-muted); font-size: var(--ep-fs-xs); }
-.ep-calendar__photo-row > div { display: flex; flex-wrap: wrap; gap: 8px; }
-.ep-calendar__photo-slot { display: grid; justify-items: start; gap: 4px; min-width: 92px; }
+/* Two photos per row (Before 1/Before 2, After 1/After 2…) instead of one below the other, so
+   the slots fill the row's width before the panel scrolls downward. The caption text used to be
+   wider than the thumbnail and forced each slot onto its own line; a fixed 2-column grid (rather
+   than flex-wrap, which sizes tracks to content) keeps every slot the same width regardless. */
+.ep-calendar__photo-row > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 8px 10px; }
+.ep-calendar__photo-rows--staff .ep-calendar__photo-row > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.ep-calendar__photo-slot { display: grid; justify-items: start; gap: 4px; min-width: 0; }
 .ep-calendar__photo-slot.is-busy { min-height: 74px; align-content: center; padding: 8px; border: 1px dashed var(--ep-border-strong); border-radius: var(--ep-radius-sm); color: var(--ep-text-muted); font-size: var(--ep-fs-xs); }
 .ep-calendar__photo-preview { width: 92px; height: 72px; padding: 0; overflow: hidden; border: 1px solid var(--ep-border); border-radius: var(--ep-radius-sm); background: var(--ep-bg-muted); cursor: zoom-in; }
 .ep-calendar__photo-preview img { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -2369,14 +2374,14 @@
 .ep-calendar__photo-replace { position: relative; display: grid; place-items: center; min-width: 92px; min-height: 72px; padding: 7px; overflow: hidden; border: 1px dashed var(--ep-border-strong); border-radius: var(--ep-radius-sm); color: var(--ep-text-muted); font-size: var(--ep-fs-xs); cursor: pointer; }
 .ep-calendar__photo-add input,
 .ep-calendar__photo-replace input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.ep-calendar__photo-actions { display: flex; align-items: center; gap: 6px; }
+.ep-calendar__photo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .ep-calendar__photo-replace { min-width: 0; min-height: 0; padding: 3px 7px; }
 .ep-calendar__photo-remove { padding: 3px 7px; border: 1px solid var(--ep-border); border-radius: var(--ep-radius-sm); background: var(--ep-bg); color: var(--ep-text-muted); font: inherit; font-size: var(--ep-fs-xs); cursor: pointer; }
 .ep-calendar__photo-empty,
 .ep-calendar__photo-message { color: var(--ep-text-faint); font-size: var(--ep-fs-xs); }
 .ep-calendar__photo-tag { color: var(--ep-text); font-size: var(--ep-fs-xs); font-weight: 650; }
 .ep-calendar__photo-saved::before { content: "\2713 "; color: var(--ep-accent-strong, #007a0d); font-weight: 700; }
-.ep-calendar__photo-file { display: block; max-width: 180px; overflow: hidden; color: var(--ep-text-muted); font-size: var(--ep-fs-xs); text-overflow: ellipsis; white-space: nowrap; }
+.ep-calendar__photo-file { display: block; max-width: 100%; overflow: hidden; color: var(--ep-text-muted); font-size: var(--ep-fs-xs); text-overflow: ellipsis; white-space: nowrap; }
 .ep-calendar__photo-error { max-width: 220px; color: var(--ep-red); font-size: var(--ep-fs-xs); }
 .ep-calendar__day:not(:disabled):not([data-calendar-action]):hover {
   background: var(--ep-bg);
