@@ -536,6 +536,12 @@ def issues_report_data(db: Session, user: User, plant_ids: set[UUID] | None = No
     today in Asia/Kolkata (``issue_local_today``), never the Overview's date filter: the report
     asked for the day it was generated, not whatever period the dashboard happened to be showing.
     ``plant_ids``, given, narrows the register (still inside the caller's own scope).
+
+    Severity has exactly two real levels (Critical, Medium -- see ``app.issues.schemas``), so every
+    breakdown here has exactly two buckets. MTTR and "SLA met" are both derived from timestamps the
+    ticket already carries: ``created_at`` to the history row that first moved it into a resolved
+    state today, against its own ``etc_at`` target (set from the configured deadline when the ticket
+    was raised, see ``app.issues.deadlines``) -- not a new, separately invented figure.
     """
     from app.issues.repository import OPEN_ISSUE_STATUSES
 
@@ -557,21 +563,51 @@ def issues_report_data(db: Session, user: User, plant_ids: set[UUID] | None = No
             statement = statement.where(Issue.plant_id.in_(scope))
     rows = list(db.scalars(statement.order_by(Issue.created_at.desc()).limit(MAX_EXPORT_ROWS)))
 
-    current_open = sum(1 for issue in rows if issue.status in OPEN_ISSUE_STATUSES)
+    def _severity_tally(severities) -> dict[str, int]:
+        tally = {"Critical": 0, "Medium": 0}
+        for severity in severities:
+            tally[normalize_issue_severity(severity)] += 1
+        return tally
 
-    raised_stmt = select(func.count(Issue.id)).where(
+    open_rows = [issue for issue in rows if issue.status in OPEN_ISSUE_STATUSES]
+    current_open = len(open_rows)
+    current_open_by_severity = _severity_tally(issue.severity for issue in open_rows)
+
+    raised_rows_stmt = select(Issue.severity).where(
         Issue.deleted_at.is_(None), Issue.created_at >= start_at, Issue.created_at < end_at)
     if scope is not None:
-        raised_stmt = raised_stmt.where(False) if not scope else raised_stmt.where(Issue.plant_id.in_(scope))
-    raised_today = db.scalar(raised_stmt) or 0
+        raised_rows_stmt = raised_rows_stmt.where(False) if not scope else raised_rows_stmt.where(Issue.plant_id.in_(scope))
+    raised_severities = list(db.scalars(raised_rows_stmt))
+    raised_today = len(raised_severities)
+    raised_today_by_severity = _severity_tally(raised_severities)
 
-    solved_stmt = select(IssueHistory.issue_id).join(Issue, Issue.id == IssueHistory.issue_id).where(
+    # One row per issue first moved into a resolved state today, with what the report needs to
+    # judge how fast and how well it was closed: when it was raised, its own deadline (if any),
+    # and the earliest resolving timestamp today (a ticket resolved then reopened and reclosed
+    # the same day still counts once, at its first resolution).
+    resolved_stmt = select(
+        Issue.id, Issue.created_at, Issue.etc_at, Issue.severity,
+        func.min(IssueHistory.created_at).label("resolved_at"),
+    ).join(IssueHistory, IssueHistory.issue_id == Issue.id).where(
         Issue.deleted_at.is_(None), IssueHistory.created_at >= start_at, IssueHistory.created_at < end_at,
         IssueHistory.status_to.in_(("Resolved", "Solved", "Closed")),
-    ).distinct()
+    ).group_by(Issue.id, Issue.created_at, Issue.etc_at, Issue.severity)
     if scope is not None:
-        solved_stmt = solved_stmt.where(False) if not scope else solved_stmt.where(Issue.plant_id.in_(scope))
-    solved_today = len(set(db.scalars(solved_stmt).all()))
+        resolved_stmt = resolved_stmt.where(False) if not scope else resolved_stmt.where(Issue.plant_id.in_(scope))
+    resolved_today_rows = list(db.execute(resolved_stmt))
+    solved_today = len(resolved_today_rows)
+    solved_today_by_severity = _severity_tally(r.severity for r in resolved_today_rows)
+
+    mttr_hours = [
+        (r.resolved_at - r.created_at).total_seconds() / 3600
+        for r in resolved_today_rows if r.created_at and r.resolved_at and r.resolved_at >= r.created_at
+    ]
+    mttr_avg_hours = round(sum(mttr_hours) / len(mttr_hours), 1) if mttr_hours else None
+    sla_eligible = [r for r in resolved_today_rows if r.etc_at is not None]
+    sla_met_percent = (
+        round(100 * sum(1 for r in sla_eligible if r.resolved_at <= r.etc_at) / len(sla_eligible))
+        if sla_eligible else None
+    )
 
     register = []
     for issue in rows:
@@ -588,12 +624,27 @@ def issues_report_data(db: Session, user: User, plant_ids: set[UUID] | None = No
             "assignee_text": issue.assignee_text,
             "resolved_on": _resolution_export_date(issue),
         })
-    return {"today": today.isoformat(), "current_open": current_open, "raised_today": raised_today,
-            "solved_today": solved_today, "register": register}
+    return {
+        "today": today.isoformat(),
+        "current_open": current_open, "current_open_by_severity": current_open_by_severity,
+        "raised_today": raised_today, "raised_today_by_severity": raised_today_by_severity,
+        "solved_today": solved_today, "solved_today_by_severity": solved_today_by_severity,
+        "mttr_avg_hours": mttr_avg_hours, "sla_met_percent": sla_met_percent,
+        "register": register,
+    }
+
+
+# The register's own three visual buckets (see app/portal/service.py's ISSUE_UNSOLVED_STATES /
+# ISSUE_IN_PROGRESS_STATES / ISSUE_CLOSED_STATES, duplicated here rather than adding a new
+# cross-module import for three short tuples the project already keeps in more than one place).
+_STATUS_UNSOLVED = ("Open", "Assigned", "Acknowledged")
+_STATUS_IN_PROGRESS = ("In Progress", "Pending Vendor", "Pending Parts/Vendor", "Pending Closure")
+_STATUS_CLOSED = ("Resolved", "Closed")
 
 
 def populate_issues_report_sheet(sheet, data: dict) -> None:
-    """Write the Site Issues worksheet: the summary KPIs first, then the detailed register.
+    """Write the Site Issues worksheet of the daily portfolio report as a one-page dashboard: a
+    title band, three bordered KPI cards, then the detailed register.
 
     Columns: Site Code | Plant Name | Issue ID | Issue Category | Issue Title | Status | Priority |
              Raised Date | Assigned Person | Resolved Date
@@ -605,47 +656,90 @@ def populate_issues_report_sheet(sheet, data: dict) -> None:
     """
     from openpyxl.styles import Alignment as _Align, Font as _Font, PatternFill as _PF
 
-    _RED = _PF(fill_type="solid", fgColor="FFCCCC")
-    _HEAD_FILL = _PF(fill_type="solid", fgColor="1F6F43")
-    _HEAD_FONT = _Font(bold=True, color="FFFFFF")
+    from app.portal.report_style import (AMBER, GREEN, INK, RED, WHITE, dashboard_title,
+                                         dot_label_cell, kpi_row)
 
-    sheet.append([f"Site Issues · {data['today']}"])
-    sheet.cell(sheet.max_row, 1).font = _Font(bold=True, size=13, color="1F6F43")
-    sheet.append([])
-    sheet.append(["Total Current Site Issues", data["current_open"]])
-    sheet.cell(sheet.max_row, 1).font = _Font(bold=True)
-    sheet.append(["Issues Raised Today", data["raised_today"]])
-    sheet.cell(sheet.max_row, 1).font = _Font(bold=True)
-    sheet.append(["Issues Solved Today", data["solved_today"]])
-    sheet.cell(sheet.max_row, 1).font = _Font(bold=True)
-    sheet.append([])
-    sheet.append([])
-
-    headers = ("Site Code", "Plant Name", "Issue ID", "Issue Category", "Issue Title", "Status",
+    HEADERS = ("Site Code", "Plant Name", "Issue ID", "Issue Category", "Issue Title", "Status",
               "Priority", "Raised Date", "Assigned Person", "Resolved Date")
-    header_row = sheet.max_row + 1
-    sheet.append(headers)
-    for cell in sheet[header_row]:
-        cell.font = _HEAD_FONT
-        cell.fill = _HEAD_FILL
-        cell.alignment = _Align(horizontal="center")
-    sheet.freeze_panes = sheet.cell(header_row + 1, 1).coordinate
-    sheet.auto_filter.ref = f"A{header_row}:{sheet.cell(header_row, len(headers)).column_letter}{header_row}"
+    COL_COUNT = len(HEADERS)
 
-    for row in data["register"]:
-        sheet.append([
-            row["site_code"], row["plant_name"], row["ticket_no"], row["vertical"],
-            row["description"], row["status"], row["severity"], row["occurred_on"],
-            row["assignee_text"], row["resolved_on"],
-        ])
-        ri = sheet.max_row
-        if row["severity"] == "Critical" and row["status"] not in ("Resolved", "Closed"):
-            for ci in range(1, len(headers) + 1):
-                sheet.cell(ri, ci).fill = _RED
+    plant_count = len({r["site_code"] for r in data["register"] if r["site_code"]})
+    subtitle = f"Status as of: {data['today']} · Portfolio: {plant_count} Plants"
+    row = dashboard_title(sheet, COL_COUNT, "SOLAR91 O&M PORTFOLIO · SITE ISSUES REGISTER & TRACKER", subtitle)
+
+    def _severity_line(tally: dict) -> str:
+        return f"{tally['Critical']} Critical · {tally['Medium']} Medium"
+
+    cards = [
+        ("Total Current Open Issues", data["current_open"],
+         _severity_line(data["current_open_by_severity"]), RED),
+        ("Issues Raised Today", data["raised_today"],
+         _severity_line(data["raised_today_by_severity"]), AMBER),
+        ("Issues Resolved Today", data["solved_today"],
+         _severity_line(data["solved_today_by_severity"]), GREEN),
+    ]
+    row = kpi_row(sheet, row, 1, cards, card_width=3, gap=1) + 1
+
+    mttr = f"{data['mttr_avg_hours']:g} Hrs" if data["mttr_avg_hours"] is not None else "—"
+    sla = f"{data['sla_met_percent']}%" if data["sla_met_percent"] is not None else "—"
+    note = sheet.cell(row, 1)
+    note.value = f"Issues resolved today — Mean time to resolve: {mttr}  ·  SLA met: {sla}"
+    note.font = _Font(size=9, italic=True, color=INK)
+    sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=COL_COUNT)
+    row += 2
+
+    sheet.cell(row, 1).value = "Detailed Site Issues Register"
+    sheet.cell(row, 1).font = _Font(bold=True, size=11, color=INK)
+    row += 1
+
+    header_row = row
+    for ci, title in enumerate(HEADERS, start=1):
+        cell = sheet.cell(header_row, ci)
+        cell.value = title
+        cell.font = _Font(bold=True, color=WHITE)
+        cell.fill = _PF(fill_type="solid", fgColor=GREEN)
+        cell.alignment = _Align(horizontal="center", vertical="center")
+    sheet.freeze_panes = sheet.cell(header_row + 1, 1).coordinate
+    sheet.auto_filter.ref = f"A{header_row}:{sheet.cell(header_row, COL_COUNT).column_letter}{header_row}"
+
+    _BAND_FILL = _PF(fill_type="solid", fgColor="F4F8F5")
+
+    def _status_color(status: str) -> str:
+        if status in _STATUS_CLOSED:
+            return GREEN
+        if status in _STATUS_UNSOLVED:
+            return RED
+        return AMBER  # in-progress states, and anything not in the three known groups
+
+    first_data_row = header_row + 1
+    for index, entry in enumerate(data["register"]):
+        ri = first_data_row + index
+        band = _BAND_FILL if index % 2 else None
+        values = [
+            entry["site_code"], entry["plant_name"], entry["ticket_no"], entry["vertical"],
+            entry["description"], None, None, entry["occurred_on"], entry["assignee_text"],
+            entry["resolved_on"],
+        ]
+        for ci, value in enumerate(values, start=1):
+            if ci in (6, 7):
+                continue  # Status and Priority are written as coloured dots below
+            cell = sheet.cell(ri, ci)
+            cell.value = value
+            cell.alignment = _Align(horizontal="left" if ci in (2, 5) else "center", wrap_text=ci == 5)
+            if band:
+                cell.fill = band
+
+        dot_label_cell(sheet, ri, 6, [(_status_color(entry["status"]), entry["status"])])
+        dot_label_cell(sheet, ri, 7, [(RED if entry["severity"] == "Critical" else AMBER, entry["severity"])])
+        for ci in (6, 7):
+            cell = sheet.cell(ri, ci)
+            cell.alignment = _Align(horizontal="left", vertical="center")
+            if band:
+                cell.fill = band
 
     for column in ("H", "J"):
-        for row in range(header_row + 1, header_row + 1 + len(data["register"])):
-            sheet[f"{column}{row}"].number_format = "DD-MM-YYYY"
-    for idx, width in enumerate((12, 24, 16, 20, 42, 16, 10, 13, 20, 13), start=1):
+        for r in range(first_data_row, first_data_row + len(data["register"])):
+            sheet[f"{column}{r}"].number_format = "DD-MMM-YYYY"
+    for idx, width in enumerate((12, 24, 16, 20, 42, 16, 12, 13, 20, 13), start=1):
         sheet.column_dimensions[sheet.cell(header_row, idx).column_letter].width = width
     sheet.sheet_view.showGridLines = False

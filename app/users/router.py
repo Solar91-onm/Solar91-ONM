@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import AuditLog, Plant, PlantResponsibility, User, UserPlantAssignment, WashingConfig
 from app.core.security import require_csrf, require_permission
+from app.plants.service import PlantService
 
 router = APIRouter(prefix="/api/users", tags=["Users"])
 ALLOWED_ROLES = {"O&M Head", "Assignee", "Administration", "Supervisor", "Site Engineer", "Viewer"}
@@ -385,8 +386,9 @@ def update_access(
     if target.id == user.id and (data.role != "O&M Head" or not new_active):
         raise HTTPException(409, "You cannot remove your own O&M Head access. Ask another O&M Head.")
 
-    before_ids = [str(x) for x in db.scalars(
-        select(UserPlantAssignment.plant_id).where(UserPlantAssignment.user_id == user_id))]
+    before_plant_ids = list(db.scalars(
+        select(UserPlantAssignment.plant_id).where(UserPlantAssignment.user_id == user_id)))
+    before_ids = [str(x) for x in before_plant_ids]
     before_supervisor_ids = [str(x) for x in _supervisor_plant_ids(db, target.id)]
     washing_configs = list(db.scalars(
         select(WashingConfig)
@@ -432,6 +434,17 @@ def update_access(
     db.execute(delete(UserPlantAssignment).where(UserPlantAssignment.user_id == user_id))
     for pid in unique_ids:
         db.add(UserPlantAssignment(user_id=user_id, plant_id=pid, assignment_role=data.role))
+    if before["role"] == "Site Engineer" and data.role == "Site Engineer" and target.display_name:
+        # A plant-access edit here moves this person between plants exactly like a confirmed
+        # relocation request does -- the Site Engineer and Guard details page should not go
+        # stale just because this came from User Management instead. No separate commit: this
+        # is written into the same transaction as the assignment rows and audit log below.
+        removed_ids = [pid for pid in before_plant_ids if pid not in unique_ids]
+        added_ids = [pid for pid in unique_ids if pid not in before_plant_ids]
+        if removed_ids or added_ids:
+            PlantService(db).sync_site_engineer_register_on_reassignment(
+                target.display_name, removed_ids, added_ids
+            )
     if washing_ids is not None:
         selected_washing_ids = set(washing_ids)
         for config in washing_configs:

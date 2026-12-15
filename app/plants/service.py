@@ -160,6 +160,41 @@ class PlantService:
         self.db.refresh(destination)
         return source, destination, person
 
+    def _move_named_site_engineer(self, source: Plant, destination: Plant, name: str) -> dict | None:
+        """Pop the named Site Engineer's register entry from source and append it to destination.
+
+        In-memory only -- the caller commits. Returns the moved entry, or ``None`` if no such
+        entry existed there (nothing to move).
+        """
+        needle = normalized_person_name(name)
+        source_fields = dict(source.custom_fields or {})
+        source_contacts = dict(source_fields.get("security_contacts") or {})
+        people = list(source_contacts.get("site_engineers") or [])
+        index = next(
+            (i for i, person in enumerate(people)
+             if isinstance(person, dict) and normalized_person_name(person.get("name")) == needle),
+            None,
+        )
+        if index is None:
+            return None
+
+        person = dict(people.pop(index))
+        destination_fields = dict(destination.custom_fields or {})
+        destination_contacts = dict(destination_fields.get("security_contacts") or {})
+        arriving = list(destination_contacts.get("site_engineers") or [])
+        arriving.append(person)
+
+        source_contacts["site_engineers"] = people
+        source_fields["security_contacts"] = source_contacts
+        destination_contacts["site_engineers"] = arriving
+        destination_fields["security_contacts"] = destination_contacts
+
+        source.custom_fields = source_fields
+        destination.custom_fields = destination_fields
+        self.db.add(source)
+        self.db.add(destination)
+        return person
+
     def move_site_engineer_by_name(self, from_site_code: str, to_site_code: str, name: str):
         """Carry one named site engineer's register entry from one plant to another, if present.
 
@@ -192,33 +227,7 @@ class PlantService:
         source = by_id[source.id]
         destination = by_id[destination.id]
 
-        needle = normalized_person_name(name)
-        source_fields = dict(source.custom_fields or {})
-        source_contacts = dict(source_fields.get("security_contacts") or {})
-        people = list(source_contacts.get("site_engineers") or [])
-        index = next(
-            (i for i, person in enumerate(people)
-             if isinstance(person, dict) and normalized_person_name(person.get("name")) == needle),
-            None,
-        )
-        if index is None:
-            return source, destination, None
-
-        person = dict(people.pop(index))
-        destination_fields = dict(destination.custom_fields or {})
-        destination_contacts = dict(destination_fields.get("security_contacts") or {})
-        arriving = list(destination_contacts.get("site_engineers") or [])
-        arriving.append(person)
-
-        source_contacts["site_engineers"] = people
-        source_fields["security_contacts"] = source_contacts
-        destination_contacts["site_engineers"] = arriving
-        destination_fields["security_contacts"] = destination_contacts
-
-        source.custom_fields = source_fields
-        destination.custom_fields = destination_fields
-        self.db.add(source)
-        self.db.add(destination)
+        person = self._move_named_site_engineer(source, destination, name)
         try:
             self.db.commit()
         except Exception:
@@ -228,15 +237,11 @@ class PlantService:
         self.db.refresh(destination)
         return source, destination, person
 
-    def add_site_engineer_entry(self, plant: Plant, name: str) -> dict | None:
+    def _add_site_engineer_entry(self, plant: Plant, name: str) -> dict | None:
         """Put a Site Engineer into a plant's register by name, if not already listed there.
 
-        Used when a confirmed relocation found no entry to carry over: the engineer is genuinely
-        at the destination now, so the register should say so rather than stay silent until
-        someone remembers to add them. Only the name is known from the account -- the mobile
-        number, shift and reporting manager are left blank for whoever keeps the register.
-
-        Returns the entry added, or ``None`` when that name is already listed there.
+        In-memory only -- the caller commits. Returns the entry added, or ``None`` when that name
+        is already listed there.
         """
         clean = " ".join(str(name or "").split())
         if not clean:
@@ -255,6 +260,21 @@ class PlantService:
         fields["security_contacts"] = contacts
         plant.custom_fields = fields
         self.db.add(plant)
+        return entry
+
+    def add_site_engineer_entry(self, plant: Plant, name: str) -> dict | None:
+        """Put a Site Engineer into a plant's register by name, if not already listed there.
+
+        Used when a confirmed relocation found no entry to carry over: the engineer is genuinely
+        at the destination now, so the register should say so rather than stay silent until
+        someone remembers to add them. Only the name is known from the account -- the mobile
+        number, shift and reporting manager are left blank for whoever keeps the register.
+
+        Returns the entry added, or ``None`` when that name is already listed there.
+        """
+        entry = self._add_site_engineer_entry(plant, name)
+        if entry is None:
+            return None
         try:
             self.db.commit()
         except Exception:
@@ -262,3 +282,58 @@ class PlantService:
             raise
         self.db.refresh(plant)
         return entry
+
+    def sync_site_engineer_register_on_reassignment(
+        self, engineer_name: str, removed_plant_ids: list, added_plant_ids: list,
+    ) -> None:
+        """Carry a Site Engineer's register entry along with a direct plant-access edit.
+
+        Used by the admin "User Management -> Access" flow (``update_access``), which can change
+        a Site Engineer's plant list without going through a relocation request. Mirrors what a
+        confirmed relocation request already does (``move_site_engineer_by_name`` /
+        ``add_site_engineer_entry``), but does **not** commit -- ``update_access`` is one
+        transaction together with the plant-assignment rewrite and its audit log, and splitting
+        that into several commits would break the atomicity it promises.
+
+        Removed and added plant ids are paired in order (the common case is one plant for one
+        plant). A removed plant left unpaired keeps its register entry untouched -- a person is
+        never silently dropped just because more plants were removed than added. An added plant
+        left unpaired gets a blank entry (name only), so a plant newly assigned to this engineer
+        shows them in the register immediately, same as `add_site_engineer_entry`'s fallback.
+        """
+        removed_plant_ids = [pid for pid in removed_plant_ids if pid]
+        added_plant_ids = [pid for pid in added_plant_ids if pid]
+        if not removed_plant_ids and not added_plant_ids:
+            return
+
+        all_ids = list(dict.fromkeys([*removed_plant_ids, *added_plant_ids]))
+        locked = self.db.scalars(
+            select(Plant)
+            .where(Plant.id.in_(all_ids))
+            .order_by(Plant.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        by_id = {plant.id: plant for plant in locked}
+
+        pairs = list(zip(removed_plant_ids, added_plant_ids))
+        paired_added = {to_id for _, to_id in pairs}
+
+        for from_id, to_id in pairs:
+            source = by_id.get(from_id)
+            destination = by_id.get(to_id)
+            if source is None or destination is None:
+                continue
+            person = self._move_named_site_engineer(source, destination, engineer_name)
+            if person is None:
+                # Nothing listed at the removed plant to carry over, but the engineer is
+                # genuinely at the new plant now, so list them there all the same.
+                self._add_site_engineer_entry(destination, engineer_name)
+
+        # More additions than removals: the leftover added plants have no source to pair with.
+        for to_id in added_plant_ids:
+            if to_id in paired_added:
+                continue
+            destination = by_id.get(to_id)
+            if destination is not None:
+                self._add_site_engineer_entry(destination, engineer_name)

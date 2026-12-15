@@ -405,6 +405,7 @@ def pm_portfolio_report_data(db: Session, user: User, plant_ids=None, today=None
             else:
                 counts["pending"] += 1
         eq_parts = []
+        eq_status = []
         for equipment in CATEGORIES:
             counts = eq_counts.get(equipment)
             if not counts:
@@ -415,6 +416,8 @@ def pm_portfolio_report_data(db: Session, user: User, plant_ids=None, today=None
             if counts["overdue"]:
                 part += f" ({counts['overdue']} overdue)"
             eq_parts.append(part)
+            state = "overdue" if counts["overdue"] else ("pending" if counts["pending"] else "done")
+            eq_status.append({"code": label, "state": state, **counts, "total": eq_total})
 
         def _pct(count: int) -> int | None:
             return round(100 * count / scheduled) if scheduled else None
@@ -424,6 +427,7 @@ def pm_portfolio_report_data(db: Session, user: User, plant_ids=None, today=None
             "scheduled": scheduled, "achieved": achieved, "pending": pending, "overdue": overdue,
             "achieved_pct": _pct(achieved), "pending_pct": _pct(pending), "overdue_pct": _pct(overdue),
             "equipment_summary": " | ".join(eq_parts),
+            "equipment_status": eq_status,
         }
 
     plant_rows = [_plant_row(plant) for plant in plants_list]
@@ -440,109 +444,120 @@ def pm_portfolio_report_data(db: Session, user: User, plant_ids=None, today=None
     totals["pending_pct"] = round(100 * totals["pending"] / scheduled_total) if scheduled_total else 0
     totals["overdue_pct"] = round(100 * totals["overdue"] / scheduled_total) if scheduled_total else 0
     return {"period_start": first.isoformat(), "period_end": today.isoformat(),
-            "totals": totals, "plants": plant_rows}
+            "plant_count": len(plant_rows), "totals": totals, "plants": plant_rows}
 
 
 def populate_pm_report_sheet(sheet, data: dict) -> None:
-    """Write the PM worksheet of the daily portfolio report: the combined portfolio KPIs first,
-    a compact green/amber/red segmented bar under them, then one row per plant.
+    """Write the PM worksheet of the daily portfolio report as a one-page dashboard: a title band,
+    four bordered KPI cards, a labelled green/amber/red achievement bar, then the plant-wise table.
 
-    Columns: Site Code | Plant Name | Total Planned PM | Achieved | Achieved% | Pending |
+    Columns: S.No | Site Code | Plant Name | Total Planned PM | Achieved | Achieved% | Pending |
              Pending% | Overdue | Overdue% | Equipment-wise PM Status
     """
+    from openpyxl.formatting.rule import DataBarRule
     from openpyxl.styles import Alignment as _Align, Font as _Font, PatternFill as _PF
     from openpyxl.worksheet.properties import PageSetupProperties
 
-    _GREEN = _PF(fill_type="solid", fgColor="C6EFCE")
-    _AMBER = _PF(fill_type="solid", fgColor="FFEB9C")
-    _RED = _PF(fill_type="solid", fgColor="FF9999")
-    _HEAD_FILL = _PF(fill_type="solid", fgColor="1F6F43")
-    _HEAD_FONT = _Font(bold=True, color="FFFFFF")
+    from app.portal.report_style import (AMBER, AMBER_SOFT, GREEN, GREEN_SOFT, INK, RED,
+                                         RED_SOFT, WHITE, dashboard_title, dot_label_cell, kpi_row,
+                                         segmented_bar)
+
+    HEADERS = ("S.No", "Site Code", "Plant Name", "Total Planned PM", "Achieved", "Achieved%",
+              "Pending", "Pending%", "Overdue", "Overdue%", "Equipment-wise PM Status")
+    COL_COUNT = len(HEADERS)
 
     totals = data["totals"]
+    period = f"Reporting Period: {data['period_start']} to {data['period_end']} · Portfolio: {data['plant_count']} Plants"
+    row = dashboard_title(sheet, COL_COUNT, "SOLAR91 O&M PORTFOLIO · PREVENTIVE MAINTENANCE (PM) DASHBOARD", period)
 
-    def _kpi(label: str, value, fill=None):
-        sheet.append([label, value])
-        row = sheet.max_row
-        sheet.cell(row, 1).font = _Font(bold=True)
-        if fill:
-            sheet.cell(row, 2).fill = fill
+    row = kpi_row(sheet, row, 1, [
+        ("Total PM tasks planned", totals["scheduled"], "Tasks", INK),
+        ("Overall PM achievement", f"{totals['achieved_pct']}%",
+         f"{totals['achieved']}/{totals['scheduled']} tasks", GREEN),
+        ("Total PM pending", totals["pending"], f"{totals['pending_pct']}% of plan", AMBER),
+        ("Total PM overdue", totals["overdue"], f"{totals['overdue_pct']}% overdue", RED),
+    ], card_width=2, gap=1) + 1
 
-    sheet.append([f"Preventive Maintenance · {data['period_start']} to {data['period_end']}"])
-    sheet.cell(sheet.max_row, 1).font = _Font(bold=True, size=13, color="1F6F43")
-    sheet.append([])
-    _kpi("Total PM tasks scheduled", totals["scheduled"])
-    _kpi("Total PM tasks achieved", totals["achieved"], _GREEN)
-    _kpi("Overall PM achievement %", f"{totals['achieved_pct']}%", _GREEN)
-    _kpi("Total pending tasks", totals["pending"], _AMBER)
-    _kpi("Pending %", f"{totals['pending_pct']}%", _AMBER)
-    _kpi("Total overdue tasks", totals["overdue"], _RED)
-    _kpi("Overdue %", f"{totals['overdue_pct']}%", _RED)
-    sheet.append([])
+    segmented_bar(sheet, row, 1, COL_COUNT, [
+        (totals["achieved"], f"{totals['achieved_pct']}% Achieved", GREEN, WHITE),
+        (totals["pending"], f"{totals['pending_pct']}% Pending", AMBER, WHITE),
+        (totals["overdue"], f"{totals['overdue_pct']}% Overdue", RED, WHITE),
+    ])
+    row += 2
 
-    # A compact segmented bar: three adjoining cells, each coloured and widthed to its own share
-    # of the scheduled total, merged into one visual strip. 24 cells is plenty of resolution for a
-    # KPI strip and keeps the sheet from growing hundreds of columns wide.
-    bar_row = sheet.max_row + 1
-    segments = 24
-    scheduled_total = totals["scheduled"] or 1
-    green_n = round(segments * totals["achieved"] / scheduled_total)
-    amber_n = round(segments * totals["pending"] / scheduled_total)
-    red_n = max(0, segments - green_n - amber_n)
-    col = 1
-    for _ in range(green_n):
-        sheet.cell(bar_row, col).fill = _GREEN
-        col += 1
-    for _ in range(amber_n):
-        sheet.cell(bar_row, col).fill = _AMBER
-        col += 1
-    for _ in range(red_n):
-        sheet.cell(bar_row, col).fill = _RED
-        col += 1
-    sheet.row_dimensions[bar_row].height = 8
-    sheet.append([])
-    sheet.append([])
+    sheet.cell(row, 1).value = "Plant-wise PM Status"
+    sheet.cell(row, 1).font = _Font(bold=True, size=11, color=INK)
+    row += 1
 
-    headers = ("S.No", "Site Code", "Plant Name", "Total Planned PM", "Achieved", "Achieved%",
-              "Pending", "Pending%", "Overdue", "Overdue%", "Equipment-wise PM Status")
-    header_row = sheet.max_row + 1
-    sheet.append(headers)
-    for cell in sheet[header_row]:
-        cell.font = _HEAD_FONT
-        cell.fill = _HEAD_FILL
-        cell.alignment = _Align(horizontal="center")
+    header_row = row
+    for ci, title in enumerate(HEADERS, start=1):
+        cell = sheet.cell(header_row, ci)
+        cell.value = title
+        cell.font = _Font(bold=True, color=WHITE)
+        cell.fill = _PF(fill_type="solid", fgColor=GREEN)
+        cell.alignment = _Align(horizontal="center", vertical="center", wrap_text=True)
     sheet.freeze_panes = sheet.cell(header_row + 1, 1).coordinate
-    sheet.auto_filter.ref = f"A{header_row}:{sheet.cell(header_row, len(headers)).column_letter}{header_row}"
+    sheet.auto_filter.ref = f"A{header_row}:{sheet.cell(header_row, COL_COUNT).column_letter}{header_row}"
 
-    def _dash(value):
-        return "—" if value is None else value
+    _ACHIEVED_FILL = _PF(fill_type="solid", fgColor=GREEN_SOFT)
+    _PENDING_FILL = _PF(fill_type="solid", fgColor=AMBER_SOFT)
+    _OVERDUE_FILL = _PF(fill_type="solid", fgColor=RED_SOFT)
+    _BAND_FILL = _PF(fill_type="solid", fgColor="F4F8F5")
+    _PERCENT_FORMAT = '0"%"'
 
-    for sno, row in enumerate(data["plants"], start=1):
+    first_data_row = header_row + 1
+    for sno, plant_row in enumerate(data["plants"], start=1):
+        ri = first_data_row + sno - 1
+        band = _BAND_FILL if sno % 2 == 0 else None
         values = [
-            sno, row["site_code"], row["plant_name"], row["scheduled"], row["achieved"],
-            _dash(row["achieved_pct"]) if row["achieved_pct"] is None else f"{row['achieved_pct']}%",
-            row["pending"], _dash(row["pending_pct"]) if row["pending_pct"] is None else f"{row['pending_pct']}%",
-            row["overdue"], _dash(row["overdue_pct"]) if row["overdue_pct"] is None else f"{row['overdue_pct']}%",
-            row["equipment_summary"] or "—",
+            sno, plant_row["site_code"], plant_row["plant_name"], plant_row["scheduled"],
+            plant_row["achieved"], plant_row["achieved_pct"],
+            plant_row["pending"], plant_row["pending_pct"],
+            plant_row["overdue"], plant_row["overdue_pct"], None,
         ]
-        sheet.append(values)
-        ri = sheet.max_row
-        if row["overdue"]:
-            fill = _RED
-        elif row["scheduled"] and row["achieved"] == row["scheduled"]:
-            fill = _GREEN
-        elif row["pending"]:
-            fill = _AMBER
-        else:
-            fill = None
-        for ci in range(1, len(headers) + 1):
+        for ci, value in enumerate(values, start=1):
+            if ci == COL_COUNT:
+                continue  # the equipment-status column is written as rich text below
             cell = sheet.cell(ri, ci)
-            if fill:
-                cell.fill = fill
-            cell.alignment = _Align(horizontal="left" if ci in (2, 3, 11) else "center",
-                                    wrap_text=ci == 11)
+            cell.value = value
+            cell.alignment = _Align(horizontal="left" if ci in (2, 3) else "center")
+            if ci in (6, 8, 10):
+                cell.number_format = _PERCENT_FORMAT
+            if ci in (4, 5, 6):
+                cell.fill = _ACHIEVED_FILL
+            elif ci in (7, 8):
+                cell.fill = _PENDING_FILL
+            elif ci in (9, 10):
+                cell.fill = _OVERDUE_FILL
+            elif band:
+                cell.fill = band
 
-    for idx, width in enumerate((6, 12, 24, 14, 10, 11, 9, 11, 9, 10, 46), start=1):
+        eq_status = plant_row.get("equipment_status") or []
+        dot_colors = {"done": GREEN, "pending": AMBER, "overdue": RED}
+        parts = [(dot_colors[item["state"]], item["code"]) for item in eq_status]
+        comment = "; ".join(
+            f"{item['code']}: {item['achieved']} achieved, {item['pending']} pending, "
+            f"{item['overdue']} overdue (of {item['total']})"
+            for item in eq_status
+        ) or None
+        dot_label_cell(sheet, ri, COL_COUNT, parts, comment=comment)
+        eq_cell = sheet.cell(ri, COL_COUNT)
+        eq_cell.alignment = _Align(horizontal="left", vertical="center", wrap_text=True)
+        if band:
+            eq_cell.fill = band
+
+    last_data_row = first_data_row + len(data["plants"]) - 1
+    if data["plants"]:
+        # The Achieved% column's own bar: 0-100, so its length reads directly as the percentage,
+        # matching the number already printed in the same cell.
+        achieved_col = sheet.cell(header_row, 6).column_letter
+        sheet.conditional_formatting.add(
+            f"{achieved_col}{first_data_row}:{achieved_col}{last_data_row}",
+            DataBarRule(start_type="num", start_value=0, end_type="num", end_value=100,
+                       color="1F6F43", showValue=True),
+        )
+
+    for idx, width in enumerate((6, 12, 24, 15, 10, 11, 9, 11, 9, 10, 40), start=1):
         sheet.column_dimensions[sheet.cell(header_row, idx).column_letter].width = width
     sheet.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
     sheet.page_setup.orientation = "landscape"

@@ -117,6 +117,57 @@ def test_pm_portfolio_percentage_is_from_aggregate_counts_not_averaged_per_plant
     assert totals["pending_pct"] == 25
 
 
+def test_pm_equipment_status_is_classified_done_pending_or_overdue(db, plants):
+    plant_a, plant_b = plants
+    _seed_pm(db, plant_a, plant_b)
+    from app.pmplan.sheets import pm_portfolio_report_data
+    data = pm_portfolio_report_data(db, login_user_stub("O&M Head"), plant_ids={plant_a.id}, today=date(2026, 12, 15))
+    status = data["plants"][0]["equipment_status"]
+    assert status == [{"code": "INV", "state": "overdue", "achieved": 1, "pending": 1, "overdue": 1, "total": 3}]
+
+
+def test_pm_sheet_renders_a_dashboard_title_kpi_cards_and_equipment_dots(db, plants):
+    plant_a, plant_b = plants
+    _seed_pm(db, plant_a, plant_b)
+    # A second equipment category on Plant A, so its row's "Equipment-wise PM Status" cell needs
+    # more than one coloured dot -- the CellRichText path, not the single-equipment plain string.
+    db.add(PMTrackingActivity(plant_id=plant_a.id, equipment="ACCB", equipment_id="ACCB-09",
+                              scheduled_on=date(2026, 12, 1), status="Approved"))
+    db.commit()
+    from io import BytesIO
+    from openpyxl import Workbook, load_workbook
+    from app.pmplan.sheets import pm_portfolio_report_data, populate_pm_report_sheet
+    data = pm_portfolio_report_data(db, login_user_stub("O&M Head"),
+                                    plant_ids={plant_a.id, plant_b.id}, today=date(2026, 12, 15))
+    wb = Workbook()
+    ws = wb.active
+    populate_pm_report_sheet(ws, data)
+    assert "PREVENTIVE MAINTENANCE" in ws.cell(1, 1).value
+    header_row = next(r for r in range(1, ws.max_row + 1) if ws.cell(r, 1).value == "S.No")
+    assert [ws.cell(header_row, c).value for c in range(1, 11)] == [
+        "S.No", "Site Code", "Plant Name", "Total Planned PM", "Achieved", "Achieved%",
+        "Pending", "Pending%", "Overdue", "Overdue%",
+    ]
+    data_rows = {ws.cell(r, 2).value: r for r in range(header_row + 1, ws.max_row + 1)}
+    assert set(data_rows) == {"RPT01", "RPT02"}
+    ri = data_rows["RPT01"]
+    eq_cell_text = str(ws.cell(ri, 11).value)
+    assert "INV" in eq_cell_text and "AC" in eq_cell_text
+    assert ws.cell(ri, 6).number_format == '0"%"'
+    assert any(str(cf.sqref).startswith("F") for cf in ws.conditional_formatting)
+
+    # The multi-equipment cell must be real, well-formed rich text, not a save-time crash waiting
+    # to happen: round-trip it and check both equipment labels carry their own dot colour.
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    reopened = load_workbook(buf, rich_text=True).active
+    blocks = list(reopened.cell(ri, 11).value)
+    texts = [str(getattr(block, "text", block)) for block in blocks]
+    assert any("INV" in t for t in texts)
+    assert any("AC" in t for t in texts)
+
+
 def test_pm_report_handles_a_plant_with_no_pm_tasks(db, plants):
     plant_a, plant_b = plants
     from app.pmplan.sheets import pm_portfolio_report_data
@@ -126,7 +177,7 @@ def test_pm_report_handles_a_plant_with_no_pm_tasks(db, plants):
         "site_code": "RPT01", "plant_name": "Report Plant A",
         "scheduled": 0, "achieved": 0, "pending": 0, "overdue": 0,
         "achieved_pct": None, "pending_pct": None, "overdue_pct": None,
-        "equipment_summary": "",
+        "equipment_summary": "", "equipment_status": [],
     }
     assert data["totals"]["achieved_pct"] == 0
 
@@ -154,6 +205,64 @@ def test_site_issues_priority_column_reuses_severity(db, plants):
     by_ticket = {row["ticket_no"]: row for row in data["register"]}
     assert by_ticket["RPT-CRIT"]["severity"] == "Critical"
     assert by_ticket["RPT-TODAY"]["severity"] == "Medium"
+
+
+def test_site_issues_severity_breakdowns_have_exactly_two_real_tiers(db, plants):
+    plant_a, _ = plants
+    today = _seed_issues(db, plant_a)
+    from app.issues.importer import issues_report_data
+    data = issues_report_data(db, login_user_stub("O&M Head"), plant_ids={plant_a.id}, today=today)
+    # RPT-TODAY (Open, Medium), RPT-OLD (Assigned, Medium), RPT-CRIT (Open, Critical) are open.
+    assert data["current_open_by_severity"] == {"Critical": 1, "Medium": 2}
+    assert data["raised_today_by_severity"] == {"Critical": 0, "Medium": 1}
+    assert data["solved_today_by_severity"] == {"Critical": 0, "Medium": 1}
+
+
+def test_mttr_and_sla_met_are_derived_from_created_etc_and_resolution_timestamps(db, plants):
+    plant_a, _ = plants
+    from app.issues.importer import issues_report_data
+
+    on_time = Issue(ticket_no="RPT-MTTR-OK", plant_id=plant_a.id, description="Resolved inside its deadline",
+                   severity="Medium", status="Resolved", vertical="Inverter",
+                   created_at=_kolkata(2026, 12, 14, 10), etc_at=_kolkata(2026, 12, 16, 10))
+    late = Issue(ticket_no="RPT-MTTR-LATE", plant_id=plant_a.id, description="Resolved past its deadline",
+                severity="Medium", status="Resolved", vertical="Inverter",
+                created_at=_kolkata(2026, 12, 10, 0), etc_at=_kolkata(2026, 12, 11, 0))
+    db.add_all([on_time, late])
+    db.flush()
+    db.add_all([
+        IssueHistory(issue_id=on_time.id, action="status_change", status_from="Open", status_to="Resolved",
+                    created_at=_kolkata(2026, 12, 15, 8)),
+        IssueHistory(issue_id=late.id, action="status_change", status_from="Open", status_to="Resolved",
+                    created_at=_kolkata(2026, 12, 15, 12)),
+    ])
+    db.commit()
+
+    data = issues_report_data(db, login_user_stub("O&M Head"), plant_ids={plant_a.id}, today=date(2026, 12, 15))
+    # on_time: 12-14 10:00 -> 12-15 08:00 = 22h, met (resolved before 12-16 10:00).
+    # late: 12-10 00:00 -> 12-15 12:00 = 132h, missed (deadline was 12-11 00:00).
+    assert data["mttr_avg_hours"] == round((22 + 132) / 2, 1)
+    assert data["sla_met_percent"] == 50
+
+
+def test_site_issues_sheet_renders_a_dashboard_title_and_kpi_cards(db, plants):
+    plant_a, _ = plants
+    today = _seed_issues(db, plant_a)
+    from openpyxl import Workbook
+    from app.issues.importer import issues_report_data, populate_issues_report_sheet
+    data = issues_report_data(db, login_user_stub("O&M Head"), plant_ids={plant_a.id}, today=today)
+    wb = Workbook()
+    ws = wb.active
+    populate_issues_report_sheet(ws, data)
+    assert "SITE ISSUES REGISTER" in ws.cell(1, 1).value
+    header_row = next(r for r in range(1, ws.max_row + 1) if ws.cell(r, 1).value == "Site Code")
+    assert [ws.cell(header_row, c).value for c in range(1, 8)] == [
+        "Site Code", "Plant Name", "Issue ID", "Issue Category", "Issue Title", "Status", "Priority",
+    ]
+    tickets = {ws.cell(r, 3).value: r for r in range(header_row + 1, ws.max_row + 1)}
+    assert "RPT-CRIT" in tickets
+    assert "Critical" in str(ws.cell(tickets["RPT-CRIT"], 7).value)
+    assert "Open" in str(ws.cell(tickets["RPT-CRIT"], 6).value)
 
 
 # ── Combined workbook / plant scope ──────────────────────────────────────

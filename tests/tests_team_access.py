@@ -132,6 +132,109 @@ def test_assignee_csv_import_accepts_plants_column(client, db):
     assert db.query(UserPlantAssignment).filter_by(user_id=target.id).count() == 0
 
 
+def _plant_by_code(client, site_code):
+    rows = client.get("/api/plants").json()
+    return next(row for row in rows if row["site_code"] == site_code)
+
+
+def test_access_edit_carries_site_engineer_register_entry_to_the_new_plant(client, db):
+    """A direct User Management -> Access plant change should sync the Security Register exactly
+    like a confirmed relocation request already does -- not leave it stale at the old plant."""
+    source = Plant(site_code="ACC01", plant_name="Source", custom_fields={
+        "security_contacts": {
+            "site_engineers": [{"name": "Asha", "mobile_no": "9876543210", "shift": "day",
+                                 "reporting_manager": "R. Mehta"}],
+            "guards": [],
+        },
+    })
+    destination = Plant(site_code="ACC02", plant_name="Destination")
+    db.add_all([source, destination]); db.commit()
+    login_user(client, db, email="head@example.com")
+    engineer = _person(db, "asha@example.com", role="Site Engineer", name="Asha")
+    db.add(UserPlantAssignment(user_id=engineer.id, plant_id=source.id, assignment_role="Site Engineer"))
+    db.commit()
+
+    r = client.put(f"/api/users/{engineer.id}/access", json={
+        "role": "Site Engineer", "plant_ids": [str(destination.id)],
+    })
+    assert r.status_code == 200, r.text
+
+    assert _plant_by_code(client, "ACC01")["custom_fields"]["security_contacts"]["site_engineers"] == []
+    arrived = _plant_by_code(client, "ACC02")["custom_fields"]["security_contacts"]["site_engineers"]
+    assert len(arrived) == 1
+    assert arrived[0]["name"] == "Asha"
+    assert arrived[0]["mobile_no"] == "9876543210"
+    assert arrived[0]["reporting_manager"] == "R. Mehta"
+
+
+def test_access_edit_away_from_site_engineer_leaves_the_register_untouched(client, db):
+    source = Plant(site_code="ACC03", plant_name="Source", custom_fields={
+        "security_contacts": {
+            "site_engineers": [{"name": "Rohit", "mobile_no": "9111111111", "shift": "day",
+                                 "reporting_manager": "Manager"}],
+            "guards": [],
+        },
+    })
+    destination = Plant(site_code="ACC04", plant_name="Destination")
+    db.add_all([source, destination]); db.commit()
+    login_user(client, db, email="head@example.com")
+    engineer = _person(db, "rohit@example.com", role="Site Engineer", name="Rohit")
+    db.add(UserPlantAssignment(user_id=engineer.id, plant_id=source.id, assignment_role="Site Engineer"))
+    db.commit()
+
+    # Promoted to Administration -- a portfolio role, so the register must not move with it.
+    r = client.put(f"/api/users/{engineer.id}/access", json={"role": "Administration", "plant_ids": []})
+    assert r.status_code == 200, r.text
+
+    assert [p["name"] for p in _plant_by_code(client, "ACC03")["custom_fields"]["security_contacts"]["site_engineers"]] == ["Rohit"]
+    assert not (_plant_by_code(client, "ACC04")["custom_fields"] or {}).get("security_contacts", {}).get("site_engineers")
+
+
+def test_access_edit_adds_a_blank_register_entry_for_a_brand_new_site_engineer(client, db):
+    plant = _plants(db, 1)[0]
+    login_user(client, db, email="head@example.com")
+    engineer = _person(db, "new-eng@example.com", role="Site Engineer", name="New Engineer")
+
+    r = client.put(f"/api/users/{engineer.id}/access", json={
+        "role": "Site Engineer", "plant_ids": [str(plant.id)],
+    })
+    assert r.status_code == 200, r.text
+
+    arrived = _plant_by_code(client, plant.site_code)["custom_fields"]["security_contacts"]["site_engineers"]
+    assert len(arrived) == 1
+    assert arrived[0]["name"] == "New Engineer"
+    assert arrived[0]["mobile_no"] == ""
+
+
+def test_access_edit_dropping_one_of_two_plants_leaves_its_register_entry_alone(client, db):
+    """Removing a plant with no corresponding addition is not a move -- the person may still be
+    at that plant in some other capacity, so the register entry is left untouched, not deleted."""
+    kept, dropped = _plants(db)
+    db.refresh(dropped)
+    dropped.custom_fields = {
+        "security_contacts": {
+            "site_engineers": [{"name": "Priya", "mobile_no": "9222222222", "shift": "night",
+                                 "reporting_manager": "Boss"}],
+            "guards": [],
+        },
+    }
+    db.add(dropped); db.commit()
+    login_user(client, db, email="head@example.com")
+    engineer = _person(db, "priya@example.com", role="Site Engineer", name="Priya")
+    db.add_all([
+        UserPlantAssignment(user_id=engineer.id, plant_id=kept.id, assignment_role="Site Engineer"),
+        UserPlantAssignment(user_id=engineer.id, plant_id=dropped.id, assignment_role="Site Engineer"),
+    ])
+    db.commit()
+
+    r = client.put(f"/api/users/{engineer.id}/access", json={
+        "role": "Site Engineer", "plant_ids": [str(kept.id)],
+    })
+    assert r.status_code == 200, r.text
+
+    assert [p["name"] for p in _plant_by_code(client, dropped.site_code)["custom_fields"]["security_contacts"]["site_engineers"]] == ["Priya"]
+
+
 def test_cannot_demote_or_deactivate_self_or_last_head(client, db):
     head = login_user(client, db, email="head@example.com")
     r = client.put(f"/api/users/{head.id}/access", json={"role": "Viewer", "plant_ids": []})
