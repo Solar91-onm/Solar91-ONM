@@ -21,7 +21,9 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import EquipmentResponsibility, Issue, Notification, Plant, PlantResponsibility, User
+from app.core.models import (EquipmentResponsibility, Issue, Notification, Plant,
+                             PlantResponsibility, RequirementTicket, User, WashingConfig,
+                             WashingDailyReport)
 from app.core.security import get_current_user, require_csrf, user_scoped_plant_ids
 from app.core.timeutil import business_today
 from app.notifications.service import notification_dto
@@ -271,6 +273,136 @@ def _actions_required(db: Session, user: User) -> list[dict]:
             out.append(_action("issue_unassigned", "Tickets without a responsible person",
                                unassigned, "amber", "health"))
     return out
+
+
+# ── Sidebar notification dots ─────────────────────────────────────────────────
+
+
+@router.get("/sidebar")
+def sidebar_counts(db: DB, user: CurrentUser):
+    """The sidebar's small status dots: one call, a handful of grouped counts.
+
+    Every count here is scoped exactly like the page its dot links to, using the same
+    ``user_scoped_plant_ids`` the pages themselves call — a plant a role cannot open is never
+    counted. Each metric is one ``GROUP BY plant_id`` aggregate (never one query per plant, never
+    a full-row fetch just to count), and the same grouped result doubles as the per-plant map
+    under ``plants`` and the portfolio total under ``overview`` (its distinct-plant count, or its
+    row count for Requirements, which counts tickets rather than plants).
+
+    Two of the design's badges are deliberately not here: Site Engineer and Security Guard
+    "awaiting verification" counts. Neither has a verification/approval status field anywhere in
+    the schema today -- Security Guard records are not even a login-backed entity -- so there is
+    nothing true to count without inventing a field, which is a product decision, not this
+    endpoint's to make.
+    """
+    from app.issues.repository import OPEN_ISSUE_STATUSES
+    from app.pmplan.tracking import PMTrackingActivity
+
+    scope = user_scoped_plant_ids(db, user)
+    empty_scope = scope is not None and not scope
+    site_code_by_id: dict = {}
+    if not empty_scope:
+        plant_stmt = select(Plant.id, Plant.site_code)
+        if scope is not None:
+            plant_stmt = plant_stmt.where(Plant.id.in_(scope))
+        site_code_by_id = dict(db.execute(plant_stmt).all())
+
+    def grouped(stmt, plant_column):
+        if empty_scope:
+            return {}
+        if scope is not None:
+            stmt = stmt.where(plant_column.in_(scope))
+        return {plant_id: int(count) for plant_id, count in db.execute(
+            stmt.group_by(plant_column)).all() if count}
+
+    # Module Cleaning: plants with a washing report submitted and still "Pending" review —
+    # never a draft (drafts are not stored as a report row until submitted) and never a
+    # decided one ("Confirmed"/"Rejected" are excluded by matching this exact value only).
+    washing_stmt = select(WashingDailyReport.plant_id, func.count()).where(
+        WashingDailyReport.review_status == "Pending")
+    if user.role == "Assignee":
+        owned_washing = select(WashingConfig.plant_id).where(WashingConfig.assigned_user_id == user.id)
+        washing_stmt = washing_stmt.where(WashingDailyReport.plant_id.in_(owned_washing))
+    washing_by_plant = grouped(washing_stmt, WashingDailyReport.plant_id)
+
+    # Preventive Maintenance: plants with an activity submitted and awaiting O&M approval.
+    # "Pending approval" is the one stored value for that state — "Scheduled" (not yet due or
+    # submitted) and "Overdue" (a derived label, never stored) are both excluded by construction.
+    pm_stmt = select(PMTrackingActivity.plant_id, func.count()).where(
+        PMTrackingActivity.status == "Pending approval")
+    if user.role == "Assignee":
+        # The Assignee's own PM ownership only (PlantResponsibility). The fuller equipment-level
+        # fallback _actions_required() uses for "is this checklist actually theirs to clear" is
+        # not replicated here — a sidebar dot errs toward showing a plant, not hiding one.
+        owned_pm = select(PlantResponsibility.plant_id).where(
+            PlantResponsibility.area == "pm", PlantResponsibility.assigned_user_id == user.id)
+        pm_stmt = pm_stmt.where(PMTrackingActivity.plant_id.in_(owned_pm))
+    pm_by_plant = grouped(pm_stmt, PMTrackingActivity.plant_id)
+
+    # Site Issues: open tickets, excluding the Inverter/String verticals, which get their own
+    # counters below and must never be double-counted into the general figure.
+    issue_stmt = select(Issue.plant_id, func.count()).where(
+        Issue.deleted_at.is_(None), Issue.status.in_(OPEN_ISSUE_STATUSES),
+        or_(Issue.vertical.is_(None), func.lower(Issue.vertical).notin_(("inverter", "string"))))
+    if user.role == "Assignee":
+        issue_stmt = issue_stmt.where(Issue.assigned_to == user.id)
+    issues_by_plant = grouped(issue_stmt, Issue.plant_id)
+
+    # Inverter breakdowns: same definition as the Health tile's equipment-summary endpoint —
+    # only tickets raised with the equipment NOT running count; a fault on a running inverter
+    # does not. Strings have no "running with a fault" state, so every open String ticket counts.
+    inverter_stmt = select(Issue.plant_id, func.count()).where(
+        Issue.deleted_at.is_(None), Issue.status.in_(OPEN_ISSUE_STATUSES),
+        func.lower(Issue.vertical) == "inverter", Issue.equipment_running.is_(False))
+    if user.role == "Assignee":
+        inverter_stmt = inverter_stmt.where(Issue.assigned_to == user.id)
+    inverter_by_plant = grouped(inverter_stmt, Issue.plant_id)
+
+    string_stmt = select(Issue.plant_id, func.count()).where(
+        Issue.deleted_at.is_(None), Issue.status.in_(OPEN_ISSUE_STATUSES),
+        func.lower(Issue.vertical) == "string")
+    if user.role == "Assignee":
+        string_stmt = string_stmt.where(Issue.assigned_to == user.id)
+    string_by_plant = grouped(string_stmt, Issue.plant_id)
+
+    # Requirements: open tickets, counted individually (not by distinct plant, per the design --
+    # unlike Module Cleaning and PM, which count plants awaiting a decision).
+    requirements_open = 0
+    if not empty_scope:
+        req_stmt = select(func.count()).select_from(RequirementTicket).where(
+            RequirementTicket.status == "Open")
+        if scope is not None:
+            req_stmt = req_stmt.where(RequirementTicket.plant_id.in_(scope))
+        requirements_open = int(db.scalar(req_stmt) or 0)
+
+    attention_ids = (set(washing_by_plant) | set(pm_by_plant) | set(issues_by_plant)
+                     | set(inverter_by_plant) | set(string_by_plant))
+    by_site_code = {
+        site_code_by_id[plant_id]: {
+            "washing": washing_by_plant.get(plant_id, 0),
+            "pm": pm_by_plant.get(plant_id, 0),
+            "issues": issues_by_plant.get(plant_id, 0),
+            "inverter": inverter_by_plant.get(plant_id, 0),
+            "string": string_by_plant.get(plant_id, 0),
+        }
+        for plant_id in attention_ids if plant_id in site_code_by_id
+    }
+
+    return {
+        "as_of": datetime.now(timezone.utc),
+        "overview": {
+            "washing_pending_plants": len(washing_by_plant),
+            "pm_pending_plants": len(pm_by_plant),
+            "open_site_issues": sum(issues_by_plant.values()),
+            "inverter_breakdowns": sum(inverter_by_plant.values()),
+            "string_breakdowns": sum(string_by_plant.values()),
+            "requirements_open": requirements_open,
+        },
+        "plants": {
+            "attention_count": len(by_site_code),
+            "by_site_code": by_site_code,
+        },
+    }
 
 
 @router.get("/plants")

@@ -1461,19 +1461,29 @@
                 " " + current[0].toFixed(2) + "," + current[1].toFixed(2);
       }
       const last = xy[xy.length - 1];
-      // An invisible hover column per point with a native SVG tooltip: the drawn line, fill and
-      // end dot never change, the date only shows while the pointer is over a point.
+      // An invisible hover column per point, read by the delegated listeners in wireInteractions()
+      // to drive the custom ep-generation__tooltip element (see showGenerationTooltip). The date
+      // and value are also kept in aria-label so the point still has an accessible name without
+      // a native <title> bubble. point.date is a calendar day with no time of day, so the label
+      // is DD/MM/YYYY only — inventing a time of day here would misrepresent the stored record.
       const colWidth = points.length > 1 ? W / (points.length - 1) : W;
       const hoverAreas = points.map((point, index) => {
         if (!point.date) return "";
         const x = xy[index][0];
         const left = Math.max(0, x - colWidth / 2);
         const right = Math.min(BOX, x + colWidth / 2);
-        const dateLabel = dateValue(point.date)
-          ? dateValue(point.date).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
+        const parsed = dateValue(point.date);
+        const dateLabel = parsed
+          ? String(parsed.getDate()).padStart(2, "0") + "/" +
+            String(parsed.getMonth() + 1).padStart(2, "0") + "/" + parsed.getFullYear()
           : point.date;
         const valueLabel = kilowattText(point.value) + " " + (generation.unit || "kWh");
-        return `<rect class="ep-generation__hover" x="${left.toFixed(2)}" y="0" width="${(right - left).toFixed(2)}" height="${H}" fill="transparent"><title>${fmt.escape(dateLabel + " · " + valueLabel)}</title></rect>`;
+        const xPct = (xy[index][0] / BOX * 100).toFixed(2);
+        const yPct = (xy[index][1] / H * 100).toFixed(2);
+        return `<rect class="ep-generation__hover" data-x-pct="${xPct}" data-y-pct="${yPct}" ` +
+          `data-date-label="${fmt.escape(dateLabel)}" data-value-label="${fmt.escape(valueLabel)}" ` +
+          `x="${left.toFixed(2)}" y="0" width="${(right - left).toFixed(2)}" height="${H}" fill="transparent" ` +
+          `aria-label="${fmt.escape(dateLabel + " · " + valueLabel)}"></rect>`;
       }).join("");
       return `<div class="ep-generation__chart">
         <svg viewBox="0 0 ${BOX} ${H}" preserveAspectRatio="none" role="img"
@@ -1488,7 +1498,8 @@
         </svg>
         <span class="ep-generation__dot" aria-hidden="true" style="left:${
           (last[0] / BOX * 100).toFixed(2)}%;top:${(last[1] / H * 100).toFixed(2)}%"></span>
-      </div>`;
+      </div>
+      <div class="ep-generation__tooltip" data-ep-generation-tooltip aria-hidden="true"></div>`;
     };
 
     // Footer line under a tile, worded from the figures already shown on it.
@@ -1592,6 +1603,47 @@
       ${c.placeholder ? "</div>" : "</button>"}
       ${wrapClosing}`;
     }).join("");
+  }
+
+  /**
+   * The Generation sparkline's hover/tap tooltip. The hover rects carry the point's position as
+   * a percentage of the chart's own box (data-x-pct/data-y-pct), matching how the end-of-line dot
+   * is placed, so the tooltip tracks the exact plotted point regardless of how wide the tile is.
+   * It is appended next to the chart rather than inside it, because the chart clips to its own
+   * rounded corners (overflow: hidden) and would cut the tooltip off.
+   */
+  function showGenerationTooltip(rect) {
+    const chart = rect.closest(".ep-generation__chart");
+    const tile = rect.closest(".ep-metric--placeholder");
+    const tooltip = tile && tile.querySelector("[data-ep-generation-tooltip]");
+    if (!chart || !tooltip) return;
+    const xPct = parseFloat(rect.getAttribute("data-x-pct"));
+    const yPct = parseFloat(rect.getAttribute("data-y-pct"));
+    if (Number.isNaN(xPct) || Number.isNaN(yPct)) return;
+    const dateLabel = rect.getAttribute("data-date-label") || "";
+    const valueLabel = rect.getAttribute("data-value-label") || "";
+    tooltip.innerHTML =
+      `<span class="ep-generation__tooltip-date">${dateLabel}</span>` +
+      `<span class="ep-generation__tooltip-value"><span class="ep-generation__tooltip-dot" aria-hidden="true"></span>${valueLabel}</span>`;
+
+    const chartRect = chart.getBoundingClientRect();
+    const tileRect = tile.getBoundingClientRect();
+    const pointX = chartRect.left + (xPct / 100) * chartRect.width - tileRect.left;
+    const pointY = chartRect.top + (yPct / 100) * chartRect.height - tileRect.top;
+    // Clamped so the box never overhangs the tile's own left or right edge — the chart already
+    // spans the tile's full width, so this is also the chart's horizontal boundary.
+    tooltip.style.top = pointY + "px";
+    tooltip.style.left = pointX + "px";
+    tooltip.classList.add("is-visible");
+    const half = tooltip.offsetWidth / 2;
+    const minLeft = half + 4;
+    const maxLeft = Math.max(minLeft, tileRect.width - half - 4);
+    tooltip.style.left = Math.min(Math.max(pointX, minLeft), maxLeft) + "px";
+  }
+
+  function hideGenerationTooltip() {
+    document.querySelectorAll("[data-ep-generation-tooltip].is-visible")
+      .forEach((tooltip) => tooltip.classList.remove("is-visible"));
   }
 
   // The Overview's six panel renderers (Plant Health, PM compliance, Cleaning compliance,
@@ -1740,6 +1792,25 @@
         ev.preventDefault();
         openMetricDestination(card);
       });
+
+      // The Generation sparkline's tooltip. pointermove covers both mouse hover and a finger
+      // dragging across the chart; pointerdown shows it immediately on a plain tap, which would
+      // otherwise land and lift without ever firing a move. It only hides on pointerup for touch
+      // — lifting a mouse button mid-hover should not dismiss it.
+      metrics.addEventListener("pointermove", (ev) => {
+        const hit = ev.target.closest(".ep-generation__hover");
+        if (hit) showGenerationTooltip(hit);
+        else if (!ev.target.closest(".ep-generation__chart")) hideGenerationTooltip();
+      });
+      metrics.addEventListener("pointerdown", (ev) => {
+        const hit = ev.target.closest(".ep-generation__hover");
+        if (hit) showGenerationTooltip(hit);
+      });
+      metrics.addEventListener("pointerup", (ev) => {
+        if (ev.pointerType === "touch") hideGenerationTooltip();
+      });
+      metrics.addEventListener("pointercancel", hideGenerationTooltip);
+      metrics.addEventListener("pointerleave", hideGenerationTooltip);
     }
 
   }

@@ -1804,6 +1804,25 @@
     return !!report && report.post_cycle === true && report.is_extra !== true;
   }
 
+  /** A regular (non-extra) report that was Rejected and then resubmitted leaves its old row in
+   *  place: `_assert_single_sheet_report_date` on the server only blocks a second Pending or
+   *  Confirmed report for a date, not a second Rejected one, so resubmission is a new row, not an
+   *  edit of the old one. Once a Pending or Confirmed report exists for a date, its superseded
+   *  Rejected sibling must stop rendering as its own chip -- exactly as the cycle-grade summary
+   *  already treats a Rejected row as superseded. Legitimate extra-cleaning entries are untouched:
+   *  several of those can genuinely coexist on one date. */
+  function dropSupersededRejectedEvents(events) {
+    var activeReportDates = {};
+    events.forEach(function (event) {
+      if (!event.isExtra && (event.reviewStatus === "Pending" || event.reviewStatus === "Confirmed")) {
+        activeReportDates[event.date] = true;
+      }
+    });
+    return events.filter(function (event) {
+      return event.isExtra || event.reviewStatus !== "Rejected" || !activeReportDates[event.date];
+    });
+  }
+
   function tableNumbersOf(report) {
     return extras().tableNumbersOf(report);
   }
@@ -3187,6 +3206,7 @@
             kind: "report"
           });
         });
+        events = dropSupersededRejectedEvents(events);
         events.sort(function (a, b) {
           return a.date.localeCompare(b.date) || a.title.localeCompare(b.title);
         });

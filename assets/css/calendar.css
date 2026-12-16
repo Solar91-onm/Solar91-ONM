@@ -2343,15 +2343,21 @@
 /* The photo evidence panel: Site Photos (2 Before, 3 After) beside Cleaning Staff Photos
    (1 Entry, 1 Exit), inside one card. Two columns while there is room for them; one column,
    stacked in the same order, when there is not. The slots themselves are unchanged. */
-.ep-calendar__photo-panel { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); gap: 10px; margin-top: 8px; }
+/* Both tracks are flexible (fr), not content-sized (auto): a flexible track takes its share of
+   the row's own width and ignores how wide its content would like to be, so a long nowrap line
+   on the Staff side (the "Captured · name · date" caption) can never balloon that column and
+   squeeze Site Photos down to nothing -- which is what an `auto` max track did here before. */
+.ep-calendar__photo-panel { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 10px; margin-top: 8px; }
 .ep-calendar__photo-group { min-width: 0; padding: 8px 10px 10px; border: 1px solid var(--ep-border-soft); border-radius: var(--ep-radius-md, 8px); background: var(--ep-bg, #fff); }
 .ep-calendar__photo-group--staff { background: linear-gradient(180deg, var(--ep-bg-muted, #f7f8f7) 0%, var(--ep-bg, #fff) 46%); }
 .ep-calendar__photo-group-head { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; padding-bottom: 6px; border-bottom: 1px solid var(--ep-border-soft); color: var(--ep-text); font-size: var(--ep-fs-sm); font-weight: 700; }
 .ep-calendar__photo-group-head span { display: grid; place-items: center; width: 22px; height: 22px; border-radius: var(--ep-radius-sm); background: var(--ep-bg-muted, #f1f6f2); color: var(--ep-accent-strong, #007a0d); }
 .ep-calendar__photo-group-head svg { width: 15px; height: 15px; }
 .ep-calendar__photo-row > strong small { display: block; margin-top: 1px; color: var(--ep-text-faint); font-size: var(--ep-fs-micro, 10px); font-weight: 500; }
-/* Entry and Exit sit side by side: one photograph each, so the two rows read as a pair. */
-.ep-calendar__photo-rows--staff { grid-template-columns: repeat(2, minmax(0, auto)); justify-content: start; gap: 10px; }
+/* Entry and Exit sit side by side: one photograph each, so the two rows read as a pair. `fr`,
+   not `auto`, for the same reason as .ep-calendar__photo-panel above -- an `auto` column sizes
+   to its nowrap caption's full width, which is wider than the 92px thumbnail actually needs. */
+.ep-calendar__photo-rows--staff { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .ep-calendar__photo-rows--staff .ep-calendar__photo-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .ep-calendar__photo-rows--staff .ep-calendar__photo-row > strong { padding-top: 0; }
 @media (max-width: 900px) {

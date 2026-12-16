@@ -369,6 +369,41 @@
     renderPlantList(document.querySelector("[data-plant-search]")?.value || "");
   }
 
+  var plantNotify = {};
+
+  function setPlantNotifications(bySiteCode) {
+    plantNotify = bySiteCode || {};
+    renderPlantList(document.querySelector("[data-plant-search]")?.value || "");
+  }
+
+  function plantNotifyHTML(siteCode, pageId) {
+    var entry = plantNotify[siteCode];
+    if (!entry) return "";
+    var count = 0;
+    var tone = "amber";
+    var parts = [];
+    if (pageId === "details") {
+      count = (Number(entry.issues) || 0) + (Number(entry.inverter) || 0) + (Number(entry.string) || 0);
+      tone = (entry.inverter || entry.string) ? "red" : "amber";
+      if (entry.issues) parts.push(entry.issues + " open site " + (entry.issues === 1 ? "issue" : "issues"));
+      if (entry.inverter) parts.push(entry.inverter + " inverter " + (entry.inverter === 1 ? "breakdown" : "breakdowns"));
+      if (entry.string) parts.push(entry.string + " string " + (entry.string === 1 ? "breakdown" : "breakdowns"));
+    } else if (pageId === "pm") {
+      count = Number(entry.pm) || 0;
+      parts.push(count + " PM " + (count === 1 ? "activity" : "activities") + " awaiting approval");
+    } else if (pageId === "washing") {
+      count = Number(entry.washing) || 0;
+      parts.push(count + " Module Cleaning " + (count === 1 ? "report" : "reports") + " awaiting approval");
+    }
+    if (!count) return "";
+    var label = parts.join(", ");
+    return '<span class="ep-nav-notify ep-nav-notify--' + tone + '" data-nav-notify-plant' +
+      ' title="' + global.Solar91PortalFormat.escape(label) + '"' +
+      ' aria-label="' + global.Solar91PortalFormat.escape(label) + '">' +
+      '<span class="ep-nav-notify__dot" aria-hidden="true"></span>' +
+      '<span class="ep-nav-notify__count">' + count + '</span></span>';
+  }
+
   function renderPlantList(searchTerm) {
     var container = document.querySelector("[data-plant-nav-list]");
     if (!container) return;
@@ -419,6 +454,7 @@
                        (page.id !== "details" || navState.selectedDetailSection === "details");
         var item = '<button class="ep-nav-item ep-nav-item--sub' + (isActive ? ' is-active' : '') + '" type="button" data-nav="' + navId + '">' +
           '<span class="ep-nav-item__label">' + page.label + '</span>' +
+          plantNotifyHTML(siteCode, page.id) +
         '</button>';
         if (page.id === "details" && canShowPlantDetailSections()) {
           if (!selectedDetailSubpage) {
@@ -1227,7 +1263,7 @@
     });
 
     document.querySelectorAll('[data-nav-group="views"] [data-nav]').forEach(function (btn) {
-      btn.addEventListener("click", function () {
+      btn.addEventListener("click", function (ev) {
         var nav = btn.getAttribute("data-nav");
         if (nav.indexOf("view:") === 0) {
           var parts = nav.substring(5).split(":");
@@ -1238,6 +1274,7 @@
               DETAIL_SECTIONS.some(function (item) { return item.id === parts[1]; })) {
             setDetailsOpen("view", true);
           }
+          if (global.Solar91SidebarNotify) global.Solar91SidebarNotify.applyPrefillForClick(ev.target, parts[0]);
           selectView(parts[0], null, parts[1]);
         }
       });
@@ -1329,6 +1366,7 @@
     closePMCalendar: closePMCalendar,
     refresh: refresh,
     setPlantAlerts: setPlantAlerts,
+    setPlantNotifications: setPlantNotifications,
     getState: function () { return navState; }
   };
 }(window));

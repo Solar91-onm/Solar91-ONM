@@ -4208,7 +4208,7 @@ def test_dashboard_tiles_are_buttons_with_state_coloured_figures_and_meters():
     # And the tile shows it is clickable.
     assert "ep-metric__chevron" in overview
     assert ".ep-metric:hover { transform: translateY(-2px);" in styles
-    assert ".ep-metric--placeholder { cursor: default; }" in styles
+    assert ".ep-metric--placeholder { cursor: default; position: relative; }" in styles
     assert ".ep-generation__stat + .ep-generation__stat" in styles
 
 

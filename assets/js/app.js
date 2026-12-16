@@ -209,8 +209,9 @@
     // session. It is fetched as a module rather than shipped in the shell, so the first paint
     // carries no extra bytes; the bell's markup is already in the top bar either way.
     if (global.Solar91Modules) {
-      global.Solar91Modules.load(["notifications"]).then(function () {
+      global.Solar91Modules.load(["notifications", "sidebar-notifications"]).then(function () {
         if (global.Solar91PortalNotifications) global.Solar91PortalNotifications.init();
+        if (global.Solar91SidebarNotify) global.Solar91SidebarNotify.init();
       }).catch(function () { /* the portal works without the bell; nothing else depends on it */ });
     }
 

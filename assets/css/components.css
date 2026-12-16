@@ -170,7 +170,7 @@
 }
 .ep-metric:hover { transform: translateY(-2px); box-shadow: var(--ep-shadow-md); border-color: var(--ep-border-strong); }
 .ep-metric:hover .ep-metric__chevron { color: var(--ep-accent); }
-.ep-metric--placeholder { cursor: default; }
+.ep-metric--placeholder { cursor: default; position: relative; }
 .ep-metric--placeholder:hover { transform: none; box-shadow: var(--ep-shadow-sm); border-color: var(--ep-border); }
 .ep-metric:focus-visible {
   outline: 2px solid var(--ep-accent);
@@ -422,6 +422,65 @@
   border-radius: 50%;
   background: var(--ep-accent);
   box-shadow: 0 0 0 2px var(--ep-bg);
+}
+
+/* The hover/tap tooltip for the Generation sparkline. It is a sibling of .ep-generation__chart,
+   not a child, because the chart clips to its own rounded bottom corners (overflow: hidden) and
+   would slice the tooltip off; positioning is in JS (showGenerationTooltip, overview.js), which
+   places it in the coordinate space of this shared .ep-metric--placeholder ancestor. */
+.ep-generation__tooltip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 12px 8px;
+  width: max-content;
+  background: #EAF5ED;
+  border: 1px solid #B8DCC5;
+  border-radius: 13px;
+  box-shadow: 0 6px 16px rgba(20, 92, 54, 0.16);
+  color: #145C36;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(-50%, calc(-100% - 12px));
+  transition: opacity 140ms ease;
+  white-space: nowrap;
+}
+.ep-generation__tooltip.is-visible { opacity: 1; visibility: visible; }
+.ep-generation__tooltip::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  width: 9px;
+  height: 9px;
+  margin: -5px 0 0 -5px;
+  background: #EAF5ED;
+  border-right: 1px solid #B8DCC5;
+  border-bottom: 1px solid #B8DCC5;
+  transform: rotate(45deg);
+}
+.ep-generation__tooltip-date { font-size: 12px; line-height: 1.3; color: #145C36; opacity: 0.8; }
+.ep-generation__tooltip-value {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #145C36;
+}
+.ep-generation__tooltip-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #28A66A;
 }
 
 /* Meter: the tile's own number, as a track with block-level fills. */
@@ -1378,6 +1437,58 @@
   background: #0E1512;
   color: #FFFFFF;
 }
+
+/* Sidebar notification dots: a 6-7px coloured dot plus a small number, never a pill/capsule
+   background -- the row itself carries the only background change, on hover or when active.
+   margin-left: auto sits it at the row's right edge, before any trailing chevron. */
+.ep-nav-notify {
+  margin-left: auto;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--ep-fs-mini);
+  font-weight: 600;
+  line-height: 1;
+}
+.ep-nav-notify[hidden] { display: none !important; }
+.ep-nav-notify__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.ep-nav-notify--amber   .ep-nav-notify__dot { background: #d97706; }
+.ep-nav-notify--amber   .ep-nav-notify__count { color: #b45309; }
+.ep-nav-notify--orange  .ep-nav-notify__dot { background: #ea580c; }
+.ep-nav-notify--orange  .ep-nav-notify__count { color: #c2410c; }
+.ep-nav-notify--red     .ep-nav-notify__dot { background: #dc2626; }
+.ep-nav-notify--red     .ep-nav-notify__count { color: #b91c1c; }
+.ep-nav-notify--crimson .ep-nav-notify__dot { background: #9f1239; }
+.ep-nav-notify--crimson .ep-nav-notify__count { color: #9f1239; }
+/* On a dark `.is-active` row the tone colour alone would lose contrast against #0E1512. */
+.ep-nav-item.is-active .ep-nav-notify__count,
+.ep-nav-item--sub.is-active .ep-nav-notify__count { color: #FFFFFF; }
+
+/* Health carries three separate, never-combined counters side by side. */
+.ep-nav-notify-group {
+  margin-left: auto;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ep-nav-notify-group .ep-nav-notify { margin-left: 0; }
+
+/* The Plants group toggle already has a trailing chevron with its own margin-left: auto --
+   only one flex item in a row can claim that, so the notify dot takes it and the chevron
+   gets a fixed gap instead of competing for the same auto margin. */
+.ep-nav-group__toggle .ep-nav-notify + .ep-nav-group__chevron { margin-left: 8px; }
+
+/* Per-plant rows: one combined dot+count per expanded sub-page row, set by
+   navigation.js's plantNotifyHTML(), distinct from the collapsed row's single
+   .ep-nav-plant__alert pulsing dot above. */
+.ep-nav-item--sub .ep-nav-notify[data-nav-notify-plant] { margin-left: auto; }
 
 /* Placeholder page for future navigation items */
 .ep-placeholder {

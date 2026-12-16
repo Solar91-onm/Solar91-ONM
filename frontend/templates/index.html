@@ -146,12 +146,34 @@
                  CSS now that the sidebar is the only way to switch between them. -->
             <button class="ep-nav-item ep-nav-item--sub" type="button" data-nav="view:details:health">
               <span class="ep-nav-item__label">Health</span>
+              <span class="ep-nav-notify-group">
+                <span class="ep-nav-notify ep-nav-notify--amber" data-nav-notify="health_issues" hidden>
+                  <span class="ep-nav-notify__dot" aria-hidden="true"></span>
+                  <span class="ep-nav-notify__count">0</span>
+                </span>
+                <span class="ep-nav-notify ep-nav-notify--red" data-nav-notify="health_inverter" hidden>
+                  <span class="ep-nav-notify__dot" aria-hidden="true"></span>
+                  <span class="ep-nav-notify__count">0</span>
+                </span>
+                <span class="ep-nav-notify ep-nav-notify--crimson" data-nav-notify="health_string" hidden>
+                  <span class="ep-nav-notify__dot" aria-hidden="true"></span>
+                  <span class="ep-nav-notify__count">0</span>
+                </span>
+              </span>
             </button>
             <button class="ep-nav-item ep-nav-item--sub" type="button" data-nav="view:pm">
               <span class="ep-nav-item__label">Preventive Maintenance</span>
+              <span class="ep-nav-notify ep-nav-notify--amber" data-nav-notify="pm_pending" hidden>
+                <span class="ep-nav-notify__dot" aria-hidden="true"></span>
+                <span class="ep-nav-notify__count">0</span>
+              </span>
             </button>
             <button class="ep-nav-item ep-nav-item--sub" type="button" data-nav="view:washing">
               <span class="ep-nav-item__label">Module Cleaning</span>
+              <span class="ep-nav-notify ep-nav-notify--amber" data-nav-notify="washing_pending" hidden>
+                <span class="ep-nav-notify__dot" aria-hidden="true"></span>
+                <span class="ep-nav-notify__count">0</span>
+              </span>
             </button>
             <button class="ep-nav-item ep-nav-item--sub" type="button" data-nav="view:movable-assets">
   <span class="ep-nav-item__label">Movable Assets</span>
@@ -168,6 +190,10 @@
               <path d="M9 10a3 3 0 0 1 6 0"></path>
             </svg>
             <span class="ep-nav-item__label">Plants</span>
+            <span class="ep-nav-notify ep-nav-notify--amber" data-nav-notify="plants_attention" hidden>
+              <span class="ep-nav-notify__dot" aria-hidden="true"></span>
+              <span class="ep-nav-notify__count">0</span>
+            </span>
             <svg class="ep-nav-group__chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="m6 9 6 6 6-6"></path>
             </svg>
@@ -198,6 +224,10 @@
             <path d="M3 6h.01M3 12h.01M3 18h.01"></path>
           </svg>
           <span class="ep-nav-item__label">Requirements</span>
+          <span class="ep-nav-notify ep-nav-notify--amber" data-nav-notify="requirements_open" hidden>
+            <span class="ep-nav-notify__dot" aria-hidden="true"></span>
+            <span class="ep-nav-notify__count">0</span>
+          </span>
         </button>
       </div>
 
@@ -561,6 +591,7 @@ window.S91_CONFIG = JSON.parse(document.getElementById("s91-config").textContent
   "pm-overview": "/assets/js/pm-overview.js",
   "pm-tracking": "/assets/js/pm-tracking.js",
   "notifications": "/assets/js/notifications.js",
+  "sidebar-notifications": "/assets/js/sidebar-notifications.js",
   "welcome-splash": "/assets/js/welcome-splash.js",
   "pm-cycle-plans": "/assets/js/pm-cycle-plans.js",
   "photo-evidence": "/assets/js/photo-evidence.js",
