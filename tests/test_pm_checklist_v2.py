@@ -567,3 +567,182 @@ def test_manage_schedule_from_plant_calendar_opens_locked_to_that_plant(chromium
         dialog.locator('strong',has_text='Plant One').wait_for()
         assert not errors,errors
     finally:page.close()
+
+
+def _schedule_editor_page(chromium,*,protected,refused,rule_day=5,day=5):
+    """The schedule editor open on one plant whose only item may be protected or drifted."""
+    page=chromium.new_page(viewport={'width':1000,'height':900})
+    page.set_default_timeout(5000)
+    page.set_content('<main id="host"></main>')
+    for css in ('tokens.css','pm-tracking.css'):
+        page.add_style_tag(path=str(ROOT/'assets/css'/css))
+    page.evaluate('''([protectedItem,refusedRows,ruleDay,activityDay]) => {
+      window.Solar91PortalFormat={escape:v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')};
+      window.Solar91PortalNav={getState:()=>({activeView:'view-sub',selectedViewPage:'pm',pmCalendarOpen:false})};
+      window.calls=[];
+      window.body={month:'2026-12',today:'2026-12-16',role:'O&M Head',categories:['Inverter'],covered:['Inverter'],
+        plants:[{id:'p1',site_code:'P1',name:'Plant One',configured:true}],activities:[],legacy:[]};
+      window.Solar91PortalAPI={request:(url,opt)=>{
+        calls.push({url,opt:opt||{}});
+        if(url==='/api/pm-plan/schedules')return Promise.resolve([{site_code:'P1',name:'Plant One'}]);
+        if(url.endsWith('/preview'))return Promise.resolve({months:['2026-12'],changes:[],rule_changes:[],
+          refused:refusedRows,scope:'future',token:'tok'});
+        if(url.startsWith('/api/pm-plan/schedules/P1'))return Promise.resolve({site_code:'P1',name:'Plant One',
+          inverter_count:1,exists:true,month_generated:true,
+          items:[{equipment:'Inverter',inverter_no:1,rule_day:ruleDay,day:activityDay,
+          protected:protectedItem,equipment_id:'INV 1'}],start_month:'2026-12',effective_month:'2026-12'});
+        if(url.includes('/tracking'))return Promise.resolve(body);
+        return Promise.resolve({});
+      }};
+    }''',[protected,refused,rule_day,day])
+    page.add_script_tag(path=str(ROOT/'assets/js/pm-tracking.js'))
+    page.evaluate("Solar91PMTracking.show(document.getElementById('host'),{initialMonth:'2026-12'})")
+    page.get_by_role('button',name='Manage PM schedule').click()
+    dialog=page.locator('dialog.s91pm-editor')
+    dialog.wait_for()
+    # Opened from the portfolio overview, so no plant is pre-selected: choose one, which is what
+    # triggers the model load the assertions below read.
+    dialog.locator('[data-ed="plant"]').select_option('P1')
+    page.wait_for_function("calls.some(c=>c.url.startsWith('/api/pm-plan/schedules/P1'))")
+    dialog.locator('strong',has_text='Plant One').wait_for()
+    return page,dialog
+
+
+def test_the_editor_opens_on_this_month_so_a_save_lands_on_the_month_on_screen(chromium):
+    """PM is managed one month at a time; a change should affect the month being looked at."""
+    page,dialog=_schedule_editor_page(chromium,protected=False,refused=[],rule_day=16,day=15)
+    try:
+        assert dialog.locator('[data-ed="scope"]').input_value()=='month'
+        # It edits the activity the calendar shows, not the recurring rule.
+        assert dialog.locator('[data-ed-item="0"]').input_value()=='15'
+    finally:page.close()
+
+
+def test_a_plant_with_no_schedule_yet_still_opens_recurring_because_create_requires_it(chromium):
+    """The server refuses "this month only" for a first-time create, so the editor must not ask."""
+    page=chromium.new_page(viewport={'width':1000,'height':900})
+    page.set_default_timeout(5000)
+    try:
+        page.set_content('<main id="host"></main>')
+        for css in ('tokens.css','pm-tracking.css'):
+            page.add_style_tag(path=str(ROOT/'assets/css'/css))
+        page.evaluate('''() => {
+          window.Solar91PortalFormat={escape:v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')};
+          window.Solar91PortalNav={getState:()=>({activeView:'view-sub',selectedViewPage:'pm',pmCalendarOpen:false})};
+          window.body={month:'2026-12',today:'2026-12-16',role:'O&M Head',categories:['Inverter'],covered:['Inverter'],
+            plants:[{id:'p1',site_code:'P1',name:'Plant One',configured:true}],activities:[],legacy:[]};
+          window.Solar91PortalAPI={request:url=>{
+            if(url==='/api/pm-plan/schedules')return Promise.resolve([{site_code:'P1',name:'Plant One'}]);
+            if(url.startsWith('/api/pm-plan/schedules/P1'))return Promise.resolve({site_code:'P1',name:'Plant One',
+              inverter_count:1,exists:false,month_generated:false,
+              items:[{equipment:'Inverter',inverter_no:1,rule_day:null,day:null,protected:false,equipment_id:'INV 1'}],
+              start_month:'2026-12',effective_month:'2026-12'});
+            if(url.includes('/tracking'))return Promise.resolve(body);
+            return Promise.resolve({});
+          }};
+        }''')
+        page.add_script_tag(path=str(ROOT/'assets/js/pm-tracking.js'))
+        page.evaluate("Solar91PMTracking.show(document.getElementById('host'),{initialMonth:'2026-12'})")
+        page.get_by_role('button',name='Manage PM schedule').click()
+        dialog=page.locator('dialog.s91pm-editor')
+        dialog.wait_for()
+        dialog.locator('[data-ed="plant"]').select_option('P1')
+        dialog.locator('strong',has_text='Plant One').wait_for()
+        # No scope control is offered at all for a plant with no rules yet: there is nothing to
+        # choose between, and the one valid mode is the recurring create.
+        assert dialog.locator('[data-ed="scope"]').count()==0
+        assert 'Create recurring schedule' in dialog.inner_text()
+    finally:page.close()
+
+
+def test_a_protected_activity_says_which_scope_can_actually_move_it(chromium):
+    """The server refuses to move a protected activity in either scope, so the editor says so.
+
+    "This month only" is the whole request, so the control is disabled. "From now on" still
+    changes the recurring rule for later months, so it stays editable -- but it must not let
+    anyone believe this month's activity is moving too.
+    """
+    page,dialog=_schedule_editor_page(chromium,protected=True,refused=[])
+    try:
+        day=dialog.locator('[data-ed-item="0"]')
+        # The editor opens on this month, where a protected activity simply cannot be moved.
+        assert dialog.locator('[data-ed="scope"]').input_value()=='month'
+        assert day.is_disabled()
+        assert 'cannot be moved' in dialog.locator('.s91pm-editor-items label').first.text_content()
+
+        # "From now on" is still worth offering: the recurring rule can change even though this
+        # month's activity will not follow it.
+        dialog.locator('[data-ed="scope"]').select_option('future')
+        assert not day.is_disabled()
+        label=dialog.locator('.s91pm-editor-items label').first
+        assert 'applies from next month' in label.text_content()
+        assert 'this month' in label.text_content()
+    finally:page.close()
+
+
+def test_an_unprotected_activity_carries_no_protection_note_and_stays_editable(chromium):
+    page,dialog=_schedule_editor_page(chromium,protected=False,refused=[])
+    try:
+        day=dialog.locator('[data-ed-item="0"]')
+        assert not day.is_disabled()
+        assert 'Protected' not in dialog.locator('.s91pm-editor-items label').first.text_content()
+        dialog.locator('[data-ed="scope"]').select_option('month')
+        assert not day.is_disabled()
+    finally:page.close()
+
+
+def test_the_editor_admits_when_the_rule_day_and_this_months_activity_disagree(chromium):
+    """"From now on" edits the recurring rule, not this month's activity.
+
+    After a save that moved the rule but could not move the activity, the editor shows the rule
+    (Day 16) while the plant calendar shows the activity (Dec 15). Nothing used to say the two
+    had diverged, so the editor looked like it had saved and the calendar looked broken.
+    """
+    page,dialog=_schedule_editor_page(chromium,protected=False,refused=[],rule_day=16,day=15)
+    try:
+        day=dialog.locator('[data-ed-item="0"]')
+        # The editor opens on this month, so it shows the date the plant calendar shows: Dec 15.
+        # There is nothing to warn about, because this scope edits exactly that activity.
+        assert day.input_value()=='15'
+        assert dialog.locator('.s91pm-editor-drift').count()==0
+
+        # Switch to the recurring rule and the two numbers part company -- say so, naming the
+        # real date, instead of silently showing 16 while the calendar shows 15.
+        dialog.locator('[data-ed="scope"]').select_option('future')
+        assert day.input_value()=='16'
+        drift=dialog.locator('.s91pm-editor-drift')
+        assert drift.count()==1
+        text=drift.text_content()
+        assert '15' in text and 'still on' in text
+        assert 'applies from next month' in text
+        # The grid beside it is drawn from the same rule value, so it says what it is showing.
+        assert 'recurring rule' in dialog.inner_text()
+    finally:page.close()
+
+
+def test_no_drift_note_when_the_rule_and_the_activity_already_agree(chromium):
+    page,dialog=_schedule_editor_page(chromium,protected=False,refused=[],rule_day=9,day=9)
+    try:
+        assert dialog.locator('[data-ed-item="0"]').input_value()=='9'
+        assert dialog.locator('.s91pm-editor-drift').count()==0
+    finally:page.close()
+
+
+def test_preview_spells_out_refusals_before_the_save_button_is_offered(chromium):
+    """A refusal must be visible while it can still change the decision -- not after saving."""
+    refused=[{'month':'2026-12','equipment':'Inverter 1','from':'2026-12-03','to':'2026-12-25',
+              'reason':'Activity already started, reviewed, permitted or has evidence'}]
+    page,dialog=_schedule_editor_page(chromium,protected=False,refused=refused)
+    try:
+        dialog.locator('[data-ed-item="0"]').select_option('25')
+        dialog.locator('[data-ed="preview"]').click()
+        alert=dialog.locator('[role="alert"]')
+        alert.wait_for()
+        assert '1 requested change will NOT be applied' in alert.text_content()
+        # Every requested change was refused, so saving changes nothing at all. Say that.
+        assert 'saving now changes no activity' in alert.text_content()
+        assert 'Activity already started' in dialog.locator('.s91pm-editor-waiver-list').text_content()
+        # The save button is still offered -- the rule change may still be wanted -- but nobody
+        # can now press it believing this month's activity is about to move.
+        assert dialog.locator('[data-ed="save"]').count()==1
+    finally:page.close()

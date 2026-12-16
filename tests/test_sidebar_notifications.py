@@ -4,6 +4,8 @@ Covers what the endpoint promises each dot:
 
 * Module Cleaning and PM count DISTINCT PLANTS awaiting approval, never report/activity rows --
   two pending reports on one plant is still one dot.
+* Module Cleaning counts only TODAY's plants still awaiting an Assignee/O&M Head decision --
+  not entries submitted, and not an older unreviewed backlog.
 * Requirements counts individual open tickets, not plants -- the opposite rule, by design.
 * Site Issues, Inverter breakdowns and String breakdowns are three separate, non-overlapping
   figures: an Inverter- or String-vertical ticket is never double-counted into the general figure.
@@ -20,6 +22,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from app.core.models import (Issue, Plant, PlantResponsibility, RequirementTicket,
                              UserPlantAssignment, WashingConfig, WashingDailyReport)
+from app.core.timeutil import business_today
 from app.pmplan.tracking import PMTrackingActivity
 from tests.conftest import login_user
 
@@ -38,7 +41,9 @@ def _washing(db, plant, review_status="Pending", cycle_no=1, report_date=None, r
              is_extra=False):
     row = WashingDailyReport(
         plant_id=plant.id, cycle_month="2026-12", cycle_no=cycle_no,
-        report_date=report_date or date(2026, 12, 10), job_status="Done", tables_cleaned=1,
+        # The Module Cleaning badge counts today's unapproved plants, so a report meant to be
+        # counted has to be dated today. Tests about older entries pass report_date explicitly.
+        report_date=report_date or business_today(), job_status="Done", tables_cleaned=1,
         cleaned_table_codes=["T-01"], reported_by=reported_by, review_status=review_status,
         is_extra=is_extra,
     )
@@ -107,6 +112,99 @@ def test_a_plant_whose_only_pending_report_is_extra_cleaning_shows_no_module_cle
     assert body["overview"]["washing_pending_plants"] == 1
     assert "SB01B" not in body["plants"]["by_site_code"]
     assert body["plants"]["by_site_code"]["SB01C"]["washing"] == 1
+
+
+def test_module_cleaning_counts_only_todays_plants_still_awaiting_a_decision(client, db):
+    """The badge answers "how many plants am I holding up today?", not "how many entries came in"."""
+    login_user(client, db, role="O&M Head", email="sidebar-head1d@example.com")
+    today = business_today()
+
+    waiting = _plant(db, "SB01D")
+    _washing(db, waiting, review_status="Pending", report_date=today)
+
+    # Decided today by an Assignee or O&M Head: no longer waiting on anyone.
+    approved = _plant(db, "SB01E")
+    _washing(db, approved, review_status="Confirmed", report_date=today)
+    rejected = _plant(db, "SB01F")
+    _washing(db, rejected, review_status="Rejected", report_date=today)
+
+    # Still unreviewed, but from earlier days: backlog for the washing board, not a dot about today.
+    stale = _plant(db, "SB01G")
+    _washing(db, stale, review_status="Pending", report_date=today - timedelta(days=1))
+    _washing(db, stale, review_status="Pending", report_date=today - timedelta(days=30))
+
+    body = client.get(BASE).json()
+    assert body["overview"]["washing_pending_plants"] == 1
+    assert body["plants"]["by_site_code"]["SB01D"]["washing"] == 1
+    for absent in ("SB01E", "SB01F", "SB01G"):
+        assert absent not in body["plants"]["by_site_code"]
+
+
+def test_module_cleaning_counts_a_plant_once_even_with_several_pending_entries_today(client, db):
+    """Several entries filed today for one plant is still one plant waiting on a decision."""
+    login_user(client, db, role="O&M Head", email="sidebar-head1h@example.com")
+    today = business_today()
+    plant = _plant(db, "SB01H")
+    _washing(db, plant, review_status="Pending", cycle_no=1, report_date=today)
+    _washing(db, plant, review_status="Pending", cycle_no=2, report_date=today)
+    _washing(db, plant, review_status="Pending", cycle_no=3, report_date=today)
+
+    body = client.get(BASE).json()
+    assert body["overview"]["washing_pending_plants"] == 1
+    assert body["plants"]["by_site_code"]["SB01H"]["washing"] == 3
+
+
+def _spare(db, location, name, part, quantity, minimum):
+    from app.core.models import InventoryCatalogue, InventoryItem
+    from decimal import Decimal
+    catalogue = InventoryCatalogue(item_code=f"ITM-{part}", item_name=name, part_number=part,
+                                   category="Electrical", unit="pcs")
+    db.add(catalogue)
+    db.commit()
+    db.refresh(catalogue)
+    db.add(InventoryItem(legacy_id=f"INV-{part}", location_id=location.id,
+                         plant_id=location.plant_id, catalogue_id=catalogue.id,
+                         item_name=name, unit="pcs", quantity=Decimal(quantity),
+                         reserved_quantity=Decimal("0"), damaged_quantity=Decimal("0"),
+                         minimum_quantity=Decimal(minimum), payload={}))
+    db.commit()
+
+
+def _store(db, plant=None):
+    from app.core.models import InventoryLocation
+    row = InventoryLocation(kind="Plant" if plant else "Warehouse",
+                            plant_id=plant.id if plant else None,
+                            name=plant.plant_name if plant else "Central Warehouse")
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def test_spare_parts_dots_count_low_and_out_of_stock_items_separately(client, db):
+    login_user(client, db, role="O&M Head", email="sidebar-inv1@example.com")
+    store = _store(db, _plant(db, "SB90"))
+    _spare(db, store, "Healthy", "H-90", "10", "3")
+    _spare(db, store, "Low", "L-90", "3", "3")       # at the threshold is low, not out
+    _spare(db, store, "Empty", "E-90", "0", "3")
+
+    overview = client.get(BASE).json()["overview"]
+    assert overview["spare_parts_low"] == 1
+    assert overview["spare_parts_out"] == 1
+
+
+def test_a_site_engineer_never_sees_warehouse_or_other_plant_stock_in_their_dots(client, db):
+    engineer = login_user(client, db, role="Site Engineer", email="sidebar-inv2@example.com")
+    mine, theirs = _plant(db, "SB91"), _plant(db, "SB92")
+    db.add(UserPlantAssignment(user_id=engineer.id, plant_id=mine.id))
+    db.commit()
+    _spare(db, _store(db, mine), "Mine", "M-91", "0", "3")        # counts
+    _spare(db, _store(db, theirs), "Theirs", "T-92", "0", "3")    # another plant: never
+    _spare(db, _store(db), "Warehouse", "W-93", "0", "3")         # warehouse: never
+
+    overview = client.get(BASE).json()["overview"]
+    assert overview["spare_parts_out"] == 1
+    assert overview["spare_parts_low"] == 0
 
 
 def test_site_issues_inverter_and_string_are_three_separate_non_overlapping_counts(client, db):

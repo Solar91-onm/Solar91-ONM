@@ -573,6 +573,28 @@ class InventoryItem(Base, TimestampMixin):
     location: Mapped[str | None] = mapped_column(String(255))
     status: Mapped[str | None] = mapped_column(String(80))
     payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    # --- Inventory Management (migration 071) -----------------------------------------
+    # This row is the stock balance for one catalogue item at one location. The legacy
+    # columns above stay exactly as they were, so the issue-consumption path in
+    # app/issues/service.py and the photo/service readers keep working untouched.
+    catalogue_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("inventory_catalogue.id", ondelete="RESTRICT"))
+    location_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("inventory_locations.id", ondelete="RESTRICT"))
+    # Committed to an approved transfer that has not been dispatched yet: on hand, but no
+    # longer available to promise to anyone else.
+    reserved_quantity: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False, default=0)
+    # Returned damaged or unusable. Recorded, never part of usable stock.
+    damaged_quantity: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False, default=0)
+    __table_args__ = (
+        CheckConstraint("quantity IS NULL OR quantity >= 0",
+                        name="ck_inventory_items_quantity_non_negative"),
+        CheckConstraint("reserved_quantity >= 0 AND reserved_quantity <= coalesce(quantity, 0)",
+                        name="ck_inventory_items_reserved_within_quantity"),
+        CheckConstraint("damaged_quantity >= 0", name="ck_inventory_items_damaged_non_negative"),
+        UniqueConstraint("location_id", "catalogue_id", name="uq_inventory_items_location_item"),
+        Index("ix_inventory_items_location", "location_id"),
+    )
 
 
 class InventoryMovement(Base):
@@ -588,6 +610,37 @@ class InventoryMovement(Base):
     notes: Mapped[str | None] = mapped_column(Text)
     payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # --- Inventory Management (migration 071) -----------------------------------------
+    # The immutable audit ledger. Rows are appended and never updated or deleted; a
+    # correction is a new row pointing back at what it reverses.
+    catalogue_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("inventory_catalogue.id", ondelete="RESTRICT"))
+    location_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("inventory_locations.id", ondelete="RESTRICT"))
+    destination_location_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("inventory_locations.id", ondelete="RESTRICT"))
+    previous_balance: Mapped[Decimal | None] = mapped_column(Numeric(14, 3))
+    new_balance: Mapped[Decimal | None] = mapped_column(Numeric(14, 3))
+    transaction_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("inventory_transactions.id", ondelete="SET NULL"))
+    request_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("material_requests.id", ondelete="SET NULL"))
+    approved_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    approved_name: Mapped[str | None] = mapped_column(String(255))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str | None] = mapped_column(Text)
+    reverses_movement_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("inventory_movements.id", ondelete="SET NULL"))
+    __table_args__ = (
+        Index("ix_inventory_movements_location_created", "location_id", "created_at"),
+        Index("ix_inventory_movements_catalogue_created", "catalogue_id", "created_at"),
+        Index("ix_inventory_movements_transaction", "transaction_id"),
+        # Deliberately NOT unique per (transaction, location, movement_type): a partial
+        # transfer writes one "Transfer Dispatch" row per dispatch, by design (spec 9).
+        # Replaying an approval is prevented by the status gate in service.assert_can_approve,
+        # which refuses any transaction that is no longer pending -- so the ledger needs no
+        # second, weaker guard that would also forbid legitimate partial movements.
+    )
 
 
 class Permit(Base, TimestampMixin):
@@ -1055,4 +1108,205 @@ class PlantDailyGeneration(Base):
         UniqueConstraint("plant_id", "report_date", name="uq_plant_daily_generation_day"),
         # The tile always reads a date window across the plants in scope.
         Index("ix_plant_daily_generation_date", "report_date"),
+    )
+
+# ===========================================================================
+# Inventory Management (migration 071)
+# ===========================================================================
+# These EXTEND the inventory tables migration 001 created and that are already
+# in production use. `InventoryItem` is the stock balance per location and
+# `InventoryMovement` the audit ledger -- both defined above, with their new
+# columns, so the issue-consumption path in app/issues/service.py keeps working
+# against exactly the rows it always has.
+
+
+class InventoryCatalogue(Base, TimestampMixin):
+    """The one shared spare-parts catalogue: item identity, held once.
+
+    Stock balances are per location (``InventoryItem``); this table says what an
+    item *is*. Plants and the Central Warehouse all point at the same row, so a
+    part means the same thing everywhere and reporting can group by it.
+    """
+    __tablename__ = "inventory_catalogue"
+    id: Mapped[uuid.UUID] = uuid_pk()
+    item_code: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
+    item_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    part_number: Mapped[str | None] = mapped_column(String(120))
+    category: Mapped[str] = mapped_column(String(80), nullable=False)
+    brand: Mapped[str | None] = mapped_column(String(160))
+    specification: Mapped[str | None] = mapped_column(Text)
+    model: Mapped[str | None] = mapped_column(String(160))
+    equipment_compatibility: Mapped[str | None] = mapped_column(String(255))
+    unit: Mapped[str] = mapped_column(String(40), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    __table_args__ = (
+        Index("ix_inventory_catalogue_category", "category", "item_name"),
+    )
+
+
+class InventoryLocation(Base, TimestampMixin):
+    """Where stock sits: exactly one Central Warehouse, plus one store per plant.
+
+    Warehouse stock and plant stock are never mixed -- they are different rows in
+    ``inventory_items`` pointing at different locations. ``plant_id`` is NULL for
+    the warehouse and required for a plant store (enforced by a CHECK in the
+    migration), which is also what keeps plant scoping honest: a Site Engineer's
+    scope is a set of plant ids, and the warehouse is in nobody's.
+    """
+    __tablename__ = "inventory_locations"
+    id: Mapped[uuid.UUID] = uuid_pk()
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    plant_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("plants.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    __table_args__ = (
+        CheckConstraint("kind IN ('Warehouse', 'Plant')", name="ck_inventory_locations_kind"),
+        CheckConstraint(
+            "(kind = 'Plant' AND plant_id IS NOT NULL) OR (kind = 'Warehouse' AND plant_id IS NULL)",
+            name="ck_inventory_locations_plant_link",
+        ),
+    )
+
+
+class MaterialRequest(Base, TimestampMixin):
+    """A request for a catalogue item at a plant (the Requirements page).
+
+    Separate from ``RequirementTicket`` (migration 047), which is untouched: this
+    is the itemised material workflow, that is the free-text register. Submitting
+    or approving one of these never moves stock -- only a confirmed
+    ``InventoryTransaction`` does.
+    """
+    __tablename__ = "material_requests"
+    id: Mapped[uuid.UUID] = uuid_pk()
+    request_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False)
+    plant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("plants.id", ondelete="CASCADE"), nullable=False)
+    catalogue_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("inventory_catalogue.id", ondelete="RESTRICT"), nullable=False)
+    specification: Mapped[str | None] = mapped_column(Text)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False)
+    unit: Mapped[str] = mapped_column(String(40), nullable=False)
+    fulfilled_quantity: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False, default=0)
+    remarks: Mapped[str] = mapped_column(Text, nullable=False)
+    priority: Mapped[str] = mapped_column(String(20), nullable=False, default="Normal")
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="Submitted")
+    issue_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("issues.id", ondelete="SET NULL"))
+    om_task_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("om_tasks.id", ondelete="SET NULL"))
+    requested_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    requested_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    approver_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    approver_name: Mapped[str | None] = mapped_column(String(255))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_note: Mapped[str | None] = mapped_column(Text)
+    __table_args__ = (
+        CheckConstraint("quantity > 0", name="ck_material_requests_quantity"),
+        CheckConstraint(
+            "fulfilled_quantity >= 0 AND fulfilled_quantity <= quantity",
+            name="ck_material_requests_fulfilled",
+        ),
+        CheckConstraint(
+            "priority IN ('Normal', 'Urgent', 'Critical')", name="ck_material_requests_priority"),
+        CheckConstraint(
+            "status IN ('Draft', 'Submitted', 'Under Review', 'Need More Information', 'Approved',"
+            " 'Rejected', 'Awaiting Stock', 'Partially Fulfilled', 'Issued', 'Completed', 'Cancelled')",
+            name="ck_material_requests_status",
+        ),
+        # Maker-checker: the requester is never the approver.
+        CheckConstraint(
+            "approver_id IS NULL OR requested_by_id IS NULL OR approver_id <> requested_by_id",
+            name="ck_material_requests_separation",
+        ),
+        Index("ix_material_requests_plant_status", "plant_id", "status"),
+        Index("ix_material_requests_status_created", "status"),
+    )
+
+
+class InventoryTransaction(Base, TimestampMixin):
+    """A stock-changing operation, held pending until an authorised approver acts.
+
+    A row here is an *intent*. It never changes a balance on its own: the balance
+    moves when the transaction is approved (and, for a transfer, when dispatch and
+    receipt are confirmed), at which point an ``InventoryMovement`` records the
+    before/after figures. That is what keeps "pending transactions must not change
+    official stock" true by construction rather than by convention.
+    """
+    __tablename__ = "inventory_transactions"
+    id: Mapped[uuid.UUID] = uuid_pk()
+    txn_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False)
+    operation: Mapped[str] = mapped_column(String(40), nullable=False)
+    catalogue_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("inventory_catalogue.id", ondelete="RESTRICT"), nullable=False)
+    location_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("inventory_locations.id", ondelete="RESTRICT"), nullable=False)
+    destination_location_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("inventory_locations.id", ondelete="RESTRICT"))
+    quantity: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False)
+    counted_quantity: Mapped[Decimal | None] = mapped_column(Numeric(14, 3))
+    condition: Mapped[str | None] = mapped_column(String(20))
+    source: Mapped[str | None] = mapped_column(String(255))
+    recipient: Mapped[str | None] = mapped_column(String(255))
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    remarks: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="Pending Approval")
+    request_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("material_requests.id", ondelete="SET NULL"))
+    issue_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("issues.id", ondelete="SET NULL"))
+    om_task_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("om_tasks.id", ondelete="SET NULL"))
+    dispatched_quantity: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False, default=0)
+    received_quantity: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False, default=0)
+    submitted_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    submitted_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    reviewed_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    reviewed_name: Mapped[str | None] = mapped_column(String(255))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_note: Mapped[str | None] = mapped_column(Text)
+    dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        CheckConstraint(
+            "operation IN ('Stock Receipt', 'Material Consumption', 'Stock Out',"
+            " 'Material Return', 'Stock Adjustment', 'Stock Transfer')",
+            name="ck_inventory_transactions_operation",
+        ),
+        CheckConstraint(
+            "status IN ('Pending Approval', 'Need More Information', 'Approved', 'Rejected',"
+            " 'Dispatched', 'Completed', 'Cancelled')",
+            name="ck_inventory_transactions_status",
+        ),
+        CheckConstraint("quantity > 0", name="ck_inventory_transactions_quantity"),
+        CheckConstraint(
+            "condition IS NULL OR condition IN ('Usable', 'Damaged', 'Unusable')",
+            name="ck_inventory_transactions_condition",
+        ),
+        CheckConstraint(
+            "(operation = 'Stock Transfer' AND destination_location_id IS NOT NULL"
+            " AND destination_location_id <> location_id)"
+            " OR (operation <> 'Stock Transfer' AND destination_location_id IS NULL)",
+            name="ck_inventory_transactions_destination",
+        ),
+        CheckConstraint(
+            "(operation = 'Stock Adjustment' AND counted_quantity IS NOT NULL AND counted_quantity >= 0)"
+            " OR (operation <> 'Stock Adjustment' AND counted_quantity IS NULL)",
+            name="ck_inventory_transactions_counted",
+        ),
+        CheckConstraint(
+            "dispatched_quantity >= 0 AND dispatched_quantity <= quantity"
+            " AND received_quantity >= 0 AND received_quantity <= dispatched_quantity",
+            name="ck_inventory_transactions_partials",
+        ),
+        # Maker-checker: nobody approves their own transaction.
+        CheckConstraint(
+            "reviewed_by_id IS NULL OR submitted_by_id IS NULL OR reviewed_by_id <> submitted_by_id",
+            name="ck_inventory_transactions_separation",
+        ),
+        CheckConstraint(
+            "status NOT IN ('Approved', 'Rejected', 'Dispatched', 'Completed')"
+            " OR reviewed_at IS NOT NULL",
+            name="ck_inventory_transactions_review_recorded",
+        ),
+        Index("ix_inventory_transactions_location_status", "location_id", "status"),
+        Index("ix_inventory_transactions_catalogue", "catalogue_id"),
     )

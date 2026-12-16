@@ -682,6 +682,45 @@ def test_requirements_register_uses_portal_navigation_and_shared_table_controls(
     assert "font-size: var(--ep-fs-base)" in styles
 
 
+def test_inventory_management_group_holds_requirements_and_spare_parts(client):
+    """Requirements moved under Inventory Management; Spare Parts joined it beside."""
+    page = _page(client)
+    navigation = (PORTAL_ASSETS / "js" / "navigation.js").read_text(encoding="utf-8")
+    modules = (PORTAL_ASSETS / "js" / "modules.js").read_text(encoding="utf-8")
+
+    assert '<span class="ep-nav-item__label">Inventory Management</span>' in page
+    group = page[page.index('data-nav-group="inventory"'):]
+    group = group[:group.index("</div>\n        </div>") + 1]
+    # Both pages live inside that one group, Requirements first.
+    assert group.index('data-nav="requirements"') < group.index('data-nav="spare-parts"')
+    assert '<span class="ep-nav-item__label">Spare Parts</span>' in group
+
+    # Spare Parts is a real page with its own lazily fetched module, not a stub.
+    assert 'data-tab-view="spare-parts"' in page
+    assert "data-spare-parts-host" in page
+    assert '"spare-parts": "/assets/js/spare-parts.js?v=' in page
+    assert 'if (navState.activeView === "spare-parts") return ["spare-parts"];' in navigation
+    assert '"spare-parts": ["table-sort", "table-column-filter"]' in modules
+
+    # Its two dots are the low-stock and out-of-stock counts, amber and red, no capsules.
+    assert 'data-nav-notify="spare_parts_low"' in group
+    assert 'data-nav-notify="spare_parts_out"' in group
+    assert "ep-nav-notify--amber" in group and "ep-nav-notify--red" in group
+
+
+def test_spare_parts_never_asks_the_browser_to_decide_who_may_see_warehouse_stock(client):
+    """Scope is the server's answer; the page only renders what /locations returned."""
+    spare = (PORTAL_ASSETS / "js" / "spare-parts.js").read_text(encoding="utf-8")
+    assert "/api/inventory/locations" in spare
+    assert "/api/inventory/stock" in spare
+    # No role name in the executable code. Comments may name roles to explain the rule; what
+    # must not exist is a branch in this file that decides visibility from one.
+    code = re.sub(r"/\*.*?\*/", "", spare, flags=re.S)
+    code = re.sub(r"^\s*//.*$", "", code, flags=re.M)
+    for role in ("Site Engineer", "O&M Head", "Assignee", "Administration"):
+        assert role not in code, f"{role} must not be a client-side visibility rule"
+
+
 def test_inverter_issue_description_and_refresh_are_wired():
     overview = (PORTAL_ASSETS / "js" / "overview.js").read_text(encoding="utf-8")
     inverter_health = (PORTAL_ASSETS / "js" / "inverter-health.js").read_text(encoding="utf-8")

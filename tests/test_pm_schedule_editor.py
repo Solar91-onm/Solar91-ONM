@@ -327,3 +327,53 @@ def test_assignee_schedule_authority_not_equipment_scoped():
         )
 
     assert error.value.status_code == 403
+
+@pytest.mark.parametrize("target_day", [1, 2, 16, 25, 31])
+def test_an_overdue_but_untouched_activity_shifts_to_any_day_in_its_month(target_day):
+    """"Overdue" is a derived label, never a stored status, so it protects nothing.
+
+    `app/pmplan/tracking.py` computes `late` as `scheduled_on < today and status != "Approved"`;
+    the stored status of an untouched activity stays "Scheduled". So a past-dated activity
+    nobody has started is an ordinary movable activity, and the editor must be able to shift it
+    anywhere in the month -- forward to a future day or back to an earlier one.
+    """
+    month = date(2026, 12, 1)
+    # Scheduled on the 3rd, so already in the past on a mid-December "today", and untouched.
+    activity = row(equipment="TX line", equipment_id="TX line", day=3)
+    key = ("TX line", None)
+
+    ops, refused = ed._plan_operations(
+        [month], {key: target_day}, {}, {(month, key): activity}, set(), [])
+
+    assert refused == []
+    assert len(ops) == 1
+    assert ops[0][2] == date(2026, 12, target_day)
+    assert ops[0][4]["from"] == "2026-12-03"
+    assert ops[0][4]["to"] == f"2026-12-{target_day:02d}"
+
+
+def test_a_started_activity_is_refused_with_a_reason_rather_than_moved_silently():
+    """The one thing that does block a shift: work already recorded against that activity."""
+    month = date(2026, 12, 1)
+    key = ("TX line", None)
+    started = row(equipment="TX line", equipment_id="TX line", day=3,
+                  submitted_at=None, remarks="Partially completed, awaiting spare")
+
+    ops, refused = ed._plan_operations(
+        [month], {key: 25}, {}, {(month, key): started}, set(), [])
+
+    assert ops == []
+    assert len(refused) == 1
+    assert refused[0]["from"] == "2026-12-03" and refused[0]["to"] == "2026-12-25"
+    assert refused[0]["reason"] == "Activity already started, reviewed, permitted or has evidence"
+
+
+def test_shifting_an_activity_to_the_day_it_already_sits_on_is_not_a_change():
+    month = date(2026, 12, 1)
+    key = ("TX line", None)
+    activity = row(equipment="TX line", equipment_id="TX line", day=15)
+
+    ops, refused = ed._plan_operations(
+        [month], {key: 15}, {}, {(month, key): activity}, set(), [])
+
+    assert ops == [] and refused == []

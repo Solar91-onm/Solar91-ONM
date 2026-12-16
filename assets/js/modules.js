@@ -10,6 +10,8 @@
     bom: ["table-sort"],
     "site-issues": ["table-sort", "table-column-filter", "register-io", "photo-evidence", "drafts"],
     requirements: ["table-sort", "table-column-filter"],
+    // The stock register is sortable and column-filterable like every other portal table.
+    "spare-parts": ["table-sort", "table-column-filter"],
     "inverter-health": ["table-sort", "table-column-filter"],
     // Both Module Cleaning screens drive extra cleaning through the one shared module, so the
     // wording, the two-step delete confirm and the role gate cannot drift apart.

@@ -2,7 +2,8 @@
  * sidebar-notifications.js — The sidebar's small status dots and numbers.
  *
  * One endpoint (GET /api/notifications/sidebar), already scoped per role and plant on the
- * server, drives every dot: Module Cleaning and PM's "plants awaiting approval", Site Issues,
+ * server, drives every dot: Module Cleaning's "plants whose work today an Assignee or O&M Head
+ * has not approved yet" and PM's "plants awaiting approval", Site Issues,
  * Health's three separate counters (Site Issues, Inverter breakdowns, String breakdowns),
  * Requirements, the Plants group's "plants needing attention" total, and each expanded plant's
  * own per-page dots (via Solar91PortalNav.setPlantNotifications, mirroring the existing
@@ -47,11 +48,15 @@
 
     setBadge('[data-nav-notify="washing_pending"]', o.washing_pending_plants,
       o.washing_pending_plants + " " + plural(o.washing_pending_plants, "plant") +
-      " awaiting Module Cleaning approval");
+      " awaiting today's Module Cleaning approval");
     setBadge('[data-nav-notify="pm_pending"]', o.pm_pending_plants,
       o.pm_pending_plants + " " + plural(o.pm_pending_plants, "plant") + " awaiting PM approval");
     setBadge('[data-nav-notify="requirements_open"]', o.requirements_open,
       o.requirements_open + " " + plural(o.requirements_open, "requirement") + " awaiting action");
+    setBadge('[data-nav-notify="spare_parts_low"]', o.spare_parts_low,
+      o.spare_parts_low + " " + plural(o.spare_parts_low, "spare part") + " at or below minimum stock");
+    setBadge('[data-nav-notify="spare_parts_out"]', o.spare_parts_out,
+      o.spare_parts_out + " " + plural(o.spare_parts_out, "spare part") + " out of stock");
     setBadge('[data-nav-notify="health_issues"]', o.open_site_issues,
       o.open_site_issues + " currently open " + plural(o.open_site_issues, "site issue"));
     setBadge('[data-nav-notify="health_inverter"]', o.inverter_breakdowns,

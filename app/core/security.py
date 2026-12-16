@@ -62,6 +62,8 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "tasks.manage", "washing.manage", "services.manage", "documents.view", "users.manage", "audit.view",
         "plants.assign", "reports.view", "performance.view", "services.view", "requirements.view", "requirements.create",
         "requirements.manage", "relocation_requests.manage",
+        # Inventory: browse any location, submit operations, and approve other people's.
+        "inventory.view", "inventory.submit", "inventory.approve", "inventory.catalogue.manage",
     },
     # Assignees have portfolio-wide plant access; equipment responsibility routes work, not visibility.
     "Assignee": {
@@ -69,21 +71,31 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "tasks.view", "tasks.create", "tasks.execute", "washing.log", "handover.execute", "documents.view",
         "services.view", "requirements.view", "requirements.create", "requirements.manage",
         "relocation_requests.manage",
+        # Inventory: an Assignee is an authorised approver, the same as an O&M Head (spec 5A/7B).
+        "inventory.view", "inventory.submit", "inventory.approve", "inventory.catalogue.manage",
     },
     # Administration is a read-only Command Center and Reports role.
     "Administration": {
         "plants.view", "issues.view", "tasks.view", "reports.view",
         "plants.assign", "requirements.view", "requirements.manage",
+        # Inventory: sees every plant and the warehouse, and may act, per spec 5A/8.
+        "inventory.view", "inventory.submit", "inventory.approve", "inventory.catalogue.manage",
     },
     # Supervisors can read operational data for plants assigned to them, but have no write permissions.
     "Supervisor": {
         "plants.view", "issues.view", "tasks.view", "reports.view", "performance.view",
         "requirements.view",
+        # Supervisors have no write permission anywhere; inventory is no exception.
+        "inventory.view",
     },
     # Assigned plants only; no fleet-wide modules.
     "Site Engineer": {
         "plants.view", "issues.view", "issues.create", "tasks.view", "tasks.execute", "washing.log",
         "requirements.view", "requirements.create", "relocation_requests.create",
+        # Inventory: may initiate every operation for an assigned plant, but never approve one
+        # and never reach the Central Warehouse (spec 5A/7). No "inventory.approve" here is the
+        # permission half of maker-checker; the requester check in the service is the other half.
+        "inventory.view", "inventory.submit",
     },
     # Newly signed-in users wait here until an O&M Head assigns one of the four operational roles.
     "Viewer": set(),

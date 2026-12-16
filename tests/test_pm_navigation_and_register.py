@@ -539,7 +539,11 @@ def test_manage_schedule_is_portfolio_only_and_restricted_to_schedule_managers()
           if (tag === 'dialog') dialogs++;
           return createElement(tag);
         };
-        for (const role of ['O&M Head', 'Assignee', 'Site Engineer', 'Technician']) {
+        // Every role the portal actually issues, plus an unknown one. Managing the schedule is
+        // for an O&M Head or an Assignee and nobody else -- on the portfolio tool and equally on
+        // a plant's own calendar, which is only another way into the same editor.
+        for (const role of ['O&M Head', 'Assignee', 'Administration', 'Supervisor',
+                            'Site Engineer', 'Viewer', 'Technician']) {
           BODY.role = role;
           docHandlers['portal:data-invalidated']();
           const allowed = ['O&M Head', 'Assignee'].includes(role);

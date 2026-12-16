@@ -35,7 +35,11 @@ SHELL_SCRIPTS = ["format.js", "portal-api.js", "data-adapter.js", "modules.js",
 # Pages, fetched when first opened. The calendar alone is a quarter of the old payload.
 LAZY_MODULES = ["table-sort", "table-column-filter", "register-io", "plant-details", "plants-table", "site-issues",
                 "movable-assets", "bom", "design", "liasoning", "operations-calendar",
-                "washing-board", "categories", "security", "requirements", "settings", "photo-evidence",
+                "washing-board", "categories", "security", "requirements",
+                # Spare Parts: the second page under Inventory Management, beside Requirements.
+                # Its own module, so opening Requirements does not download the stock register.
+                "spare-parts",
+                "settings", "photo-evidence",
                 # Unsaved-entry rescue, fetched with the three pages that own a long form.
                 # Nothing else can have a draft to lose, so the shell does not carry it.
                 "drafts",

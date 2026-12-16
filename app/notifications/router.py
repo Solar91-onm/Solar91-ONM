@@ -315,15 +315,24 @@ def sidebar_counts(db: DB, user: CurrentUser):
         return {plant_id: int(count) for plant_id, count in db.execute(
             stmt.group_by(plant_column)).all() if count}
 
-    # Module Cleaning: plants with a washing report submitted and still "Pending" review —
-    # never a draft (drafts are not stored as a report row until submitted) and never a
-    # decided one ("Confirmed"/"Rejected" are excluded by matching this exact value only).
+    # Module Cleaning: plants whose work for TODAY an Assignee or O&M Head has not approved yet.
+    # Not "entries submitted today" — the badge answers "how many plants am I still holding up?",
+    # so it counts plants, once each, and only while the decision is still outstanding.
+    #
+    # "Pending" is the one stored value for undecided: a draft is not a report row at all until
+    # submitted, and "Confirmed"/"Rejected" are decided, so matching this exact value excludes
+    # both by construction. Restricted to today's report_date (the business date, Asia/Kolkata —
+    # a UTC server would otherwise roll the day over 5.5 hours late and file early-morning work
+    # under yesterday). An older unreviewed entry is a backlog item for the washing board, not a
+    # dot about today.
+    #
     # Extra cleaning (`is_extra`) is re-cleaning, not ordinary cycle progress, and is excluded from
     # every other figure built off these reports (`_cycle_ledger`'s own rule) — a plant whose only
     # pending item is an extra-cleaning entry must not show a Module Cleaning dot here either; it
     # has its own review surface on the board.
     washing_stmt = select(WashingDailyReport.plant_id, func.count()).where(
-        WashingDailyReport.review_status == "Pending", WashingDailyReport.is_extra.is_(False))
+        WashingDailyReport.review_status == "Pending", WashingDailyReport.is_extra.is_(False),
+        WashingDailyReport.report_date == business_today())
     if user.role == "Assignee":
         owned_washing = select(WashingConfig.plant_id).where(WashingConfig.assigned_user_id == user.id)
         washing_stmt = washing_stmt.where(WashingDailyReport.plant_id.in_(owned_washing))
@@ -385,6 +394,30 @@ def sidebar_counts(db: DB, user: CurrentUser):
             req_stmt = req_stmt.where(RequirementTicket.plant_id.in_(scope))
         requirements_open = int(db.scalar(req_stmt) or 0)
 
+    # Spare Parts: items at or below their minimum level, within the inventory this user may
+    # read. A Site Engineer's own plant only; a portfolio role also sees the Central Warehouse.
+    # Counted as items, not plants -- an engineer needs to know how many parts to reorder, not
+    # how many sites are affected, which for them is always one.
+    spare_low = spare_out = 0
+    if not empty_scope:
+        from app.core.models import InventoryItem
+        from app.inventory.service import stock_status, usable_available, visible_location_ids
+        allowed_locations = visible_location_ids(db, user)
+        stock_stmt = select(InventoryItem).where(
+            InventoryItem.location_id.isnot(None), InventoryItem.minimum_quantity.isnot(None))
+        if allowed_locations is not None:
+            if allowed_locations:
+                stock_stmt = stock_stmt.where(InventoryItem.location_id.in_(allowed_locations))
+            else:
+                stock_stmt = None
+        if stock_stmt is not None:
+            for row in db.scalars(stock_stmt):
+                state = stock_status(usable_available(row), row.minimum_quantity)
+                if state == "Low Stock":
+                    spare_low += 1
+                elif state == "Out of Stock":
+                    spare_out += 1
+
     attention_ids = (set(washing_by_plant) | set(pm_by_plant) | set(issues_by_plant)
                      | set(inverter_by_plant) | set(string_by_plant))
     by_site_code = {
@@ -407,6 +440,8 @@ def sidebar_counts(db: DB, user: CurrentUser):
             "inverter_breakdowns": sum(inverter_by_plant.values()),
             "string_breakdowns": sum(string_by_plant.values()),
             "requirements_open": requirements_open,
+            "spare_parts_low": spare_low,
+            "spare_parts_out": spare_out,
         },
         "plants": {
             "attention_count": len(by_site_code),

@@ -44,6 +44,17 @@
     return REQUIREMENTS_PAGE_ROLES.indexOf(role) !== -1;
   }
 
+  // Spare Parts sits beside Requirements under Inventory Management and is read-scoped on the
+  // server (a Site Engineer sees their own plant only, never the Central Warehouse), so the
+  // sidebar uses the same role list rather than inventing a second one.
+  function canOpenSpareParts(role) {
+    return REQUIREMENTS_PAGE_ROLES.indexOf(role) !== -1;
+  }
+
+  function canOpenInventory(role) {
+    return canOpenRequirements(role) || canOpenSpareParts(role);
+  }
+
   function restrictedPages() {
     var rule = ROLE_TAB_VISIBILITY[currentRole];
     return Array.isArray(rule) ? rule : null;
@@ -148,7 +159,8 @@
       details = "details";
     }
     if (snapshot.activeView === "overview" || snapshot.activeView === "settings" ||
-        snapshot.activeView === "security" || snapshot.activeView === "requirements") {
+        snapshot.activeView === "security" || snapshot.activeView === "requirements" ||
+        snapshot.activeView === "spare-parts") {
       return {
         activeView: snapshot.activeView,
         selectedPlant: null,
@@ -668,6 +680,7 @@
   function modulesForState() {
     if (navState.activeView === "overview") return [];
     if (navState.activeView === "requirements") return ["requirements"];
+    if (navState.activeView === "spare-parts") return ["spare-parts"];
     if (navState.activeView === "security") return ["security"];
     if (navState.activeView === "settings") return ["settings"];
 
@@ -811,6 +824,7 @@
     var movableAssetsEl = document.querySelector('[data-tab-view="movable-assets"]');
     var detailsEl = document.querySelector('[data-tab-view="plant-details"]');
     var requirementsEl = document.querySelector('[data-tab-view="requirements"]');
+    var sparePartsEl = document.querySelector('[data-tab-view="spare-parts"]');
     var securityEl = document.querySelector('[data-tab-view="security"]');
     var settingsEl = document.querySelector('[data-tab-view="settings"]');
     var placeholderEl = document.querySelector('[data-tab-view="placeholder"]');
@@ -822,7 +836,7 @@
     var viewHealthPanel = document.querySelector('[data-view-section-panel="health"]');
 
     function showOnly(el) {
-      [overviewEl, infoHealthEl, pmOverviewEl, calendarEl, washingBoardEl, movableAssetsEl, detailsEl, requirementsEl, securityEl, settingsEl, placeholderEl].forEach(function (section) {
+      [overviewEl, infoHealthEl, pmOverviewEl, calendarEl, washingBoardEl, movableAssetsEl, detailsEl, requirementsEl, sparePartsEl, securityEl, settingsEl, placeholderEl].forEach(function (section) {
         if (section) section.classList.toggle("is-visible", section === el);
       });
       document.dispatchEvent(new CustomEvent("portal:route-changed"));
@@ -871,6 +885,15 @@
       if (titleEl) titleEl.textContent = "Requirements";
       if (global.Solar91PortalRequirements) {
         global.Solar91PortalRequirements.show(document.querySelector("[data-requirements-host]"));
+      }
+      try { sessionStorage.setItem("solar91Portal.navState", JSON.stringify(navState)); } catch (_) {}
+      return;
+    }
+    if (navState.activeView === "spare-parts") {
+      showOnly(sparePartsEl);
+      if (titleEl) titleEl.textContent = "Spare Parts";
+      if (global.Solar91PortalSpareParts) {
+        global.Solar91PortalSpareParts.show(document.querySelector("[data-spare-parts-host]"));
       }
       try { sessionStorage.setItem("solar91Portal.navState", JSON.stringify(navState)); } catch (_) {}
       return;
@@ -1116,10 +1139,17 @@
     if (security) security.hidden = !canOpenSecurity(role);
     var requirements = document.querySelector('[data-nav="requirements"]');
     if (requirements) requirements.hidden = !canOpenRequirements(role);
+    var spareParts = document.querySelector('[data-nav="spare-parts"]');
+    if (spareParts) spareParts.hidden = !canOpenSpareParts(role);
+    var inventoryGroup = document.querySelector('[data-nav-group="inventory"]');
+    if (inventoryGroup) inventoryGroup.hidden = restricted || !canOpenInventory(role);
     if (navState.activeView === "security" && security && security.hidden) {
       setOverviewState();
     }
     if (navState.activeView === "requirements" && requirements && requirements.hidden) {
+      setOverviewState();
+    }
+    if (navState.activeView === "spare-parts" && spareParts && spareParts.hidden) {
       setOverviewState();
     }
     renderPlantList(document.querySelector("[data-plant-search]")?.value || "");
@@ -1147,6 +1177,19 @@
     if (requirementsBtn) requirementsBtn.addEventListener("click", function () {
       if (!canOpenRequirements(currentRole)) return;
       navState.activeView = "requirements";
+      navState.selectedPlant = null;
+      navState.selectedSubPage = null;
+      navState.selectedViewPage = null;
+      navState.selectedRange = null;
+      writeNavigationHistory(false);
+      renderPlantList(document.querySelector("[data-plant-search]")?.value || "");
+      updateContentArea();
+      updateHighlights();
+    });
+    var sparePartsBtn = document.querySelector('[data-nav="spare-parts"]');
+    if (sparePartsBtn) sparePartsBtn.addEventListener("click", function () {
+      if (!canOpenSpareParts(currentRole)) return;
+      navState.activeView = "spare-parts";
       navState.selectedPlant = null;
       navState.selectedSubPage = null;
       navState.selectedViewPage = null;

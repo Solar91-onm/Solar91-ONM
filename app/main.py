@@ -37,6 +37,7 @@ from app.plants.router import router as plants_router
 from app.photos.router import router as photos_router
 from app.pmplan.router import router as pmplan_router
 from app.portal.router import router as portal_router
+from app.inventory.router import router as inventory_router
 from app.requirements.router import router as requirements_router
 from app.relocation.router import router as relocation_router
 from app.scada.router import router as scada_router
@@ -483,6 +484,7 @@ app.include_router(users_invites_router)
 app.include_router(movable_assets_router)
 app.include_router(bom_router)
 app.include_router(requirements_router)
+app.include_router(inventory_router)
 app.include_router(relocation_router)
 
 @app.get("/",include_in_schema=False)
