@@ -431,21 +431,30 @@
     }
   }
 
-  // ─── Site Engineer relocation request ──────────────────────────────
-  // A Site Engineer reports the plant they are currently on and the plant they are moving to;
-  // an O&M Head or Assignee reviews and confirms it from the Site Engineer and Security page,
-  // which then tries to carry their matching register entry across automatically (see
-  // app/relocation/router.py). This never changes who the account itself is assigned to.
+  // ─── Site Engineer plant access request ─────────────────────────────
+  // A Site Engineer reports the plant they are currently on (for context) and one or more
+  // additional plants they want access to; an O&M Head or Assignee reviews and confirms each
+  // from the Site Engineer and Security page. Confirming only ADDS the new plant(s) -- it never
+  // removes the plant(s) the engineer already has (see app/relocation/router.py). A Site Engineer
+  // may hold at most SITE_ENGINEER_PLANT_CAP plants at a time; the server enforces this when the
+  // request is sent.
+  const SITE_ENGINEER_PLANT_CAP = 2;
   let relocation = {
-    open: false, step: "form", fromCode: "", toCode: "", note: "", submitting: false, error: null,
+    open: false, step: "form", fromCode: "", toCodes: [], note: "", submitting: false, error: null,
     readOnly: false
   };
+
+  function remainingPlantSlots() {
+    const user = global.Solar91PortalAPI && global.Solar91PortalAPI.currentUser
+      ? global.Solar91PortalAPI.currentUser() : null;
+    if (!user || user.role !== "Site Engineer") return null;
+    return Math.max(0, SITE_ENGINEER_PLANT_CAP - (Number(user.plant_count) || 0));
+  }
   // Both dropdowns are filled from the whole portfolio (GET .../plant-options), not from the
   // signed-in person's own plant list: a Site Engineer's own plants API only has the plant(s)
-  // already assigned to them, which cannot offer the plant they are moving TO, and may not even
-  // be the right list for the plant they are moving FROM once they are mid-move. Loaded once per
-  // page load and cached: the portfolio's plant list does not change while someone is filling
-  // this in.
+  // already assigned to them, which is exactly the wrong list for picking a NEW plant to request
+  // access to. Loaded once per page load and cached: the portfolio's plant list does not change
+  // while someone is filling this in.
   let relocationPlantOptions = null;
   let relocationPlantOptionsLoading = false;
   let relocationPlantOptionsError = null;
@@ -470,7 +479,7 @@
 
   function closeRelocationForm() {
     relocation = {
-      open: false, step: "form", fromCode: "", toCode: "", note: "", submitting: false, error: null,
+      open: false, step: "form", fromCode: "", toCodes: [], note: "", submitting: false, error: null,
       readOnly: false
     };
     renderRelocationForm();
@@ -482,7 +491,7 @@
     const user = global.Solar91PortalAPI && global.Solar91PortalAPI.currentUser
       ? global.Solar91PortalAPI.currentUser() : null;
     relocation = {
-      open: true, step: "form", fromCode: "", toCode: "", note: "", submitting: false, error: null,
+      open: true, step: "form", fromCode: "", toCodes: [], note: "", submitting: false, error: null,
       readOnly: !user || user.role !== "Site Engineer"
     };
     loadRelocationPlantOptions();
@@ -502,15 +511,33 @@
     return opts.join("");
   }
 
+  function plantMultiSelectOptions(selectedCodes) {
+    if (!relocationPlantOptions) {
+      return '<option value="" disabled>' + (relocationPlantOptionsError ? "Could not load plants" : "Loading plants…") + '</option>';
+    }
+    const selected = selectedCodes || [];
+    return relocationPlantOptions.map((p) => {
+      const label = p.plant_name ? p.plant_name + " (" + p.site_code + ")" : p.site_code;
+      return '<option value="' + fmt.escape(p.site_code) + '"' +
+        (selected.indexOf(p.site_code) !== -1 ? " selected" : "") + '>' + fmt.escape(label) + '</option>';
+    }).join("");
+  }
+
   function renderRelocationFormFields() {
     const readOnly = relocation.readOnly;
     const loading = !relocationPlantOptions && !relocationPlantOptionsError;
     const fieldAttr = (readOnly || loading ? " disabled" : "") + (readOnly ? "" : " required");
+    const remaining = remainingPlantSlots();
+    const slotsHint = remaining === null ? "" :
+      '<p class="ep-relocation__hint">You may request up to ' + remaining +
+      (remaining === 1 ? " more plant" : " more plants") + " (a Site Engineer may hold at most " +
+      SITE_ENGINEER_PLANT_CAP + " at a time).</p>";
     return '<form data-relocation-form>' +
       '<label class="ep-issues__wizard-field">Current plant' +
         '<select name="fromCode"' + fieldAttr + '>' + plantSelectOptions(relocation.fromCode) + '</select></label>' +
-      '<label class="ep-issues__wizard-field">New plant' +
-        '<select name="toCode"' + fieldAttr + '>' + plantSelectOptions(relocation.toCode) + '</select></label>' +
+      '<label class="ep-issues__wizard-field">New plant(s)' +
+        '<select name="toCodes" multiple size="4"' + fieldAttr + '>' + plantMultiSelectOptions(relocation.toCodes) + '</select></label>' +
+      slotsHint +
       '<label class="ep-issues__wizard-field">Note (optional)' +
         '<textarea name="note" maxlength="1000" rows="3" placeholder="Anything the reviewer should know"' +
         (readOnly ? " disabled" : "") + '>' + fmt.escape(relocation.note) + '</textarea></label>' +
@@ -527,12 +554,13 @@
   }
 
   function renderRelocationReview() {
+    const destinations = relocation.toCodes.map((c) => c.toUpperCase()).join(", ");
     return '<div class="ep-relocation__review">' +
-      '<p>Move from <strong>' + fmt.escape(relocation.fromCode.toUpperCase()) + '</strong> to <strong>' +
-        fmt.escape(relocation.toCode.toUpperCase()) + '</strong>?</p>' +
+      '<p>Request access to <strong>' + fmt.escape(destinations) + '</strong> in addition to <strong>' +
+        fmt.escape(relocation.fromCode.toUpperCase()) + '</strong>?</p>' +
       (relocation.note ? '<p class="ep-relocation__note">“' + fmt.escape(relocation.note) + '”</p>' : '') +
       '<p class="ep-relocation__hint">An O&M Head or Assignee will confirm this before your entry ' +
-        'moves on the Site Engineer and Security register.</p>' +
+        'is added to the Site Engineer and Security register. Your current plant access is never removed.</p>' +
       (relocation.error ? '<p class="ep-issues__wizard-error" role="alert">' + fmt.escape(relocation.error) + '</p>' : '') +
       '<div class="ep-issues__wizard-actions">' +
         '<button type="button" class="ep-issues__button" data-relocation-action="back"' +
@@ -552,8 +580,8 @@
       '<div class="ep-issues__overlay" data-relocation-overlay>' +
         '<button type="button" class="ep-issues__backdrop" data-relocation-action="close" aria-label="Close"></button>' +
         '<aside class="ep-issues__drawer" role="dialog" aria-modal="true" aria-labelledby="relocation-drawer-title">' +
-          '<header class="ep-issues__drawer-head"><div><p>Plant change</p>' +
-            '<h2 id="relocation-drawer-title">' + (reviewing ? "Confirm your request" : "Request a plant change") +
+          '<header class="ep-issues__drawer-head"><div><p>Plant access</p>' +
+            '<h2 id="relocation-drawer-title">' + (reviewing ? "Confirm your request" : "Request plant access") +
             '</h2></div>' +
             '<button type="button" class="ep-issues__drawer-x" data-relocation-action="close" aria-label="Close">×</button>' +
           '</header>' +
@@ -575,15 +603,25 @@
       ev.preventDefault();
       if (relocation.readOnly) return;
       const fromCode = form.fromCode.value.trim();
-      const toCode = form.toCode.value.trim();
-      if (!fromCode || !toCode) return;
-      if (fromCode.toUpperCase() === toCode.toUpperCase()) {
-        relocation.error = "Choose a different plant to move to.";
+      const toCodes = Array.from(form.toCodes.selectedOptions).map((opt) => opt.value.trim()).filter(Boolean);
+      if (!fromCode || !toCodes.length) {
+        relocation.error = !fromCode ? null : "Choose at least one plant to request.";
+        renderRelocationForm();
+        return;
+      }
+      if (toCodes.some((code) => code.toUpperCase() === fromCode.toUpperCase())) {
+        relocation.error = "Choose plants other than your current one.";
+        renderRelocationForm();
+        return;
+      }
+      const remaining = remainingPlantSlots();
+      if (remaining !== null && toCodes.length > remaining) {
+        relocation.error = "You can request at most " + remaining + (remaining === 1 ? " more plant." : " more plants.");
         renderRelocationForm();
         return;
       }
       relocation.fromCode = fromCode;
-      relocation.toCode = toCode;
+      relocation.toCodes = toCodes;
       relocation.note = form.note.value.trim();
       relocation.error = null;
       relocation.step = "review";
@@ -608,7 +646,7 @@
         renderRelocationForm();
         global.Solar91PortalAPI.request("/api/relocation-requests", {
           method: "POST",
-          body: { from_site_code: relocation.fromCode, to_site_code: relocation.toCode, note: relocation.note || null }
+          body: { from_site_code: relocation.fromCode, to_site_codes: relocation.toCodes, note: relocation.note || null }
         }).then(() => {
           closeRelocationForm();
           overviewNotice("Request sent. An O&M Head or Assignee will confirm it.");
@@ -918,9 +956,9 @@
     });
   }
 
-  function openInverterHealth(fromHistory, opts) {
+  function openInverterHealth(fromHistory) {
     if (!state) return;
-    inverterHealthPanel().then((ih) => ih.open(fromHistory, opts)).catch((error) => {
+    inverterHealthPanel().then((ih) => ih.open(fromHistory)).catch((error) => {
       overviewNotice("Inverter Health could not be opened: " +
         fmt.escape((error && error.message) || "please retry.") +
         ' <button type="button" data-overview-retry>Retry</button>', "error");
@@ -1734,8 +1772,8 @@
             return;
           }
           if (key === "inverter_open_tickets") {
-            // Opens Inverter Health pre-filtered to breakdown tickets only.
-            openInverterHealth(false, { breakdownOnly: true });
+            // The panel's ticket table always shows breakdown tickets only.
+            openInverterHealth(false);
             ev.stopPropagation();
             return;
           }

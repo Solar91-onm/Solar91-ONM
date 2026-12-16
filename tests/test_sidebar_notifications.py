@@ -7,13 +7,16 @@ Covers what the endpoint promises each dot:
 * Requirements counts individual open tickets, not plants -- the opposite rule, by design.
 * Site Issues, Inverter breakdowns and String breakdowns are three separate, non-overlapping
   figures: an Inverter- or String-vertical ticket is never double-counted into the general figure.
+* The general Site Issues figure is deliberately not the whole open backlog: it is tickets still
+  at the raw "Open" state (nobody has acknowledged them yet) raised in the last 24 hours -- a
+  notification for something new, not a standing count of every long-open ticket.
 * A plant with nothing pending is absent from the per-plant map entirely (no zero entries).
 * Every count is scoped exactly like the page it links to -- a plant or record outside the
   caller's role/assignment is never counted, mirroring the existing Action Required tests.
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 from app.core.models import (Issue, Plant, PlantResponsibility, RequirementTicket,
                              UserPlantAssignment, WashingConfig, WashingDailyReport)
@@ -31,11 +34,13 @@ def _plant(db, code: str, name: str | None = None) -> Plant:
     return row
 
 
-def _washing(db, plant, review_status="Pending", cycle_no=1, report_date=None, reported_by="Worker"):
+def _washing(db, plant, review_status="Pending", cycle_no=1, report_date=None, reported_by="Worker",
+             is_extra=False):
     row = WashingDailyReport(
         plant_id=plant.id, cycle_month="2026-12", cycle_no=cycle_no,
         report_date=report_date or date(2026, 12, 10), job_status="Done", tables_cleaned=1,
         cleaned_table_codes=["T-01"], reported_by=reported_by, review_status=review_status,
+        is_extra=is_extra,
     )
     db.add(row)
     db.commit()
@@ -51,12 +56,16 @@ def _pm(db, plant, status="Pending approval", unit="INV-01"):
 
 
 def _issue(db, plant, ticket_no, status="Open", vertical=None, equipment_running=None,
-           assigned_to=None):
+           assigned_to=None, created_at=None):
     row = Issue(ticket_no=ticket_no, plant_id=plant.id, description="desc", severity="Medium",
                 status=status, vertical=vertical, equipment_running=equipment_running,
                 assigned_to=assigned_to)
     db.add(row)
     db.commit()
+    if created_at is not None:
+        db.query(Issue).filter(Issue.id == row.id).update({"created_at": created_at})
+        db.commit()
+        db.refresh(row)
     return row
 
 
@@ -86,6 +95,20 @@ def test_module_cleaning_and_pm_count_distinct_plants_not_rows(client, db):
     assert body["plants"]["by_site_code"]["SB01"]["pm"] == 2
 
 
+def test_a_plant_whose_only_pending_report_is_extra_cleaning_shows_no_module_cleaning_dot(client, db):
+    login_user(client, db, role="O&M Head", email="sidebar-head1b@example.com")
+    extra_only = _plant(db, "SB01B")
+    _washing(db, extra_only, review_status="Pending", is_extra=True)   # re-cleaning: its own review surface
+    both = _plant(db, "SB01C")
+    _washing(db, both, review_status="Pending", cycle_no=1)            # ordinary: counts
+    _washing(db, both, review_status="Pending", cycle_no=1, is_extra=True)  # plus extra: still counts once
+
+    body = client.get(BASE).json()
+    assert body["overview"]["washing_pending_plants"] == 1
+    assert "SB01B" not in body["plants"]["by_site_code"]
+    assert body["plants"]["by_site_code"]["SB01C"]["washing"] == 1
+
+
 def test_site_issues_inverter_and_string_are_three_separate_non_overlapping_counts(client, db):
     login_user(client, db, role="O&M Head", email="sidebar-head2@example.com")
     plant = _plant(db, "SB02")
@@ -99,6 +122,19 @@ def test_site_issues_inverter_and_string_are_three_separate_non_overlapping_coun
     assert body["open_site_issues"] == 1, "Inverter/String tickets must not inflate the general figure"
     assert body["inverter_breakdowns"] == 1, "a running inverter fault is not a breakdown"
     assert body["string_breakdowns"] == 1
+
+
+def test_site_issues_only_counts_new_unacknowledged_tickets_not_the_whole_backlog(client, db):
+    login_user(client, db, role="O&M Head", email="sidebar-head2b@example.com")
+    plant = _plant(db, "SB02B")
+    old_cutoff = datetime.now(timezone.utc) - timedelta(hours=25)
+    _issue(db, plant, "SB02B-NEW", vertical=None)                                  # just raised: counts
+    _issue(db, plant, "SB02B-OLD", vertical=None, created_at=old_cutoff)           # raised yesterday: excluded
+    _issue(db, plant, "SB02B-ACKED", vertical=None, status="Acknowledged")         # already looked at: excluded
+
+    body = client.get(BASE).json()
+    assert body["overview"]["open_site_issues"] == 1
+    assert body["plants"]["by_site_code"]["SB02B"]["issues"] == 1
 
 
 def test_requirements_counts_tickets_not_plants(client, db):

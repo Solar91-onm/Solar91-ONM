@@ -195,48 +195,6 @@ class PlantService:
         self.db.add(destination)
         return person
 
-    def move_site_engineer_by_name(self, from_site_code: str, to_site_code: str, name: str):
-        """Carry one named site engineer's register entry from one plant to another, if present.
-
-        Used to apply a confirmed relocation request: the register has no user-id link, only a
-        free-text name, so this is a best-effort match (case/whitespace-insensitive, first match)
-        rather than the precise index-based move the "Move" button uses. When nothing matches,
-        nothing is written -- the caller decides how to report that rather than this raising, since
-        a request can still be legitimately confirmed even when the register has no such entry yet
-        (for instance, the engineer was never added to it by name in the first place).
-
-        Returns ``(source, destination, person | None)``.
-        """
-        source = find_plant_by_code(self.db, from_site_code)
-        if not source:
-            raise HTTPException(404, f"No plant with site code {from_site_code}")
-        destination = find_plant_by_code(self.db, to_site_code)
-        if not destination:
-            raise HTTPException(404, f"No plant with site code {to_site_code}")
-        if source.id == destination.id:
-            raise HTTPException(400, "The source and destination plants must be different")
-
-        locked = self.db.scalars(
-            select(Plant)
-            .where(Plant.id.in_((source.id, destination.id)))
-            .order_by(Plant.id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-        by_id = {plant.id: plant for plant in locked}
-        source = by_id[source.id]
-        destination = by_id[destination.id]
-
-        person = self._move_named_site_engineer(source, destination, name)
-        try:
-            self.db.commit()
-        except Exception:
-            self.db.rollback()
-            raise
-        self.db.refresh(source)
-        self.db.refresh(destination)
-        return source, destination, person
-
     def _add_site_engineer_entry(self, plant: Plant, name: str) -> dict | None:
         """Put a Site Engineer into a plant's register by name, if not already listed there.
 

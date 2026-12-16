@@ -1139,6 +1139,8 @@
 .ep-issues__wizard-field textarea,
 .ep-issues__wizard-field .ep-issues__readonly { width: 100%; min-width: 0; min-height: 39px; padding: 9px 10px; border: 1px solid #dfe6e1; border-radius: 5px; background: #fff; color: #26352c; font-size: var(--ep-fs-sm); font-weight: 400; }
 .ep-issues__wizard-field textarea { resize: vertical; line-height: 1.45; }
+.ep-issues__wizard-field select[multiple] { min-height: 104px; padding: 4px; }
+.ep-issues__wizard-field select[multiple] option { padding: 6px 8px; border-radius: 4px; }
 .ep-issues__wizard-field small { color: #829087; font-size: var(--ep-fs-mini); font-weight: 400; line-height: 1.45; }
 .ep-issues__category-note { margin: -5px 0 0; color: #829087; font-size: var(--ep-fs-mini); font-weight: 400; line-height: 1.45; }
 .ep-issues__category-error { color: #b42318 !important; }

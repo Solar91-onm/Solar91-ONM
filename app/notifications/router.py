@@ -12,7 +12,7 @@ Three rules this file keeps:
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated
 from uuid import UUID
 
@@ -318,8 +318,12 @@ def sidebar_counts(db: DB, user: CurrentUser):
     # Module Cleaning: plants with a washing report submitted and still "Pending" review —
     # never a draft (drafts are not stored as a report row until submitted) and never a
     # decided one ("Confirmed"/"Rejected" are excluded by matching this exact value only).
+    # Extra cleaning (`is_extra`) is re-cleaning, not ordinary cycle progress, and is excluded from
+    # every other figure built off these reports (`_cycle_ledger`'s own rule) — a plant whose only
+    # pending item is an extra-cleaning entry must not show a Module Cleaning dot here either; it
+    # has its own review surface on the board.
     washing_stmt = select(WashingDailyReport.plant_id, func.count()).where(
-        WashingDailyReport.review_status == "Pending")
+        WashingDailyReport.review_status == "Pending", WashingDailyReport.is_extra.is_(False))
     if user.role == "Assignee":
         owned_washing = select(WashingConfig.plant_id).where(WashingConfig.assigned_user_id == user.id)
         washing_stmt = washing_stmt.where(WashingDailyReport.plant_id.in_(owned_washing))
@@ -339,10 +343,16 @@ def sidebar_counts(db: DB, user: CurrentUser):
         pm_stmt = pm_stmt.where(PMTrackingActivity.plant_id.in_(owned_pm))
     pm_by_plant = grouped(pm_stmt, PMTrackingActivity.plant_id)
 
-    # Site Issues: open tickets, excluding the Inverter/String verticals, which get their own
-    # counters below and must never be double-counted into the general figure.
+    # Site Issues: a sidebar dot is for something new to look at, not the whole open backlog --
+    # a plant with 185 long-open tickets is not 185 things that just happened. So this counts only
+    # tickets still sitting at the raw "Open" state (nobody has acknowledged them by moving them
+    # on to "Assigned"/"Acknowledged"/etc.) and raised in the last day. An old open ticket nobody
+    # has gotten to is a real backlog problem, but it belongs to the issues register, not a
+    # notification dot. Excludes the Inverter/String verticals, which get their own counters below
+    # and must never be double-counted into the general figure.
+    new_issue_cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
     issue_stmt = select(Issue.plant_id, func.count()).where(
-        Issue.deleted_at.is_(None), Issue.status.in_(OPEN_ISSUE_STATUSES),
+        Issue.deleted_at.is_(None), Issue.status == "Open", Issue.created_at >= new_issue_cutoff,
         or_(Issue.vertical.is_(None), func.lower(Issue.vertical).notin_(("inverter", "string"))))
     if user.role == "Assignee":
         issue_stmt = issue_stmt.where(Issue.assigned_to == user.id)

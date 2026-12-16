@@ -43,9 +43,6 @@
       open: false, loading: false, units: [], summary: null, tickets: [],
       unitsRestricted: false, unitsError: "", summaryError: "", ticketsError: "",
       canEdit: false, plantFilter: "", search: "", severity: "", status: "",
-      // Set when the panel is opened from the Dashboard's "Open tickets" figure: that figure
-      // counts breakdown tickets only, so the ticket list below it opens narrowed the same way.
-      breakdownOnly: false,
       plantSearch: "", onlyIssues: true,
       saveMessage: "", saveError: false, navigationError: "",
       expanded: [],
@@ -465,9 +462,12 @@
     }
 
     function filteredTickets() {
+      // This table is the breakdown list, not a general open-tickets list: a ticket whose
+      // equipment is still running (a PM checklist item, an RCA follow-up, "no action" notes,
+      // and the like) belongs on the Site Issues page, not here.
       const query = panelState.search.trim().toLowerCase();
       return scopedTickets().filter((ticket) => {
-        if (panelState.breakdownOnly && !isDownTicket(ticket)) return false;
+        if (!isDownTicket(ticket)) return false;
         const plant = detailsPlant(ticket);
         const code = plant ? plant.siteCode : "";
         if (panelState.plantFilter && code !== panelState.plantFilter) return false;
@@ -632,7 +632,7 @@
           <section class="ep-panel"><div class="ep-panel__head"><span class="ep-panel__title">Open ${labelLower} tickets</span>
             ${panelState.plantFilter ? `<button type="button" class="ep-ih__button" data-ih-clear-plant>All plants</button>` : ""}
             <button type="button" class="ep-ih__button" data-ih-export>Export CSV</button></div>
-            ${panelState.breakdownOnly ? `<p class="ep-ih__reason">Showing only tickets where a ${labelLower} is not running. <button type="button" class="ep-ih__button" data-ih-clear-breakdown>Show all tickets</button></p>` : ""}
+            <p class="ep-ih__reason">Showing only tickets where a ${labelLower} is not running.</p>
             <div class="ep-ih__toolbar"><input type="search" placeholder="Search tickets" aria-label="Search ${labelLower} tickets" data-ih-search value="${fmt.escape(panelState.search)}">
               <select aria-label="Filter by severity" data-ih-severity><option value="">All severities</option>${["Critical","High","Medium","Low"].map((item) => `<option${panelState.severity === item ? " selected" : ""}>${item}</option>`).join("")}</select>
               <select aria-label="Filter by status" data-ih-status><option value="">All statuses</option>${OPEN_STATUSES.map((item) => `<option${panelState.status === item ? " selected" : ""}>${item}</option>`).join("")}</select>
@@ -674,7 +674,7 @@
       if (tile && restoreHistory !== false) tile.focus();
     }
 
-    function openHealth(fromHistory, opts) {
+    function openHealth(fromHistory) {
       if (!S()) return;
       if (!fromHistory) {
         const current = global.history.state;
@@ -690,7 +690,6 @@
         panelState.search = "";
         panelState.severity = "";
         panelState.status = "";
-        panelState.breakdownOnly = !!(opts && opts.breakdownOnly);
         panelState.expanded = [];
         panelState.plantSort = { key: "", dir: "" };
         panelState.ticketSort = { key: "", dir: "" };
@@ -857,7 +856,6 @@
         const plant = event.target.closest("[data-ih-plant-row]");
         if (plant) { panelState.plantFilter = plant.dataset.ihPlantRow; renderHealth(); return; }
         if (event.target.closest("[data-ih-clear-plant]")) { panelState.plantFilter = ""; renderHealth(); return; }
-        if (event.target.closest("[data-ih-clear-breakdown]")) { panelState.breakdownOnly = false; renderHealth(); return; }
         if (event.target.closest("[data-ih-export-plants]")) { exportPlantCsv(); return; }
         if (event.target.closest("[data-ih-export]")) { exportTicketCsv(); return; }
         const save = event.target.closest("[data-ih-save]");
