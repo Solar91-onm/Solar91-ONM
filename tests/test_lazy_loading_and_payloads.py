@@ -48,7 +48,10 @@ LAZY_MODULES = ["table-sort", "table-column-filter", "register-io", "plant-detai
                 "welcome-splash",
                 # The notification centre: one bell and one shared poller for the whole portal,
                 # fetched once when the portal boots rather than shipped in the shell.
-                "notifications"]
+                "notifications",
+                # The sidebar's small status dots: fetched alongside the notification centre,
+                # right after login, for the same reason -- it is portal-wide, not one page's.
+                "sidebar-notifications"]
 # The standalone Photo Gallery page is gone: Site Issue, Module Cleaning and PM evidence is
 # viewed inside the record that owns it, so no gallery module is named here.
 
