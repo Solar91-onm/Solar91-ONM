@@ -590,7 +590,7 @@ def _schedule_editor_page(chromium,*,protected,refused,rule_day=5,day=5):
         if(url.startsWith('/api/pm-plan/schedules/P1'))return Promise.resolve({site_code:'P1',name:'Plant One',
           inverter_count:1,exists:true,month_generated:true,
           items:[{equipment:'Inverter',inverter_no:1,rule_day:ruleDay,day:activityDay,
-          protected:protectedItem,equipment_id:'INV 1'}],start_month:'2026-12',effective_month:'2026-12'});
+          protected:protectedItem,protected_code:protectedItem?'photos':null,protected_reason:protectedItem?'has PM photographs attached':null,equipment_id:'INV 1'}],start_month:'2026-12',effective_month:'2026-12'});
         if(url.includes('/tracking'))return Promise.resolve(body);
         return Promise.resolve({});
       }};
@@ -655,37 +655,38 @@ def test_a_plant_with_no_schedule_yet_still_opens_recurring_because_create_requi
     finally:page.close()
 
 
-def test_a_protected_activity_says_which_scope_can_actually_move_it(chromium):
-    """The server refuses to move a protected activity in either scope, so the editor says so.
+def test_an_activity_with_history_is_movable_and_says_what_it_carries(chromium):
+    """An activity with a record against it is still movable, and the editor says what it has.
 
-    "This month only" is the whole request, so the control is disabled. "From now on" still
-    changes the recurring rule for later months, so it stays editable -- but it must not let
-    anyone believe this month's activity is moving too.
+    Nothing is deleted by a move: the activity keeps its id, so its evidence and approval
+    travel with it. What the editor must not do is move it silently.
     """
     page,dialog=_schedule_editor_page(chromium,protected=True,refused=[])
     try:
         day=dialog.locator('[data-ed-item="0"]')
-        # The editor opens on this month, where a protected activity simply cannot be moved.
         assert dialog.locator('[data-ed="scope"]').input_value()=='month'
-        assert day.is_disabled()
-        assert 'cannot be moved' in dialog.locator('.s91pm-editor-items label').first.text_content()
+        # An O&M Head or Assignee may re-date anything: the control stays usable, and the note
+        # warns what the visit is carrying rather than refusing the move.
+        assert not day.is_disabled()
+        label=dialog.locator('.s91pm-editor-items label').first
+        assert 'Carries history' in label.text_content()
+        assert 'has PM photographs attached' in label.text_content()
+        assert 're-dating it moves that record too' in label.text_content()
 
-        # "From now on" is still worth offering: the recurring rule can change even though this
-        # month's activity will not follow it.
         dialog.locator('[data-ed="scope"]').select_option('future')
         assert not day.is_disabled()
         label=dialog.locator('.s91pm-editor-items label').first
         assert 'applies from next month' in label.text_content()
-        assert 'this month' in label.text_content()
+        assert 'has PM photographs attached' in label.text_content()
     finally:page.close()
 
 
-def test_an_unprotected_activity_carries_no_protection_note_and_stays_editable(chromium):
+def test_an_activity_with_no_history_carries_no_note_at_all(chromium):
     page,dialog=_schedule_editor_page(chromium,protected=False,refused=[])
     try:
         day=dialog.locator('[data-ed-item="0"]')
         assert not day.is_disabled()
-        assert 'Protected' not in dialog.locator('.s91pm-editor-items label').first.text_content()
+        assert 'Carries history' not in dialog.locator('.s91pm-editor-items label').first.text_content()
         dialog.locator('[data-ed="scope"]').select_option('month')
         assert not day.is_disabled()
     finally:page.close()

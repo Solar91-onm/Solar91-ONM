@@ -140,11 +140,44 @@ def _months(db):
     return list(db.scalars(text("SELECT month_start FROM solar91_pm.generated_months ORDER BY month_start")))
 
 
+_RECORDED_FIELDS = ("inspected_on", "submitted_at", "reviewed_at", "requested_at", "authorised_at",
+    "submitted_by", "reviewed_by", "requested_by", "authorised_by", "remarks", "review_note",
+    "permission_reason", "authorisation_note", "submitted_name", "reviewed_name", "requested_name",
+    "authorised_name")
+
+
+def _protection(row, photos):
+    """Why this activity cannot be re-dated: ``(code, sentence)``, or ``(None, None)``.
+
+    ``_protected`` is the yes/no the planner needs; this is the same five rules, in the same
+    order, each able to say which one it is. "Protected" on its own tells someone staring at a
+    disabled dropdown nothing they can act on -- an activity held by an approval is a different
+    problem from one held by a photograph, and only one of those is theirs to resolve.
+
+    The code exists so the editor can offer the remedy for the one case that has a
+    self-service one: photographs, which an O&M Head (or the plant's PM Assignee) may delete,
+    after which the activity is movable again.
+    """
+    if row.status != "Scheduled":
+        return "status", f"already {row.status.lower()}"
+    if row.permission != "None":
+        return "permission", f"has a permission request ({row.permission.lower()})"
+    if any(not isinstance(c, dict) or c.get("result") or c.get("note") for c in (row.checklist or [])):
+        return "checklist", "has checklist results recorded against it"
+    recorded = [f for f in _RECORDED_FIELDS if getattr(row, f) is not None]
+    if recorded:
+        return "recorded", "has recorded work (" + ", ".join(recorded[:3]).replace("_", " ") + ")"
+    if str(row.id) in photos:
+        return "photos", "has PM photographs attached"
+    return None, None
+
+
+def _protection_reason(row, photos):
+    return _protection(row, photos)[1]
+
+
 def _protected(row, photos):
-    return (row.status != "Scheduled" or row.permission != "None" or any(not isinstance(c, dict) or c.get("result") or c.get("note") for c in (row.checklist or [])) or
-            any(getattr(row, f) is not None for f in ("inspected_on", "submitted_at", "reviewed_at", "requested_at", "authorised_at",
-                "submitted_by", "reviewed_by", "requested_by", "authorised_by", "remarks", "review_note", "permission_reason", "authorisation_note", "submitted_name", "reviewed_name", "requested_name", "authorised_name"))
-            or str(row.id) in photos)
+    return _protection(row, photos)[0] is not None
 
 
 def _activity_key(row, rules, inverter_ids=None):
@@ -231,6 +264,18 @@ def _legacy_conflict(tasks, month, key):
 
 
 def _plan_operations(months, changes, rules, activities, photos, tasks):
+    """Turn requested day assignments into activity operations.
+
+    Only an O&M Head or an Assignee reaches this (``_schedule_manager``), and by product
+    decision they may re-date any activity regardless of what history it carries: a visit that
+    was approved, photographed, permitted or part-recorded can still be moved. Re-dating never
+    deletes anything -- the activity row keeps its id, so its evidence, checklist and approval
+    stay attached and travel with it, and the audit log records the before and after.
+
+    So history no longer refuses an operation; it is reported on it as ``carried`` instead, and
+    the caller surfaces that. The one thing still refused is an overlapping legacy PM work
+    order, which is not a history rule: moving onto it would create a duplicate visit.
+    """
     operations, refused = [], []
     for month in months:
         for k, day in changes.items():
@@ -240,9 +285,11 @@ def _plan_operations(months, changes, rules, activities, photos, tasks):
                 continue
             detail = {"month": month.strftime("%Y-%m"), "equipment": _label(k),
                 "from": row.scheduled_on.isoformat() if row else None, "to": target.isoformat() if target else None}
-            if row is not None and _protected(row, photos):
-                refused.append({**detail, "reason": "Activity already started, reviewed, permitted or has evidence"})
-                continue
+            code, why = _protection(row, photos) if row is not None else (None, None)
+            if why is not None:
+                # Moved anyway, but never silently: the batch says what it re-dated and what
+                # that activity was carrying, and the audit entry keeps the same note.
+                detail = {**detail, "carried": why, "carried_code": code}
             if target is not None and _legacy_conflict(tasks, month, k):
                 refused.append({**detail, "reason": "Overlapping legacy PM work order"})
                 continue
@@ -315,6 +362,8 @@ def read_schedule(site_code: str, month: str, db: DB, user: Actor):
         row = activities.get((selected, k))
         items.append({"equipment": k[0], "inverter_no": k[1], "rule_day": rule["day_no"] if rule else None,
             "day": row.scheduled_on.day if row else None, "protected": bool(row and _protected(row, photos)),
+            "protected_code": _protection(row, photos)[0] if row else None,
+            "protected_reason": _protection(row, photos)[1] if row else None,
             "equipment_id": row.equipment_id if row else rule["equipment_id"] if rule else _new_id(k)})
     return {"site_code": p.site_code, "name": p.plant_name, "inverter_count": count, "exists": bool(rules),
         "month_generated": selected in generated, "items": items, "start_month": START_MONTH.strftime("%Y-%m"),

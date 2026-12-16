@@ -92,9 +92,15 @@ def test_irregular_grouped_and_clamped_days():
         {"submitted_name": "Engineer"},
     ],
 )
-def test_protected_occurrence_skipped_without_blocking_other_changes(
+def test_an_occurrence_with_history_is_re_dated_alongside_a_plain_one(
     state,
 ):
+    """Every kind of history is re-datable by a schedule manager, and reported on the move.
+
+    This used to skip the occurrence with history. By product decision an O&M Head or Assignee
+    may move any activity, so both now move; the one with a record against it carries a note
+    saying what that record is, and nothing about it is deleted.
+    """
     month = date(2026, 12, 1)
 
     a = row(**state)
@@ -115,12 +121,19 @@ def test_protected_occurrence_skipped_without_blocking_other_changes(
         [],
     )
 
-    assert len(ops) == len(skipped) == 1
-    assert ops[0][1] is b
-    assert skipped[0]["equipment"] == "Inverter 1"
+    assert skipped == []
+    assert len(ops) == 2
+    carried = {op[4]["equipment"]: op[4].get("carried") for op in ops}
+    assert carried["VCB"] is None                  # nothing recorded against it
+    assert carried["Inverter 1"], "the occurrence with history must say what it carries"
 
 
-def test_photo_protection_and_removal():
+def test_removing_an_occurrence_works_with_or_without_photographs():
+    """Removal is an operation like any other, and a photograph no longer blocks it.
+
+    It is still reported: removing an activity that has evidence attached is a bigger decision
+    than removing an empty one, so the batch says so rather than staying quiet.
+    """
     month = date(2026, 12, 1)
 
     a = row("Earth pit", "Earth pit — plant visit")
@@ -132,20 +145,17 @@ def test_photo_protection_and_removal():
         {(month, ("Earth pit", None)): a},
     )
 
-    assert ed._plan_operations(
-        *args,
-        {str(a.id)},
-        [],
-    )[1]
+    with_photos, refused = ed._plan_operations(*args, {str(a.id)}, [])
+    assert refused == []
+    assert len(with_photos) == 1
+    assert with_photos[0][2] is None
+    assert with_photos[0][4]["carried"] == "has PM photographs attached"
 
-    ops, refused = ed._plan_operations(
-        *args,
-        set(),
-        [],
-    )
+    ops, refused = ed._plan_operations(*args, set(), [])
 
     assert len(ops) == 1
     assert ops[0][2] is None
+    assert ops[0][4].get("carried") is None
     assert not refused
 
 
@@ -352,20 +362,24 @@ def test_an_overdue_but_untouched_activity_shifts_to_any_day_in_its_month(target
     assert ops[0][4]["to"] == f"2026-12-{target_day:02d}"
 
 
-def test_a_started_activity_is_refused_with_a_reason_rather_than_moved_silently():
-    """The one thing that does block a shift: work already recorded against that activity."""
+def test_a_started_activity_moves_but_says_what_it_is_carrying():
+    """An O&M Head or Assignee may re-date any activity; history is reported, never a refusal."""
     month = date(2026, 12, 1)
     key = ("TX line", None)
     started = row(equipment="TX line", equipment_id="TX line", day=3,
-                  submitted_at=None, remarks="Partially completed, awaiting spare")
+                  remarks="Partially completed, awaiting spare")
 
     ops, refused = ed._plan_operations(
         [month], {key: 25}, {}, {(month, key): started}, set(), [])
 
-    assert ops == []
-    assert len(refused) == 1
-    assert refused[0]["from"] == "2026-12-03" and refused[0]["to"] == "2026-12-25"
-    assert refused[0]["reason"] == "Activity already started, reviewed, permitted or has evidence"
+    assert refused == []
+    assert len(ops) == 1
+    assert ops[0][2] == date(2026, 12, 25)
+    detail = ops[0][4]
+    assert detail["from"] == "2026-12-03" and detail["to"] == "2026-12-25"
+    # The move is reported with what the visit already had against it.
+    assert detail["carried"] == "has recorded work (remarks)"
+    assert detail["carried_code"] == "recorded"
 
 
 def test_shifting_an_activity_to_the_day_it_already_sits_on_is_not_a_change():
@@ -377,3 +391,115 @@ def test_shifting_an_activity_to_the_day_it_already_sits_on_is_not_a_change():
         [month], {key: 15}, {}, {(month, key): activity}, set(), [])
 
     assert ops == [] and refused == []
+
+
+@pytest.mark.parametrize("make,expected", [
+    (lambda r: setattr(r, "status", "Pending approval"), "already pending approval"),
+    (lambda r: setattr(r, "status", "Approved"), "already approved"),
+    (lambda r: setattr(r, "permission", "Requested"), "has a permission request (requested)"),
+    (lambda r: setattr(r, "checklist", [{"result": "OK"}]),
+     "has checklist results recorded against it"),
+    (lambda r: setattr(r, "inspected_on", date(2026, 12, 3)),
+     "has recorded work (inspected on)"),
+])
+def test_each_kind_of_history_names_itself_and_still_moves(make, expected):
+    """Every kind of history is re-datable, and each names itself rather than sharing one word.
+
+    An activity held by an approval is a different thing from one held by a photograph; the
+    scheduler is told which, and the move goes through either way.
+    """
+    month = date(2026, 12, 1)
+    key = ("TX line", None)
+    activity = row(equipment="TX line", equipment_id="TX line", day=3)
+    make(activity)
+
+    ops, refused = ed._plan_operations(
+        [month], {key: 25}, {}, {(month, key): activity}, set(), [])
+
+    assert refused == []
+    assert len(ops) == 1
+    assert ops[0][2] == date(2026, 12, 25)
+    assert ops[0][4]["carried"] == expected
+
+
+def test_a_photographed_activity_moves_and_keeps_its_photographs():
+    """Photos no longer block a move, and they are not deleted: the activity id never changes,
+    so every linked photograph travels with it to the new date."""
+    month = date(2026, 12, 1)
+    key = ("TX line", None)
+    activity = row(equipment="TX line", equipment_id="TX line", day=15)
+
+    ops, refused = ed._plan_operations(
+        [month], {key: 25}, {}, {(month, key): activity}, {str(activity.id)}, [])
+
+    assert refused == []
+    assert ops[0][2] == date(2026, 12, 25)
+    assert ops[0][4]["carried"] == "has PM photographs attached"
+    assert ops[0][1] is activity          # same row, so the photo links are untouched
+
+
+def test_an_overlapping_legacy_work_order_is_still_refused():
+    """Not a history rule: moving onto a legacy work order would duplicate the visit."""
+    month = date(2026, 12, 1)
+    key = ("VCB", None)
+    activity = row(equipment="VCB", equipment_id="VCB", day=3)
+    task = SimpleNamespace(task_type="VCB", due_on=date(2026, 12, 25),
+                           planned_due_on=None, start_on=None)
+
+    ops, refused = ed._plan_operations(
+        [month], {key: 25}, {}, {(month, key): activity}, set(), [task])
+
+    assert ops == []
+    assert refused[0]["reason"] == "Overlapping legacy PM work order"
+
+
+def test_protection_reason_is_none_for_a_plain_untouched_activity():
+    assert ed._protection(row(day=15), set()) == (None, None)
+    assert ed._protected(row(day=15), set()) is False
+
+
+def test_this_month_only_touches_this_month_and_leaves_later_months_alone():
+    """Changing an equipment's date for this month must not change next month's.
+
+    "This month only" moves the selected month's activity and nothing else: `_target_months`
+    returns that one month, so no later activity is in the planner's reach, and `_prepare`
+    builds `rule_changes` only for the recurring scope, so the monthly rule that generates
+    every future month is left exactly as it was.
+    """
+    december = date(2026, 12, 1)
+    january = date(2027, 1, 1)
+    february = date(2027, 2, 1)
+    generated = [december, january, february]
+
+    month_scope = ed.ScheduleRequest(month="2026-12", mode="edit", scope="month",
+                                     changes=[{"equipment": "TX line", "day": 25}])
+    assert ed._target_months(month_scope, december, generated, december) == [december]
+
+    # The recurring scope is the one that reaches forward, and only from the effective month.
+    future_scope = ed.ScheduleRequest(month="2026-12", mode="edit", scope="future",
+                                      changes=[{"equipment": "TX line", "day": 25}])
+    assert ed._target_months(future_scope, december, generated, december) == generated
+
+
+def test_a_this_month_move_plans_one_operation_for_that_month_only():
+    december = date(2026, 12, 1)
+    key = ("TX line", None)
+    this_month = row(equipment="TX line", equipment_id="TX line", day=15)
+    # A January activity exists too; month scope must never see it.
+    ops, refused = ed._plan_operations(
+        [december], {key: 25}, {}, {(december, key): this_month}, set(), [])
+
+    assert refused == []
+    assert len(ops) == 1
+    assert ops[0][2] == date(2026, 12, 25)
+    assert all(op[2].month == 12 for op in ops)
+
+
+def test_rule_changes_are_built_only_for_the_recurring_scope():
+    """The one line that keeps next month untouched, read from the source it governs."""
+    import inspect
+    source = inspect.getsource(ed._prepare)
+    before, _, after = source.partition('if payload.scope == "future":')
+    assert after, "_prepare must gate rule_changes on the recurring scope"
+    assert "rule_changes.append" not in before, \
+        "a rule change is built outside the recurring scope; this month only would move next month too"
