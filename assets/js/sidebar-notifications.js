@@ -81,7 +81,11 @@
    * Only a click on the dot/number itself (not the rest of the row) pre-filters the page it
    * opens to -- the row's own normal click behaviour (opening the page unfiltered) is untouched.
    * The prefill globals reused here are the exact ones overview.js already sets before the same
-   * navigation calls, so washing-board.js / pm-tracking.js need no changes to honour them.
+   * navigation calls: pm-tracking.js already read `prefill.status` through navigation.js's own
+   * `opts.prefill`, so it needed nothing more; washing-board.js read `global.Solar91WashingBoardPrefill`
+   * directly but never looked at its `status` field at all, so this "awaiting" request was silently
+   * dropped until `show()` was fixed to apply it (and to default the date to today, since an entry
+   * status with no date to compare against matches nothing).
    */
   function applyPrefillForClick(target, pageId) {
     if (!target || !target.closest || !target.closest("[data-nav-notify]")) return;

@@ -1231,11 +1231,24 @@
     loadViewPreference();
     var mine = ++token;
     var prefill = global.Solar91WashingBoardPrefill;
+    // Whether this navigation still needs today's date filled in once the overview response names
+    // it (see below) -- set only when a prefill asks for a day-specific entry status but gives no
+    // date of its own, so the request waiting on it is never silently dropped.
+    var needsTodayAsDate = false;
     if (prefill) {
       ui.plant = prefill.plant || "__all";
       if (prefill.date) ui.date = prefill.date;
       ui.complianceCycle = ["all", "1", "2", "3"].indexOf(String(prefill.cycle)) !== -1
         ? String(prefill.cycle) : "auto";
+      // Every prefill sets its own entry status explicitly (defaulting to "All statuses" when it
+      // doesn't ask for one) rather than leaving whatever was last selected on screen -- otherwise
+      // a stale "Entry submitted" or "Not approved" filter from an earlier visit stays in effect
+      // and silently narrows a navigation that never asked for it.
+      var validEntryStatuses = ["recorded", "awaiting", "missing", "extra"];
+      ui.entryStatus = validEntryStatuses.indexOf(prefill.status) !== -1 ? prefill.status : "__all";
+      // "recorded" / "awaiting" / "missing" answer a question about one specific day (dayStatus
+      // below needs a concrete ui.date to have anything to compare); "extra" does not.
+      needsTodayAsDate = !prefill.date && ui.entryStatus !== "__all" && ui.entryStatus !== "extra";
       global.Solar91WashingBoardPrefill = null;
     }
     clearDayActivity();
@@ -1269,6 +1282,7 @@
       st.summary = body.summary || {};
       st.month = body.month || month;
       st.today = body.today || "";
+      if (needsTodayAsDate && ui.date === "__all" && st.today) ui.date = st.today;
       st.extraEntries = wantEntries ? (body.reports || []).filter(isExtraEntry) : null;
       st.loading = false;
       if (container.isConnected) {
