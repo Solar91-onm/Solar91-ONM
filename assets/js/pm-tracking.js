@@ -103,7 +103,11 @@
     }).join("")}</div>`;
   }
   function updatedLabel(s){return s.data?.as_of?"Data checked "+new Intl.DateTimeFormat("en-IN",{timeZone:"Asia/Kolkata",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}).format(new Date(s.data.as_of)):"Data time unavailable";}
-  const canManageSchedule = s => !s.siteCode && s.view === "overview" && ["O&M Head","Assignee"].includes(s.data?.role);
+  // Reachable from the portfolio-wide overview (any plant, picked from a dropdown) and, additively,
+  // from an individual plant's own PM calendar (that plant only, pre-selected and locked -- see
+  // openSchedule's lockedPlant). Both open the one existing editor and its one existing save route.
+  const canManageSchedule = s => ["O&M Head","Assignee"].includes(s.data?.role) &&
+    ((!s.siteCode && s.view === "overview") || (!!s.siteCode && s.view === "calendar"));
   function header(s,p) {
     const title=s.view==="calendar"?(p?p.name+" · PM calendar":"PM calendar"):p?p.name:"Preventive Maintenance";
     // Portfolio view (all plants, not the calendar) no longer carries a "PORTFOLIO VIEW" eyebrow
@@ -456,6 +460,12 @@
           retake.setAttribute('data-pmx-retake','');retake.textContent='Retake '+b.dataset.phase;wrap.append(retake);
         }
         if(retake)retake.disabled=!!s.photoBusy||!!pending||(b.dataset.phase==='after'&&!phaseComplete(a,b.dataset.itemId,'before'))||notOkAfter;
+        const pick=wrap.querySelector('[data-pmx-photo-pick]');
+        if(pick){
+          pick.disabled=!!s.photoBusy||!!pending||(waitingForBefore&&!photo)||(notOkAfter&&!photo);
+          pick.textContent=(photo?'Replace':'Choose')+' from gallery';
+          pick.setAttribute('aria-label','Choose '+b.dataset.phase+' photo'+(PM_SLOTS>1?' '+b.dataset.slot:'')+' from gallery or files');
+        }
         const phaseCountLabel=wrap.closest('[data-pmx-photo-phase]')?.querySelector('[data-pmx-phase-count]');
         if(phaseCountLabel)phaseCountLabel.textContent=phaseCount(a,b.dataset.itemId,b.dataset.phase)+'/'+PM_SLOTS;
       }
@@ -512,7 +522,7 @@
     const stats=photoEvidenceStats(a,form);
     return !!a.checklistItemIds?.length&&stats.captured===stats.required;
   }
-  function checkpointButtons(a,i,preview){
+  function checkpointButtons(a,i,preview,canPick){
     const id=a.checklistItemIds?.[i];
     if(!id)return '';
     if(preview)return `<div class="s91pm-point-evidence" data-pmx-point="${e(id)}"></div>`;
@@ -525,7 +535,12 @@
         const waits=phase==='after'&&!phaseComplete(a,id,'before')&&!photo&&!photosWaived(a);
         const notOkAfter=phase==='after'&&savedResult==='Not OK'&&!photo;
         const taken=photo&&stamp(photo.at);
-        return `<div class="s91pm-photo-slot"><small data-pmx-slot-state>${phase==='before'?'Before':'After'} photo · ${photo?(taken?'Captured '+e(taken):'Captured'):'Not captured'}</small><button type="button" class="s91pm-btn s91pm-outline" data-pmx-photo-btn data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}" aria-label="${photo?'View':'Add'} ${phase} photo${PM_SLOTS>1?' '+slot:''}"${waits||notOkAfter?' disabled title="'+(notOkAfter?'Capture After photos only after rectification.':(PM_SLOTS===1?'Capture the Before photo first':`Capture all ${PM_SLOTS} Before photos first`))+'"':''}>${waits?'Before photo first':notOkAfter?'After rectification':`${photo?'View':'Add'}${PM_SLOTS>1?' '+slot:''}`}</button>${photo?.photo_id?`<button type="button" class="s91pm-btn s91pm-outline" data-pmx-retake data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}"${phase==='after'&&!phaseComplete(a,id,'before')&&!photosWaived(a)?` disabled title="${PM_SLOTS===1?'Capture the Before photo first':`Capture all ${PM_SLOTS} Before photos first`}"`:''}>Retake ${phase}</button>`:''}</div>`;
+        const blocked=waits||notOkAfter;
+        // The gallery/file picker is the same add-or-replace action as the camera button beside
+        // it, just sourced from the device's own photo library or files instead of a live
+        // capture -- same checkpoint, same slot, same disabled/blocked rule, same upload path.
+        const pickBtn=canPick?`<button type="button" class="s91pm-btn s91pm-outline" data-pmx-photo-pick data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}" aria-label="Choose ${phase} photo${PM_SLOTS>1?' '+slot:''} from gallery or files"${blocked?' disabled':''}>${photo?'Replace':'Choose'} from gallery</button>`:'';
+        return `<div class="s91pm-photo-slot"><small data-pmx-slot-state>${phase==='before'?'Before':'After'} photo · ${photo?(taken?'Captured '+e(taken):'Captured'):'Not captured'}</small><button type="button" class="s91pm-btn s91pm-outline" data-pmx-photo-btn data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}" aria-label="${photo?'View':'Add'} ${phase} photo${PM_SLOTS>1?' '+slot:''}"${blocked?' disabled title="'+(notOkAfter?'Capture After photos only after rectification.':(PM_SLOTS===1?'Capture the Before photo first':`Capture all ${PM_SLOTS} Before photos first`))+'"':''}>${waits?'Before photo first':notOkAfter?'After rectification':`${photo?'View':'Add'}${PM_SLOTS>1?' '+slot:''}`}</button>${pickBtn}${photo?.photo_id?`<button type="button" class="s91pm-btn s91pm-outline" data-pmx-retake data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(id)}" data-phase="${phase}" data-slot="${slot}"${phase==='after'&&!phaseComplete(a,id,'before')&&!photosWaived(a)?` disabled title="${PM_SLOTS===1?'Capture the Before photo first':`Capture all ${PM_SLOTS} Before photos first`}"`:''}>Retake ${phase}</button>`:''}</div>`;
       }).join('');
       return `<div class="s91pm-photo-phase" data-pmx-photo-phase><strong>${phase==='before'?'Before':'After'} ${PM_SLOTS===1?'photo':'photos'} · <span data-pmx-phase-count>${phaseCount(a,id,phase)}/${PM_SLOTS}</span> · required for ${required}</strong><div class="s91pm-photo-grid">${photos}</div></div>`;
     }).join('');
@@ -537,7 +552,10 @@
     const preview=!a.can_submit;
     const autoApproval=["Assignee","O&M Head"].includes(s.data.role);
     const submitLabel=autoApproval?"Record and approve PM":"Submit for approval";
-    const checks=a.checks.map((c,i)=>{const prev=a.checklist?.find(x=>x.task===c)||{};const parts=c.split(" — ");const group=parts.length>1?parts[0]:"";const label=group?parts.slice(1).join(" — "):c;const heading=group&&group!==section?`<h3 class="s91pm-check-group">${e(group)}</h3>`:"";section=group;return `${heading}<fieldset data-pmx-check data-result="${e(prev.result||'pending')}"><legend>${i+1}. ${e(label)}</legend><select name="result${i}" required aria-label="Result ${i+1}">${option("","Select result",prev.result||"")}${['OK','Not OK'].map(x=>option(x,x,prev.result||"")).join('')}</select><textarea rows="2" maxlength="2000" name="note${i}" placeholder="Observation (required unless OK)" aria-label="Observation ${i+1}">${e(prev.note||'')}</textarea>${inspectionExtras(a,c,i,prev)}${checkpointButtons(a,i,preview)}</fieldset>`;}).join('');
+    // Gallery/file upload is additive and role-gated: only an Assignee gets it, so a Site
+    // Engineer keeps exactly the existing camera-only capture experience.
+    const canPick=s.data?.role==='Assignee';
+    const checks=a.checks.map((c,i)=>{const prev=a.checklist?.find(x=>x.task===c)||{};const parts=c.split(" — ");const group=parts.length>1?parts[0]:"";const label=group?parts.slice(1).join(" — "):c;const heading=group&&group!==section?`<h3 class="s91pm-check-group">${e(group)}</h3>`:"";section=group;return `${heading}<fieldset data-pmx-check data-result="${e(prev.result||'pending')}"><legend>${i+1}. ${e(label)}</legend><select name="result${i}" required aria-label="Result ${i+1}">${option("","Select result",prev.result||"")}${['OK','Not OK'].map(x=>option(x,x,prev.result||"")).join('')}</select><textarea rows="2" maxlength="2000" name="note${i}" placeholder="Observation (required unless OK)" aria-label="Observation ${i+1}">${e(prev.note||'')}</textarea>${inspectionExtras(a,c,i,prev)}${checkpointButtons(a,i,preview,canPick)}</fieldset>`;}).join('');
     const photosUnfinished=s.photoBusy||s.photoPending?.has(a.id)||s.photoDrafts?.get(a.id)?.length;
     return `<form class="s91pm-modal-form" data-pmx-submit-form${preview?' data-pmx-preview':' data-draft="pm-checklist:'+e(a.id)+'"'}><div class="s91pm-modal-body">${preview?`<div class="s91pm-callout"><b>Preview only — nothing is saved</b><p>This checklist is not open to you for recording${a.date>s.data.today?' until '+dlabel(a.date):''}. You can read and walk through it; no entry is created and no approval is requested.</p></div>`:''}<div class="s91pm-note"><b>Safety and applicability</b><p>Use approved OEM limits, authorised personnel and applicable isolation/permit-to-work procedures. Leave incomplete or deferred work unsubmitted. Not OK results are sent to the plant's PM Assignee, who reviews this record and raises the site issues; OK raises none.</p></div><div class="s91pm-check-progress" data-pmx-check-progress role="status"><strong>0 / ${a.checks.length} checkpoints completed</strong><progress max="${a.checks.length||1}" value="0"></progress><small></small></div>${preview?"":'<p class="s91pm-photo-progress" data-pmx-photo-progress role="status"></p>'}${preview?"":gallery(a)}<label>Inspection date<input name="inspected_on" type="date" min="${e(a.date)}" max="${e(s.data.today)}" value="${e(a.inspected_on||s.data.today)}" required></label>${preview?`<section class="s91pm-results" data-pmx-recorded-photos="${e(a.id)}"><div data-pmx-photo-status role="status">Loading saved photographs…</div>${checks}<section data-pmx-general-evidence></section></section>`:checks}<label>General remarks<textarea name="reason" maxlength="4000" rows="3">${e(a.remarks||'')}</textarea></label></div><footer class="s91pm-modal-foot"><div class="s91pm-wrap">${preview?"":`<button class="s91pm-btn s91pm-primary" type="submit"${preview?' disabled title="Preview only: this activity is not open to you for recording"':!requiredPhotosComplete(a)||photosUnfinished?' disabled title="Capture all required checkpoint photos before submitting"':''}>${submitLabel}</button>`}${btn(preview?"Close preview":"Cancel","cancel-record")}</div><p class="s91pm-foot">${preview?'Preview only: the entry is not stored and no approval is requested.':autoApproval?'This record is approved on submission. Your identity and submission time are captured automatically. Photos upload separately; wait for confirmation and complete every required checkpoint photo set before submitting.':'Site Engineer submissions await O&M Head or the plant PM Assignee approval. Your identity and submission time are captured automatically. Photos upload separately; complete every required checkpoint photo set before submitting.'}</p></footer></form>`;
   }
@@ -597,7 +615,19 @@
   async function openSchedule(s){
     if(active!==s||!routeMatches(s)||!canManageSchedule(s)||s.editorOpen)return;s.editorOpen=true;
     const d=document.createElement('dialog');d.className='s91pm-editor';d.setAttribute('aria-labelledby','pm-editor-title');
-    document.body.append(d);const base='/api/pm-plan/schedules';let model=null,scope='future',draft={},preview=null,working=false,code='',period=s.month,seq=0,plantOptions=[];
+    document.body.append(d);const base='/api/pm-plan/schedules';
+    // Opened from a plant's own PM calendar: that plant only, pre-selected and not swappable from
+    // here, so this editor can never drift into scheduling a different plant by accident. Opened
+    // from the portfolio overview: unchanged, starts with no plant picked, any plant selectable.
+    const lockedPlant=!!s.siteCode;
+    let model=null,scope='future',draft={},preview=null,working=false,code=s.siteCode||'',period=s.month,seq=0,plantOptions=[];
+    // A save can report its own history-protection or legacy-conflict rules refusing some
+    // (or every) requested change: the request still succeeds, so there is nothing to retry,
+    // and none of this is an error -- but it means part of what was asked for never happened.
+    // Closing the dialog and leaving that in a one-line status toast reads exactly like
+    // "saved" to someone skimming, so the dialog stays open with the reasons spelled out
+    // until they are acknowledged.
+    let saveRefused=[];
     const bulkEnabled=s.data?.role==='O&M Head';let bulkRows=[],bulkPlants=[],bulkLoaded=false,bulkLoading=false,bulkError='',bulkMessage='',bulkOpen=false,bulkSearch='',bulkReason='',bulkPeriod=s.month,bulkSelected=new Set(),bulkSeq=0;
     // Photo-evidence waivers: PM dates whose checkpoint photos may be missing. O&M Head only,
     // same as the batch authorization above, and in the same dialog so there is one place the
@@ -663,7 +693,7 @@
       const changes=model?model.items.filter(x=>Object.hasOwn(draft,key(x))&&value(x)!==original(x)).length:0;
       const items=model?.items||[];const days=Array.from({length:monthDays},(_,i)=>i+1);
       const offset=(new Date(period+'-01T00:00:00Z').getUTCDay()+6)%7;
-      d.innerHTML=`<div class="s91pm-editor-head"><div><h2 id="pm-editor-title">PM schedule editor</h2><p>Assign exact maintenance days. Save one batch.</p></div><button type="button" data-ed="close" aria-label="Close schedule editor" ${working?'disabled':''}>×</button></div><div class="s91pm-editor-body"><div class="s91pm-editor-controls"><label>Plant<select data-ed="plant" ${working?'disabled':''}><option value="">Select a plant</option>${plantOptions.map(p=>option(p.site_code,p.name+' · '+p.site_code,code)).join('')}</select></label><label>Period<input type="month" min="2026-12" value="${e(period)}" data-ed="period" ${working?'disabled':''}></label>${model?.exists?`<label>Apply scope<select data-ed="scope" ${working?'disabled':''}>${option('future','From now on',scope)}${option('month','This month only',scope)}</select></label>`:''}</div>${message?`<p role="status" class="s91pm-editor-message">${e(message)}</p>`:''}${model?`<p><strong>${e(model.name)}</strong> · ${model.inverter_count} configured inverters · ${model.exists?'Edit recurring schedule':'Create recurring schedule'}</p>${scope==='future'&&model.exists&&period!==model.effective_month?`<p>Recurring changes start ${e(model.effective_month)}. Select that period or use this month only.</p>`:''}<div class="s91pm-editor-layout"><div class="s91pm-editor-items">${items.map((x,i)=>`<label>${e(label(x))}${x.protected?' <small>Protected this month</small>':''}<select aria-label="${e(label(x))} day" data-ed-item="${i}" ${working||(scope==='month'&&x.protected)?'disabled':''}>${option('','Not scheduled',String(value(x)??''))}${Array.from({length:31},(_,j)=>option(String(j+1),'Day '+(j+1),String(value(x)??''))).join('')}</select></label>`).join('')}</div><div><div class="s91pm-editor-grid">${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(t=>`<b>${t}</b>`).join('')}${'<div></div>'.repeat(offset)}${days.map(day=>`<div class="s91pm-editor-day"><b>${day}</b>${items.filter(x=>value(x)!=null&&Math.min(value(x),monthDays)===day).map(x=>`<span title="${e(label(x))}">${e(x.inverter_no?'INV '+x.inverter_no:short[x.equipment]||x.equipment)}</span>`).join('')}</div>`).join('')}</div><p>Days beyond month end are clamped to the last day. Multiple inverters may share a day.</p></div></div>`:''}${preview?`<section class="s91pm-editor-preview"><h3>Confirm batch</h3><p>Generated months considered: ${e(preview.months.join(', ')||'None yet')}. ${preview.changes.length} activity changes · ${preview.rule_changes.length} rule changes · ${preview.refused.length} protected/conflicting items skipped.</p><p>Months with activity changes: ${e([...new Set(preview.changes.map(x=>x.month))].join(', ')||'None')}.</p><details><summary>Review proposed changes</summary>${preview.rule_changes.map(x=>`<div>${e(x.equipment)}: day ${e(x.from_day??'—')} → ${e(x.to_day??'remove')}</div>`).join('')}${preview.changes.map(x=>`<div>${e(x.month+' · '+x.equipment+' · '+(x.from||'New')+' → '+(x.to||'Remove'))}</div>`).join('')}${preview.refused.map(x=>`<div>${e(x.month+' · '+x.equipment+' · '+x.reason)}</div>`).join('')}</details></section>`:''}</div><footer class="s91pm-editor-foot"><span>${changes} unsaved assignments</span><button type="button" data-ed="close" ${working?'disabled':''}>Cancel</button><button type="button" data-ed="preview" ${working||!model||!changes?'disabled':''}>Preview changes</button>${preview?`<button type="button" class="s91pm-primary" data-ed="save" ${working?'disabled':''}>Confirm &amp; save</button>`:''}</footer>`;
+      d.innerHTML=`<div class="s91pm-editor-head"><div><h2 id="pm-editor-title">PM schedule editor</h2><p>Assign exact maintenance days. Save one batch.</p></div><button type="button" data-ed="close" aria-label="Close schedule editor" ${working?'disabled':''}>×</button></div><div class="s91pm-editor-body"><div class="s91pm-editor-controls"><label>Plant<select data-ed="plant" ${working||lockedPlant?'disabled':''}>${lockedPlant?'':'<option value="">Select a plant</option>'}${plantOptions.map(p=>option(p.site_code,p.name+' · '+p.site_code,code)).join('')}</select></label><label>Period<input type="month" min="2026-12" value="${e(period)}" data-ed="period" ${working?'disabled':''}></label>${model?.exists?`<label>Apply scope<select data-ed="scope" ${working?'disabled':''}>${option('future','From now on',scope)}${option('month','This month only',scope)}</select></label>`:''}</div>${message?`<p role="status" class="s91pm-editor-message">${e(message)}</p>`:''}${saveRefused.length?`<p role="alert" class="s91pm-editor-message">Saved, but ${saveRefused.length} of the requested change${saveRefused.length===1?' was':'s were'} not applied:</p><ul class="s91pm-editor-waiver-list">${saveRefused.map(x=>`<li>${e(x.month+' · '+x.equipment+' · '+(x.from||'New')+' → '+(x.to||'Remove')+' — '+x.reason)}</li>`).join('')}</ul>`:''}${model?`<p><strong>${e(model.name)}</strong> · ${model.inverter_count} configured inverters · ${model.exists?'Edit recurring schedule':'Create recurring schedule'}</p>${scope==='future'&&model.exists&&period!==model.effective_month?`<p>Recurring changes start ${e(model.effective_month)}. Select that period or use this month only.</p>`:''}<div class="s91pm-editor-layout"><div class="s91pm-editor-items">${items.map((x,i)=>`<label>${e(label(x))}${x.protected?' <small>Protected this month</small>':''}<select aria-label="${e(label(x))} day" data-ed-item="${i}" ${working||(scope==='month'&&x.protected)?'disabled':''}>${option('','Not scheduled',String(value(x)??''))}${Array.from({length:31},(_,j)=>option(String(j+1),'Day '+(j+1),String(value(x)??''))).join('')}</select></label>`).join('')}</div><div><div class="s91pm-editor-grid">${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(t=>`<b>${t}</b>`).join('')}${'<div></div>'.repeat(offset)}${days.map(day=>`<div class="s91pm-editor-day"><b>${day}</b>${items.filter(x=>value(x)!=null&&Math.min(value(x),monthDays)===day).map(x=>`<span title="${e(label(x))}">${e(x.inverter_no?'INV '+x.inverter_no:short[x.equipment]||x.equipment)}</span>`).join('')}</div>`).join('')}</div><p>Days beyond month end are clamped to the last day. Multiple inverters may share a day.</p></div></div>`:''}${preview?`<section class="s91pm-editor-preview"><h3>Confirm batch</h3><p>Generated months considered: ${e(preview.months.join(', ')||'None yet')}. ${preview.changes.length} activity changes · ${preview.rule_changes.length} rule changes · ${preview.refused.length} protected/conflicting items skipped.</p><p>Months with activity changes: ${e([...new Set(preview.changes.map(x=>x.month))].join(', ')||'None')}.</p><details><summary>Review proposed changes</summary>${preview.rule_changes.map(x=>`<div>${e(x.equipment)}: day ${e(x.from_day??'—')} → ${e(x.to_day??'remove')}</div>`).join('')}${preview.changes.map(x=>`<div>${e(x.month+' · '+x.equipment+' · '+(x.from||'New')+' → '+(x.to||'Remove'))}</div>`).join('')}${preview.refused.map(x=>`<div>${e(x.month+' · '+x.equipment+' · '+x.reason)}</div>`).join('')}</details></section>`:''}</div><footer class="s91pm-editor-foot"><span>${changes} unsaved assignments</span><button type="button" data-ed="close" ${working?'disabled':''}>Cancel</button><button type="button" data-ed="preview" ${working||!model||!changes?'disabled':''}>Preview changes</button>${preview?`<button type="button" class="s91pm-primary" data-ed="save" ${working?'disabled':''}>Confirm &amp; save</button>`:''}</footer>`;
     }
     function draw(message=''){
       drawSchedule(message);
@@ -731,7 +761,7 @@
       if(empty)empty.hidden=visible!==0;
       syncBulkControls();
     }
-    async function read(){const token=++seq;model=null;draft={};preview=null;working=true;draw('Loading schedule…');try{if(code){const result=await api().request(base+'/'+encodeURIComponent(code)+'?month='+encodeURIComponent(period));if(token!==seq)return;model=result;scope='future';} }catch(err){if(token===seq){working=false;draw(err.message);return;}}if(token===seq){working=false;draw();}}
+    async function read(){const token=++seq;model=null;draft={};preview=null;saveRefused=[];working=true;draw('Loading schedule…');try{if(code){const result=await api().request(base+'/'+encodeURIComponent(code)+'?month='+encodeURIComponent(period));if(token!==seq)return;model=result;scope='future';} }catch(err){if(token===seq){working=false;draw(err.message);return;}}if(token===seq){working=false;draw();}}
     function payload(){return {month:period,mode:model.exists?'edit':'create',scope,changes:model.items.filter(x=>Object.hasOwn(draft,key(x))&&draft[key(x)]!==(scope==='future'?x.rule_day:x.day)).map(x=>({equipment:x.equipment,inverter_no:x.inverter_no,day:draft[key(x)]}))};}
     d.addEventListener('toggle',ev=>{if(!bulkEnabled||!ev.target.matches?.('[data-ed-bulk-panel]'))return;bulkOpen=ev.target.open;if(bulkOpen&&!bulkLoaded&&!bulkLoading)readBulk();},true);
     d.addEventListener('toggle',ev=>{if(!bulkEnabled||!ev.target.matches?.('[data-ed-wv-panel]'))return;wvOpen=ev.target.open;if(wvOpen&&!wvLoaded&&!wvLoading)readWaivers();},true);
@@ -819,7 +849,21 @@
       }
     });
     d.addEventListener('change',ev=>{const el=ev.target;if(working)return;const a=el.dataset.ed;if(a==='plant'||a==='period'||a==='scope'){if(a!=='scope'&&dirty()&&!global.confirm('Discard unsaved assignments to change this selection?')){draw();return;}if(a==='plant'){code=el.value;read();}else if(a==='period'){if(el.value&&el.value>='2026-12'){period=el.value;read();}else draw('Choose December 2026 or later.');}else{scope=el.value;preview=null;draw();}return;}if(el.dataset.edItem!==undefined&&model){const x=model.items[Number(el.dataset.edItem)];const val=el.value?Number(el.value):null;const original=scope==='future'?x.rule_day:x.day;if(val===original)delete draft[key(x)];else draft[key(x)]=val;preview=null;const idx=el.dataset.edItem;draw();d.querySelector('[data-ed-item="'+idx+'"]')?.focus();}});
-    d.addEventListener('click',async ev=>{const a=ev.target.closest('[data-ed]')?.dataset.ed;if(a==='close'){close();return;}if(!['preview','save'].includes(a)||working||!model)return;working=true;draw(a==='save'?'Saving atomically…':'Validating schedule…');try{const body=payload();if(a==='save')body.token=preview.token;const result=await api().request(base+'/'+encodeURIComponent(code)+'/'+a,{method:'POST',body});working=false;if(a==='preview'){preview=result;draw();}else{draft={};preview=null;recent.clear();if(global.Solar91PortalData?.invalidate)global.Solar91PortalData.invalidate(true);else document.dispatchEvent(new CustomEvent('portal:data-invalidated'));d.close();if(active===s&&routeMatches(s)){s.notice=`Schedule saved: ${result.changes.length} activities changed; ${result.refused.length} skipped.`;load(s);}}}catch(err){working=false;preview=null;draw(err.message||'Request failed. Preview again before retrying.');}});
+    d.addEventListener('click',async ev=>{const a=ev.target.closest('[data-ed]')?.dataset.ed;if(a==='close'){close();return;}if(!['preview','save'].includes(a)||working||!model)return;working=true;draw(a==='save'?'Saving atomically…':'Validating schedule…');try{const body=payload();if(a==='save')body.token=preview.token;const result=await api().request(base+'/'+encodeURIComponent(code)+'/'+a,{method:'POST',body});if(a==='preview'){working=false;preview=result;draw();return;}
+        draft={};preview=null;recent.clear();
+        if(global.Solar91PortalData?.invalidate)global.Solar91PortalData.invalidate(true);else document.dispatchEvent(new CustomEvent('portal:data-invalidated'));
+        if(active===s&&routeMatches(s)){s.notice=`Schedule saved: ${result.changes.length} activities changed; ${result.refused.length} skipped.`;load(s);}
+        if(result.refused.length){
+          // Some of what was asked for was refused (an activity with evidence/review/a permission
+          // request, or a clash with a legacy work order) -- the request still succeeded, so there
+          // is nothing to retry, but closing the dialog here would make that refusal invisible: the
+          // editor would simply vanish as if everything had gone through. Reload the current actual
+          // state instead, and keep the dialog open with exactly what did not apply, and why.
+          await read();
+          saveRefused=result.refused;
+          draw();
+        }else{working=false;d.close();}
+      }catch(err){working=false;preview=null;draw(err.message||'Request failed. Preview again before retrying.');}});
     d.showModal();working=true;draw('Loading available plants…');try{plantOptions=await api().request(base);if(!d.isConnected)return;if(period<'2026-12')period='2026-12';await read();}catch(err){working=false;draw(err.message||'Could not load plants.');}
   }
   const wired=new WeakSet();
@@ -849,14 +893,18 @@
           }).catch(err=>{assign.disabled=false;assign.textContent='Assign photo';global.Solar91PortalToast?.error('Photo not linked',err?.message||'Try again.');});return;
         }
       }
-      const photoBtn=ev.target.closest('[data-pmx-photo-btn],[data-pmx-retake]');
+      const photoBtn=ev.target.closest('[data-pmx-photo-btn],[data-pmx-retake],[data-pmx-photo-pick]');
       if(photoBtn&&!photoBtn.disabled){
         const {activityId,plantId,itemId,phase,slot}=photoBtn.dataset;
         const form=photoBtn.closest('form'),a=s.activities.find(x=>x.id===activityId);
         if(!form||!a||s.saving||s.photoBusy)return;
+        const picking=photoBtn.hasAttribute('data-pmx-photo-pick');
         const existing=itemId&&pointSlot(a,itemId,phase,slot), retake=photoBtn.hasAttribute('data-pmx-retake');
-        if(existing&&!retake&&!s.photoPending?.has(activityId)){if(existing.photo_id){api().request('/api/photos/'+encodeURIComponent(existing.photo_id)).then(p=>global.Solar91PhotoEvidence?.open(withCheckpoint(p,a))).catch(err=>global.Solar91PortalToast?.error('Photo unavailable',err.message));}else{global.Solar91PortalToast?.info('Saved photo','Open saved evidence to view the photo.');}return;}
-        if(retake&&(!existing?.photo_id||!global.confirm(phase==='before'&&pointSlot(a,itemId,'after',1)
+        // The gallery picker is always an add-or-replace action, never a "view": that is the
+        // plain button's job, right beside it, for the same slot.
+        if(existing&&!retake&&!picking&&!s.photoPending?.has(activityId)){if(existing.photo_id){api().request('/api/photos/'+encodeURIComponent(existing.photo_id)).then(p=>global.Solar91PhotoEvidence?.open(withCheckpoint(p,a))).catch(err=>global.Solar91PortalToast?.error('Photo unavailable',err.message));}else{global.Solar91PortalToast?.info('Saved photo','Open saved evidence to view the photo.');}return;}
+        const replacing=retake||(picking&&!!existing);
+        if(replacing&&(!existing?.photo_id||!global.confirm(phase==='before'&&pointSlot(a,itemId,'after',1)
           ?'Replace this Before photo? Replacing a Before photo also removes this checkpoint’s saved After photo, which must be captured again.'
           :'Replace this saved checkpoint photo?')))return;
         s.photoPending=s.photoPending||new Map();
@@ -897,21 +945,24 @@
         if(!global.Solar91PhotoEvidence){global.Solar91PortalToast?.error('Photo not saved','Photo module unavailable; reload and retry.');return;}
         const saved=Number(a.photo_count)||0;
         s.photoBusy=true;refreshPhotoEvidence(form,a,s);
-        global.Solar91PhotoEvidence.capture({
-          multiple:!itemId,maxFiles:itemId?1:10,minFiles:itemId?1:Math.max(1,3-saved),
-          pendingFiles:itemId?[]:s.photoDrafts.get(activityId)||[]
-        }).then(result=>{
+        (picking
+          ? global.Solar91PhotoEvidence.pickFiles({multiple:!itemId,maxFiles:itemId?1:10,accept:'image/*'})
+          : global.Solar91PhotoEvidence.capture({
+              multiple:!itemId,maxFiles:itemId?1:10,minFiles:itemId?1:Math.max(1,3-saved),
+              pendingFiles:itemId?[]:s.photoDrafts.get(activityId)||[]
+            })
+        ).then(result=>{
           s.photoBusy=false;
           if(!itemId&&result.files.length)s.photoDrafts.set(activityId,result.files);
           else s.photoDrafts.delete(activityId);
           refreshPhotoEvidence(form,a,s);
           if(result.confirmed&&result.files.length){
-            const pending={files:result.files,id:global.Solar91PhotoEvidence.submissionId(),itemId,phase,slot:Number(slot),replacePhotoId:retake?existing.photo_id:undefined};
+            const pending={files:result.files,id:global.Solar91PhotoEvidence.submissionId(),itemId,phase,slot:Number(slot),replacePhotoId:replacing?existing.photo_id:undefined};
             s.photoDrafts.delete(activityId);s.photoPending.set(activityId,pending);send(pending);
           }
         }).catch(err=>{
           s.photoBusy=false;refreshPhotoEvidence(form,a,s);
-          global.Solar91PortalToast?.error('Photo not saved',err.message||'Camera could not be opened.');
+          global.Solar91PortalToast?.error('Photo not saved',err.message||(picking?'The file picker could not be opened.':'Camera could not be opened.'));
         });
         return;
       }

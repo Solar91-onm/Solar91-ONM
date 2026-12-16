@@ -552,7 +552,10 @@ def test_manage_schedule_is_portfolio_only_and_restricted_to_schedule_managers()
             const host = makeHost();
             Solar91PMTracking.show(host, portfolio ? {} : {siteCode: 'ABH01', calendar: page === 'calendar'});
             await settle();
-            const show = portfolio && allowed;
+            // Additive: the action is also available on a plant's own PM calendar (that plant
+            // only, pre-selected), not just the portfolio-wide tool below -- but not on that
+            // plant's plain, non-calendar PM page.
+            const show = allowed && (portfolio || page === 'calendar');
             const count = (host.html.match(/data-pmx="schedule-editor"/g) || []).length;
             assert(count === Number(show), role + ' / ' + page + ': incorrect schedule action visibility');
             if (!show) {

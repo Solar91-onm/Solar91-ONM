@@ -955,6 +955,52 @@
     return openCamera(options);
   }
 
+  /**
+   * The gallery / file-picker alternative to capture(): the native OS picker instead of the
+   * live camera, for callers an authorised role has opened this to (Assignees recording a PM,
+   * as of this writing -- Site Engineers keep camera-only). Resolves the same shape capture()
+   * does ({confirmed, files}), with plain File objects, so a caller can treat the two
+   * interchangeably and the existing compress-then-upload pipeline in upload() needs no
+   * change: it never knew or cared how a File reached it.
+   */
+  function pickFiles(options) {
+    var config = options || {};
+    var input = global.document.createElement("input");
+    input.type = "file";
+    input.accept = config.accept || SOURCE_IMAGE_TYPES;
+    if (config.multiple) input.multiple = true;
+    input.style.position = "fixed";
+    input.style.left = "-9999px";
+    global.document.body.appendChild(input);
+    return new Promise(function (resolve) {
+      var settled = false;
+      function cleanup() {
+        input.removeEventListener("change", onChange);
+        global.removeEventListener("focus", onFocus);
+        if (input.parentNode) input.parentNode.removeChild(input);
+      }
+      function finish(files) {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve({ confirmed: files.length > 0, files: files });
+      }
+      function onChange() {
+        var files = Array.prototype.slice.call(input.files || []);
+        var max = Math.max(1, Number(config.maxFiles) || (config.multiple ? 10 : 1));
+        finish(files.slice(0, max));
+      }
+      function onFocus() {
+        // The native picker is its own OS-level dialog; a change event fires first when
+        // something was chosen, so give that a tick before treating focus return as "cancelled".
+        setTimeout(function () { finish([]); }, 300);
+      }
+      input.addEventListener("change", onChange);
+      global.addEventListener("focus", onFocus, { once: true });
+      input.click();
+    });
+  }
+
   if (!global.__s91PhotoSourceWired) {
     global.__s91PhotoSourceWired = true;
     global.document.addEventListener("click", function (event) {
@@ -1033,6 +1079,7 @@
     open: open,
     sourceControl: sourceControl,
     capture: capture,
+    pickFiles: pickFiles,
     restorePending: restorePending,
     setPending: setPending,
     clearPending: clearPending

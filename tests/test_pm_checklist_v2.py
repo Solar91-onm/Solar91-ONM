@@ -12,7 +12,7 @@ from tests.conftest import login_user
 from tests.test_pm_tracking import setup_rows, engineer, submit, act, BASE, state, seed_pm_photos
 from tests.test_site_issue_responsibility_dialog import chromium
 
-COUNTS = {'Inverter':17, 'ACCB':23, 'IDT Transformer':25, 'VCB':22,
+COUNTS = {'Inverter':17, 'ACCB':24, 'IDT Transformer':25, 'VCB':22,
           '4 Pole + ACDB + Aux. TX':51, 'Transmission line':27, 'GSS visit':49,
           'Earth pit':1, 'Miscellaneous':4}
 RETIRED_CHECKS = {
@@ -46,13 +46,14 @@ RETIRED_CHECKS = {
 
 def test_catalogue_uses_updated_sheet_and_drops_legacy_only_items():
     assert {k:len(v) for k,v in CHECKLISTS.items()} == COUNTS
-    assert sum(COUNTS.values()) == 219
+    assert sum(COUNTS.values()) == 220
     for equipment, tasks in CHECKLISTS.items():
         assert len(tasks) == len(set(tasks)) <= 64
         assert set(LEGACY_CHECKLISTS[equipment]) - set(RETIRED_CHECKS.get(equipment, ())) <= set(tasks)
         assert set(guidance_for(equipment)) <= set(tasks)
-    # ACCB keeps guidance for all 23 surviving items: of its five retired checks only four
-    # carried guidance ('Inspect MCBs, DPs, fuses...' never had any).
+    # ACCB has guidance for 23 of its 24 items: of its five retired checks only four carried
+    # guidance ('Inspect MCBs, DPs, fuses...' never had any), and the new 24th item
+    # ('Check All Mcccb on condition after Maintenance ON or OFF') has none either.
     assert [len(guidance_for(e)) for e in COUNTS] == [17,23,22,22,46,24,49,0,0]
     for equipment, retired in RETIRED_CHECKS.items():
         assert set(retired) <= set(LEGACY_CHECKLISTS[equipment])
@@ -65,6 +66,13 @@ def test_catalogue_uses_updated_sheet_and_drops_legacy_only_items():
     assert 'Check OTI Alarm and Trip' in CHECKLISTS['IDT Transformer']
     assert all(t.startswith(('Four Pole — ', 'ACDB — ', 'Auxiliary Transformer — ')) for t in CHECKLISTS['4 Pole + ACDB + Aux. TX'])
     assert all(t.startswith('GSS-side ') for t in CHECKLISTS['GSS visit'])
+
+
+def test_accb_mccb_post_maintenance_checkpoint_is_an_active_item_not_legacy():
+    new_task = 'Check All Mcccb on condition after Maintenance ON or OFF'
+    assert new_task in CHECKLISTS['ACCB']
+    assert new_task not in LEGACY_CHECKLISTS['ACCB']
+    assert len(CHECKLISTS['ACCB']) == len(set(CHECKLISTS['ACCB'])) == 24
 
 
 def test_guidance_is_role_gated_and_not_in_calendar_payload(client, db, monkeypatch):
@@ -517,5 +525,45 @@ def test_head_bulk_unlock_is_inside_manage_schedule_and_uses_its_own_month(chrom
         page.wait_for_function("calls.some(call=>call.url.endsWith('/bulk-grant')&&call.opt.method==='POST')")
         request=page.evaluate("calls.find(call=>call.url.endsWith('/bulk-grant')).opt.body")
         assert request=={'activity_ids':['a2','b2'],'reason':'Testing authorization'}
+        assert not errors,errors
+    finally:page.close()
+
+
+def test_manage_schedule_from_plant_calendar_opens_locked_to_that_plant(chromium):
+    page=chromium.new_page(viewport={'width':1000,'height':900})
+    page.set_default_timeout(5000)
+    try:
+        errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
+        page.set_content('<main id="host"></main>')
+        for css in ('tokens.css','pm-tracking.css'):
+            page.add_style_tag(path=str(ROOT/'assets/css'/css))
+        page.evaluate('''() => {
+          window.Solar91PortalFormat={escape:v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')};
+          window.Solar91PortalNav={getState:()=>({activeView:'plant-sub',selectedSubPage:'pm',selectedPlant:'P1',pmCalendarOpen:true})};
+          window.calls=[];
+          window.body={month:'2026-12',today:'2026-12-16',role:'O&M Head',categories:['Inverter'],covered:['Inverter'],
+            plants:[{id:'p1',site_code:'P1',name:'Plant One',configured:true}],activities:[],legacy:[]};
+          window.Solar91PortalAPI={request:(url,opt)=>{
+            calls.push({url,opt:opt||{}});
+            if(url==='/api/pm-plan/schedules')return Promise.resolve([{site_code:'P1',name:'Plant One'},{site_code:'P2',name:'Plant Two'}]);
+            if(url.startsWith('/api/pm-plan/schedules/P1'))return Promise.resolve({site_code:'P1',name:'Plant One',
+              inverter_count:1,exists:true,items:[{equipment:'Inverter',inverter_no:1,rule_day:5,day:5,protected:false,equipment_id:'INV 1'}],
+              start_month:'2026-12',effective_month:'2026-12'});
+            if(url.includes('/tracking'))return Promise.resolve(body);
+            return Promise.resolve({});
+          }};
+        }''')
+        page.add_script_tag(path=str(ROOT/'assets/js/pm-tracking.js'))
+        page.evaluate("Solar91PMTracking.show(document.getElementById('host'),{siteCode:'P1',calendar:true,initialMonth:'2026-12'})")
+        page.get_by_role('button',name='Manage PM schedule').click()
+        dialog=page.locator('dialog.s91pm-editor')
+        dialog.wait_for()
+        # The plant is pre-selected and cannot be swapped out from a plant's own calendar: this
+        # editor can never drift into scheduling a different plant by accident.
+        plant_select=dialog.locator('[data-ed="plant"]')
+        assert plant_select.input_value()=='P1'
+        assert plant_select.is_disabled()
+        page.wait_for_function("calls.some(call=>call.url==='/api/pm-plan/schedules/P1?month=2026-12')")
+        dialog.locator('strong',has_text='Plant One').wait_for()
         assert not errors,errors
     finally:page.close()

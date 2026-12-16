@@ -1,5 +1,6 @@
 """Browser regression for progress and activity-scoped private evidence."""
 from pathlib import Path
+import pytest
 from tests.test_site_issue_responsibility_dialog import chromium
 
 from app.photos.router import PM_CHECKPOINT_SLOTS
@@ -46,22 +47,80 @@ def test_pm_evidence_gallery_and_progress(chromium):
         assert form.locator('[name=note1]').get_attribute('required') is not None
         form.locator('[name=note1]').fill('Fan abnormality')
         assert progress.inner_text() == '2 / 2 checkpoints completed'
-        after_button=form.locator('[data-item-id="id2"][data-phase="after"][data-slot="1"]')
+        after_button=form.locator('[data-item-id="id2"][data-phase="after"][data-slot="1"][data-pmx-photo-btn]')
         assert after_button.is_disabled()
         assert after_button.get_attribute('title') == 'Capture After photos only after rectification.'
-        form.locator('[data-item-id="id2"][data-phase="before"][data-slot="1"]').click()
+        # Assignee role: the gallery/file picker is also present, same checkpoint and slot, and
+        # equally blocked until a Before photo exists.
+        after_pick=form.locator('[data-item-id="id2"][data-phase="after"][data-slot="1"][data-pmx-photo-pick]')
+        assert after_pick.is_disabled()
+        form.locator('[data-item-id="id2"][data-phase="before"][data-slot="1"][data-pmx-photo-btn]').click()
         page.wait_for_function("window.sent && window.sent.phase==='before'")
         assert after_button.is_disabled()
+        assert after_pick.is_disabled()
         assert page.evaluate('sent.checklistItemId') == 'id2'
         assert page.evaluate('sent.phase') == 'before'
         assert page.evaluate('sent.slot') == 1
         for slot in PM_SLOTS[1:]:
-            form.locator(f'[data-item-id="id2"][data-phase="before"][data-slot="{slot}"]').click()
+            form.locator(f'[data-item-id="id2"][data-phase="before"][data-slot="{slot}"][data-pmx-photo-btn]').click()
             page.wait_for_function(f"window.uploadCount === {slot}")
+        # id2's live answer is "Not OK": its After photo belongs to the separate rectification
+        # flow, not this form, so both the camera and gallery buttons stay blocked here even
+        # once every Before slot is filled.
+        assert after_button.is_disabled()
+        assert after_pick.is_disabled()
         assert form.locator('[data-pmx-photo-panel]').count() == 0
         assert form.locator('[data-pmx-point="id2"] [data-pmx-phase-count]').first.inner_text() == f'{PM_CHECKPOINT_SLOTS}/{PM_CHECKPOINT_SLOTS}'
         assert form.locator('button[type=submit]').is_enabled()
         assert form.locator('[name=note1]').input_value() == 'Fan abnormality'
+    finally:
+        page.close()
+
+
+def _pm_fixture(role):
+    a = ("{id:'a1',plant_id:'p1',equipment:'Inverter',equipment_id:'INV 1',date:'2026-12-01',"
+         "status:'Scheduled',label:'Due today',can_submit:true,photo_count:0,photo_slots:[],"
+         "checklist:[],checklistItemIds:['id1'],permission:'None'}")
+    return ("window.Solar91PortalFormat={escape:v=>String(v??'').replaceAll('&','&amp;')"
+            ".replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('\"','&quot;')};"
+            "window.Solar91PortalNav={getState:()=>({activeView:'plant-sub',selectedPlant:'P1',"
+            "selectedSubPage:'pm',pmCalendarOpen:true})};"
+            f"const a={a};"
+            "const body={month:'2026-12',today:'2026-12-01',role:'" + role + "',"
+            "plants:[{id:'p1',site_code:'P1',name:'Test plant',configured:true}],activities:[a],"
+            "templates:{Inverter:['Check cleanliness']},legacy:[],categories:['Inverter'],covered:['Inverter']};"
+            "window.Solar91PortalAPI={request:async()=>body};")
+
+
+@pytest.mark.parametrize('role,expect_gallery', [('Assignee', True), ('Site Engineer', False)])
+def test_gallery_upload_is_assignee_only(chromium, role, expect_gallery):
+    page = chromium.new_page(viewport={'width': 390, 'height': 844})
+    page.set_default_timeout(5000)
+    try:
+        page.set_content('<main id="host"></main>')
+        page.evaluate('() => { ' + _pm_fixture(role) +
+            "window.calls=[];"
+            "window.Solar91PhotoEvidence={watch:()=>{},open:()=>{},submissionId:()=>'submission',"
+            "capture:async()=>{calls.push('capture');return {files:['mock'],confirmed:true};},"
+            "pickFiles:async()=>{calls.push('pick');return {files:['mock'],confirmed:true};},"
+            "upload:async o=>{window.sent=o;return {persisted:true,pm_photo_count:1,records:[{id:'photo-1'}]};}}; }")
+        page.add_script_tag(path=str(ROOT/'assets/js/pm-tracking.js'))
+        page.evaluate("Solar91PMTracking.show(document.getElementById('host'),{siteCode:'P1',calendar:true,initialMonth:'2026-12',eventId:'a1'})")
+        page.get_by_role('button',name='Record PM').click()
+        form=page.locator('[data-pmx-submit-form]')
+        pick=form.locator('[data-item-id="id1"][data-phase="before"][data-slot="1"][data-pmx-photo-pick]')
+        camera=form.locator('[data-item-id="id1"][data-phase="before"][data-slot="1"][data-pmx-photo-btn]')
+        assert camera.count() == 1, 'the camera button must stay available for every role'
+        if not expect_gallery:
+            assert pick.count() == 0, 'Site Engineer must not see a gallery/file-picker option'
+            return
+        assert pick.count() == 1
+        assert pick.text_content() == 'Choose from gallery'
+        form.locator('[data-pmx-point="id1"] summary').click()   # the checkpoint photo controls
+        pick.click()
+        page.wait_for_function("window.sent && window.sent.checklistItemId==='id1'")
+        assert page.evaluate("calls") == ['pick']
+        assert page.evaluate("sent.phase") == 'before'
     finally:
         page.close()
 
@@ -271,5 +330,57 @@ def test_photo_viewer_shows_module_cleaning_stage_and_date(chromium):
         caption=page.locator('[data-photo-caption]')
         assert caption.is_visible()
         assert caption.inner_text() == 'Before · Cleaning date: 03/12/2026'
+    finally:
+        page.close()
+
+
+def test_pick_files_opens_the_native_picker_and_returns_chosen_files(chromium):
+    """The gallery/file alternative to the camera: the device's own picker, same result shape."""
+    page = chromium.new_page()
+    try:
+        page.set_content('<main></main>')
+        page.add_script_tag(path=str(ROOT/'assets/js/photo-evidence.js'))
+        with page.expect_file_chooser() as chooser_info:
+            page.evaluate("""() => {
+              window.picked = null;
+              Solar91PhotoEvidence.pickFiles({multiple:true,maxFiles:2,accept:'image/*'})
+                .then(result => { window.picked = {confirmed:result.confirmed,
+                  names:result.files.map(f=>f.name), types:result.files.map(f=>f.type)}; });
+            }""")
+        chooser = chooser_info.value
+        assert chooser.is_multiple()
+        chooser.set_files([
+            {"name": "gallery-1.jpg", "mimeType": "image/jpeg", "buffer": b"one"},
+            {"name": "gallery-2.jpg", "mimeType": "image/jpeg", "buffer": b"two"},
+        ])
+        page.wait_for_function("window.picked")
+        assert page.evaluate("picked") == {
+            "confirmed": True,
+            "names": ["gallery-1.jpg", "gallery-2.jpg"],
+            "types": ["image/jpeg", "image/jpeg"],
+        }
+        # The throwaway input never stays behind in the document.
+        assert page.evaluate("document.querySelectorAll('input[type=file]').length") == 0
+    finally:
+        page.close()
+
+
+def test_pick_files_caps_the_selection_at_max_files(chromium):
+    page = chromium.new_page()
+    try:
+        page.set_content('<main></main>')
+        page.add_script_tag(path=str(ROOT/'assets/js/photo-evidence.js'))
+        with page.expect_file_chooser() as chooser_info:
+            page.evaluate("""() => {
+              window.picked = null;
+              Solar91PhotoEvidence.pickFiles({multiple:true,maxFiles:1})
+                .then(result => { window.picked = result.files.map(f=>f.name); });
+            }""")
+        chooser_info.value.set_files([
+            {"name": "a.jpg", "mimeType": "image/jpeg", "buffer": b"a"},
+            {"name": "b.jpg", "mimeType": "image/jpeg", "buffer": b"b"},
+        ])
+        page.wait_for_function("window.picked")
+        assert page.evaluate("picked") == ["a.jpg"]
     finally:
         page.close()
