@@ -77,6 +77,14 @@ def test_dashboard_access_request_offers_two_distinct_new_plant_selectors():
     assert 'name="toCodes" multiple' not in overview
 
 
+def test_plants_navigation_shows_total_and_search_match_counts():
+    page = (ROOT / "frontend" / "templates" / "index.html").read_text(encoding="utf-8")
+    navigation = (PORTAL_ASSETS / "js" / "navigation.js").read_text(encoding="utf-8")
+    assert 'data-nav-plant-total' in page
+    assert 'data-plant-nav-count' in page
+    assert "var totalCount = allPlants.length;" in navigation
+    assert 'filtered.length + " of " + totalLabel' in navigation
+
 
 def test_record_photo_evidence_is_not_a_top_level_gallery_page(client):
     page = _page(client)

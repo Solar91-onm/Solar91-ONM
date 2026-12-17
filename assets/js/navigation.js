@@ -434,6 +434,23 @@
              p.siteCode.toLowerCase().indexOf(term) !== -1;
     });
 
+    var totalCount = allPlants.length;
+    var totalLabel = totalCount + (totalCount === 1 ? " plant" : " plants");
+    var totalEl = document.querySelector("[data-nav-plant-total]");
+    if (totalEl) {
+      totalEl.textContent = String(totalCount);
+      totalEl.title = totalLabel;
+      totalEl.setAttribute("aria-label", totalLabel);
+      totalEl.hidden = totalCount === 0;
+    }
+    var listCount = document.querySelector("[data-plant-nav-count]");
+    if (listCount) {
+      listCount.textContent = term
+        ? filtered.length + " of " + totalLabel
+        : totalLabel;
+      listCount.hidden = totalCount === 0;
+    }
+
     var fmt = global.Solar91PortalFormat;
     container.innerHTML = filtered.map(function (plant) {
       var isSelected = navState.selectedPlant === plant.siteCode;

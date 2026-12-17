@@ -68,6 +68,19 @@ def test_a_head_creates_a_plant_and_preserves_its_supervisor_field(client, db):
     assert client.post("/api/plants", json=FULL).status_code == 409
 
 
+def test_portfolio_plant_catalog_returns_all_44_plants(client, db):
+    login_user(client, db, role="O&M Head", email="plant-catalog-count@example.com")
+    db.add_all(
+        Plant(site_code=f"CAT{i:02}", plant_name=f"Catalog Plant {i:02}")
+        for i in range(44)
+    )
+    db.commit()
+
+    response = client.get("/api/portal/plants")
+    assert response.status_code == 200, response.text
+    assert len(response.json()["plants"]) == 44
+
+
 def test_plant_can_be_created_without_supervisor_or_cctv_link(client, db):
     login_user(client, db, role="O&M Head", email="add-optional-fields@example.com")
 
