@@ -4,7 +4,6 @@ from calendar import monthrange
 from datetime import date, datetime, timedelta, timezone
 import json
 import re
-import uuid
 from typing import NamedTuple
 from uuid import UUID
 
@@ -14,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.core.timeutil import BUSINESS_TZ, business_today
 from app.core.config import get_settings
-from app.core.models import AppSetting, AuditLog, Notification, Plant, SitePhoto, User, WashingConfig, WashingDailyReport, WashingHistory, WashingTable
+from app.core.models import AppSetting, AuditLog, Notification, Plant, SitePhoto, User, WashingConfig, WashingDailyReport, WashingTable
 from app.core.security import user_scoped_plant_ids
 from app.notifications.service import notify_users, users_with_role
 from app.scheduled.schemas import (
@@ -713,46 +712,6 @@ def _report_out(report: WashingDailyReport, plant: Plant, viewer: User, config: 
         "photos_required": _photos_required(report, table_total, washing_photo_policy(config)),
         "missing_photo_slots": _missing_photo_kinds(report, table_total, washing_photo_policy(config)),
     }
-
-
-def _set_table_count(db: Session, plant: Plant, table_count: int) -> int:
-    tables = list(db.scalars(
-        select(WashingTable).where(WashingTable.plant_id == plant.id).order_by(WashingTable.table_code)
-    ))
-    if len(tables) > table_count:
-        has_reports = db.scalar(
-            select(WashingDailyReport.id).where(WashingDailyReport.plant_id == plant.id).limit(1)
-        )
-        if has_reports:
-            raise HTTPException(409, f"Cannot reduce the table count for {plant.plant_name} after daily washing reports have been recorded")
-        excess = tables[table_count:]
-        excess_ids = [table.id for table in excess]
-        has_history = db.scalar(
-            select(WashingHistory.id).where(WashingHistory.washing_table_id.in_(excess_ids)).limit(1)
-        ) if excess_ids else None
-        if has_history:
-            raise HTTPException(409, f"Cannot reduce the table count for {plant.plant_name} while removed tables have washing history")
-        for table in excess:
-            db.delete(table)
-        tables = tables[:table_count]
-
-    existing_codes = {str(table.table_code or "").casefold() for table in tables}
-    next_number = 1
-    while len(tables) < table_count:
-        code = f"Table {next_number:03d}"
-        next_number += 1
-        if code.casefold() in existing_codes:
-            continue
-        existing_codes.add(code.casefold())
-        table = WashingTable(
-            legacy_id="TBL-" + uuid.uuid4().hex[:10].upper(),
-            plant_id=plant.id,
-            table_code=code,
-            legacy_payload={"plant": plant.plant_name, "tableId": code},
-        )
-        db.add(table)
-        tables.append(table)
-    return len(tables)
 
 
 def _ensure_washing_assignee(assignee: User) -> None:

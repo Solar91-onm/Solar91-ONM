@@ -1464,8 +1464,6 @@
 .ep-nav-notify--orange  .ep-nav-notify__count { color: #c2410c; }
 .ep-nav-notify--red     .ep-nav-notify__dot { background: #dc2626; }
 .ep-nav-notify--red     .ep-nav-notify__count { color: #b91c1c; }
-.ep-nav-notify--crimson .ep-nav-notify__dot { background: #9f1239; }
-.ep-nav-notify--crimson .ep-nav-notify__count { color: #9f1239; }
 /* On a dark `.is-active` row the tone colour alone would lose contrast against #0E1512. */
 .ep-nav-item.is-active .ep-nav-notify__count,
 .ep-nav-item--sub.is-active .ep-nav-notify__count { color: #FFFFFF; }

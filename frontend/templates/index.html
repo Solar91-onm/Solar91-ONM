@@ -43,29 +43,57 @@
 <!-- The sign-in panel keeps its own stylesheet, unchanged. -->
 <link rel="stylesheet" href="/static/css/login.css"/>
 
-<!-- Portal design system -->
+<!-- Portal design system.
+     Every sheet below is still requested on the first visit and still applies in exactly this
+     cascade order; only whether it holds up the first paint differs.
+
+     media="print" is how a sheet is fetched without blocking rendering: the browser gives a
+     non-matching media a lower priority and paints without waiting for it, then `onload` puts it
+     back to `all` so it applies. The split is measured, not guessed -- a sheet is deferred only
+     where none of its rules match anything on the Dashboard, the page every signed-in user lands
+     on (see docs/PERFORMANCE_AUDIT.md). site-issues.css and plant-details.css each style one
+     control that IS on the Dashboard (`.ep-issues__button`, `.ep-badge-live`), so they stay
+     render-blocking; deferring them would show that control unstyled for a moment. login.css
+     stays blocking too: it paints the sign-in panel, the first thing a signed-out visitor sees. -->
 <link rel="stylesheet" href="/assets/css/tokens.css"/>
 <link rel="stylesheet" href="/assets/css/layout.css"/>
 <link rel="stylesheet" href="/assets/css/components.css"/>
+<link rel="stylesheet" href="/assets/css/calendar.css" media="print" onload="this.media='all'"/>
+<link rel="stylesheet" href="/assets/css/settings.css" media="print" onload="this.media='all'"/>
+<link rel="stylesheet" href="/assets/css/site-issues.css"/>
+<link rel="stylesheet" href="/assets/css/requirements.css" media="print" onload="this.media='all'"/>
+<link rel="stylesheet" href="/assets/css/spare-parts.css" media="print" onload="this.media='all'"/>
+<link rel="stylesheet" href="/assets/css/plant-details.css"/>
+<link rel="stylesheet" href="/assets/css/design.css" media="print" onload="this.media='all'"/>
+<link rel="stylesheet" href="/assets/css/liasoning.css" media="print" onload="this.media='all'"/>
+<link rel="stylesheet" href="/assets/css/washing-board.css" media="print" onload="this.media='all'"/>
+<link rel="stylesheet" href="/assets/css/pm-overview.css" media="print" onload="this.media='all'"/>
+<link rel="stylesheet" href="/assets/css/pm-tracking.css" media="print" onload="this.media='all'"/>
+<link rel="stylesheet" href="/assets/css/security.css" media="print" onload="this.media='all'"/>
+<link rel="stylesheet" href="/assets/css/notifications.css"/>
+<link rel="stylesheet" href="/assets/css/mobile-density.css"/>
+<link rel="stylesheet" href="/assets/css/photo-gallery.css" media="print" onload="this.media='all'"/>
+<link rel="stylesheet" href="/assets/css/photo-viewer.css" media="print" onload="this.media='all'"/>
+<link rel="stylesheet" href="/assets/css/welcome-splash.css"/>
+<link rel="stylesheet" href="/assets/css/mobile-polish.css"/>
+<link rel="stylesheet" href="/assets/css/dashboard-refresh.css"/>
+<!-- With JavaScript off onload never fires, so a deferred sheet would stay on `print`. The
+     portal needs JavaScript to run at all, but these keep the page fully styled rather than
+     half styled for anything that reads it without scripting. -->
+<noscript>
 <link rel="stylesheet" href="/assets/css/calendar.css"/>
 <link rel="stylesheet" href="/assets/css/settings.css"/>
-<link rel="stylesheet" href="/assets/css/site-issues.css"/>
 <link rel="stylesheet" href="/assets/css/requirements.css"/>
 <link rel="stylesheet" href="/assets/css/spare-parts.css"/>
-<link rel="stylesheet" href="/assets/css/plant-details.css"/>
 <link rel="stylesheet" href="/assets/css/design.css"/>
 <link rel="stylesheet" href="/assets/css/liasoning.css"/>
 <link rel="stylesheet" href="/assets/css/washing-board.css"/>
 <link rel="stylesheet" href="/assets/css/pm-overview.css"/>
 <link rel="stylesheet" href="/assets/css/pm-tracking.css"/>
 <link rel="stylesheet" href="/assets/css/security.css"/>
-<link rel="stylesheet" href="/assets/css/notifications.css"/>
-<link rel="stylesheet" href="/assets/css/mobile-density.css"/>
 <link rel="stylesheet" href="/assets/css/photo-gallery.css"/>
 <link rel="stylesheet" href="/assets/css/photo-viewer.css"/>
-<link rel="stylesheet" href="/assets/css/welcome-splash.css"/>
-<link rel="stylesheet" href="/assets/css/mobile-polish.css"/>
-<link rel="stylesheet" href="/assets/css/dashboard-refresh.css"/>
+</noscript>
 
 <link rel="manifest" href="/manifest.webmanifest"/>
 <meta name="theme-color" content="#005e09"/>
@@ -152,11 +180,7 @@
                   <span class="ep-nav-notify__dot" aria-hidden="true"></span>
                   <span class="ep-nav-notify__count">0</span>
                 </span>
-                <span class="ep-nav-notify ep-nav-notify--red" data-nav-notify="health_inverter" hidden>
-                  <span class="ep-nav-notify__dot" aria-hidden="true"></span>
-                  <span class="ep-nav-notify__count">0</span>
-                </span>
-                <span class="ep-nav-notify ep-nav-notify--crimson" data-nav-notify="health_string" hidden>
+                <span class="ep-nav-notify ep-nav-notify--red" data-nav-notify="health_breakdowns" hidden>
                   <span class="ep-nav-notify__dot" aria-hidden="true"></span>
                   <span class="ep-nav-notify__count">0</span>
                 </span>

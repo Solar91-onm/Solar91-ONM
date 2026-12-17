@@ -9,7 +9,9 @@ The repository already contains substantial performance work: role-scoped groupe
 
 This pass found and fixed one measured hot path without changing application behavior: the large PM calendar response used FastAPI's recursive JSON encoder. It now uses the existing plain-data JSON response helper, with the same endpoint, permissions, SQL, response fields and values.
 
-The most important unresolved risks are deployment/environment verification and large compatibility/operational payloads. The checked-in `render.yaml` says `plan: free` and `region: singapore`; it does not substantiate the supplied claim that the deployed service is paid and colocated with a Mumbai database. The live Render and Supabase dashboards were not available, so deployed plan, region, pooler, migration state, latency and quotas remain unverified. No configuration or migration was changed.
+The most important unresolved risks are deployment/environment verification and large compatibility/operational payloads. The live Render and Supabase dashboards were not available, so deployed region, pooler, migration state, latency and quotas remain unverified. No configuration or migration was changed by this audit.
+
+**Superseded 2026-12-17:** this audit originally read `plan: free` in `render.yaml` and flagged a sleeping service. `render.yaml` now declares `plan: starter` and the owner confirms the live service is paid (about $8/month). Idle sleep is no longer a risk, and the plan no longer contradicts the deployment. What that leaves is the **region pairing**, which is the item that actually costs time per request -- see finding 1.
 
 ## Evidence and local measurements
 
@@ -32,7 +34,7 @@ The updated benchmark measures the actual `summary=true` Module Cleaning board r
 
 | # | Finding and root cause | Current state / safe next action |
 |---|---|---|
-| 1 | **Render cold-start / region risk.** The checked-in [render.yaml](../render.yaml) declares `plan: free` and `region: singapore`; a free service may sleep. This conflicts with the brief's statement that production is paid and in Mumbai. | **Unverified externally.** Confirm the active Render service plan/region and Supabase project region in their dashboards. No deployment configuration was changed because the actual service values and approved plan are unknown. |
+| 1 | **Render / Supabase region pairing.** *(Updated 2026-12-17; the cold-start half of this finding is closed.)* [render.yaml](../render.yaml) now declares `plan: starter`, and the owner confirms a paid service, so the service does not sleep. It runs in `region: singapore`, which is the closest region Render offers -- there is no India region. The cost that remains is the distance from this service to the **Supabase project**: if the database is in Mumbai (`ap-south-1`) while the service is in Singapore, every query pays roughly 65 ms, and the Overview's 20 grouped queries pay it twenty times. | **Still unverified externally.** Confirm the Supabase project's region in its dashboard. If it is not `ap-southeast-1`, that single mismatch outweighs every application-side finding in this document. Moving a Supabase project's region is a migration, not a setting -- plan it rather than toggling it. |
 | 2 | **PM calendar serialization CPU.** The capped portfolio month is approximately 620 KB decoded at this synthetic scale. Recursive FastAPI encoding added measurable Python time after the database work. | **Fixed in this pass.** Reuse the existing fast serializer. Response body fields, authorization, query and cap remain the same. Regression and benchmark evidence above. |
 | 3 | **Large PM calendar response and client work.** Even after faster serialization, the endpoint still transfers/parses the same full event set (620 KB decoded, ~45 KB compressed at this scale). | **Still present.** The UI uses those events for daily summaries, filtering, search, details and CSV export. Further paging or on-demand details would change data flow; design and test separately rather than dropping fields. |
 | 4 | **Legacy bootstrap is expensive.** The compatibility `/api/bootstrap` path still assembles multiple collections for the browser; prior synthetic runs show multi-megabyte decoded payloads and substantial Python work. | **Current portal reads use newer scoped routes**, according to the traced client and existing performance report. Keep legacy contracts intact until all callers are migrated. The updated benchmark keeps legacy routes separate from current portal routes. |
@@ -62,6 +64,81 @@ The updated benchmark measures the actual `summary=true` Module Cleaning board r
 
 No schema, database records, migrations, permissions, business rules, API fields, Render settings, dependency manifests, paid services or production services were changed.
 
+## Browser pass, 2026-12-17: what the portal actually requests
+
+The audit above measured the API from a test client. This pass measured the **browser**: a real
+Chromium against a local server (`tests/e2e_server.py`, isolated SQLite, 18 synthetic plants and
+252 issues seeded through the portal's own authenticated API). No production service, database or
+credential was touched. Resource timing and the server's own access log were both recorded, so a
+request satisfied from a cache can be told apart from one that reached the server.
+
+### First load and each sidebar page
+
+| Page | API requests | Notes |
+|---|---:|---|
+| First load (Dashboard) | 9 | session, then plants / unit-config / overview-range / equipment-summary x2 in parallel, then generation, notifications summary and sidebar |
+| Overview (revisit) | 1 | `/api/portal/overview?version_only=true` — a version check, not a refetch |
+| Overview / Info | 4 | status-counts, categories, issues, overview |
+| Overview / Health | 0 | served from what Info already loaded |
+| Preventive Maintenance | 1 | `pm-plan/tracking?summary=true`, 4.9 KB |
+| Module Cleaning | 1 | `washing/overview?summary=true&include_reports=false` |
+| Movable Assets / BOM / Requirements | 1 each | |
+| Spare Parts | 3 | categories, locations, stock |
+| Login access (Settings) | 6 | storage-usage, retention, equipment-responsibilities, photos/plants, users, plant-teams |
+
+**No duplicate request was found.** Nine distinct URLs on first load, ten on a reload; nothing is
+fetched twice. The two `/api/issues/equipment-summary` calls differ by `vertical=` (Inverter and
+String) and already run in parallel. The apparent second wave in the waterfall is the module
+script being fetched before the page it belongs to can ask for its data, plus the browser's
+six-connection limit on plain HTTP/1.1 locally; neither applies over HTTP/2 in production.
+
+### The four specific checks
+
+| Check | Measurement | Outcome |
+|---|---|---|
+| Overview database query count | `portal/overview` 12 queries / 67 ms p50; `overview/range` 20 queries / 70 ms p50, of which 13 ms is database time | **No change made.** Queries are grouped, not per-plant; the time is application-side, and both routes already use the fast serializer. Confirming this against PostgreSQL round trips needs staging. |
+| PM calendar response size | 792,974 bytes decoded / 57,774 transferred, 6 queries, 63 ms p50 at benchmark scale 5 | **No change made.** The current portal does not request it on any sidebar page — the PM page reads `pm-plan/tracking?summary=true` (4.9 KB). It is reached only by opening a calendar. Trimming it still needs the API redesign item below. |
+| Data refetched on page switch | Revisiting Overview issues one `version_only=true` check; revisiting Health issues nothing | **Nothing to fix.** Unchanged data is not refetched. |
+| Service worker re-requesting `?v=` files | First load: 43 asset requests reach the server. Warm reload: **0**. Every asset reports `transferSize` 0 | **Nothing to fix.** `Cache-Control: immutable, max-age=31536000` on a hashed URL already satisfies the worker's background refresh from the browser's HTTP cache, so it never reaches the network. The stale-while-revalidate code was left alone. |
+
+### The one change this pass made: stylesheets that held up the first paint
+
+All 22 portal stylesheets were render-blocking, 132,183 bytes gzipped over 23 requests. Testing
+every rule of every sheet against the live DOM on each page showed twelve whose rules match
+nothing on the Dashboard — the page every signed-in user lands on.
+
+Those twelve now load with `media="print"` and return to `all` on load: still requested on the
+same visit, still in the same cascade position, but no longer blocking the first paint.
+`site-issues.css` and `plant-details.css` stay blocking because each styles one control that *is*
+on the Dashboard (`.ep-issues__button`, `.ep-badge-live`); `login.css` stays blocking because it
+paints the sign-in panel.
+
+| Cold first visit | Before | After |
+|---|---:|---:|
+| First contentful paint, Regular 3G (median of 4) | 2,346 ms | **1,670 ms** |
+| Last blocking stylesheet byte, Regular 3G | 2,295 ms | n/a (no longer blocking) |
+| First contentful paint, local link (median of 5) | 232 ms | 228 ms |
+| Stylesheet requests | 23 | 23 |
+| Stylesheet bytes transferred | 132,183 | 132,183 |
+| Total first-visit bytes | 394,535 | 394,537 |
+
+The gain is 676 ms (-29%) on a throttled link and nothing measurable on a fast one, which is what
+a render-blocking change should look like: it costs bandwidth-bound first visits, not warm or
+fast ones. Repeat visits were already free (0 bytes, 0 server requests) and still are. Verified by
+re-running the rule-matching probe on all twelve pages: **0 differences** in applied rules before
+and after, and every sheet ends on `media=all`. Held by
+`test_only_the_first_screens_stylesheets_hold_up_the_first_paint`.
+
+### Measured but deliberately not changed
+
+* `assets/css/photo-gallery.css` (2,224 bytes gzipped) is fetched on every first visit and its
+  rules match nothing on any page: the Photo Gallery is retired on purpose and
+  `test_portal_frontend.py` asserts its script is absent. It is now at least non-blocking.
+* `assets/css/security.css` and `pm-overview.css` also matched no rule on any probed page, but
+  both belong to pages a different role or a deeper route reaches; they were deferred, not removed.
+* Page JavaScript is already lazy: 18 scripts on first load, each further page pulling only its
+  own module.
+
 ## Deferred work and production verification
 
 1. Verify the actual Render plan/region and Supabase region, session-pooler URL, connection quota and applied migrations. Resolve the discrepancy with checked-in `render.yaml` before using its values operationally.
@@ -70,4 +147,4 @@ No schema, database records, migrations, permissions, business rules, API fields
 4. Compare PostgreSQL query plans and live index catalog on staging before any index migration. No production `EXPLAIN ANALYZE`, SQL or migration was run.
 5. Consider PM calendar paging/on-demand details and a staged migration away from legacy bootstrap only after designing a backward-compatible API and validating search, filters, exports, permissions and daily calendar summaries.
 
-The approximately 100 concurrent-user target, paid Render behavior, Mumbai-region latency, production response-time targets and live-service availability remain **unverified**.
+The approximately 100 concurrent-user target, the Supabase project region and the resulting per-query latency, production response-time targets and live-service availability remain **unverified**. The Render plan is confirmed paid (Starter) as of 2026-12-17; note that Starter is 0.5 CPU, so the application-side times in this document, measured on a developer workstation, are optimistic.

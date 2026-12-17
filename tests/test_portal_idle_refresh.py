@@ -116,7 +116,8 @@ def test_a_hidden_tab_is_reloaded_on_the_way_back(page):
 
 # ─── Reopening the portal ──────────────────────────────────────────────────────
 # A portal put down and picked up again is the other way stale figures reach somebody. Coming
-# back after five minutes away reloads on the way in; a quick hop to the camera and back does not.
+# back after half an hour away reloads on the way in; ordinary field work out of the app -- the
+# camera, a call, a paper sheet between entries -- stays well under it and costs no reload.
 
 def _away(page, minutes):
     """Put the portal in the background for `minutes`, then bring it back."""
@@ -128,18 +129,24 @@ def _away(page, minutes):
     }""")
 
 
-def test_five_minutes_is_the_reopen_threshold(page):
-    assert page.evaluate("Solar91IdleRefresh.awayMs") == 5 * 60 * 1000
+def test_half_an_hour_is_the_reopen_threshold(page):
+    assert page.evaluate("Solar91IdleRefresh.awayMs") == 30 * 60 * 1000
 
 
-def test_reopening_after_five_minutes_away_reloads(page):
-    _away(page, 6)
+def test_reopening_after_half_an_hour_away_reloads(page):
+    _away(page, 31)
     assert page.evaluate("window.reloads") == 1
 
 
 def test_a_quick_hop_to_the_camera_and_back_does_not_reload(page):
     _away(page, 1)
     assert page.evaluate("window.reloads") == 0, "a short trip out of the app costs no reload"
+
+
+def test_a_long_errand_still_under_the_threshold_does_not_reload(page):
+    """Twenty-five minutes on a paper sheet or a call is field work, not a new session."""
+    _away(page, 25)
+    assert page.evaluate("window.reloads") == 0, "under half an hour is not away long enough"
     assert page.evaluate("Solar91IdleRefresh.idleFor()") < 1000, "coming back counts as activity"
 
 

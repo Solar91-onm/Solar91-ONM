@@ -76,7 +76,7 @@ node --check frontend/static/js/50-operations-calendar.js
 python -m pytest -q
 ```
 
-Some existing integration tests use Playwright/Chromium or external URLs. Install the compatible browser where external access is allowed (`python -m playwright install chromium`), and run against a test environment that permits the required test requests. Separately run the repository's existing `python scripts/browser_smoke.py` when browser execution is available. A browser smoke check with simulated read-only data is **not** a substitute for staging tests against the real database.
+Some existing integration tests use Playwright/Chromium or external URLs. Install the compatible browser where external access is allowed (`python -m playwright install chromium`), and run against a test environment that permits the required test requests. Separately run the repository's Playwright suites (`tests/test_mobile_responsive.py`, `tests/test_layout_fit_regressions.py` and the other UI tests) when browser execution is available. A browser smoke check with simulated read-only data is **not** a substitute for staging tests against the real database.
 
 ## After review — Git and deployment
 

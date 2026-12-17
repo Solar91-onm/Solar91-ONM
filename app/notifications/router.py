@@ -12,12 +12,14 @@ Three rules this file keeps:
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+import logging
+from datetime import datetime, timezone
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import and_, func, or_, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -352,16 +354,10 @@ def sidebar_counts(db: DB, user: CurrentUser):
         pm_stmt = pm_stmt.where(PMTrackingActivity.plant_id.in_(owned_pm))
     pm_by_plant = grouped(pm_stmt, PMTrackingActivity.plant_id)
 
-    # Site Issues: a sidebar dot is for something new to look at, not the whole open backlog --
-    # a plant with 185 long-open tickets is not 185 things that just happened. So this counts only
-    # tickets still sitting at the raw "Open" state (nobody has acknowledged them by moving them
-    # on to "Assigned"/"Acknowledged"/etc.) and raised in the last day. An old open ticket nobody
-    # has gotten to is a real backlog problem, but it belongs to the issues register, not a
-    # notification dot. Excludes the Inverter/String verticals, which get their own counters below
-    # and must never be double-counted into the general figure.
-    new_issue_cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+    # Site Issues: every ticket still open, excluding the Inverter/String verticals, which are
+    # totalled in their own red dot and must never be double-counted here.
     issue_stmt = select(Issue.plant_id, func.count()).where(
-        Issue.deleted_at.is_(None), Issue.status == "Open", Issue.created_at >= new_issue_cutoff,
+        Issue.deleted_at.is_(None), Issue.status.in_(OPEN_ISSUE_STATUSES),
         or_(Issue.vertical.is_(None), func.lower(Issue.vertical).notin_(("inverter", "string"))))
     if user.role == "Assignee":
         issue_stmt = issue_stmt.where(Issue.assigned_to == user.id)
@@ -399,24 +395,31 @@ def sidebar_counts(db: DB, user: CurrentUser):
     # Counted as items, not plants -- an engineer needs to know how many parts to reorder, not
     # how many sites are affected, which for them is always one.
     spare_low = spare_out = 0
-    if not empty_scope:
-        from app.core.models import InventoryItem
-        from app.inventory.service import stock_status, usable_available, visible_location_ids
-        allowed_locations = visible_location_ids(db, user)
-        stock_stmt = select(InventoryItem).where(
-            InventoryItem.location_id.isnot(None), InventoryItem.minimum_quantity.isnot(None))
-        if allowed_locations is not None:
-            if allowed_locations:
-                stock_stmt = stock_stmt.where(InventoryItem.location_id.in_(allowed_locations))
-            else:
-                stock_stmt = None
-        if stock_stmt is not None:
-            for row in db.scalars(stock_stmt):
-                state = stock_status(usable_available(row), row.minimum_quantity)
-                if state == "Low Stock":
-                    spare_low += 1
-                elif state == "Out of Stock":
-                    spare_out += 1
+    # Optional figure: if the inventory tables cannot be read (e.g. migration 071 not yet run),
+    # log it and still return every other dot.
+    try:
+        if not empty_scope:
+            from app.core.models import InventoryItem
+            from app.inventory.service import stock_status, usable_available, visible_location_ids
+            allowed_locations = visible_location_ids(db, user)
+            stock_stmt = select(InventoryItem).where(
+                InventoryItem.location_id.isnot(None), InventoryItem.minimum_quantity.isnot(None))
+            if allowed_locations is not None:
+                if allowed_locations:
+                    stock_stmt = stock_stmt.where(InventoryItem.location_id.in_(allowed_locations))
+                else:
+                    stock_stmt = None
+            if stock_stmt is not None:
+                for row in db.scalars(stock_stmt):
+                    state = stock_status(usable_available(row), row.minimum_quantity)
+                    if state == "Low Stock":
+                        spare_low += 1
+                    elif state == "Out of Stock":
+                        spare_out += 1
+    except SQLAlchemyError:
+        db.rollback()
+        spare_low = spare_out = 0
+        logging.getLogger(__name__).exception("Sidebar spare-part counts unavailable")
 
     attention_ids = (set(washing_by_plant) | set(pm_by_plant) | set(issues_by_plant)
                      | set(inverter_by_plant) | set(string_by_plant))

@@ -9,9 +9,7 @@ Covers what the endpoint promises each dot:
 * Requirements counts individual open tickets, not plants -- the opposite rule, by design.
 * Site Issues, Inverter breakdowns and String breakdowns are three separate, non-overlapping
   figures: an Inverter- or String-vertical ticket is never double-counted into the general figure.
-* The general Site Issues figure is deliberately not the whole open backlog: it is tickets still
-  at the raw "Open" state (nobody has acknowledged them yet) raised in the last 24 hours -- a
-  notification for something new, not a standing count of every long-open ticket.
+* The general Site Issues figure counts every open ticket, however old.
 * A plant with nothing pending is absent from the per-plant map entirely (no zero entries).
 * Every count is scoped exactly like the page it links to -- a plant or record outside the
   caller's role/assignment is never counted, mirroring the existing Action Required tests.
@@ -222,17 +220,31 @@ def test_site_issues_inverter_and_string_are_three_separate_non_overlapping_coun
     assert body["string_breakdowns"] == 1
 
 
-def test_site_issues_only_counts_new_unacknowledged_tickets_not_the_whole_backlog(client, db):
+def test_site_issues_counts_every_open_ticket_however_old(client, db):
     login_user(client, db, role="O&M Head", email="sidebar-head2b@example.com")
     plant = _plant(db, "SB02B")
-    old_cutoff = datetime.now(timezone.utc) - timedelta(hours=25)
-    _issue(db, plant, "SB02B-NEW", vertical=None)                                  # just raised: counts
-    _issue(db, plant, "SB02B-OLD", vertical=None, created_at=old_cutoff)           # raised yesterday: excluded
-    _issue(db, plant, "SB02B-ACKED", vertical=None, status="Acknowledged")         # already looked at: excluded
+    old = datetime.now(timezone.utc) - timedelta(days=30)
+    _issue(db, plant, "SB02B-NEW", vertical=None)
+    _issue(db, plant, "SB02B-OLD", vertical=None, created_at=old)
+    _issue(db, plant, "SB02B-ACKED", vertical=None, status="Acknowledged")
+    _issue(db, plant, "SB02B-DONE", vertical=None, status="Resolved")
 
     body = client.get(BASE).json()
-    assert body["overview"]["open_site_issues"] == 1
-    assert body["plants"]["by_site_code"]["SB02B"]["issues"] == 1
+    assert body["overview"]["open_site_issues"] == 3
+    assert body["plants"]["by_site_code"]["SB02B"]["issues"] == 3
+
+
+def test_a_missing_inventory_table_does_not_hide_the_other_dots(client, db):
+    from sqlalchemy import text
+    login_user(client, db, role="O&M Head", email="sidebar-head2c@example.com")
+    _issue(db, _plant(db, "SB02C"), "SB02C-GEN", vertical=None)
+    db.execute(text("DROP TABLE inventory_items"))
+    db.commit()
+
+    response = client.get(BASE)
+    assert response.status_code == 200
+    assert response.json()["overview"]["open_site_issues"] == 1
+    assert response.json()["overview"]["spare_parts_low"] == 0
 
 
 def test_requirements_counts_tickets_not_plants(client, db):

@@ -339,9 +339,11 @@
   // Reopening the portal is itself a reason to refresh. An installed app resumed from the home
   // screen or the app switcher shows whatever was on screen when it was put down, which for a
   // site engineer can be yesterday's sheet. Coming back after this long reloads on the way in,
-  // so the first thing they see is current. A quick hop to the camera or the gallery and back
-  // is well under it, and never costs them a reload.
-  var AWAY_REFRESH_MS = 5 * 60 * 1000;
+  // so the first thing they see is current. Half an hour is long enough that ordinary field
+  // work -- a hop to the camera, a call, reading a work order, filling a paper sheet between
+  // entries -- never costs a reload mid-task, and short enough that a sheet picked up after
+  // lunch is not yesterday's.
+  var AWAY_REFRESH_MS = 30 * 60 * 1000;
   var lastActivity = Date.now();
   var hiddenSince = 0;
 

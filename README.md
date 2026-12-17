@@ -81,11 +81,12 @@ python -m pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-Optional browser check on a throwaway local database (no real accounts or data):
+Optional browser checks run as part of the suite, on a throwaway local database (no real
+accounts or data). They need Chromium:
 
 ```bash
 python -m playwright install chromium
-python scripts/browser_smoke.py
+python -m pytest -q tests/test_mobile_responsive.py tests/test_layout_fit_regressions.py
 ```
 
 ## Database changes

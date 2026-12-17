@@ -59,10 +59,11 @@
       o.spare_parts_out + " " + plural(o.spare_parts_out, "spare part") + " out of stock");
     setBadge('[data-nav-notify="health_issues"]', o.open_site_issues,
       o.open_site_issues + " currently open " + plural(o.open_site_issues, "site issue"));
-    setBadge('[data-nav-notify="health_inverter"]', o.inverter_breakdowns,
-      o.inverter_breakdowns + " active " + plural(o.inverter_breakdowns, "inverter breakdown"));
-    setBadge('[data-nav-notify="health_string"]', o.string_breakdowns,
-      o.string_breakdowns + " active " + plural(o.string_breakdowns, "string breakdown"));
+    var inverters = Number(o.inverter_breakdowns) || 0;
+    var strings = Number(o.string_breakdowns) || 0;
+    setBadge('[data-nav-notify="health_breakdowns"]', inverters + strings,
+      inverters + " inverter and " + strings + " string " +
+      plural(inverters + strings, "breakdown"));
     setBadge('[data-nav-notify="plants_attention"]', plants.attention_count,
       plants.attention_count + " " + plural(plants.attention_count, "plant") + " need attention");
 

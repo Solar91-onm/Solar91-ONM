@@ -18,7 +18,6 @@ from app.plants.codes import find_plant_by_code, normalize_site_code, plant_code
 from app.scheduled.washing_cycles import (
     _ensure_washing_assignee,
     _is_washing_manager,
-    _set_table_count,
 )
 
 MAX_IMPORT_BYTES = 2 * 1024 * 1024
