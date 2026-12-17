@@ -749,27 +749,22 @@
    each filter starts at the width its own label and value need, and only the space left over
    is shared equally. */
 .ep-filterbar > .ep-filter { flex: 1 1 auto; min-width: 130px; }
-/* Clear view is a button wearing the select's style for its type and colour, but it is not
-   a value that grows or shrinks: `flex: 1` off that class squeezed it to "Clear / view" on
-   two lines once the filters beside it took the width their own labels need. */
-.ep-filterbar > [data-overview-clear-view] { flex: 0 0 auto; white-space: nowrap; }
-/* Visible to every role now, and last in the row: the far right end of the filter bar, after
-   Clear view (see the 7-column desktop grid below). It used to be Site Engineer only and span
+/* Visible to every role now, and last in the row: the far right end of the filter bar
+   (see the 6-column desktop grid below). It used to be Site Engineer only and span
    a row of its own; every role can open and read it now, so it takes a normal slot like any
    other control, just at the end rather than among the filters themselves. */
 .ep-filterbar > .ep-filter__relocate { flex: 0 0 auto; white-space: nowrap; }
 @media (min-width: 1200px) {
   .ep-filterbar {
     display: grid;
-    /* Plant · Health · SPV · District · Range · Clear view · Request -- the last two are
-       content-width buttons at the right end, the five filters share what is left. */
+    /* Plant · Health · SPV · District · Range · Request -- Request is a content-width
+       button at the right end, while the five filters share what is left. */
     grid-template-columns:
       minmax(150px, 1.1fr)
       minmax(170px, 1.3fr)
       minmax(150px, 1fr)
       minmax(165px, 1.1fr)
       minmax(210px, 1.2fr)
-      minmax(112px, auto)
       minmax(84px, auto);
     gap: 8px;
     align-items: stretch;
@@ -777,11 +772,6 @@
   .ep-filterbar > .ep-filter,
   .ep-filterbar > .ep-filter--date {
     min-width: 0 !important;
-    padding: 8px 10px;
-  }
-  .ep-filterbar > [data-overview-clear-view] {
-    width: 100%;
-    min-width: 0;
     padding: 8px 10px;
   }
   .ep-filterbar > .ep-filter__relocate {
@@ -800,7 +790,6 @@
   .ep-filterbar .ep-filter-combo__input {
     font-size: var(--ep-fs-sm);
   }
-  .ep-filterbar > [data-overview-clear-view] { font-size: var(--ep-fs-sm); }
   .ep-filterbar [data-date-quick-view] { display: flex; flex: 1; }
   .ep-filterbar .ep-filter--date { gap: 7px; }
 }

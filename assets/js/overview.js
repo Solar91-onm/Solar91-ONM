@@ -396,20 +396,6 @@
         applyRange(fromDate.value, toDate.value);
       }
     });
-    document.querySelector('[data-overview-clear-view]')?.addEventListener('click', () => {
-      Object.keys(filters).forEach(key => { filters[key] = '__all'; });
-      if (plantInput) plantInput.value = '';
-      if (plantPanel) plantPanel.classList.remove('is-open');
-      document.querySelectorAll('[data-filter]').forEach(sel => { sel.value = sel.dataset.filter === 'date' ? DEFAULT_PERIOD : '__all'; });
-      if (dateToggle) dateToggle.checked = false;
-      if (quickView) quickView.style.display = '';
-      if (rangeView) rangeView.style.display = 'none';
-      if (fromDate && toDate) { fromDate.value = firstOfMonth; toDate.value = today; }
-      if (onDate) onDate.value = today;
-      setDateMode('range', false);
-      recomputeAndRender();
-      loadQuickPeriod(DEFAULT_PERIOD);
-    });
     // The period on screen has just been loaded; reading it again here would be the same
     // request twice on every sign-in.
 
