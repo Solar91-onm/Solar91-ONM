@@ -85,10 +85,25 @@ def test_health_panel_removes_per_plant_table_and_adds_ticket_edit_column(
     ("vertical", "type_key", "label"),
     [("Inverter", "inverter", "Inverter"), ("String", "string", "String")],
 )
-def test_the_ticket_table_only_ever_shows_breakdown_tickets(chromium, vertical, type_key, label):
-    """The table under "Open <label> tickets" is a breakdown list, not every open ticket for the
-    vertical -- a PM checklist item, an RCA follow-up, or a "no action" note on a unit that is
-    still running belongs on the Site Issues page, never here, with no toggle to bring it back."""
+def test_the_ticket_table_shows_what_the_header_counted(chromium, vertical, type_key, label):
+    """The table under "Open <label> tickets" must list exactly what the header counted.
+
+    The two figures come from different places -- the header from
+    /api/issues/equipment-summary, the rows from /api/issues -- so they only agree if both
+    apply the same rule, and that rule is not the same for the two verticals:
+
+    * **Inverter** -- it can keep running with a reported fault, so only a recorded breakdown
+      (``equipment_running`` false) counts. A PM checklist item, an RCA follow-up or a
+      "no action" note on a running inverter belongs on the Site Issues page, never here.
+    * **String** -- there is no "running with a fault" state for a string: it either produces
+      or it does not, so every open String ticket is a string that is not working. The raise
+      form does not even ask the question for strings, so ``equipment_running`` is normally
+      null on them.
+
+    This previously applied the inverter rule to both. On real data that emptied the String
+    table completely -- the header read "Not working 9 / Open tickets 8" above a list showing
+    two rows -- because almost no string ticket carries ``equipment_running === false``.
+    """
     page = chromium.new_page()
     try:
         page.set_content('<main data-health></main>')
@@ -141,8 +156,13 @@ def test_the_ticket_table_only_ever_shows_breakdown_tickets(chromium, vertical, 
             },healthContext).open()"""
         )
         rows = page.locator('.ep-ih__tickets tbody tr')
-        assert rows.count() == 1
-        assert rows.first.locator('[data-ih-ticket]').inner_text() == 'T2'
+        shown = [rows.nth(i).locator('[data-ih-ticket]').inner_text() for i in range(rows.count())]
+        if type_key == "string":
+            # T1 (running true) and T3 (never recorded) are still strings that are not
+            # producing, and the header counts all three, so all three must be listed.
+            assert sorted(shown) == ["T1", "T2", "T3"], shown
+        else:
+            assert shown == ["T2"], shown
         # No toggle to widen the list back to every open ticket -- this is the only mode.
         assert page.locator('[data-ih-clear-breakdown]').count() == 0
     finally:

@@ -395,9 +395,15 @@
     var tone = "amber";
     var parts = [];
     if (pageId === "details") {
-      count = (Number(entry.issues) || 0) + (Number(entry.inverter) || 0) + (Number(entry.string) || 0);
-      tone = (entry.inverter || entry.string) ? "red" : "amber";
-      if (entry.issues) parts.push(entry.issues + " open site " + (entry.issues === 1 ? "issue" : "issues"));
+      // Breakdowns only, matching the portfolio Health dot in the sidebar above. The plant's
+      // open-site-issue count used to be added in here, which made this dot a standing backlog
+      // figure that never cleared -- a plant with a long tail of open tickets wore a permanent
+      // amber badge and nothing about it was news. The per-plant open-ticket count is still
+      // returned by /api/notifications/sidebar; it is simply not drawn here. A breakdown is
+      // the exception worth
+      // a dot, so the tone is always red when there is one and the badge is absent otherwise.
+      count = (Number(entry.inverter) || 0) + (Number(entry.string) || 0);
+      tone = "red";
       if (entry.inverter) parts.push(entry.inverter + " inverter " + (entry.inverter === 1 ? "breakdown" : "breakdowns"));
       if (entry.string) parts.push(entry.string + " string " + (entry.string === 1 ? "breakdown" : "breakdowns"));
     } else if (pageId === "pm") {

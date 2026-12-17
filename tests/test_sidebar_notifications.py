@@ -22,9 +22,12 @@ from app.core.models import (Issue, Plant, PlantResponsibility, RequirementTicke
                              UserPlantAssignment, WashingConfig, WashingDailyReport)
 from app.core.timeutil import business_today
 from app.pmplan.tracking import PMTrackingActivity
+from pathlib import Path
+
 from tests.conftest import login_user
 
 BASE = "/api/notifications/sidebar"
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def _plant(db, code: str, name: str | None = None) -> Plant:
@@ -319,3 +322,43 @@ def test_assignee_sees_only_records_assigned_or_owned_by_them(client, db):
     assert body["overview"]["pm_pending_plants"] == 1
     assert body["overview"]["open_site_issues"] == 1
     assert "SB10" not in body["plants"]["by_site_code"]
+
+
+def test_health_shows_breakdowns_only_and_not_the_open_issue_backlog():
+    """Health carries one dot: inverter + string breakdowns.
+
+    The open-site-issue total was removed from beside Health on request. It is a standing
+    backlog figure, not something that just happened, so as a badge it sat in the hundreds and
+    never cleared -- an alarm that is always on is read as no alarm. The endpoint still returns
+    `open_site_issues`, and the per-plant entries still carry their own `issues` count for the
+    plant-list dots, which is where the number is actionable; it is only the portfolio-wide
+    badge beside Health that is gone.
+    """
+    page = (ROOT / "frontend" / "templates" / "index.html").read_text(encoding="utf-8")
+    health = page[page.index('data-nav="view:details:health"'):]
+    health = health[:health.index("</button>")]
+
+    assert 'data-nav-notify="health_breakdowns"' in health
+    assert 'data-nav-notify="health_issues"' not in health, "the open-backlog dot is back on Health"
+
+    script = (ROOT / "assets" / "js" / "sidebar-notifications.js").read_text(encoding="utf-8")
+    assert 'data-nav-notify="health_issues"' not in script, "nothing may write that badge"
+    assert 'data-nav-notify="health_breakdowns"' in script
+
+
+def test_a_plants_info_and_health_dot_counts_breakdowns_only():
+    """Same rule as the sidebar's Health dot, applied per plant in the Plants tab.
+
+    `plantNotifyHTML` used to add the plant's open-ticket count into this badge, so a plant
+    carrying a normal backlog wore a permanent amber number next to Info & Health. Only
+    breakdowns are drawn now, and a dot that appears is always red, so it means something is
+    down rather than something is outstanding.
+    """
+    nav = (ROOT / "assets" / "js" / "navigation.js").read_text(encoding="utf-8")
+    block = nav[nav.index("function plantNotifyHTML"):]
+    block = block[:block.index('} else if (pageId === "pm")')]
+
+    assert "entry.inverter" in block and "entry.string" in block
+    assert "entry.issues" not in block, "the open-ticket backlog is back in the plant dot"
+    # An empty count renders nothing at all, so a plant with no breakdown shows no badge.
+    assert "if (!count) return \"\";" in nav

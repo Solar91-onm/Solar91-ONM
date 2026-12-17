@@ -57,8 +57,8 @@
       o.spare_parts_low + " " + plural(o.spare_parts_low, "spare part") + " at or below minimum stock");
     setBadge('[data-nav-notify="spare_parts_out"]', o.spare_parts_out,
       o.spare_parts_out + " " + plural(o.spare_parts_out, "spare part") + " out of stock");
-    setBadge('[data-nav-notify="health_issues"]', o.open_site_issues,
-      o.open_site_issues + " currently open " + plural(o.open_site_issues, "site issue"));
+    // Health shows breakdowns only. `open_site_issues` is still returned by the endpoint and
+    // still feeds the per-plant dots; it is deliberately not drawn beside Health.
     var inverters = Number(o.inverter_breakdowns) || 0;
     var strings = Number(o.string_breakdowns) || 0;
     setBadge('[data-nav-notify="health_breakdowns"]', inverters + strings,

@@ -175,11 +175,13 @@
                  CSS now that the sidebar is the only way to switch between them. -->
             <button class="ep-nav-item ep-nav-item--sub" type="button" data-nav="view:details:health">
               <span class="ep-nav-item__label">Health</span>
+              <!-- One dot only: inverter + string breakdowns. The open-site-issue count that
+                   used to sit beside it in amber was removed on request -- the open backlog is
+                   a standing number the register itself shows, not something that just happened,
+                   and a permanent three-figure badge beside Health read as an alarm that never
+                   cleared. Per-plant Health dots in the plant list still carry their own open
+                   issue counts, which is where a count is actionable. -->
               <span class="ep-nav-notify-group">
-                <span class="ep-nav-notify ep-nav-notify--amber" data-nav-notify="health_issues" hidden>
-                  <span class="ep-nav-notify__dot" aria-hidden="true"></span>
-                  <span class="ep-nav-notify__count">0</span>
-                </span>
                 <span class="ep-nav-notify ep-nav-notify--red" data-nav-notify="health_breakdowns" hidden>
                   <span class="ep-nav-notify__dot" aria-hidden="true"></span>
                   <span class="ep-nav-notify__count">0</span>

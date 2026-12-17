@@ -271,6 +271,21 @@
     }
 
     function isDownTicket(ticket) {
+      // What counts as "down" differs by equipment, and the split must match the server's
+      // /api/issues/equipment-summary exactly -- the figures in the header come from there
+      // while this decides the rows, so any disagreement shows up as a header that counts
+      // more tickets than the table lists.
+      //
+      // A string either produces or it does not: there is no "running with a fault" state for
+      // one, so every open String ticket is a string that is not working, whatever
+      // equipment_running happens to hold. (It is usually null on a string ticket, since the
+      // raise form only asks the question for inverters, and `=== false` therefore dropped
+      // nearly every string ticket from this table while the header still counted it.)
+      //
+      // An inverter can keep running with a reported fault, so only a recorded breakdown
+      // counts there; a documentation or RCA ticket on a running inverter belongs on the Site
+      // Issues page, not in this breakdown list.
+      if (typeConfig.type === "string") return true;
       return ticket.equipment_running === false;
     }
 
@@ -632,7 +647,9 @@
           <section class="ep-panel"><div class="ep-panel__head"><span class="ep-panel__title">Open ${labelLower} tickets</span>
             ${panelState.plantFilter ? `<button type="button" class="ep-ih__button" data-ih-clear-plant>All plants</button>` : ""}
             <button type="button" class="ep-ih__button" data-ih-export>Export CSV</button></div>
-            <p class="ep-ih__reason">Showing only tickets where a ${labelLower} is not running.</p>
+            <p class="ep-ih__reason">${typeConfig.type === "string"
+              ? `Every open ${labelLower} ticket is a ${labelLower} that is not working.`
+              : `Showing only tickets where a ${labelLower} is not running.`}</p>
             <div class="ep-ih__toolbar"><input type="search" placeholder="Search tickets" aria-label="Search ${labelLower} tickets" data-ih-search value="${fmt.escape(panelState.search)}">
               <select aria-label="Filter by severity" data-ih-severity><option value="">All severities</option>${["Critical","High","Medium","Low"].map((item) => `<option${panelState.severity === item ? " selected" : ""}>${item}</option>`).join("")}</select>
               <select aria-label="Filter by status" data-ih-status><option value="">All statuses</option>${OPEN_STATUSES.map((item) => `<option${panelState.status === item ? " selected" : ""}>${item}</option>`).join("")}</select>
