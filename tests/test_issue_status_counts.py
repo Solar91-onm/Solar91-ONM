@@ -95,9 +95,40 @@ def test_status_counts_stay_inside_a_site_engineers_plant(client, db):
     engineer = login_user(client, db, role='Site Engineer', name='Count Engineer',
                           email='count-engineer@example.com')
     grant_assignee_plants(db, engineer.id, mine.id)
-    body = client.get('/api/issues/status-counts').json()
+    assert client.get('/api/issues/status-counts').status_code == 403
+    assert client.get('/api/issues').status_code == 403
+    body = client.get('/api/issues/status-counts?site_code=COUNT-QD').json()
     assert body['total'] == 1
     assert body['open'] == 1
+    rows = client.get('/api/issues?site_code=COUNT-QD').json()
+    assert len(rows) == 1
+
+
+@pytest.mark.parametrize(
+    'role,allowed',
+    [
+        ('O&M Head', True),
+        ('Assignee', True),
+        ('Supervisor', True),
+        ('Administration', False),
+        ('Site Engineer', False),
+    ],
+)
+def test_portfolio_issue_register_is_role_limited(client, db, role, allowed):
+    plant = make_plant(db, 'COUNT-ROLE')
+    user = login_user(client, db, role=role, name='Portfolio role test',
+                      email=f'portfolio-{role.lower().replace("&", "and").replace(" ", "-")}@example.com')
+    if role == 'Supervisor':
+        plant.supervisor_user_id = user.id
+        db.commit()
+    elif role == 'Site Engineer':
+        grant_assignee_plants(db, user.id, plant.id)
+
+    expected = 200 if allowed else 403
+    assert client.get('/api/issues').status_code == expected
+    assert client.get('/api/issues/status-counts').status_code == expected
+    assert client.get('/api/issues/export').status_code == expected
+    assert client.get(f'/api/issues?site_code={plant.site_code}').status_code == 200
 
 
 # ── The Dashboard tile's drill-through ──────────────────────────────────────
@@ -199,16 +230,22 @@ REGISTER_STUB = '''() => {
 }'''
 
 
-def open_register(browser, prefill_all_dates, use_dashboard_range=True, plant_code=None):
+def open_register(browser, prefill_all_dates, use_dashboard_range=True, plant_code=None, role='O&M Head'):
     page = browser.new_page(viewport={'width': 1600, 'height': 900})
     page.set_content('<main id="host"></main>')
     page.evaluate(REGISTER_STUB)
+    page.evaluate(
+        "(role) => { const user={id:'test-user',name:role,role}; "
+        "Solar91PortalAPI.currentUser=()=>user; "
+        "Solar91PortalAPI.session=()=>Promise.resolve({user}); }",
+        role,
+    )
     for css in ('tokens.css', 'site-issues.css'):
         page.add_style_tag(path=str(ASSETS / 'css' / css))
     for js in ('table-sort.js', 'table-column-filter.js', 'photo-evidence.js', 'site-issues.js'):
         page.add_script_tag(path=str(ASSETS / 'js' / js))
     if prefill_all_dates:
-        page.evaluate("window.Solar91IssuesPrefill = {allDates: true}")
+        page.evaluate("window.Solar91IssuesPrefill = {filtered: true, allDates: true}")
     # The Dashboard hands the register its own range; the tile's figure is not filtered by it.
     context = "{"
     if use_dashboard_range:
@@ -219,7 +256,11 @@ def open_register(browser, prefill_all_dates, use_dashboard_range=True, plant_co
         context += "plantCode: '" + plant_code + "'"
     context += "}"
     page.evaluate("Solar91PortalIssues.render(document.getElementById('host'), " + context + ")")
-    if prefill_all_dates:
+    if not plant_code and role not in {'O&M Head', 'Assignee', 'Supervisor'}:
+        page.get_by_text(
+            "Portfolio-wide issues are available to O&M Heads, Assignees, and Supervisors. Select a plant to view its issues."
+        ).wait_for(timeout=5000)
+    elif prefill_all_dates:
         page.locator('[data-issue-open="ISS-0001"]').wait_for(timeout=5000)
     else:
         # The Dashboard's one-day range filters the stub's tickets out, so no row is expected:
@@ -243,6 +284,43 @@ def test_tile_prefill_opens_the_register_on_every_date(chromium):
 
 def test_health_view_uses_the_selected_plant_as_server_scope(chromium):
     page = open_register(chromium, prefill_all_dates=True, use_dashboard_range=False, plant_code="COR01")
+    try:
+        urls = page.evaluate("calls.filter(u => u.startsWith('/api/issues'))")
+        assert any('site_code=COR01' in url for url in urls), urls
+        assert not any('occurred_from' in url or 'occurred_to' in url for url in urls), urls
+    finally:
+        page.close()
+
+
+def test_dashboard_issue_metric_opens_all_open_issues_for_assignee(chromium):
+    page = open_register(chromium, prefill_all_dates=True, role='Assignee')
+    try:
+        urls = page.evaluate("calls.filter(u => u.startsWith('/api/issues'))")
+        list_url = next(url for url in urls if url.startswith('/api/issues?'))
+        assert 'status=open' in list_url
+        assert 'occurred_from' not in list_url and 'occurred_to' not in list_url
+        assert 'mine=true' not in list_url
+        assert page.locator('[data-issue-owner-view]').input_value() == 'all'
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize('role', ['Administration', 'Site Engineer', 'Viewer'])
+def test_portfolio_health_register_is_not_rendered_for_other_roles(chromium, role):
+    page = open_register(chromium, prefill_all_dates=True, role=role)
+    try:
+        issue_urls = page.evaluate("calls.filter(u => u.startsWith('/api/issues?') || u.startsWith('/api/issues/status-counts'))")
+        assert issue_urls == []
+        assert page.locator('[data-issue-open]').count() == 0
+    finally:
+        page.close()
+
+
+def test_site_engineer_can_open_health_for_a_selected_plant(chromium):
+    page = open_register(
+        chromium, prefill_all_dates=True, use_dashboard_range=False,
+        plant_code='COR01', role='Site Engineer',
+    )
     try:
         urls = page.evaluate("calls.filter(u => u.startsWith('/api/issues'))")
         assert any('site_code=COR01' in url for url in urls), urls

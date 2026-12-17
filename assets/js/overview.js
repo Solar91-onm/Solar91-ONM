@@ -1787,15 +1787,9 @@
             return;
           }
           if (key.indexOf("issues_") === 0) {
-            const status = key === "issues_unsolved" ? "Open"
-              : key === "issues_in_progress" ? "In Progress"
-              : key === "issues_solved_today" ? "Solved"
-              : "All";
             global.Solar91IssuesPrefill = {
               filtered: true,
-              allDates: false,
-              status,
-              date: state.rangeEnd
+                allDates: true
             };
             global.Solar91PortalNav.selectView(
               "health",

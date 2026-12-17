@@ -215,6 +215,7 @@
     issueDateDraftStart: "",
     issueDateDraftEnd: "",
     issueDateError: "",
+    accessDenied: false,
     columnFilters: {},
     categoryLoading: false,
     categoryError: "",
@@ -657,8 +658,8 @@
     state.issueDateDraftStart = ""; state.issueDateDraftEnd = ""; state.issueDateError = "";
   }
 
-  function applyAssigneeRegisterDefaults() {
-    state.issueOwnerView = "mine";
+  function applyAssigneeRegisterDefaults(showAllIssues) {
+    state.issueOwnerView = showAllIssues ? "all" : "mine";
     clearIssueDates();
     state.sort = "recent";
     state.columnSort = { key: "", dir: "asc" };
@@ -1823,6 +1824,7 @@
     var allDates = !!(prefill && prefill.allDates);
     if (prefill) {
       global.Solar91IssuesPrefill = null;
+      state.dashboardOpenBacklog = allDates;
       if (allDates) {
         var widened = {};
         Object.keys(context).forEach(function (key) { widened[key] = context[key]; });
@@ -1861,7 +1863,7 @@
       state.issueDateDraftEnd = state.issueDateEnd;
       state.issueDateError = "";
     }
-    if (state.isAssignee) applyAssigneeRegisterDefaults();
+    if (state.isAssignee) applyAssigneeRegisterDefaults(!!state.dashboardOpenBacklog);
     if (active && previousScope !== nextScope) {
       clearDraftPhotoPending(state.draft);
       state.modalId = "";
@@ -2031,6 +2033,10 @@
     if (state.loading) {
       content = '<div class="ep-issues__message" role="status">' +
           "Loading saved issue tickets…" + '</div>';
+    } else if (state.accessDenied) {
+      content = '<div class="ep-issues__message" role="status">' +
+        "Portfolio-wide issues are available to O&M Heads, Assignees, and Supervisors. Select a plant to view its issues." +
+        '</div>';
     } else if (state.error) {
       content = '<div class="ep-issues__message ep-issues__message--error" role="alert">' +
           escape(state.error) +
@@ -2063,11 +2069,11 @@
     // On the merged plant page the range toggle, month picker, Raise issue, Export and Import sit
     // IN the "Health · N open" header rather than on a line of their own below it. The Views tab's
     // standalone Health page keeps the controls above its own body, as before.
-    var headerControls = renderHeader(context);
+    var headerControls = state.accessDenied ? "" : renderHeader(context);
     var issuesMarkup = '<div class="ep-issues">' +
       (context.plantDetailsMerged ? "" : headerControls) +
       '<div class="ep-issues__body">' +
-        renderFilters(context, unfilteredRows) +
+        (state.accessDenied ? "" : renderFilters(context, unfilteredRows)) +
         content +
       '</div>' +
       renderDrawer(context) +
@@ -2257,14 +2263,28 @@
     api.session().then(function (session) {
       var role = session.user && session.user.role;
       if (requestId !== state.requestId) return null;
+      state.accessDenied = !active.context.plantCode &&
+        ["O&M Head", "Assignee", "Supervisor"].indexOf(role) === -1;
+      if (state.accessDenied) {
+        state.rows = [];
+        state.statusCounts = null;
+        state.canRaise = false;
+        state.canEdit = false;
+        state.loading = false;
+        state.loaded = false;
+        state.dashboardOpenBacklog = false;
+        renderView();
+        return null;
+      }
       var userId = String(session.user && session.user.id || "");
       if (state.currentUserId !== userId) state.issueOwnerView = "mine";
       state.currentUserId = userId;
       state.isAssignee = role === "Assignee";
       if (state.assigneeDefaultPending && state.isAssignee) {
-        applyAssigneeRegisterDefaults();
+        applyAssigneeRegisterDefaults(!!state.dashboardOpenBacklog);
         state.loadedRange = state.issueDateStart + ":" + state.issueDateEnd;
       }
+      state.dashboardOpenBacklog = false;
       state.assigneeDefaultPending = false;
       var requests = [
         api.plants(),

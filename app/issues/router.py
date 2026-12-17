@@ -26,6 +26,13 @@ from app.storage.service import SupabaseStorage
 
 router=APIRouter(prefix="/api/issues",tags=["Site Issues"])
 PLANT_TIMEZONE=timezone(timedelta(hours=5,minutes=30))
+PORTFOLIO_ISSUE_ROLES = {"O&M Head", "Assignee", "Supervisor"}
+
+
+def _require_portfolio_issue_role(user: User, *, site_code: str | None = None,
+                                  plant_id: UUID | None = None) -> None:
+    if not site_code and plant_id is None and user.role not in PORTFOLIO_ISSUE_ROLES:
+        raise HTTPException(403, "Portfolio-wide issues are available to O&M Heads, Assignees and Supervisors")
 
 @router.get("/assignees")
 def list_issue_assignees(db:Annotated[Session,Depends(get_db)],user:Annotated[User,Depends(require_permission("issues.create"))]):
@@ -60,6 +67,7 @@ def issue_upload_template(db:Annotated[Session,Depends(get_db)],user:Annotated[U
 @router.get("/export")
 def export_issues(db:Annotated[Session,Depends(get_db)],user:Annotated[User,Depends(get_current_user)],site_code:str|None=None):
     """Download the full permitted Site Issues register."""
+    _require_portfolio_issue_role(user, site_code=site_code)
     return Response(content=issue_importer.export_bytes(
                         db, user, site_code=site_code),
                     media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -209,6 +217,7 @@ def issue_equipment_units(
 
 @router.get("",response_model=list[IssueOut])
 def list_issues(db:Annotated[Session,Depends(get_db)],user:Annotated[User,Depends(get_current_user)],plant_id:UUID|None=None,status:str|None=None,severity:str|None=None,assignee:str|None=None,vertical:str|None=None,site_code:str|None=None,project_number:str|None=None,occurred_from:datetime|None=None,occurred_to:datetime|None=None,q:str|None=None, mine:bool=False,offset:int=0,limit:int=Query(50,le=200),action_summary:bool=False):
+    _require_portfolio_issue_role(user, site_code=site_code, plant_id=plant_id)
     plant_scope=user_scoped_plant_ids(db,user)
     severity = normalize_issue_severity(severity)
     rows = IssueRepository(db).list(plant_id=plant_id,status=status,severity=severity,assignee=assignee,vertical=vertical,site_code=site_code,project_number=project_number,occurred_from=occurred_from,occurred_to=occurred_to,q=q,allowed_plant_ids=plant_scope,owner_id=user.id if mine else None,offset=offset,limit=limit,equipment_priority_order=True)
@@ -264,6 +273,7 @@ def issue_status_counts(db:Annotated[Session,Depends(get_db)],user:Annotated[Use
     "Open + in progress" than the Dashboard's "Open Site Issues" tile. Both now count the
     same rows in the database. Scope is the caller's, exactly as for ``GET /api/issues``.
     """
+    _require_portfolio_issue_role(user, site_code=site_code, plant_id=plant_id)
     plant_scope=user_scoped_plant_ids(db,user)
     by_status=IssueRepository(db).status_counts(plant_id=plant_id,site_code=site_code,occurred_from=occurred_from,occurred_to=occurred_to,allowed_plant_ids=plant_scope,owner_id=user.id if mine else None)
     return {"total":sum(by_status.values()),
