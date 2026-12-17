@@ -79,13 +79,7 @@ def test_site_engineer_can_request_access_to_a_plant(client, db):
     assert row["note"] == "Need access for a second site"
 
 
-def test_requesting_multiple_plants_creates_one_independently_reviewable_row_per_plant(client, db, monkeypatch):
-    # The 2-plant cap would itself block a Site Engineer from ever requesting two NEW plants in
-    # one go (they must already hold the "from" plant, so 1 existing + 2 new already exceeds 2).
-    # Raising the cap here isolates what this test actually checks: that requesting several
-    # plants in one call creates one independently reviewable row per plant, not a single
-    # combined row -- the cap itself is covered separately below.
-    monkeypatch.setattr("app.relocation.router.SITE_ENGINEER_PLANT_CAP", 5)
+def test_requesting_two_new_plants_with_one_existing_assignment_creates_separate_rows(client, db):
     source, destination, extra0 = _plants(db, extra=1)
     engineer = login_user(client, db, role="Site Engineer", name="Asha", email="relo-eng-multi@example.com")
     grant_assignee_plants(db, engineer.id, source.id)
@@ -121,7 +115,7 @@ def test_site_engineer_cannot_request_from_a_plant_they_are_not_assigned_to(clie
 
 
 def test_relocation_request_rejects_bad_input(client, db):
-    source, destination = _plants(db)
+    source, destination, extra0, extra1 = _plants(db, extra=2)
     engineer = login_user(client, db, role="Site Engineer", name="Asha", email="relo-eng3@example.com")
     grant_assignee_plants(db, engineer.id, source.id)
 
@@ -134,6 +128,12 @@ def test_relocation_request_rejects_bad_input(client, db):
         "from_site_code": source.site_code, "to_site_codes": ["NOPE99"],
     })
     assert unknown.status_code == 404
+
+    over_limit = client.post("/api/relocation-requests", json={
+        "from_site_code": source.site_code,
+        "to_site_codes": [destination.site_code, extra0.site_code, extra1.site_code],
+    })
+    assert over_limit.status_code == 422
 
     first = client.post("/api/relocation-requests", json={
         "from_site_code": source.site_code, "to_site_codes": [destination.site_code],
@@ -183,7 +183,7 @@ def test_only_om_head_or_assignee_can_list_or_decide_requests(client, db):
     assert client.get("/api/relocation-requests").status_code == 403
 
 
-def test_the_plant_cap_blocks_a_request_that_would_push_a_site_engineer_over_two(client, db):
+def test_site_engineer_can_request_two_new_plants_even_when_they_already_have_one(client, db):
     source, destination, extra0 = _plants(db, extra=1)
     engineer = login_user(client, db, role="Site Engineer", name="Asha", email="relo-eng-cap@example.com")
     grant_assignee_plants(db, engineer.id, source.id)
@@ -191,12 +191,11 @@ def test_the_plant_cap_blocks_a_request_that_would_push_a_site_engineer_over_two
     response = client.post("/api/relocation-requests", json={
         "from_site_code": source.site_code, "to_site_codes": [destination.site_code, extra0.site_code],
     })
-    assert response.status_code == 400
-    assert "at most 2" in response.text
-    assert "1 more" in response.text
+    assert response.status_code == 201, response.text
+    assert {row["toSiteCode"] for row in response.json()} == {destination.site_code, extra0.site_code}
 
 
-def test_the_plant_cap_allows_exactly_two(client, db):
+def test_a_site_engineer_can_request_one_additional_plant(client, db):
     source, destination = _plants(db)
     engineer = login_user(client, db, role="Site Engineer", name="Asha", email="relo-eng-cap2@example.com")
     grant_assignee_plants(db, engineer.id, source.id)
@@ -207,16 +206,16 @@ def test_the_plant_cap_allows_exactly_two(client, db):
     assert response.status_code == 201, response.text
 
 
-def test_the_plant_cap_blocks_any_further_request_once_already_at_two(client, db):
-    source, destination, extra0 = _plants(db, extra=1)
+def test_a_site_engineer_already_assigned_to_multiple_plants_can_request_two_more(client, db):
+    source, destination, extra0, extra1 = _plants(db, extra=2)
     engineer = login_user(client, db, role="Site Engineer", name="Asha", email="relo-eng-cap3@example.com")
     grant_assignee_plants(db, engineer.id, source.id, destination.id)
 
     response = client.post("/api/relocation-requests", json={
-        "from_site_code": source.site_code, "to_site_codes": [extra0.site_code],
+        "from_site_code": source.site_code, "to_site_codes": [extra0.site_code, extra1.site_code],
     })
-    assert response.status_code == 400
-    assert "0 more" in response.text
+    assert response.status_code == 201, response.text
+    assert len(response.json()) == 2
 
 
 def test_om_head_confirms_and_access_is_added_without_removing_the_source_plant(client, db):

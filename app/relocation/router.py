@@ -18,18 +18,15 @@ from app.plants.service import PlantService
 router = APIRouter(prefix="/api/relocation-requests", tags=["Relocation requests"])
 
 MANAGER_ROLES = {"O&M Head", "Assignee"}
-# A Site Engineer may hold access to at most this many plants at a time. Enforced when a request
-# is created (not at approval), per product decision: the form itself refuses a selection that
-# would push the engineer over the limit, counting the plants they already have.
-SITE_ENGINEER_PLANT_CAP = 2
+# One access request can contain up to two independently reviewable destination plants.
+MAX_PLANTS_PER_ACCESS_REQUEST = 2
 
 
 class RelocationRequestCreate(BaseModel):
     from_site_code: str = Field(min_length=1, max_length=80)
     # One row is created per plant here (see create_relocation_request), each independently
-    # reviewable. SITE_ENGINEER_PLANT_CAP bounds how many a Site Engineer could ever usefully
-    # add in one go; the real limit is the live count check in the endpoint.
-    to_site_codes: list[str] = Field(min_length=1, max_length=SITE_ENGINEER_PLANT_CAP)
+    # reviewable. Existing assignments do not reduce the per-request selection limit.
+    to_site_codes: list[str] = Field(min_length=1, max_length=MAX_PLANTS_PER_ACCESS_REQUEST)
     note: str | None = Field(default=None, max_length=1000)
 
     @field_validator("note")
@@ -166,16 +163,6 @@ def create_relocation_request(
         to_plants.append(plant)
     if not to_plants:
         raise HTTPException(400, "Choose at least one plant to request")
-
-    if user.role == "Site Engineer":
-        total_after = len(current_plant_ids) + len(to_plants)
-        if total_after > SITE_ENGINEER_PLANT_CAP:
-            remaining = max(0, SITE_ENGINEER_PLANT_CAP - len(current_plant_ids))
-            raise HTTPException(
-                400,
-                f"A Site Engineer may have access to at most {SITE_ENGINEER_PLANT_CAP} plants at "
-                f"a time. You already have {len(current_plant_ids)}; choose at most {remaining} more."
-            )
 
     requests = []
     for plant in to_plants:

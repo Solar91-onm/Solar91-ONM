@@ -209,6 +209,7 @@
       body.append("link_type", options.linkType);
       body.append("link_id", options.linkId);
       body.append("submission_id", options.submissionId || submissionId());
+      if (options.uploadSource) body.append("upload_source", options.uploadSource);
       if (options.checklistItemId) body.append("checklist_item_id", options.checklistItemId);
       if (options.replacePhotoId) body.append("replace_photo_id", options.replacePhotoId);
       if (options.phase) body.append("phase", options.phase);

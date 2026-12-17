@@ -88,7 +88,7 @@ SELECT 'Warehouse', NULL, 'Central Warehouse'
 WHERE NOT EXISTS (SELECT 1 FROM inventory_locations WHERE kind = 'Warehouse');
 
 INSERT INTO inventory_locations (kind, plant_id, name)
-SELECT 'Plant', p.id, p.name
+SELECT 'Plant', p.id, p.plant_name
 FROM plants p
 WHERE NOT EXISTS (
     SELECT 1 FROM inventory_locations l WHERE l.kind = 'Plant' AND l.plant_id = p.id

@@ -2,6 +2,113 @@
   gap: 16px;
 }
 
+.ep-req {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.ep-req-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ep-req-head p { margin: 0 0 3px; color: var(--ep-text-muted, #647168); font-size: var(--ep-fs-xs); }
+.ep-req-head h1 { margin: 0; }
+
+.ep-req-kpis {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(130px, 1fr));
+  gap: 10px;
+}
+
+.ep-req-kpi {
+  display: grid;
+  gap: 3px;
+  padding: 12px 14px;
+  border: 1px solid var(--ep-border, #dce5df);
+  border-left: 3px solid var(--ep-green, #00542a);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.ep-req-kpi b { font-size: 22px; }
+.ep-req-kpi small { color: var(--ep-text-muted, #647168); }
+
+.ep-req-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+}
+
+.ep-req-filters label,
+.ep-req-form label {
+  display: grid;
+  gap: 5px;
+  font-size: var(--ep-fs-sm);
+  font-weight: 600;
+}
+
+.ep-req-filters select,
+.ep-req-filters input,
+.ep-req-form select,
+.ep-req-form input,
+.ep-req-form textarea {
+  min-height: 40px;
+  min-width: 150px;
+  padding: 7px 9px;
+  border: 1px solid var(--ep-border, #bccac2);
+  border-radius: 6px;
+  background: #fff;
+  font: inherit;
+  font-weight: 400;
+}
+
+.ep-req-form {
+  display: grid;
+  gap: 14px;
+  max-width: 560px;
+}
+
+.ep-req-spec {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid #dce5df;
+  border-radius: 7px;
+  background: #f7faf8;
+}
+
+.ep-req-spec span { color: #647168; font-size: var(--ep-fs-xs); }
+.ep-req-spec small { color: #647168; }
+
+.ep-req-two {
+  display: grid;
+  grid-template-columns: 1fr 140px;
+  gap: 10px;
+}
+
+.ep-req-actions { display: flex; gap: 6px; }
+.ep-req-notice { margin: 0; color: #17643f; }
+.ep-req-empty { margin: 0; padding: 24px; text-align: center; color: #647168; border: 1px dashed #dce5df; border-radius: 8px; }
+.ep-req-table { min-width: 980px; }
+
+@media (max-width: 900px) {
+  .ep-req-kpis { grid-template-columns: repeat(2, minmax(130px, 1fr)); }
+}
+
+@media (max-width: 620px) {
+  .ep-req-head { align-items: flex-start; }
+  .ep-req-kpis { grid-template-columns: 1fr 1fr; }
+  .ep-req-filters label { flex: 1 1 100%; }
+  .ep-req-filters select,
+  .ep-req-filters input { width: 100%; }
+  .ep-req-two { grid-template-columns: 1fr; }
+}
+
 .ep-requirements__hero {
   min-height: 132px;
 }

@@ -368,6 +368,61 @@ def review_request(request_id: uuid.UUID, data: RequestReview, db: DB, user: App
     return _request_dto(row, db.get(InventoryCatalogue, row.catalogue_id), db.get(Plant, row.plant_id))
 
 
+@router.post("/requests/{request_id}/fulfil", dependencies=[Depends(require_csrf)])
+def fulfil_request(request_id: uuid.UUID, data: RequestFulfilmentIn,
+                   db: DB, user: Approver):
+    """Record confirmed partial or complete issue fulfilment without changing stock.
+
+    The actual stock change belongs to an approved issue/stock-out transaction linked to
+    this request. This endpoint updates only the request's fulfilment progress.
+    """
+    row = db.get(MaterialRequest, request_id)
+    if row is None:
+        raise HTTPException(404, "Request not found")
+    scope = user_scoped_plant_ids(db, user)
+    if scope is not None and row.plant_id not in scope:
+        raise HTTPException(404, "Request not found")
+    if row.requested_by_id is not None and row.requested_by_id == user.id:
+        raise HTTPException(403, "You cannot fulfil a request you raised yourself")
+
+    remaining = svc.quantize(row.quantity) - svc.quantize(row.fulfilled_quantity)
+    amount = svc.quantize(data.quantity)
+    if amount > remaining:
+        raise HTTPException(422, f"Fulfilled quantity cannot exceed the remaining {remaining}")
+    row.fulfilled_quantity = svc.quantize(row.fulfilled_quantity) + amount
+    row.status = "Completed" if row.fulfilled_quantity >= row.quantity else "Partially Fulfilled"
+    row.approver_id = user.id
+    row.approver_name = user.display_name
+    row.reviewed_at = utc_now()
+    if data.note:
+        row.review_note = data.note
+    db.commit()
+    db.refresh(row)
+    return _request_dto(row, db.get(InventoryCatalogue, row.catalogue_id), db.get(Plant, row.plant_id))
+
+
+@router.patch("/requests/{request_id}/cancel", dependencies=[Depends(require_csrf)])
+def cancel_request(request_id: uuid.UUID, data: RequestCancelIn,
+                   db: DB, user: Submitter):
+    row = db.get(MaterialRequest, request_id)
+    if row is None:
+        raise HTTPException(404, "Request not found")
+    scope = user_scoped_plant_ids(db, user)
+    if scope is not None and row.plant_id not in scope:
+        raise HTTPException(404, "Request not found")
+    if row.status in ("Completed", "Issued", "Cancelled", "Rejected"):
+        raise HTTPException(409, f"This request is already {row.status.lower()}")
+    if row.requested_by_id is not None and row.requested_by_id != user.id:
+        if user.role not in ("O&M Head", "Assignee", "Administration"):
+            raise HTTPException(403, "You cannot cancel another user's request")
+    row.status = "Cancelled"
+    if data.note:
+        row.review_note = data.note
+    db.commit()
+    db.refresh(row)
+    return _request_dto(row, db.get(InventoryCatalogue, row.catalogue_id), db.get(Plant, row.plant_id))
+
+
 # ---------------------------------------------------------------------------
 # Stock transactions and approvals
 # ---------------------------------------------------------------------------
@@ -395,6 +450,15 @@ class TransactionReview(BaseModel):
 
 class PartialIn(BaseModel):
     quantity: Decimal = Field(gt=0, le=Decimal("99999999"), decimal_places=3)
+
+
+class RequestFulfilmentIn(BaseModel):
+    quantity: Decimal = Field(gt=0, le=Decimal("99999999"), decimal_places=3)
+    note: str | None = Field(default=None, max_length=4000)
+
+
+class RequestCancelIn(BaseModel):
+    note: str | None = Field(default=None, max_length=4000)
 
 
 def _txn_dto(row: InventoryTransaction, db: Session) -> dict:
@@ -516,6 +580,11 @@ def submit_transaction(data: TransactionIn, db: DB, user: Submitter):
         destination = db.get(InventoryLocation, data.destination_location_id)
         if destination is None or not destination.is_active:
             raise HTTPException(404, "Destination location not found")
+        # A restricted submitter may transfer only to and from their assigned plant stores.
+        scope = user_scoped_plant_ids(db, user)
+        if scope is not None:
+            if destination.kind != "Plant" or destination.plant_id not in scope:
+                raise HTTPException(404, "Destination location not found")
     elif data.destination_location_id is not None:
         raise HTTPException(422, "Only a transfer may name a destination location")
 

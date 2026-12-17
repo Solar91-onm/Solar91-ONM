@@ -378,7 +378,12 @@
     const raised=a.raised_issues||{};
     const points=a.checklist.map((c,i)=>{const id=c.id||a.checklistItemIds?.[i]||'';const ticket=raised[id]?`<button type="button" class="s91pm-ticket" data-pmx="open-ticket" data-ticket="${e(raised[id])}" data-plant-id="${e(a.plant_id)}" title="Open site issue ${e(raised[id])}">${e(raised[id])}</button>`:'';return `<article class="s91pm-recorded-point"><div class="s91pm-recorded-point-head"><div><b>${i+1}. ${e(c.task)}</b><span class="s91pm-wrap">${pill(c.result,c.result==='OK'?'green':c.result==='N/A'?'neutral':'red')}${ticket}</span></div></div>${c.note?`<p>${e(c.note)}</p>`:''}${c.measurements?.length?`<ul class="s91pm-reading-list">${c.measurements.map(m=>`<li>${e(m.context?m.context+': ':'')}${e(m.value)} ${e(m.unit)}</li>`).join('')}</ul>`:''}<div class="s91pm-point-photos" data-pmx-point="${e(id)}"><div data-pmx-point-photos></div></div></article>`;}).join('');
     const canAssignPhoto = ["O&M Head", "Assignee", "Site Engineer"].includes(s.data?.role);
-    return `<div class="s91pm-modal s91pm-recorded-modal"><section class="s91pm-modal-card s91pm-recorded-card" role="dialog" aria-modal="true" aria-labelledby="s91pm-recorded-title"><header class="s91pm-modal-head"><div><small class="s91pm-eyebrow">RECORDED PM</small><h2 id="s91pm-recorded-title">${e(a.equipment_id)} · Recorded checklist</h2><p>${e(a.equipment)} · ${dlabel(a.date)} · ${e(a.submitted_name||'Unknown engineer')} · ${dlabel(a.inspected_on)}</p></div><button type="button" class="s91pm-modal-x" data-pmx="close-recorded" aria-label="Close recorded checklist">×</button></header><div class="s91pm-modal-body s91pm-recorded-body"><div class="s91pm-recorded-meta"><strong>${a.checklist.length} checkpoints recorded</strong><span>${Number(a.photo_count)||0} saved photos</span><label>Photo stage<select data-pmx-recorded-stage><option value="all">All</option><option value="before">Before</option><option value="after">After</option></select></label></div><section class="s91pm-recorded-list" data-pmx-recorded-photos="${e(a.id)}" data-pmx-allow-photo-link="${canAssignPhoto ? 'true' : 'false'}"><div class="s91pm-recorded-photo-status" data-pmx-photo-status role="status">Loading saved photographs…</div>${points}<section class="s91pm-general-evidence" data-pmx-general-evidence></section></section>${a.remarks?`<p class="s91pm-recorded-remarks"><b>Remarks:</b> ${e(a.remarks)}</p>`:''}</div><footer class="s91pm-modal-foot"><div class="s91pm-wrap"><button type="button" class="s91pm-btn s91pm-primary" data-pmx="close-recorded">Close</button></div></footer></section></div>`;
+    const canSupplement = ["O&M Head", "Assignee"].includes(s.data?.role);
+    const supplementControls = canSupplement
+      ? '<button type="button" class="s91pm-btn s91pm-outline" data-pmx-supplement="camera" data-activity-id="'+e(a.id)+'" data-plant-id="'+e(a.plant_id)+'">Take Photo</button>' +
+        '<button type="button" class="s91pm-btn s91pm-primary" data-pmx-supplement="gallery" data-activity-id="'+e(a.id)+'" data-plant-id="'+e(a.plant_id)+'">Add Photos</button>'
+      : '';
+    return `<div class="s91pm-modal s91pm-recorded-modal"><section class="s91pm-modal-card s91pm-recorded-card" role="dialog" aria-modal="true" aria-labelledby="s91pm-recorded-title"><header class="s91pm-modal-head"><div><small class="s91pm-eyebrow">RECORDED PM</small><h2 id="s91pm-recorded-title">${e(a.equipment_id)} · Recorded checklist</h2><p>${e(a.equipment)} · ${dlabel(a.date)} · ${e(a.submitted_name||'Unknown engineer')} · ${dlabel(a.inspected_on)}</p></div><button type="button" class="s91pm-modal-x" data-pmx="close-recorded" aria-label="Close recorded checklist">×</button></header><div class="s91pm-modal-body s91pm-recorded-body"><div class="s91pm-recorded-meta"><strong>${a.checklist.length} checkpoints recorded</strong><span>${Number(a.photo_count)||0} saved photos</span><label>Photo stage<select data-pmx-recorded-stage><option value="all">All</option><option value="before">Before</option><option value="after">After</option></select></label></div><section class="s91pm-recorded-list" data-pmx-recorded-photos="${e(a.id)}" data-pmx-allow-photo-link="${canAssignPhoto ? 'true' : 'false'}"><div class="s91pm-recorded-photo-status" data-pmx-photo-status role="status">Loading saved photographs…</div>${points}<section class="s91pm-general-evidence" data-pmx-general-evidence></section></section>${a.remarks?`<p class="s91pm-recorded-remarks"><b>Remarks:</b> ${e(a.remarks)}</p>`:''}</div><footer class="s91pm-modal-foot"><div class="s91pm-wrap">${supplementControls}<button type="button" class="s91pm-btn s91pm-primary" data-pmx="close-recorded">Close</button></div></footer></section></div>`;
   }
   function detail(s,a) {
     let h=`<div class="s91pm-detail-head"><small class="s91pm-eyebrow">${a.source==='tracking'?'ASSIGNED ACTIVITY':'EXISTING RECORD'}</small><h2>${e(a.equipment_id)}</h2><p>${e(a.equipment)} · ${dlabel(a.date)}</p><div class="s91pm-wrap">${statusBadges(a)}</div></div>`;
@@ -906,6 +911,42 @@
       box.textContent='Loading inspection guidance…';pmGuidance(a.equipment).then(items=>{if(d.isConnected)showGuidance(d,items,task);}).catch(()=>{if(d.isConnected)box.textContent='Guidance unavailable. Close and reopen to retry; follow the approved site procedure.';});
     },true);
     host.addEventListener('click',ev=>{const s=active;if(!s||s.host!==host)return;if(ev.target.classList?.contains('s91pm-recorded-modal')){s.recordedOpen='';render(s);return;}const summaryExport=ev.target.closest('[data-pmx-export-summary]');if(summaryExport){summaryExport.disabled=true;api().downloadFile('/api/pm-plan/tracking/summary/export?month='+encodeURIComponent(s.month),'Solar91_PM_Summary.xlsx').catch(err=>global.alert(err?.message||'The PM summary could not be downloaded.')).then(()=>{summaryExport.disabled=false;});return;}
+      const supplement=ev.target.closest('[data-pmx-supplement]');
+      if(supplement){
+        if(!["O&M Head","Assignee"].includes(s.data?.role))return;
+        const source=supplement.dataset.pmxSupplement,activityId=supplement.dataset.activityId,plantId=supplement.dataset.plantId;
+        const activity=s.activities.find(x=>x.id===activityId);
+        if(!activity||!global.Solar91PhotoEvidence)return;
+        supplement.disabled=true;
+        const promise=source==='gallery'
+          ?global.Solar91PhotoEvidence.pickFiles({multiple:true,maxFiles:10,accept:'image/jpeg,image/png,image/webp,image/*'})
+          :global.Solar91PhotoEvidence.capture({multiple:true,maxFiles:10,minFiles:1,pendingFiles:[]});
+        promise.then(result=>{
+          if(!result.confirmed||!result.files.length)return;
+          return global.Solar91PhotoEvidence.upload({
+            plantId,category:'pm',linkType:'pm',linkId:activityId,
+            files:result.files,submissionId:global.Solar91PhotoEvidence.submissionId(),
+            uploadSource:source,
+            onProgress:progress=>{
+              supplement.textContent=progress.stage==='uploading'?'Uploading…':'Preparing…';
+            }
+          });
+        }).then(result=>{
+          if(!result)return;
+          if(typeof result.pm_photo_count==='number')activity.photo_count=result.pm_photo_count;
+          recent.clear();global.Solar91PortalData?.invalidate?.(true);
+          host.querySelectorAll("[data-pmx-recorded-photos]").forEach(node=>{
+            if(node.dataset.pmxRecordedPhotos===activityId){node._photos=[];node._cursor=null;loadRecordedPhotos(node);}
+          });
+          global.Solar91PortalToast?.success('Supplementary photos uploaded',`${result.records?.length||0} photo(s) added to the original PM record.`);
+        }).catch(err=>{
+          global.Solar91PortalToast?.error('Supplementary photos not saved',err?.message||'Reconnect and retry.');
+        }).finally(()=>{
+          supplement.disabled=false;
+          supplement.textContent=source==='gallery'?'Add Photos':'Take Photo';
+        });
+        return;
+      }
       const galleryNode=ev.target.closest('[data-pmx-gallery]');
       if(galleryNode){const activity=s.activities.find(x=>x.id===galleryNode.dataset.pmxGallery);const photo=ev.target.closest('[data-pmx-gallery-photo]');if(photo){const record=galleryNode._pmGallery?.items.find(p=>p.id===photo.dataset.pmxGalleryPhoto);if(record)global.Solar91PhotoEvidence?.open(withCheckpoint(record,activity));return;}if(activity&&ev.target.closest('[data-pmx-gallery-more],[data-pmx-gallery-retry]')){loadGallery(galleryNode,activity);return;}}
       const recorded=ev.target.closest('[data-pmx-recorded-photos]');if(recorded){
@@ -942,6 +983,7 @@
             const result=await global.Solar91PhotoEvidence.upload({
               plantId,category:'pm',linkType:'pm',linkId:activityId,
               files:pending.files,submissionId:pending.id,...(pending.itemId?{checklistItemId:pending.itemId,phase:pending.phase,slot:pending.slot,replacePhotoId:pending.replacePhotoId}:{}),
+              uploadSource:pending.source||'camera',
               onProgress:progress=>{s.photoProgress=progress.message;refreshPhotoEvidence(form,a,s);}
             });
             if(!result.persisted)throw new Error('Upload not confirmed');
@@ -984,7 +1026,7 @@
           else s.photoDrafts.delete(activityId);
           refreshPhotoEvidence(form,a,s);
           if(result.confirmed&&result.files.length){
-            const pending={files:result.files,id:global.Solar91PhotoEvidence.submissionId(),itemId,phase,slot:Number(slot),replacePhotoId:replacing?existing.photo_id:undefined};
+            const pending={files:result.files,id:global.Solar91PhotoEvidence.submissionId(),itemId,phase,slot:Number(slot),replacePhotoId:replacing?existing.photo_id:undefined,source:picking?'gallery':'camera'};
             s.photoDrafts.delete(activityId);s.photoPending.set(activityId,pending);send(pending);
           }
         }).catch(err=>{

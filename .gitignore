@@ -1,45 +1,75 @@
-.env
-.venv/
-.venv-load/
-venv/
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.coverage
-htmlcov/
-.idea/
-.vscode/
-.DS_Store
-*.log
-*.sqlite3
-uploads/
-*.dump
-*.gpg
-backups/
-loadtests/results/
 
-.git_backup_corrupted~/
-*.swp
-pytest.out
-pytest-output.txt
-
-# Local secrets and environment files
+# ==========================================
+# ENVIRONMENT FILES AND SECRETS
+# ==========================================
 .env
 .env.*
 !.env.example
 !.env.sample
 
-# Local development and generated files
-.venv/
-venv/
-__pycache__/
-.pytest_cache/
-node_modules/
-
-# Private keys and local databases
+# Private keys and certificates
 *.pem
 *.key
 *.p12
 *.pfx
+*.gpg
 id_rsa
 id_ed25519
+
+# ==========================================
+# PYTHON VIRTUAL ENVIRONMENTS
+# ==========================================
+.venv/
+.venv-load/
+venv/
+env/
+
+# Python cache and compiled files
+__pycache__/
+*.py[cod]
+*.pyd
+
+# Python testing and coverage
+.pytest_cache/
+.coverage
+htmlcov/
+pytest.out
+pytest-output.txt
+
+# Python development tools
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+*.egg-info/
+
+# ==========================================
+# FRONTEND DEPENDENCIES
+# ==========================================
+node_modules/
+
+# ==========================================
+# LOCAL DATABASES AND GENERATED FILES
+# ==========================================
+*.sqlite3
+*.log
+uploads/
+backups/
+*.dump
+loadtests/results/
+
+# ==========================================
+# IDE AND EDITOR FILES
+# ==========================================
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.git_backup_corrupted~/
+
+# ==========================================
+# OPERATING SYSTEM FILES
+# ==========================================
+.DS_Store
+Thumbs.db

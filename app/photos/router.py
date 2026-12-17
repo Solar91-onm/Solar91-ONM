@@ -1442,8 +1442,14 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                   slot: int | None = Form(None),
                   checklist_item_id: str | None = Form(None),
                   replace_photo_id: uuid.UUID | None = Form(None),
+                  upload_source: Literal["camera", "gallery"] | None = Form(None),
                   files: list[UploadFile] = File(...)):
     _role(user, write=True)
+    upload_source = (upload_source or "camera").strip().lower()
+    if upload_source not in {"camera", "gallery"}:
+        raise HTTPException(422, "Choose camera or gallery upload")
+    if link_type == "pm" and upload_source == "gallery" and user.role not in {"Assignee", "O&M Head"}:
+        raise HTTPException(403, "Gallery and desktop file uploads are not available for this account")
     # Direct Python callers do not receive FastAPI form defaults.
     replace_photo_id = replace_photo_id if isinstance(replace_photo_id, uuid.UUID) else None
     if replace_photo_id and (link_type != "pm" or not checklist_item_id or len(files) != 1):
@@ -1594,7 +1600,13 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                              and phase == "after" and slot in PM_SLOT_SET and checklist_item_id
                              and any(c.get("id") == checklist_item_id and c.get("result") == "Not OK"
                                      for c in (activity_row.checklist or [])))
-            if not rectification and (activity_row.status not in {"Scheduled", "Returned"} or activity_row.scheduled_on > today
+            # Supplementary evidence on a submitted or approved PM record is intentionally
+            # separate from checklist recording. O&M Head and Assignees may add it as general
+            # PM evidence without changing status, answers or completion percentage.
+            supplementary = (not checklist_item_id
+                             and activity_row.status in {"Pending approval", "Approved"}
+                             and user.role in {"Assignee", "O&M Head"})
+            if not rectification and not supplementary and (activity_row.status not in {"Scheduled", "Returned"} or activity_row.scheduled_on > today
                     or activity_row.equipment not in CHECKLISTS or
                     _blocker(activity_row, first_open, today)):
                 raise HTTPException(409, "PM activity is not open for recording")
@@ -1927,6 +1939,9 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                 metadata_json={
                     "source": kind, "record_id": ref, "plant_id": str(plant.id),
                     "plant_code": plant.site_code, "plant_name": plant.plant_name,
+                    "uploader_role": user.role, "upload_source": upload_source,
+                    "supplementary": bool(pm_tracking_activity and not checklist_item_id
+                                         and kind == "pm"),
                     "photo_ids": [str(photo.id) for photo in records],
                     "photos": [{"id": str(photo.id), "file_name": photo.file_name,
                                 "phase": photo.phase, "slot": photo.slot,

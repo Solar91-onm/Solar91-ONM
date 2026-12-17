@@ -162,8 +162,8 @@ class PlantRelocationRequest(Base, TimestampMixin):
     ``user_plant_assignments`` row for the TO plant -- the FROM plant's access is never removed,
     this is additive, not a move -- and adds the engineer's name to the TO plant's
     ``security_contacts.site_engineers`` register if it is not already listed there. A Site
-    Engineer may hold at most two plants at a time; the API enforces that when the request is
-    created, not here.
+    Engineer may request up to two additional plants in one request. Existing plant access does
+    not reduce that per-request selection limit.
     """
 
     __tablename__ = "plant_relocation_requests"

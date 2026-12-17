@@ -121,6 +121,24 @@
   color: var(--ep-text-muted, #5a6b65);
 }
 
+.ep-sp-actions { display: flex; justify-content: flex-end; }
+.ep-sp-notice { margin: 0; color: #17643f; }
+.ep-sp-approvals { display: grid; gap: 8px; }
+.ep-sp-approvals h2 { margin: 0; font-size: var(--ep-fs-lg); }
+.ep-sp-form { display: grid; gap: 12px; max-width: 560px; }
+.ep-sp-form label { display: grid; gap: 5px; font-size: var(--ep-fs-sm); font-weight: 600; }
+.ep-sp-form select,
+.ep-sp-form input,
+.ep-sp-form textarea {
+  min-height: 40px;
+  padding: 7px 9px;
+  border: 1px solid var(--ep-border, #bccac2);
+  border-radius: 6px;
+  background: #fff;
+  font: inherit;
+  font-weight: 400;
+}
+
 @media (max-width: 760px) {
   .ep-sp-field select,
   .ep-sp-field input { min-width: 0; width: 100%; }

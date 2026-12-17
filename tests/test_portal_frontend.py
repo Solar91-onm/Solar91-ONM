@@ -68,6 +68,15 @@ def test_sidebar_order_and_overview_metric_grid(client):
     assert "@media (max-width: 760px)" in density
 
 
+def test_dashboard_access_request_offers_two_distinct_new_plant_selectors():
+    overview = (PORTAL_ASSETS / "js" / "overview.js").read_text(encoding="utf-8")
+    assert 'name="toCode1"' in overview
+    assert 'name="toCode2"' in overview
+    assert "MAX_PLANTS_PER_ACCESS_REQUEST = 2" in overview
+    assert 'form.toCode1.value, form.toCode2.value' in overview
+    assert 'name="toCodes" multiple' not in overview
+
+
 
 def test_record_photo_evidence_is_not_a_top_level_gallery_page(client):
     page = _page(client)

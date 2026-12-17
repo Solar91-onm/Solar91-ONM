@@ -400,6 +400,19 @@ def test_a_transfer_cannot_reserve_stock_that_is_already_reserved(client, db):
     assert "Insufficient unreserved stock" in refused.json()["detail"]
 
 
+def test_consumption_cannot_use_stock_reserved_for_a_transfer(client, db):
+    login_user(client, db, role="O&M Head", email="inv-setup-reserved@example.com")
+    location = _location(db, _plant(db, "INV_RESERVED"))
+    catalogue = _item(db, part="FU-RESERVED")
+    stock = _stock(db, location, catalogue, quantity="10", reserved="4")
+
+    refused = _approved(client, db, location, catalogue, operation="Material Consumption",
+                        quantity="7", reason="Would oversell reserved stock", tag="reserved")
+    assert refused.status_code == 409
+    assert "Insufficient stock" in refused.json()["detail"]
+    assert _qty(db, stock.id) == Decimal("10.000")
+
+
 # ---------------------------------------------------------------------------
 # Register, catalogue and requests
 # ---------------------------------------------------------------------------
@@ -558,6 +571,15 @@ def test_a_viewer_role_has_no_inventory_access_at_all(client, db):
     login_user(client, db, role="Viewer", email="inv-viewer@example.com")
     assert client.get(f"{BASE}/locations").status_code == 403
     assert client.get(f"{BASE}/stock").status_code == 403
+
+
+def test_inventory_migration_seeds_plant_locations_from_the_existing_plant_name_column():
+    from pathlib import Path
+
+    migration = Path(__file__).parents[1] / "database" / "migrations" / "071_inventory_management.sql"
+    sql = migration.read_text(encoding="utf-8")
+    assert "SELECT 'Plant', p.id, p.plant_name" in sql
+    assert "SELECT 'Plant', p.id, p.name" not in sql
 
 
 def test_a_supervisor_can_read_inventory_but_cannot_submit_or_approve(client, db):

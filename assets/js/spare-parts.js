@@ -26,7 +26,13 @@
     categories: [],
     loading: false,
     error: "",
-    loaded: false
+    loaded: false,
+    catalogue: [],
+    pending: [],
+    operationOpen: false,
+    operation: "Stock Receipt",
+    submitting: false,
+    notice: ""
   };
 
   function api() { return global.Solar91PortalAPI; }
@@ -129,6 +135,53 @@
       "</tbody></table></div>";
   }
 
+  function operations() {
+    var canSubmit = api() && api().can && api().can("inventory.submit");
+    var canApprove = api() && api().can && api().can("inventory.approve");
+    var locationOptions = state.locations.map(function (loc) {
+      return option(loc.id, locationLabel(loc), state.locationId);
+    }).join("");
+    var actionBar = canSubmit
+      ? '<button type="button" class="ep-btn ep-btn--primary" data-sp-action="open-operation">New Stock Operation</button>'
+      : "";
+    var pending = canApprove && state.pending.length
+      ? '<div class="ep-sp-approvals"><h2>Pending Inventory Approvals</h2><div class="ep-table-wrap"><table class="ep-table"><thead><tr><th>Transaction</th><th>Plant / Location</th><th>Operation</th><th>Item</th><th>Quantity</th><th>Requested By</th><th>Status</th><th>Actions</th></tr></thead><tbody>' +
+        state.pending.map(function (txn) {
+          return "<tr><td>" + esc(txn.txn_no) + "</td><td>" + esc(txn.location_name) +
+            "</td><td>" + esc(txn.operation) + "</td><td>" + esc(txn.item_name) +
+            "</td><td>" + esc(txn.quantity) + " " + esc(txn.unit || "") +
+            "</td><td>" + esc(txn.submitted_by) + "</td><td>" + esc(txn.status) +
+            '</td><td><button type="button" class="ep-btn" data-sp-review="' + esc(txn.id) + '" data-sp-action="approve">Approve</button> ' +
+            '<button type="button" class="ep-btn" data-sp-review="' + esc(txn.id) + '" data-sp-action="reject">Reject</button></td></tr>';
+        }).join("") + "</tbody></table></div></div>"
+      : "";
+    var modal = "";
+    if (state.operationOpen) {
+      modal = '<div class="ep-issues__overlay"><button type="button" class="ep-issues__backdrop" data-sp-action="close-operation" aria-label="Close"></button>' +
+        '<aside class="ep-issues__drawer" role="dialog" aria-modal="true" aria-labelledby="sp-operation-title">' +
+        '<header class="ep-issues__drawer-head"><div><p>Inventory operation</p><h2 id="sp-operation-title">Stock Operation</h2></div>' +
+        '<button type="button" class="ep-issues__drawer-x" data-sp-action="close-operation" aria-label="Close">×</button></header>' +
+        '<div class="ep-issues__drawer-content"><form class="ep-sp-form" data-sp-operation-form>' +
+        '<label>Operation<select name="operation">' +
+        ["Stock Receipt","Material Consumption","Stock Out","Material Return","Stock Adjustment","Stock Transfer"].map(function (op) {
+          return '<option' + (state.operation === op ? " selected" : "") + ">" + esc(op) + "</option>";
+        }).join("") + "</select></label>" +
+        '<label>Location<select name="location_id" required><option value="">Select location</option>' + locationOptions + '</select></label>' +
+        '<label>Item<select name="catalogue_id" required><option value="">Select item</option>' +
+        state.catalogue.map(function (item) {
+          return '<option value="' + esc(item.id) + '">' + esc(item.item_name) + " · " + esc(item.part_number || "No part number") + "</option>";
+        }).join("") + "</select></label>" +
+        '<label>Quantity<input name="quantity" type="number" min="0.001" step="0.001" required></label>' +
+        '<label>Reason<textarea name="reason" maxlength="4000" rows="3" required></textarea></label>' +
+        '<label>Remarks<input name="remarks" maxlength="4000"></label>' +
+        '<div class="ep-issues__wizard-actions"><button type="button" class="ep-issues__button" data-sp-action="close-operation">Cancel</button>' +
+        '<button type="submit" class="ep-issues__button ep-issues__button--primary"' +
+        (state.submitting ? " disabled" : "") + ">" + (state.submitting ? "Submitting…" : "Submit for Approval") + "</button></div>" +
+        "</form></div></aside></div>";
+    }
+    return '<div class="ep-sp-actions">' + actionBar + '</div>' + pending + modal;
+  }
+
   function render() {
     if (!host) return;
     host.innerHTML =
@@ -137,7 +190,8 @@
           "<p>Live stock for the Central Warehouse and each plant. Quantities are never combined " +
           "across locations.</p></div>" +
         (state.error ? '<p role="alert" class="ep-sp-error">' + esc(state.error) + "</p>" : "") +
-        kpis() + filters() + table() +
+        (state.notice ? '<p class="ep-sp-notice" role="status">' + esc(state.notice) + "</p>" : "") +
+        kpis() + filters() + operations() + table() +
       "</section>";
   }
 
@@ -169,12 +223,19 @@
   }
 
   function loadScope() {
+    var canApprove = api() && api().can && api().can("inventory.approve");
     return Promise.all([
       api().request("/api/inventory/locations").catch(function () { return []; }),
-      api().request("/api/inventory/catalogue/categories").catch(function () { return []; })
+      api().request("/api/inventory/catalogue/categories").catch(function () { return []; }),
+      api().request("/api/inventory/catalogue?limit=200").catch(function () { return { items: [] }; }),
+      canApprove
+        ? api().request("/api/inventory/transactions?pending_only=true&limit=100").catch(function () { return { items: [] }; })
+        : Promise.resolve({ items: [] })
     ]).then(function (results) {
       state.locations = results[0] || [];
       state.categories = results[1] || [];
+      state.catalogue = results[2].items || [];
+      state.pending = results[3].items || [];
       // One location means no choice to make: pin it so the request is explicit.
       if (state.locations.length === 1) state.locationId = state.locations[0].id;
     });
@@ -198,6 +259,35 @@
       timer = setTimeout(loadStock, 250);
     });
     element.addEventListener("click", function (event) {
+      var actionButton = event.target.closest("[data-sp-action]");
+      if (actionButton) {
+        var action = actionButton.getAttribute("data-sp-action");
+        if (action === "open-operation") {
+          state.operationOpen = true;
+          render();
+          return;
+        }
+        if (action === "close-operation") {
+          state.operationOpen = false;
+          render();
+          return;
+        }
+        if (action === "approve" || action === "reject") {
+          var txnId = actionButton.getAttribute("data-sp-review");
+          var note = action === "reject" ? window.prompt("Reason for rejection") : null;
+          if (action === "reject" && !note) return;
+          api().request("/api/inventory/transactions/" + encodeURIComponent(txnId) + "/review", {
+            method: "PATCH", body: { action: action, note: note }
+          }).then(function () {
+            state.notice = action === "approve" ? "Stock operation approved." : "Stock operation rejected.";
+            loadScope().then(function () { loadStock(); render(); });
+          }).catch(function (err) {
+            state.notice = err && err.message ? err.message : "The operation could not be reviewed.";
+            render();
+          });
+          return;
+        }
+      }
       var action = event.target && event.target.getAttribute("data-sp");
       if (action !== "clear") return;
       state.q = "";
@@ -205,6 +295,44 @@
       state.status = "";
       if (state.locations.length !== 1) state.locationId = "";
       loadStock();
+    });
+    element.addEventListener("change", function (event) {
+      if (event.target && event.target.name === "operation") {
+        state.operation = event.target.value;
+      }
+    });
+    element.addEventListener("submit", function (event) {
+      if (!event.target.matches("[data-sp-operation-form]")) return;
+      event.preventDefault();
+      var data = new FormData(event.target);
+      var quantity = Number(data.get("quantity"));
+      if (!(quantity > 0)) {
+        state.notice = "Enter a positive quantity.";
+        render();
+        return;
+      }
+      state.submitting = true;
+      render();
+      api().request("/api/inventory/transactions", {
+        method: "POST",
+        body: {
+          operation: data.get("operation"),
+          location_id: data.get("location_id"),
+          catalogue_id: data.get("catalogue_id"),
+          quantity: String(quantity),
+          reason: data.get("reason"),
+          remarks: data.get("remarks") || null
+        }
+      }).then(function () {
+        state.submitting = false;
+        state.operationOpen = false;
+        state.notice = "Stock operation submitted for approval.";
+        loadScope().then(function () { loadStock(); });
+      }).catch(function (err) {
+        state.submitting = false;
+        state.notice = err && err.message ? err.message : "The stock operation could not be submitted.";
+        render();
+      });
     });
   }
 

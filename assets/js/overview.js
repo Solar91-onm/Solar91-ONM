@@ -436,9 +436,9 @@
   // additional plants they want access to; an O&M Head or Assignee reviews and confirms each
   // from the Site Engineer and Security page. Confirming only ADDS the new plant(s) -- it never
   // removes the plant(s) the engineer already has (see app/relocation/router.py). A Site Engineer
-  // may hold at most SITE_ENGINEER_PLANT_CAP plants at a time; the server enforces this when the
-  // request is sent.
-  const SITE_ENGINEER_PLANT_CAP = 2;
+  // One dashboard request can ask for up to two additional plants. Each becomes a separate
+  // reviewable request row; existing assignments do not reduce the number of choices.
+  const MAX_PLANTS_PER_ACCESS_REQUEST = 2;
   let relocation = {
     open: false, step: "form", fromCode: "", toCodes: [], note: "", submitting: false, error: null,
     readOnly: false
@@ -448,7 +448,7 @@
     const user = global.Solar91PortalAPI && global.Solar91PortalAPI.currentUser
       ? global.Solar91PortalAPI.currentUser() : null;
     if (!user || user.role !== "Site Engineer") return null;
-    return Math.max(0, SITE_ENGINEER_PLANT_CAP - (Number(user.plant_count) || 0));
+    return MAX_PLANTS_PER_ACCESS_REQUEST;
   }
   // Both dropdowns are filled from the whole portfolio (GET .../plant-options), not from the
   // signed-in person's own plant list: a Site Engineer's own plants API only has the plant(s)
@@ -498,29 +498,18 @@
     renderRelocationForm();
   }
 
-  function plantSelectOptions(selectedCode) {
+  function plantSelectOptions(selectedCode, excludedCode) {
     if (!relocationPlantOptions) {
       return '<option value="">' + (relocationPlantOptionsError ? "Could not load plants" : "Loading plants…") + '</option>';
     }
     const opts = ['<option value="">Select a plant…</option>'];
     relocationPlantOptions.forEach((p) => {
+      if (p.site_code === excludedCode) return;
       const label = p.plant_name ? p.plant_name + " (" + p.site_code + ")" : p.site_code;
       opts.push('<option value="' + fmt.escape(p.site_code) + '"' +
         (p.site_code === selectedCode ? " selected" : "") + '>' + fmt.escape(label) + '</option>');
     });
     return opts.join("");
-  }
-
-  function plantMultiSelectOptions(selectedCodes) {
-    if (!relocationPlantOptions) {
-      return '<option value="" disabled>' + (relocationPlantOptionsError ? "Could not load plants" : "Loading plants…") + '</option>';
-    }
-    const selected = selectedCodes || [];
-    return relocationPlantOptions.map((p) => {
-      const label = p.plant_name ? p.plant_name + " (" + p.site_code + ")" : p.site_code;
-      return '<option value="' + fmt.escape(p.site_code) + '"' +
-        (selected.indexOf(p.site_code) !== -1 ? " selected" : "") + '>' + fmt.escape(label) + '</option>';
-    }).join("");
   }
 
   function renderRelocationFormFields() {
@@ -529,14 +518,16 @@
     const fieldAttr = (readOnly || loading ? " disabled" : "") + (readOnly ? "" : " required");
     const remaining = remainingPlantSlots();
     const slotsHint = remaining === null ? "" :
-      '<p class="ep-relocation__hint">You may request up to ' + remaining +
-      (remaining === 1 ? " more plant" : " more plants") + " (a Site Engineer may hold at most " +
-      SITE_ENGINEER_PLANT_CAP + " at a time).</p>";
+      '<p class="ep-relocation__hint">Select up to ' + remaining +
+      ' new plants. Each selection is reviewed separately; existing plant access is retained.</p>';
     return '<form data-relocation-form>' +
       '<label class="ep-issues__wizard-field">Current plant' +
         '<select name="fromCode"' + fieldAttr + '>' + plantSelectOptions(relocation.fromCode) + '</select></label>' +
-      '<label class="ep-issues__wizard-field">New plant(s)' +
-        '<select name="toCodes" multiple size="4"' + fieldAttr + '>' + plantMultiSelectOptions(relocation.toCodes) + '</select></label>' +
+      '<label class="ep-issues__wizard-field">New plant 1' +
+        '<select name="toCode1"' + fieldAttr + '>' + plantSelectOptions(relocation.toCodes[0], relocation.fromCode) + '</select></label>' +
+      '<label class="ep-issues__wizard-field">New plant 2 (optional)' +
+        '<select name="toCode2"' + (readOnly || loading ? " disabled" : "") + '>' +
+        plantSelectOptions(relocation.toCodes[1], relocation.toCodes[0] || relocation.fromCode) + '</select></label>' +
       slotsHint +
       '<label class="ep-issues__wizard-field">Note (optional)' +
         '<textarea name="note" maxlength="1000" rows="3" placeholder="Anything the reviewer should know"' +
@@ -571,7 +562,7 @@
       '</div></div>';
   }
 
-  function renderRelocationForm() {
+  function renderRelocationForm(focusName) {
     const host = relocationHost();
     if (!host) return;
     if (!relocation.open) { host.innerHTML = ""; return; }
@@ -590,20 +581,38 @@
           '</div>' +
         '</aside>' +
       '</div>';
-    const firstField = host.querySelector('[name="fromCode"]');
+    const firstField = host.querySelector('[name="' + (focusName || "fromCode") + '"]');
     if (firstField) firstField.focus();
   }
 
   function wireRelocationForm() {
     const host = relocationHost();
     if (!host) return;
+    host.addEventListener("change", (ev) => {
+      const field = ev.target;
+      if (!field || !field.form || !field.form.matches("[data-relocation-form]")) return;
+      if (field.name === "fromCode") {
+        relocation.fromCode = field.value;
+        if (relocation.toCodes.includes(field.value)) relocation.toCodes = [];
+        renderRelocationForm("toCode1");
+      } else if (field.name === "toCode1") {
+        relocation.toCodes[0] = field.value;
+        if (relocation.toCodes[1] === field.value) relocation.toCodes[1] = "";
+        renderRelocationForm("toCode2");
+      } else if (field.name === "toCode2") {
+        relocation.toCodes[1] = field.value;
+      }
+    });
+    host.addEventListener("input", (ev) => {
+      if (ev.target && ev.target.name === "note") relocation.note = ev.target.value;
+    });
     host.addEventListener("submit", (ev) => {
       const form = ev.target.closest("[data-relocation-form]");
       if (!form) return;
       ev.preventDefault();
       if (relocation.readOnly) return;
       const fromCode = form.fromCode.value.trim();
-      const toCodes = Array.from(form.toCodes.selectedOptions).map((opt) => opt.value.trim()).filter(Boolean);
+      const toCodes = [form.toCode1.value, form.toCode2.value].map((code) => code.trim()).filter(Boolean);
       if (!fromCode || !toCodes.length) {
         relocation.error = !fromCode ? null : "Choose at least one plant to request.";
         renderRelocationForm();
@@ -614,9 +623,8 @@
         renderRelocationForm();
         return;
       }
-      const remaining = remainingPlantSlots();
-      if (remaining !== null && toCodes.length > remaining) {
-        relocation.error = "You can request at most " + remaining + (remaining === 1 ? " more plant." : " more plants.");
+      if (new Set(toCodes.map((code) => code.toUpperCase())).size !== toCodes.length) {
+        relocation.error = "Choose two different new plants.";
         renderRelocationForm();
         return;
       }

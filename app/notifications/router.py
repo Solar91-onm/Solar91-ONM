@@ -384,11 +384,23 @@ def sidebar_counts(db: DB, user: CurrentUser):
     # unlike Module Cleaning and PM, which count plants awaiting a decision).
     requirements_open = 0
     if not empty_scope:
-        req_stmt = select(func.count()).select_from(RequirementTicket).where(
+        legacy_req_stmt = select(func.count()).select_from(RequirementTicket).where(
             RequirementTicket.status == "Open")
         if scope is not None:
-            req_stmt = req_stmt.where(RequirementTicket.plant_id.in_(scope))
-        requirements_open = int(db.scalar(req_stmt) or 0)
+            legacy_req_stmt = legacy_req_stmt.where(RequirementTicket.plant_id.in_(scope))
+        requirements_open = int(db.scalar(legacy_req_stmt) or 0)
+        try:
+            from app.core.models import MaterialRequest
+            req_stmt = select(func.count()).select_from(MaterialRequest).where(
+                MaterialRequest.status.in_((
+                    "Submitted", "Under Review", "Need More Information",
+                    "Approved", "Awaiting Stock", "Partially Fulfilled",
+                )))
+            if scope is not None:
+                req_stmt = req_stmt.where(MaterialRequest.plant_id.in_(scope))
+            requirements_open += int(db.scalar(req_stmt) or 0)
+        except SQLAlchemyError:
+            db.rollback()
 
     # Spare Parts: items at or below their minimum level, within the inventory this user may
     # read. A Site Engineer's own plant only; a portfolio role also sees the Central Warehouse.

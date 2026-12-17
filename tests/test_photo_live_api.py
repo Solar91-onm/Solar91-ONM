@@ -714,6 +714,55 @@ def test_pm_before_photos_outlive_the_session_and_the_after_set_is_added_later(c
         x.created_at for x in saved if x.phase == 'before'), "After photos carry the later time"
 
 
+def test_approved_pm_record_accepts_supplementary_gallery_photos_without_changing_status(client, db):
+    from app.pmplan.tracking import PMTrackingActivity
+    from app.core.models import AuditLog
+    from app.core.timeutil import business_today
+
+    assignee = login_user(client, db, role='Assignee', email='pm-supplement-assignee@example.com')
+    p = plant(db, 'PM Supplementary')
+    activity = PMTrackingActivity(
+        plant_id=p.id, equipment='Inverter', equipment_id='INV 1',
+        scheduled_on=business_today(), status='Approved',
+        checklist=[{'id': 'existing-check', 'task': 'Existing check', 'result': 'OK'}],
+    )
+    db.add(activity); db.commit()
+
+    response = client.post('/api/photos', data={
+        'plant_id': str(p.id), 'category': 'pm', 'link_type': 'pm',
+        'link_id': str(activity.id), 'upload_source': 'gallery',
+    }, files=[photo_file('supplement-1.jpg'), photo_file('supplement-2.jpg')])
+    assert response.status_code == 201, response.text
+    assert len(response.json()['records']) == 2
+    db.refresh(activity)
+    assert activity.status == 'Approved'
+    assert activity.checklist == [{'id': 'existing-check', 'task': 'Existing check', 'result': 'OK'}]
+    audit = db.query(AuditLog).filter_by(action='Uploaded PM photo evidence').order_by(AuditLog.id.desc()).first()
+    assert audit.metadata_json['uploader_role'] == 'Assignee'
+    assert audit.metadata_json['upload_source'] == 'gallery'
+    assert audit.metadata_json['supplementary'] is True
+
+
+def test_site_engineer_gallery_upload_is_rejected_by_pm_api(client, db):
+    from app.pmplan.tracking import PMTrackingActivity
+    from app.core.timeutil import business_today
+
+    engineer = login_user(client, db, role='Site Engineer', email='pm-no-gallery@example.com')
+    p = plant(db, 'PM No Gallery')
+    db.add(UserPlantAssignment(user_id=engineer.id, plant_id=p.id))
+    activity = PMTrackingActivity(
+        plant_id=p.id, equipment='Inverter', equipment_id='INV 1',
+        scheduled_on=business_today(), status='Scheduled',
+    )
+    db.add(activity); db.commit()
+    response = client.post('/api/photos', data={
+        'plant_id': str(p.id), 'category': 'pm', 'link_type': 'pm',
+        'link_id': str(activity.id), 'upload_source': 'gallery',
+    }, files=[photo_file('gallery-manipulation.jpg')])
+    assert response.status_code == 403
+    assert db.query(SitePhoto).count() == 0
+
+
 def test_due_pm_activity_unlocks_and_wrong_role_is_rejected(client, db):
     from app.pmplan.tracking import PMTrackingActivity, CHECKLISTS, _checklist_item_id
     from app.core.timeutil import business_today

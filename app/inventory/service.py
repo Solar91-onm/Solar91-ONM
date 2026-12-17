@@ -211,6 +211,9 @@ def _deduct(db: Session, row: InventoryItem, amount: Decimal) -> Decimal:
     issue-consumption path, rather than inventing a second way to do the same thing.
     """
     before = quantize(row.quantity)
+    available = quantize(row.quantity) - quantize(row.reserved_quantity)
+    if amount > available:
+        _fail(f"Insufficient stock: {available} available")
     result = db.execute(
         update(InventoryItem)
         .where(InventoryItem.id == row.id, InventoryItem.quantity >= amount)
@@ -309,6 +312,10 @@ def confirm_dispatch(db: Session, transaction, user: User, amount: Decimal) -> d
     if amount <= 0 or amount > outstanding:
         _fail(f"Dispatch quantity must be between 0 and {outstanding}", 422)
     row = balance_row(db, source, catalogue, create=True, lock=True)
+    if amount > quantize(row.reserved_quantity):
+        _fail(f"Dispatch quantity exceeds reserved stock: {quantize(row.reserved_quantity)} reserved", 409)
+    if amount > quantize(row.quantity):
+        _fail(f"Insufficient stock: {quantize(row.quantity)} available", 409)
     before = _deduct(db, row, amount)
     # Release the matching reservation: the stock has physically gone, so it is no longer
     # "held here for a transfer", it is simply no longer here.
