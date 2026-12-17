@@ -92,6 +92,45 @@ def _pm_fixture(role):
             "window.Solar91PortalAPI={request:async()=>body};")
 
 
+@pytest.mark.parametrize(
+    "role,can_upload",
+    [
+        ("Assignee", True),
+        ("O&M Head", True),
+        ("Administration", False),
+        ("Supervisor", False),
+        ("Site Engineer", False),
+        ("Viewer", False),
+    ],
+)
+def test_recorded_pm_upload_controls_are_assignee_and_head_only(chromium, role, can_upload):
+    page = chromium.new_page()
+    try:
+        page.set_content('<main id="host"></main>')
+        page.evaluate(
+            "() => { " + _pm_fixture(role) +
+            "a.status='Approved';"
+            "a.checklist=[{id:'id1',task:'Check cleanliness',result:'OK'}];"
+            "a.checks=['Check cleanliness'];"
+            "a.submitted_name='Engineer';"
+            "a.inspected_on='2026-12-01';"
+            "window.Solar91PhotoEvidence={watch:()=>{},open:()=>{}};"
+            "}"
+        )
+        page.add_script_tag(path=str(ROOT / "assets" / "js" / "pm-tracking.js"))
+        page.evaluate(
+            "Solar91PMTracking.show(document.getElementById('host'),"
+            "{siteCode:'P1',calendar:true,initialMonth:'2026-12',eventId:'a1'})"
+        )
+        page.get_by_role("button", name="View checklist & photos (1)").click()
+        dialog = page.get_by_role("dialog", name="INV 1 · Recorded checklist")
+        for name in ("Take Photo", "Add Photos"):
+            button = dialog.get_by_role("button", name=name)
+            assert button.count() == (1 if can_upload else 0), f"{role} visibility for {name}"
+    finally:
+        page.close()
+
+
 @pytest.mark.parametrize('role,expect_gallery', [('Assignee', True), ('Site Engineer', False)])
 def test_gallery_upload_is_assignee_only(chromium, role, expect_gallery):
     page = chromium.new_page(viewport={'width': 390, 'height': 844})
