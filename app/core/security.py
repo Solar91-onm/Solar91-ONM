@@ -14,7 +14,7 @@ from app.core.config import get_settings
 from app.core.traffic import TokenBuckets
 
 _user_buckets = TokenBuckets()
-from app.core.models import Plant, User, UserPlantAssignment
+from app.core.models import Plant, PlantResponsibility, User, UserPlantAssignment
 
 
 def _session_token(request: Request) -> str | None:
@@ -230,10 +230,13 @@ def user_scoped_plant_ids(db: Session, user: User) -> set[UUID] | None:
     return explicit
 
 
-def user_assigned_plant_ids(db: Session, user: User) -> set[UUID]:
-    """Explicit plant assignments, independent of a role's wider portfolio visibility."""
+def user_pm_assigned_plant_ids(db: Session, user: User) -> set[UUID]:
+    """Plants whose Preventive Maintenance responsibility is assigned to this user."""
     return set(db.scalars(
-        select(UserPlantAssignment.plant_id).where(UserPlantAssignment.user_id == user.id)
+        select(PlantResponsibility.plant_id).where(
+            PlantResponsibility.area == "pm",
+            PlantResponsibility.assigned_user_id == user.id,
+        )
     ))
 
 

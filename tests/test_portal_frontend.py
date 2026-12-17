@@ -692,6 +692,9 @@ def test_requirements_register_uses_portal_navigation_and_shared_table_controls(
     assert "Solar91PortalColumnFilter.headerHTML" in requirements
     assert 'Solar91PortalSort.wire(host, state.sort, loadRows' in requirements
     assert 'api.can("requirements.create")' in requirements
+    assert 'return "/api/requirements?" + params.toString();' in requirements
+    assert "Existing Plant Requirements" in requirements
+    assert 'data-legacy-page="next"' in requirements
     assert 'data-requirement-edit="' in requirements
     assert 'Demand ' in requirements
     assert 'Enter one demand per line' not in requirements

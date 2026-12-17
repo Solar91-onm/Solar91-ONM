@@ -246,6 +246,32 @@ def _row(photo: SitePhoto, plant: Plant) -> dict:
             "checklistItemId": photo.checklist_item_id}
 
 
+def _is_own_supplementary_pm_photo(photo: SitePhoto, user: User, activity) -> bool:
+    if (user.role not in {"O&M Head", "Assignee"} or photo.link_type != "pm"
+            or photo.uploaded_by != user.id
+            or activity is None or activity.plant_id != photo.plant_id
+            or activity.submitted_at is None):
+        return False
+    uploaded_at = photo.created_at
+    submitted_at = activity.submitted_at
+    if uploaded_at.tzinfo is None:
+        uploaded_at = uploaded_at.replace(tzinfo=timezone.utc)
+    if submitted_at.tzinfo is None:
+        submitted_at = submitted_at.replace(tzinfo=timezone.utc)
+    return uploaded_at >= submitted_at
+
+
+def _pm_activity_for_photo(db: Session, photo: SitePhoto):
+    if photo.link_type != "pm":
+        return None
+    try:
+        activity_id = uuid.UUID(photo.link_id or "")
+    except ValueError:
+        return None
+    from app.pmplan.tracking import PMTrackingActivity
+    return db.get(PMTrackingActivity, activity_id)
+
+
 @router.get("/plants")
 def plants(db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(get_current_user)]):
     _role(user)
@@ -344,6 +370,37 @@ def list_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User, D
     has_more = len(rows) > limit
     rows = rows[:limit]
     items = [_row(photo, p) for photo, p in rows]
+    pm_rows = [(photo, plant) for photo, plant in rows if photo.link_type == "pm"]
+    if pm_rows:
+        from app.pmplan.tracking import PMTrackingActivity
+
+        activity_ids = set()
+        for photo, _plant in pm_rows:
+            try:
+                activity_ids.add(uuid.UUID(photo.link_id or ""))
+            except ValueError:
+                continue
+        activities = {
+            str(activity.id): activity
+            for activity in db.scalars(select(PMTrackingActivity).where(PMTrackingActivity.id.in_(activity_ids)))
+        } if activity_ids else {}
+        plant_ids = {plant.id for _photo, plant in pm_rows}
+        pm_owners = {
+            row.plant_id: row.assigned_user_id for row in db.scalars(
+                select(PlantResponsibility).where(
+                    PlantResponsibility.area == "pm",
+                    PlantResponsibility.plant_id.in_(plant_ids),
+                )
+            )
+        } if plant_ids and user.role == "Assignee" else {}
+        for (photo, plant), item in zip(rows, items):
+            if photo.link_type != "pm":
+                continue
+            item["canDelete"] = (
+                user.role in {"O&M Head", "Administration"}
+                or (user.role == "Assignee" and pm_owners.get(plant.id) == user.id)
+                or _is_own_supplementary_pm_photo(photo, user, activities.get(photo.link_id))
+            )
     paging = {"has_more": has_more, "next_cursor": _encode_cursor(rows[-1][0]) if has_more else None}
     if not meta:
         # A further page of a gallery that already has its totals, facets and day counts: rows only.
@@ -567,17 +624,24 @@ def _photo_gallery_role(user: User) -> None:
         raise HTTPException(403, "The Photo Gallery is not available for this account")
 
 
-def _can_delete_gallery_photo(db: Session, user: User, plant_id: uuid.UUID, link_type: str) -> bool:
+def _can_delete_gallery_photo(
+    db: Session, user: User, plant_id: uuid.UUID, link_type: str, photo: SitePhoto | None = None,
+) -> bool:
     """O&M Head and Administration may delete any gallery photo.
 
-    An Assignee may delete only for a plant they are configured for, in the area that owns that
+    An Assignee may delete for a plant they are configured for, in the area that owns that
     photo's record: WashingConfig for Module Cleaning, PlantResponsibility('pm') for PM and
-    PlantResponsibility('health') for Site Issues.
+    PlantResponsibility('health') for Site Issues. They may also remove their own PM photos
+    uploaded after the activity was submitted, whether or not they have since been tagged.
     """
     if user.role in {"O&M Head", "Administration"}:
         return True
     if user.role != "Assignee":
         return False
+    if photo is not None and _is_own_supplementary_pm_photo(
+        photo, user, _pm_activity_for_photo(db, photo)
+    ):
+        return True
     if link_type == "washing":
         config = db.get(WashingConfig, plant_id)
         return bool(config and config.assigned_user_id == user.id)
@@ -867,8 +931,8 @@ def delete_gallery_photo(
     plant = db.get(Plant, photo.plant_id)
     if plant is None:
         raise HTTPException(404, "The photo's plant was not found")
-    if not _can_delete_gallery_photo(db, user, plant.id, photo.link_type):
-        raise HTTPException(403, "Only the configured Assignee for this plant, O&M Head or Administration can delete this photo")
+    if not _can_delete_gallery_photo(db, user, plant.id, photo.link_type, photo):
+        raise HTTPException(403, "Only the configured Assignee for this plant, O&M Head, Administration or the supplementary uploader can delete this photo")
 
     report = None
     issue = None
@@ -925,6 +989,9 @@ def delete_gallery_photo(
     db.commit()
     adjust_bucket_usage(storage, -reclaimed)
     issue_photo_count = _sync_issue_photo_count(db, link_id) if link_type == "issue" else None
+    pm_photo_count = int(db.scalar(select(func.count(SitePhoto.id)).where(
+        SitePhoto.link_type == "pm", SitePhoto.link_id == link_id
+    )) or 0) if link_type == "pm" else None
     if link_type == "washing":
         try:
             from app.scheduled.washing_cycles import invalidate_overview_cache
@@ -933,6 +1000,7 @@ def delete_gallery_photo(
             pass
     return {"deleted": True, "photo_id": str(photo_id), "plant": plant.site_code,
             "source": link_type, "issue_photo_count": issue_photo_count,
+            "pm_photo_count": pm_photo_count,
             "bytes_reclaimed": reclaimed}
 
 
@@ -945,6 +1013,10 @@ def delete_photo(photo_id: uuid.UUID, db: Annotated[Session, Depends(get_db)],
         raise HTTPException(404, "Photo not found")
     plant = _plant(db, user, photo.plant_id)
     link_type, link_id = photo.link_type, photo.link_id
+    if link_type == "pm" and not _can_delete_gallery_photo(
+        db, user, plant.id, link_type, photo
+    ):
+        raise HTTPException(403, "Only the PM Assignee, O&M Head or the supplementary photo uploader can delete this PM photo")
     if photo.link_type == "washing":
         report = _check_washing_photo_write(db, user, link_id)
         _refuse_orphaning_after_photo(db, photo)

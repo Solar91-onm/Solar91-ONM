@@ -89,13 +89,18 @@ def test_checkpoint_slots_report_when_each_photo_was_captured(client,db,monkeypa
 def test_assignee_my_pm_view_filters_plants_activities_and_summary_export(client, db, monkeypatch):
     plant, other, _ = setup_rows(db, monkeypatch)
     assignee = login_user(client, db, role="Assignee", email="pm-scope-assignee@example.com")
-    db.add(UserPlantAssignment(user_id=assignee.id, plant_id=plant.id))
+    db.add(PlantResponsibility(plant_id=plant.id, area="pm", assigned_user_id=assignee.id))
+    # A generic plant access assignment must not determine PM responsibility.
+    db.add(UserPlantAssignment(user_id=assignee.id, plant_id=other.id))
     db.commit()
 
     mine = client.get(BASE, params={"month": MONTH, "assigned_plants": "true"})
     assert mine.status_code == 200, mine.text
     assert {row["site_code"] for row in mine.json()["plants"]} == {plant.site_code}
     assert {row["plant_id"] for row in mine.json()["activities"]} == {str(plant.id)}
+    cycles = client.get("/api/pm-plan/cycle-plans", params={"assigned_plants": "true"})
+    assert cycles.status_code == 200, cycles.text
+    assert {row["site_code"] for row in cycles.json()["plans"]} == {plant.site_code}
 
     all_plants = client.get(BASE, params={"month": MONTH})
     assert all_plants.status_code == 200, all_plants.text

@@ -481,6 +481,63 @@ def test_deleting_a_pm_photo_is_audited_and_keeps_the_activity(client, db):
     assert audit and audit.metadata_json["plant_code"] == plant.site_code
 
 
+@pytest.mark.parametrize("checklist_item_id", [None, "checkpoint-1"], ids=["untagged", "tagged"])
+def test_assignee_can_remove_their_own_post_submission_pm_supplement(client, db, checklist_item_id):
+    assignee = login_user(client, db, role="Assignee", name="PM Photo Assignee",
+                          email="pm-photo-supplement-owner@example.com")
+    plant = _plant(db, "MCG-PM-SUP")
+    activity = _pm_activity(db, plant, equipment_id="INV 12")
+    activity.submitted_at = datetime.now(timezone.utc) - timedelta(minutes=2)
+    db.commit()
+    photo = _linked_photo(db, plant, link_type="pm", link_id=activity.id, name="supplement.webp",
+                          uploader=assignee.display_name)
+    photo.uploaded_by = assignee.id
+    photo.created_at = datetime.now(timezone.utc)
+    photo.checklist_item_id = checklist_item_id
+    db.commit()
+    photo_id, activity_id = photo.id, activity.id
+    checklist_before = activity.checklist
+
+    listed = client.get("/api/photos", params={
+        "link": "pm", "link_id": str(activity.id), "window": "all", "meta": "false",
+    })
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["items"][0]["canDelete"] is True
+
+    response = client.delete(f"/api/photos/gallery/{photo_id}")
+    assert response.status_code == 200, response.text
+    assert response.json()["pm_photo_count"] == 0
+    db.expire_all()
+    assert db.get(SitePhoto, photo_id) is None
+    from app.pmplan.tracking import PMTrackingActivity
+    saved_activity = db.get(PMTrackingActivity, activity_id)
+    assert saved_activity.status == "Approved"
+    assert saved_activity.checklist == checklist_before
+
+
+def test_assignee_cannot_remove_another_uploaders_pm_photo_or_original_submission_photo(client, db):
+    assignee = login_user(client, db, role="Assignee", name="PM Photo Assignee",
+                          email="pm-photo-supplement-denied@example.com")
+    plant = _plant(db, "MCG-PM-SUP-DENY")
+    activity = _pm_activity(db, plant, equipment_id="INV 13")
+    activity.submitted_at = datetime.now(timezone.utc) - timedelta(minutes=2)
+    db.commit()
+    other_upload = _linked_photo(db, plant, link_type="pm", link_id=activity.id, name="other.webp")
+    original_upload = _linked_photo(db, plant, link_type="pm", link_id=activity.id, name="original.webp",
+                                    uploader=assignee.display_name)
+    original_upload.uploaded_by = assignee.id
+    original_upload.created_at = activity.submitted_at - timedelta(seconds=1)
+    db.commit()
+
+    listed = client.get("/api/photos", params={
+        "link": "pm", "link_id": str(activity.id), "window": "all", "meta": "false",
+    })
+    assert listed.status_code == 200, listed.text
+    assert all(not row["canDelete"] for row in listed.json()["items"])
+    assert client.delete(f"/api/photos/gallery/{other_upload.id}").status_code == 403
+    assert client.delete(f"/api/photos/gallery/{original_upload.id}").status_code == 403
+
+
 @pytest.mark.parametrize("link_type,area", [("pm", "pm"), ("issue", "health")])
 def test_an_assignee_may_delete_only_the_area_they_are_configured_for(client, db, link_type, area):
     """PlantResponsibility is the PM/Health counterpart of WashingConfig, so it decides which

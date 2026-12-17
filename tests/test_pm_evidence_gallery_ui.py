@@ -264,6 +264,59 @@ def test_recorded_checklist_opens_overlay_and_legacy_photos_can_be_assigned(chro
         page.close()
 
 
+@pytest.mark.parametrize("tagged", [False, True], ids=["untagged", "tagged"])
+def test_assignee_can_remove_their_supplementary_photo_from_the_recorded_pm_view(chromium, tagged):
+    page = chromium.new_page(viewport={"width": 430, "height": 900})
+    page.set_default_timeout(5000)
+    try:
+        page.set_content('<main id="host"></main>')
+        page.evaluate("""() => {
+          window.Solar91PortalFormat={escape:v=>String(v??'').replaceAll('&','&amp;')
+            .replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')};
+          window.Solar91PortalNav={getState:()=>({activeView:'plant-sub',selectedPlant:'P1',
+            selectedSubPage:'pm',pmCalendarOpen:true})};
+          const activity={id:'a1',plant_id:'p1',equipment:'Inverter',equipment_id:'INV 1',
+            date:'2026-12-01',status:'Approved',label:'Approved',can_submit:false,photo_count:1,
+            checklist:[{id:'cp1',task:'Check inverter',result:'OK'}],checklistItemIds:['cp1'],
+            checks:['Check inverter'],permission:'None',submitted_name:'Engineer',
+            inspected_on:'2026-12-01'};
+          window.activity=activity;
+          const body={month:'2026-12',today:'2026-12-02',role:'Assignee',
+            plants:[{id:'p1',site_code:'P1',name:'Test plant',configured:true}],
+            activities:[activity],templates:{Inverter:['Check inverter']},legacy:[],
+            categories:['Inverter'],covered:['Inverter']};
+          window.pmPhotos=[{id:'supplement-1',thumbnailUrl:'/private/supplement',
+            uploader:'PM Photo Assignee',uploadedAt:'2026-12-02T10:00:00Z',canDelete:true,
+            checklistItemId:TAGGED?'cp1':null,phase:TAGGED?'after':null,slot:TAGGED?1:null}];
+          window.deleteCalls=[];
+          window.Solar91PortalAPI={currentUser:()=>({role:'Assignee'}),request:async (url,options={})=>{
+            if(url.startsWith('/api/photos?'))return {items:window.pmPhotos,has_more:false};
+            if(url.startsWith('/api/photos/gallery/')&&options.method==='DELETE'){
+              window.deleteCalls.push(url);window.pmPhotos=[];return {deleted:true,pm_photo_count:0};
+            }
+            return body;
+          }};
+          window.Solar91PhotoEvidence={watch:()=>{},open:()=>{}};
+          window.Solar91PortalToast={success:()=>{},error:()=>{},info:()=>{}};
+        }""".replace("TAGGED", str(tagged).lower()))
+        page.add_script_tag(path=str(ROOT / "assets" / "js" / "pm-tracking.js"))
+        page.evaluate("Solar91PMTracking.show(document.getElementById('host'),"
+                      "{siteCode:'P1',calendar:true,initialMonth:'2026-12',eventId:'a1'})")
+        page.get_by_role("button", name="View checklist & photos (1)").click()
+        dialog = page.get_by_role("dialog", name="INV 1 · Recorded checklist")
+        photo = dialog.locator('[data-pmx-delete-photo="supplement-1"]')
+        photo.wait_for()
+        page.on("dialog", lambda browser_dialog: browser_dialog.accept())
+        photo.click()
+        page.wait_for_function("window.deleteCalls.length === 1")
+        assert page.evaluate("window.deleteCalls[0]") == "/api/photos/gallery/supplement-1"
+        assert dialog.locator('[data-pmx-photo-count="a1"]').inner_text() == "0 saved photos"
+        assert page.evaluate("window.pmPhotos.length") == 0
+        assert page.evaluate("window.activity.status") == "Approved"
+    finally:
+        page.close()
+
+
 def test_pm_assignee_can_see_legacy_photo_checkpoint_assignment_controls(chromium):
     page = chromium.new_page(viewport={'width': 430, 'height': 900})
     page.set_default_timeout(5000)

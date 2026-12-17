@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.models import OMTask, Plant, User
-from app.core.security import has_portfolio_scope, user_assigned_plant_ids, user_scoped_plant_ids
+from app.core.security import has_portfolio_scope, user_pm_assigned_plant_ids, user_scoped_plant_ids
 from app.core.spreadsheet import neutralise_formulas
 from app.plants.codes import normalize_site_code
 from app.scheduled.schemas import ALLOWED_ASSETS, ALLOWED_FREQUENCIES
@@ -181,7 +181,7 @@ def export_tracking_summary_bytes(db, user, month: str, *, assigned_plants: bool
     if assigned_plants:
         if user.role != "Assignee":
             raise HTTPException(403, "Assigned-plant PM export is only available to Assignees")
-        assigned_scope = user_assigned_plant_ids(db, user)
+        assigned_scope = user_pm_assigned_plant_ids(db, user)
         allowed = assigned_scope if allowed is None else allowed & assigned_scope
     q = _select(Plant).where(
         _or(Plant.status.is_(None), ~Plant.status.ilike("inactive"))

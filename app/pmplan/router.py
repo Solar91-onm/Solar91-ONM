@@ -29,7 +29,7 @@ from app.core.database import get_db
 from app.core.models import (AuditLog, OMTask, NotificationPreference, PMCyclePlan, PMScopeConfig, PMTemplate,
                              PMUnitConfig, Plant, PlantResponsibility, User)
 from app.core.security import (
-    get_current_user, plant_scope_matches, require_csrf, user_assigned_plant_ids, user_scoped_plant_ids,
+    get_current_user, plant_scope_matches, require_csrf, user_pm_assigned_plant_ids, user_scoped_plant_ids,
 )
 from app.plants.codes import find_plant_by_code
 from app.pmplan.alerts import PM_ALERT_EVENTS, PM_TEAM_RECIPIENT_MODES, default_pm_preferences, get_pm_preferences
@@ -1027,7 +1027,7 @@ def list_cycle_plans(
     if assigned_plants:
         if user.role != "Assignee":
             raise HTTPException(403, "Assigned-plant PM view is only available to Assignees")
-        assigned_scope = user_assigned_plant_ids(db, user)
+        assigned_scope = user_pm_assigned_plant_ids(db, user)
         allowed = assigned_scope if allowed is None else allowed & assigned_scope
     plants = [p for p in db.scalars(select(Plant).order_by(Plant.site_code))
               if (allowed is None or p.id in allowed) and (p.status or "").casefold() != "inactive"]

@@ -253,6 +253,24 @@ def test_assignee_pm_scope_switch_updates_server_scope_and_calendar_state():
     """)
 
 
+def test_pm_tracking_uses_server_assignee_role_when_client_identity_is_unavailable():
+    _run(r"""
+      (async () => {
+        BODY.role = 'Assignee';
+        Solar91PortalAPI.currentUser = undefined;
+        const host = makeHost();
+        Solar91PMTracking.show(host, {});
+        await settle();
+        assert(urls.some(url => url.includes('assigned_plants=true')),
+          'server-confirmed Assignee did not retry with PM responsibility scope');
+        const visibleCodes = [...host.html.matchAll(/class="s91pm-plant-link" data-pmx="plant" data-code="([^"]+)"/g)]
+          .map(match => match[1]);
+        assert(JSON.stringify(visibleCodes) === JSON.stringify(['ABH01']),
+          'the final server response was not scoped to the PM Assignee');
+      })().then(() => process.exit(0)).catch(e => { console.error(e.message); process.exit(1); });
+    """)
+
+
 def test_portfolio_matrix_uses_progress_cells_and_overall_status_column():
     _run(r"""
       (async () => {

@@ -95,6 +95,38 @@
 .ep-req-notice { margin: 0; color: #17643f; }
 .ep-req-empty { margin: 0; padding: 24px; text-align: center; color: #647168; border: 1px dashed #dce5df; border-radius: 8px; }
 .ep-req-table { min-width: 980px; }
+.ep-req-legacy {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--ep-border, #dce5df);
+  border-radius: 8px;
+  background: #fff;
+}
+.ep-req-legacy-head {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ep-req-legacy-head h2 { margin: 0; font-size: var(--ep-fs-lg); }
+.ep-req-legacy-head p { margin: 4px 0 0; color: var(--ep-text-muted, #647168); font-size: var(--ep-fs-xs); }
+.ep-req-legacy-head label { display: grid; gap: 5px; font-size: var(--ep-fs-sm); font-weight: 600; }
+.ep-req-legacy-head select {
+  min-height: 40px;
+  min-width: 150px;
+  padding: 7px 9px;
+  border: 1px solid var(--ep-border, #bccac2);
+  border-radius: 6px;
+  background: #fff;
+  font: inherit;
+  font-weight: 400;
+}
+.ep-req-legacy-table { min-width: 900px; }
+.ep-req-legacy-description { min-width: 240px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ep-req-legacy .ep-requirements__pagination > div { display: flex; align-items: center; gap: 10px; }
+.ep-req-legacy .ep-requirements__pagination button:disabled { cursor: not-allowed; opacity: .55; }
 
 @media (max-width: 900px) {
   .ep-req-kpis { grid-template-columns: repeat(2, minmax(130px, 1fr)); }
@@ -102,6 +134,7 @@
 
 @media (max-width: 620px) {
   .ep-req-head { align-items: flex-start; }
+  .ep-req-legacy-head { align-items: stretch; flex-direction: column; }
   .ep-req-kpis { grid-template-columns: 1fr 1fr; }
   .ep-req-filters label { flex: 1 1 100%; }
   .ep-req-filters select,

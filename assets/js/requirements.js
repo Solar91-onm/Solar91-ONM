@@ -11,6 +11,8 @@
   var state = {
     rows: [], plants: [], catalogue: [], summary: null,
     status: "", priority: "", plantId: "", q: "",
+    legacyRows: [], legacyTotal: 0, legacyOffset: 0, legacyLimit: 50,
+    legacyStatus: "", legacyLoading: false, legacyError: "", legacyToken: 0,
     formOpen: false, submitting: false, selectedCatalogueId: "",
     selectedPlantId: "", submitError: "", notice: "", loading: false
   };
@@ -43,10 +45,39 @@
     return "/api/inventory/requests?" + params.toString();
   }
 
+  function legacyQuery() {
+    var params = new URLSearchParams();
+    params.set("offset", String(state.legacyOffset));
+    params.set("limit", String(state.legacyLimit));
+    if (state.legacyStatus) params.set("status", state.legacyStatus);
+    return "/api/requirements?" + params.toString();
+  }
+
+  function loadLegacy() {
+    if (!host) return;
+    var token = ++state.legacyToken;
+    state.legacyLoading = true;
+    state.legacyError = "";
+    render();
+    api.request(legacyQuery()).then(function (result) {
+      if (token !== state.legacyToken) return;
+      state.legacyRows = result.items || [];
+      state.legacyTotal = Number(result.total) || 0;
+      state.legacyLoading = false;
+      render();
+    }).catch(function (error) {
+      if (token !== state.legacyToken) return;
+      state.legacyLoading = false;
+      state.legacyError = error && error.message ? error.message : "Existing requirements could not be loaded.";
+      render();
+    });
+  }
+
   function load() {
     if (!host || state.loading) return;
     state.loading = true;
     render();
+    loadLegacy();
     Promise.all([
       api.request(query()).catch(function (error) { throw error; }),
       api.plants().catch(function () { return []; }),
@@ -142,6 +173,47 @@
       }).join("") + "</tbody></table></div>";
   }
 
+  function legacyTable() {
+    var first = state.legacyTotal ? state.legacyOffset + 1 : 0;
+    var last = Math.min(state.legacyOffset + state.legacyRows.length, state.legacyTotal);
+    var content = state.legacyLoading
+      ? '<p class="ep-req-empty" role="status">Loading existing requirements…</p>'
+      : state.legacyError
+        ? '<p class="ep-req-empty" role="alert">' + esc(state.legacyError) + "</p>"
+        : !state.legacyRows.length
+          ? '<p class="ep-req-empty">No existing plant requirements match this filter.</p>'
+          : '<div class="ep-issues__table-wrap"><table class="ep-issues__table ep-requirements__table ep-req-legacy-table"><thead><tr>' +
+            ["Ticket","Plant","Requirement","Items","Priority","Status","Raised by","Raised on"].map(function (heading) {
+              return "<th>" + esc(heading) + "</th>";
+            }).join("") + "</tr></thead><tbody>" + state.legacyRows.map(function (row) {
+              return "<tr><td><strong>" + esc(row.ticketNo) + "</strong></td><td>" +
+                esc(row.siteCode || "—") + "</td><td class=\"ep-req-legacy-description\">" +
+                esc(row.description) + "</td><td class=\"ep-num\">" + esc(row.demandCount) +
+                "</td><td>" + esc(row.priority) + "</td><td>" + esc(row.status) +
+                "</td><td>" + esc(row.createdByName || "—") + "</td><td>" +
+                esc(String(row.createdAt || "").slice(0, 10)) + "</td></tr>";
+            }).join("") + "</tbody></table></div>";
+    var pages = state.legacyTotal ? Math.ceil(state.legacyTotal / state.legacyLimit) : 0;
+    var page = pages ? Math.floor(state.legacyOffset / state.legacyLimit) + 1 : 0;
+    return '<section class="ep-req-legacy" aria-labelledby="req-legacy-title">' +
+      '<header class="ep-req-legacy-head"><div><h2 id="req-legacy-title">Existing Plant Requirements</h2>' +
+      '<p>Original plant requirement tickets are shown here separately from itemised spare-parts requests.</p></div>' +
+      '<label>Status<select data-legacy-filter="status"><option value="">All statuses</option>' +
+      ["Open", "Completed"].map(function (status) {
+        return '<option value="' + esc(status) + '"' +
+          (state.legacyStatus === status ? " selected" : "") + ">" + esc(status) + "</option>";
+      }).join("") + "</select></label></header>" +
+      content +
+      '<footer class="ep-requirements__pagination"><span>' +
+      (state.legacyLoading ? "Loading…" : first + "–" + last + " of " + state.legacyTotal) +
+      '</span><div><button type="button" class="ep-btn" data-legacy-page="previous"' +
+      (state.legacyOffset === 0 || state.legacyLoading ? " disabled" : "") + ">Previous</button>" +
+      '<span class="ep-requirements__count">Page ' + page + " of " + pages + "</span>" +
+      '<button type="button" class="ep-btn" data-legacy-page="next"' +
+      (last >= state.legacyTotal || state.legacyLoading ? " disabled" : "") + ">Next</button></div></footer>" +
+      "</section>";
+  }
+
   function render() {
     if (!host) return;
     host.innerHTML = '<section class="ep-req">' +
@@ -159,7 +231,7 @@
       '</select></label><label>Search<input type="search" data-req-filter="q" value="' + esc(state.q) + '" placeholder="Request or item"></label>' +
       '<button type="button" class="ep-btn" data-req-action="clear">Clear</button></div>' +
       (state.notice ? '<p class="ep-req-notice" role="status">' + esc(state.notice) + "</p>" : "") +
-      table() + form() + "</section>";
+      table() + legacyTable() + form() + "</section>";
   }
 
   function review(id, action) {
@@ -197,8 +269,20 @@
       }
       var reviewButton = event.target.closest("[data-req-review]");
       if (reviewButton) review(reviewButton.getAttribute("data-req-review"), reviewButton.getAttribute("data-action"));
+      var legacyPage = event.target.closest("[data-legacy-page]");
+      if (legacyPage && !legacyPage.disabled) {
+        state.legacyOffset = Math.max(0, state.legacyOffset +
+          (legacyPage.getAttribute("data-legacy-page") === "next" ? state.legacyLimit : -state.legacyLimit));
+        loadLegacy();
+      }
     });
     element.addEventListener("change", function (event) {
+      if (event.target.getAttribute("data-legacy-filter") === "status") {
+        state.legacyStatus = event.target.value;
+        state.legacyOffset = 0;
+        loadLegacy();
+        return;
+      }
       var key = event.target.getAttribute("data-req-filter");
       if (key) {
         state[key === "plant" ? "plantId" : key] = event.target.value;
