@@ -4,7 +4,12 @@
   const api = () => global.Solar91PortalAPI;
   const nav = () => global.Solar91PortalNav;
   const e = v => global.Solar91PortalFormat.escape(v == null ? "" : v);
-  const todayMonth = () => new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit"}).format(new Date());
+  // Build YYYY-MM from the parts: some phone browsers format en-CA year+month as "12/2026",
+  // which the tracking API rejects with "Use YYYY-MM for month".
+  const todayMonth = () => {
+    const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit"}).formatToParts(new Date()).map(x => [x.type, x.value]));
+    return p.year + "-" + p.month;
+  };
   const short = {"Inverter":"Inverter","ACCB":"ACCB","IDT Transformer":"IDT","VCB":"VCB","4 Pole + ACDB + Aux. TX":"4 Pole + ACDB + Aux","Transmission line":"TX line","GSS visit":"GSS","Earth pit":"Earth pit","Miscellaneous":"Misc."};
   // The short code shown under each equipment column's name in the matrix header.
   const shortCode = {"Inverter":"INV","ACCB":"AC","IDT Transformer":"IDT","VCB":"VCB","4 Pole + ACDB + Aux. TX":"4P","Transmission line":"TX","GSS visit":"GSS","Earth pit":"EP","Miscellaneous":"MISC"};
