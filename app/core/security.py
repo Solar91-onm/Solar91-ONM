@@ -230,6 +230,13 @@ def user_scoped_plant_ids(db: Session, user: User) -> set[UUID] | None:
     return explicit
 
 
+def user_assigned_plant_ids(db: Session, user: User) -> set[UUID]:
+    """Explicit plant assignments, independent of a role's wider portfolio visibility."""
+    return set(db.scalars(
+        select(UserPlantAssignment.plant_id).where(UserPlantAssignment.user_id == user.id)
+    ))
+
+
 def plant_scope_matches(db: Session, user: User, plant_id: UUID | None) -> bool:
     """Does a record's plant fall inside this user's scope?"""
     if plant_id is None:

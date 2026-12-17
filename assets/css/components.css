@@ -1288,19 +1288,6 @@
 .ep-nav-group__toggle.has-active-child {
   color: var(--ep-accent-strong);
 }
-.ep-nav-group__total {
-  color: var(--ep-text-muted);
-  font-size: var(--ep-fs-xs);
-  font-weight: 500;
-  line-height: 1;
-}
-.ep-nav-group__total[hidden] { display: none !important; }
-.ep-nav-group__plant-count {
-  padding: 0 12px 6px;
-  color: var(--ep-text-muted);
-  font-size: var(--ep-fs-xs);
-}
-.ep-nav-group__plant-count[hidden] { display: none !important; }
 .ep-nav-group__chevron {
   margin-left: auto;
   flex: 0 0 auto;

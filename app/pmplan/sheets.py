@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.models import OMTask, Plant, User
-from app.core.security import has_portfolio_scope, user_scoped_plant_ids
+from app.core.security import has_portfolio_scope, user_assigned_plant_ids, user_scoped_plant_ids
 from app.core.spreadsheet import neutralise_formulas
 from app.plants.codes import normalize_site_code
 from app.scheduled.schemas import ALLOWED_ASSETS, ALLOWED_FREQUENCIES
@@ -157,7 +157,7 @@ def export_bytes(db: Session, user: User, *, site_code: str | None = None) -> by
     return buffer.getvalue()
 
 
-def export_tracking_summary_bytes(db, user, month: str) -> bytes:
+def export_tracking_summary_bytes(db, user, month: str, *, assigned_plants: bool = False) -> bytes:
     """Two-sheet XLSX: plant-level PM summary + equipment matrix for one month.
 
     Sheet 1 — Plant Summary: S.No | Site code | WOC Month | Scheduled | Completed | Overdue |
@@ -178,6 +178,11 @@ def export_tracking_summary_bytes(db, user, month: str) -> bytes:
 
     # ----- scope + data -----------------------------------------------
     allowed = None if has_portfolio_scope(user) else (user_scoped_plant_ids(db, user) or set())
+    if assigned_plants:
+        if user.role != "Assignee":
+            raise HTTPException(403, "Assigned-plant PM export is only available to Assignees")
+        assigned_scope = user_assigned_plant_ids(db, user)
+        allowed = assigned_scope if allowed is None else allowed & assigned_scope
     q = _select(Plant).where(
         _or(Plant.status.is_(None), ~Plant.status.ilike("inactive"))
     ).order_by(Plant.plant_name, Plant.site_code)
@@ -207,7 +212,7 @@ def export_tracking_summary_bytes(db, user, month: str) -> bytes:
 
     act_by_plant: dict = {}
     for row in rows:
-        blocker = _blocker(row, first_open.get(row.plant_id))
+        blocker = _blocker(row, first_open.get(row.plant_id), today)
         out = _out(row, blocker, user, today, summary=True)
         act_by_plant.setdefault(row.plant_id, []).append(out)
 

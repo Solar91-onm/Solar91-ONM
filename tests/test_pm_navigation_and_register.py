@@ -60,6 +60,7 @@ HARNESS = r"""
       },
       selectView: view => { navCalls.push({ kind: 'view', view }); },
       openPMCalendar: (month, id) => { navCalls.push({ kind: 'open-calendar', month, id }); },
+      setPMPlantView: view => { navCalls.push({ kind: 'pm-plant-view', view }); },
       closePMCalendar: () => { navCalls.push({ kind: 'close-calendar' }); }
     };
 
@@ -100,12 +101,17 @@ HARNESS = r"""
     };
     const urls = [];
     global.Solar91PortalAPI = {
+      currentUser: () => ({ role: BODY.role }),
       request: url => {
         urls.push(url);
         const scoped = url.indexOf('site_code=') !== -1;
+        const assignedOnly = url.indexOf('assigned_plants=true') !== -1;
+        const selectedPlants = scoped || assignedOnly ? [PLANTS[0]] : PLANTS;
         return Promise.resolve(Object.assign({}, BODY, {
-          plants: scoped ? [PLANTS[0]] : PLANTS,
+          role: BODY.role,
+          plants: selectedPlants,
           activities: scoped ? PLANT_ACTIVITIES
+            : assignedOnly ? PLANT_ACTIVITIES.filter(a => a.plant_id === PLANTS[0].id)
             : PLANT_ACTIVITIES.map(a => ({ id: a.id, plant_id: a.plant_id, equipment: a.equipment,
                 equipment_id: a.equipment_id, date: a.date, status: a.status, permission: a.permission,
                 label: a.label, late: a.late, blocker: a.blocker }))
@@ -202,6 +208,47 @@ def test_portfolio_kpi_cards_filter_the_plant_register():
           .map(match => match[1]);
         assert(JSON.stringify(visiblePlants) === JSON.stringify(['ABH01']),
           'scheduled activities should show only plants with assigned activities');
+      })().then(() => process.exit(0)).catch(e => { console.error(e.message); process.exit(1); });
+    """)
+
+
+def test_assignee_pm_scope_switch_updates_server_scope_and_calendar_state():
+    _run(r"""
+      (async () => {
+        BODY.role = 'Assignee';
+        const host = makeHost();
+        Solar91PMTracking.show(host, {});
+        await settle();
+        assert(host.html.includes('data-pmx-filter="pmPlantView"'), 'Assignee PM view selector is missing');
+        assert(host.html.includes('<option value="mine" selected>My PM Plants</option>'),
+          'Assignee should default to My PM Plants');
+        assert(urls[0].includes('assigned_plants=true'), 'My PM Plants was not requested from the server');
+        let visibleCodes = [...host.html.matchAll(/class="s91pm-plant-link" data-pmx="plant" data-code="([^"]+)"/g)]
+          .map(match => match[1]);
+        assert(JSON.stringify(visibleCodes) === JSON.stringify(['ABH01']),
+          'My PM Plants should contain only the server-assigned plant');
+
+        host.handlers.change({ target: {
+          dataset: { pmxFilter: 'pmPlantView' }, value: 'all'
+        } });
+        await settle();
+        assert(urls[urls.length - 1].indexOf('assigned_plants=true') === -1,
+          'All PM Plants must use the existing full authorized scope');
+        visibleCodes = [...host.html.matchAll(/class="s91pm-plant-link" data-pmx="plant" data-code="([^"]+)"/g)]
+          .map(match => match[1]);
+        assert(JSON.stringify(visibleCodes) === JSON.stringify(['ABH01', 'ALN01', 'ZZZ01']),
+          'All PM Plants did not restore the full authorized plant list');
+        assert(navCalls.some(call => call.kind === 'pm-plant-view' && call.view === 'all'),
+          'the selected view was not preserved for PM calendar navigation');
+
+        routeState = { activeView: 'view-sub', selectedViewPage: 'pm', pmCalendarOpen: true };
+        const calendarHost = makeHost();
+        Solar91PMTracking.show(calendarHost, {
+          calendar: true, pmPlantView: 'mine', initialMonth: '2026-10'
+        });
+        await settle();
+        assert(urls[urls.length - 1].includes('assigned_plants=true'),
+          'PM calendar did not keep the My PM Plants scope');
       })().then(() => process.exit(0)).catch(e => { console.error(e.message); process.exit(1); });
     """)
 

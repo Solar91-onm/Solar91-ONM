@@ -28,7 +28,9 @@ from app.core.timeutil import business_today, log_stamp
 from app.core.database import get_db
 from app.core.models import (AuditLog, OMTask, NotificationPreference, PMCyclePlan, PMScopeConfig, PMTemplate,
                              PMUnitConfig, Plant, PlantResponsibility, User)
-from app.core.security import get_current_user, plant_scope_matches, require_csrf, user_scoped_plant_ids
+from app.core.security import (
+    get_current_user, plant_scope_matches, require_csrf, user_assigned_plant_ids, user_scoped_plant_ids,
+)
 from app.plants.codes import find_plant_by_code
 from app.pmplan.alerts import PM_ALERT_EVENTS, PM_TEAM_RECIPIENT_MODES, default_pm_preferences, get_pm_preferences
 from app.pmplan.cycle import (CYCLE, CYCLE_DAYS, NAMED_TYPES, NOT_IN_PM, ONE_JOB_TYPES, chained_window,
@@ -1011,13 +1013,22 @@ def _updated_by_name(db: Session, row: PMCyclePlan | None) -> str | None:
 
 
 @router.get("/cycle-plans")
-def list_cycle_plans(db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(get_current_user)]):
+def list_cycle_plans(
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+    assigned_plants: bool = False,
+):
     """Every plant in the caller's scope with its cycle-plan state, and the paused count.
 
     A paused plant is listed, not hidden: the O&M Head needs to see how much of the portfolio has
     no tracker yet. Paused plants are NOT counted as zero-compliance anywhere."""
     _require(user, CYCLE_PLAN_READ_ROLES, "Cycle plans are not available to your role")
     allowed = user_scoped_plant_ids(db, user)
+    if assigned_plants:
+        if user.role != "Assignee":
+            raise HTTPException(403, "Assigned-plant PM view is only available to Assignees")
+        assigned_scope = user_assigned_plant_ids(db, user)
+        allowed = assigned_scope if allowed is None else allowed & assigned_scope
     plants = [p for p in db.scalars(select(Plant).order_by(Plant.site_code))
               if (allowed is None or p.id in allowed) and (p.status or "").casefold() != "inactive"]
     stored = {r.plant_id: r for r in db.scalars(select(PMCyclePlan).where(
@@ -1522,10 +1533,13 @@ def pm_tracking_summary_export(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(get_current_user)],
     month: str = Query(...),
+    assigned_plants: bool = False,
 ):
     """Two-sheet XLSX: plant summary + equipment matrix for one PM month."""
+    if assigned_plants and user.role != "Assignee":
+        raise HTTPException(403, "Assigned-plant PM export is only available to Assignees")
     return Response(
-        content=pm_sheets.export_tracking_summary_bytes(db, user, month),
+        content=pm_sheets.export_tracking_summary_bytes(db, user, month, assigned_plants=assigned_plants),
         media_type=XLSX_MEDIA_TYPE,
         headers={
             "Content-Disposition": f'attachment; filename="PM_Summary_{month}.xlsx"',

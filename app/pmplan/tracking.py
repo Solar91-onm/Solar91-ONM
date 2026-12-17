@@ -19,7 +19,7 @@ from sqlalchemy.orm import Mapped, Session, aliased, mapped_column, load_only
 from app.core.fastjson import json_response
 from app.core.database import Base, get_db
 from app.core.models import AuditLog, Plant, PlantResponsibility, PMCyclePlan, SitePhoto, User, TimestampMixin, uuid_pk
-from app.core.security import get_current_user, require_csrf, user_scoped_plant_ids
+from app.core.security import get_current_user, require_csrf, user_assigned_plant_ids, user_scoped_plant_ids
 from app.core.timeutil import business_today
 from app.portal.service import calendar as legacy_calendar
 
@@ -454,7 +454,7 @@ def check_pm_tracking_reminders(db: Session, today: date | None = None, *, max_p
 def tracking_month(db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(get_current_user)],
                    month: str = Query(...), site_code: str | None = None, summary: bool = False,
                    scheduled_date: date | None = Query(None, alias="date"), compliance: str | None = None,
-                   compact: bool = False):
+                   compact: bool = False, assigned_plants: bool = False):
     first, last = _bounds(month)
     if scheduled_date and not first <= scheduled_date <= last:
         raise HTTPException(422, "Date must be within the selected month")
@@ -462,6 +462,11 @@ def tracking_month(db: Annotated[Session, Depends(get_db)], user: Annotated[User
     if compliance and compliance not in compliance_options:
         raise HTTPException(422, "Invalid compliance filter")
     scope = _role_scope(db, user)
+    if assigned_plants:
+        if user.role != "Assignee":
+            raise HTTPException(403, "Assigned-plant PM view is only available to Assignees")
+        assigned_scope = user_assigned_plant_ids(db, user)
+        scope = assigned_scope if scope is None else scope & assigned_scope
     q = select(Plant).options(load_only(Plant.id, Plant.site_code, Plant.plant_name, Plant.district, Plant.supervisor)).where(or_(Plant.status.is_(None), func.lower(Plant.status) != "inactive")).order_by(Plant.plant_name, Plant.site_code)
     if scope is not None:
         q = q.where(Plant.id.in_(scope))

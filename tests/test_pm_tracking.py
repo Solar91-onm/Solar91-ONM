@@ -86,6 +86,41 @@ def test_checkpoint_slots_report_when_each_photo_was_captured(client,db,monkeypa
         assert entry['at'].endswith(('+00:00', 'Z')), "an absolute time, so the browser can show plant time"
 
 
+def test_assignee_my_pm_view_filters_plants_activities_and_summary_export(client, db, monkeypatch):
+    plant, other, _ = setup_rows(db, monkeypatch)
+    assignee = login_user(client, db, role="Assignee", email="pm-scope-assignee@example.com")
+    db.add(UserPlantAssignment(user_id=assignee.id, plant_id=plant.id))
+    db.commit()
+
+    mine = client.get(BASE, params={"month": MONTH, "assigned_plants": "true"})
+    assert mine.status_code == 200, mine.text
+    assert {row["site_code"] for row in mine.json()["plants"]} == {plant.site_code}
+    assert {row["plant_id"] for row in mine.json()["activities"]} == {str(plant.id)}
+
+    all_plants = client.get(BASE, params={"month": MONTH})
+    assert all_plants.status_code == 200, all_plants.text
+    assert {row["site_code"] for row in all_plants.json()["plants"]} == {
+        plant.site_code, other.site_code,
+    }
+
+    exported = client.get("/api/pm-plan/tracking/summary/export", params={
+        "month": MONTH, "assigned_plants": "true",
+    })
+    assert exported.status_code == 200, exported.text
+    from io import BytesIO
+    from openpyxl import load_workbook
+
+    sheet = load_workbook(BytesIO(exported.content), read_only=True)["Plant Summary"]
+    assert {row[1] for row in sheet.iter_rows(min_row=2, values_only=True)} == {plant.site_code}
+
+
+def test_only_assignees_can_request_the_my_pm_plant_scope(client, db, monkeypatch):
+    setup_rows(db, monkeypatch)
+    login_user(client, db, role="O&M Head", email="pm-scope-head@example.com")
+    response = client.get(BASE, params={"month": MONTH, "assigned_plants": "true"})
+    assert response.status_code == 403
+
+
 def test_due_activities_unlock_without_earlier_approval(client,db,monkeypatch):
     plant, _, rows=setup_rows(db,monkeypatch)
     engineer(client,db,plant)

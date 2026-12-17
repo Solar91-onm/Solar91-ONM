@@ -5,9 +5,9 @@
  * server, drives every dot: Module Cleaning's "plants whose work today an Assignee or O&M Head
  * has not approved yet" and PM's "plants awaiting approval", Site Issues,
  * Health's three separate counters (Site Issues, Inverter breakdowns, String breakdowns),
- * Requirements, the Plants group's "plants needing attention" total, and each expanded plant's
- * own per-page dots (via Solar91PortalNav.setPlantNotifications, mirroring the existing
- * per-plant inverter-alert dot in navigation.js).
+ * Requirements, and each expanded plant's own per-page dots (via
+ * Solar91PortalNav.setPlantNotifications, mirroring the existing per-plant inverter-alert dot in
+ * navigation.js).
  *
  * Polling reuses the same cadence and triggers as the notification bell (notifications.js) --
  * visibility, connectivity and the portal's own data-invalidated event -- rather than adding a
@@ -64,9 +64,6 @@
     setBadge('[data-nav-notify="health_breakdowns"]', inverters + strings,
       inverters + " inverter and " + strings + " string " +
       plural(inverters + strings, "breakdown"));
-    setBadge('[data-nav-notify="plants_attention"]', plants.attention_count,
-      plants.attention_count + " " + plural(plants.attention_count, "plant") + " need attention");
-
     if (nav() && typeof nav().setPlantNotifications === "function") {
       nav().setPlantNotifications(plants.by_site_code || {});
     }

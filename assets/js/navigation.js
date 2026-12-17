@@ -97,6 +97,7 @@
     infoHealthOpen: { info: false, health: false },
     selectedRange: null,         // { startDate, endDate } when opened from Overview
     pmParent: "overview",
+    pmPlantView: "mine",
     pmCalendarOpen: false,
     pmCalendarMonth: null,
     pmCalendarDate: null,
@@ -128,6 +129,7 @@
         endDate: navState.selectedRange.endDate
       } : null,
       pmParent: navState.pmParent,
+      pmPlantView: navState.pmPlantView,
       pmCalendarOpen: navState.pmCalendarOpen,
       pmCalendarMonth: navState.pmCalendarMonth,
       pmCalendarDate: navState.pmCalendarDate,
@@ -171,6 +173,7 @@
         infoHealthOpen: { info: false, health: false },
         selectedRange: null,
         pmParent: "overview",
+        pmPlantView: "mine",
         pmCalendarOpen: false,
         pmCalendarMonth: null,
         pmCalendarDate: null,
@@ -207,6 +210,7 @@
           ? { startDate: snapshot.selectedRange.startDate, endDate: snapshot.selectedRange.endDate }
           : null,
         pmParent: "overview",
+        pmPlantView: viewPage === "pm" && snapshot.pmPlantView === "all" ? "all" : "mine",
         pmCalendarOpen: viewPage === "pm" && snapshot.pmCalendarOpen === true,
         pmCalendarMonth: viewPage === "pm" &&
           typeof snapshot.pmCalendarMonth === "string" &&
@@ -236,6 +240,7 @@
           ? { startDate: snapshot.selectedRange.startDate, endDate: snapshot.selectedRange.endDate }
           : null,
         pmParent: plantSubPage === "pm" && snapshot.pmParent === "overview" ? "overview" : "plants",
+        pmPlantView: snapshot.pmPlantView === "all" ? "all" : "mine",
         pmCalendarOpen: plantSubPage === "pm" && snapshot.pmCalendarOpen === true,
         pmCalendarMonth: plantSubPage === "pm" &&
           typeof snapshot.pmCalendarMonth === "string" &&
@@ -265,6 +270,7 @@
     navState.infoHealthOpen = snapshot.infoHealthOpen || { info: false, health: false };
     navState.selectedRange = snapshot.selectedRange;
     navState.pmParent = snapshot.pmParent || "overview";
+    navState.pmPlantView = snapshot.pmPlantView === "all" ? "all" : "mine";
     navState.pmCalendarOpen = snapshot.pmCalendarOpen === true;
     navState.pmCalendarMonth = snapshot.pmCalendarMonth || null;
     navState.pmCalendarDate = snapshot.pmCalendarDate || null;
@@ -434,23 +440,6 @@
              p.siteCode.toLowerCase().indexOf(term) !== -1;
     });
 
-    var totalCount = allPlants.length;
-    var totalLabel = totalCount + (totalCount === 1 ? " plant" : " plants");
-    var totalEl = document.querySelector("[data-nav-plant-total]");
-    if (totalEl) {
-      totalEl.textContent = String(totalCount);
-      totalEl.title = totalLabel;
-      totalEl.setAttribute("aria-label", totalLabel);
-      totalEl.hidden = totalCount === 0;
-    }
-    var listCount = document.querySelector("[data-plant-nav-count]");
-    if (listCount) {
-      listCount.textContent = term
-        ? filtered.length + " of " + totalLabel
-        : totalLabel;
-      listCount.hidden = totalCount === 0;
-    }
-
     var fmt = global.Solar91PortalFormat;
     container.innerHTML = filtered.map(function (plant) {
       var isSelected = navState.selectedPlant === plant.siteCode;
@@ -550,6 +539,11 @@
       pageId = "details";
       detailSection = "health";
     }
+    var returningToPortfolioPM = pageId === "pm" && navState.pmPlantView === "all" &&
+      ((navState.activeView === "view-sub" && navState.selectedViewPage === "pm") ||
+       (navState.activeView === "plant-sub" && navState.selectedSubPage === "pm" &&
+        navState.pmParent === "overview"));
+    if (pageId === "pm" && !returningToPortfolioPM) navState.pmPlantView = "mine";
     navState.activeView = "view-sub";
     navState.selectedViewPage = pageId;
     navState.selectedViewPlant = healthView && typeof plantCode === "string" ? plantCode : null;
@@ -664,6 +658,11 @@
     writeNavigationHistory(false);
     updateContentArea();
     updateHighlights();
+  }
+
+  function setPMPlantView(view) {
+    navState.pmPlantView = view === "all" ? "all" : "mine";
+    writeNavigationHistory(true);
   }
 
   var pmCalendarPushed = false;
@@ -997,6 +996,7 @@
           document.querySelector(navState.pmCalendarOpen ? "[data-calendar-host]" : "[data-pm-overview-host]"),
           { siteCode: plantCode, parent: navState.pmParent, calendar: navState.pmCalendarOpen,
             calendarParent: navState.pmCalendarParent,
+            pmPlantView: navState.pmPlantView,
             initialMonth: navState.pmCalendarOpen ? navState.pmCalendarMonth : (navState.selectedRange?.endDate || "").slice(0,7) || null,
             initialDate: navState.pmCalendarOpen ? navState.pmCalendarDate : null,
             eventId: navState.pmCalendarOpen ? navState.pmCalendarEventId : null,
@@ -1430,6 +1430,7 @@
     selectPlantPage: selectPlantPage,
     openPMCalendar: openPMCalendar,
     closePMCalendar: closePMCalendar,
+    setPMPlantView: setPMPlantView,
     refresh: refresh,
     setPlantAlerts: setPlantAlerts,
     setPlantNotifications: setPlantNotifications,
