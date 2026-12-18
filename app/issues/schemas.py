@@ -89,6 +89,22 @@ class IssueDeleteRequest(BaseModel):
     confirm_ticket: str = Field(min_length=1, max_length=80)
 
 
+class IssueDeletionRequestCreate(BaseModel):
+    reason: str = Field(min_length=8, max_length=500)
+    confirm_ticket: str = Field(min_length=1, max_length=80)
+
+
+class IssueDeletionReview(BaseModel):
+    approved: bool
+    reason: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def require_rejection_reason(self) -> "IssueDeletionReview":
+        if not self.approved and len(self.reason.strip()) < 3:
+            raise ValueError("Add a reason before rejecting this deletion request")
+        return self
+
+
 class IssueRestoreRequest(BaseModel):
     reason: str = Field(min_length=8, max_length=500)
 

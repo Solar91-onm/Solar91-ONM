@@ -14,7 +14,7 @@ from app.core.models import AuditLog, InventoryItem, InventoryMovement, Issue, I
 from app.core.security import plant_scope_matches, text_is_current_user
 from app.issues.deadlines import default_deadline
 from app.issues.repository import IssueRepository
-from app.issues.schemas import AssignmentRequest, BulkAssignRequest, CloseRequest, StepBackRequest, IssueCreate, IssueUpdate, ProgressRequest, ResolveRequest
+from app.issues.schemas import AssignmentRequest, BulkAssignRequest, CloseRequest, StepBackRequest, IssueCreate, IssueDeletionRequestCreate, IssueDeletionReview, IssueUpdate, ProgressRequest, ResolveRequest
 
 
 logger=logging.getLogger(__name__)
@@ -259,8 +259,8 @@ class IssueService:
         reason=(changes.pop("change_reason", None) or "").strip()
         mode=changes.pop("assignment_mode", None)
         requested_owner=changes.pop("assigned_to", None)
-        if user.role != "O&M Head" and ({"vertical", "subcategory", "description", "assignment_mode", "assigned_to"} & data.model_fields_set):
-            raise HTTPException(403,"Only the O&M Head can correct equipment, original remarks or assignment")
+        if user.role != "O&M Head" and ({"vertical", "subcategory", "assignment_mode", "assigned_to"} & data.model_fields_set):
+            raise HTTPException(403,"Only the O&M Head can correct equipment or assignment")
         if requested_owner is not None and mode != "manual":
             raise HTTPException(422,"Choose manual assignment to select an Assignee")
         if "description" in changes:
@@ -377,6 +377,116 @@ class IssueService:
         self._history(row,"issue.deleted",user,note=reason,metadata={"deleted_at":now.isoformat()})
         self.db.commit()
         return {"ticket_no":row.ticket_no,"deleted":True,"restorable":True}
+
+    def request_deletion(self, issue_id, data: IssueDeletionRequestCreate, user: User):
+        row = self.repo.by_id(issue_id, for_update=True)
+        if not row:
+            raise HTTPException(404, "Issue not found")
+        if user.role != "Assignee" or not (
+            row.assigned_to == user.id
+            or (row.assigned_to is None and text_is_current_user(row.assignee_text, user))
+        ):
+            raise HTTPException(403, "Only the ticket's Assignee can request its deletion")
+        if row.status == "Closed":
+            raise HTTPException(409, "A closed ticket cannot be submitted for deletion")
+        if data.confirm_ticket.strip() != row.ticket_no:
+            raise HTTPException(422, "Enter the exact ticket number to confirm the deletion request")
+        reason = data.reason.strip()
+        if len(reason) < 8:
+            raise HTTPException(422, "Explain why this ticket should be deleted (at least 8 characters)")
+        pending = self.db.scalar(select(IssueHistory.id).where(
+            IssueHistory.issue_id == row.id,
+            IssueHistory.action == "issue.deletion_requested",
+            IssueHistory.review_state == "Pending",
+        ).limit(1))
+        if pending:
+            raise HTTPException(409, "A deletion request is already awaiting O&M Head approval")
+
+        entry = IssueHistory(
+            issue_id=row.id,
+            action="issue.deletion_requested",
+            note=reason,
+            actor_id=user.id,
+            actor_name=user.display_name,
+            review_state="Pending",
+            metadata_json={"confirm_ticket": row.ticket_no},
+        )
+        self.db.add(entry)
+        row.updated_at = datetime.now(timezone.utc)
+        self.db.add(AuditLog(
+            user_id=user.id, actor_name=user.display_name,
+            action="issue.deletion_requested", module="Issues",
+            entity_type="issue", entity_id=row.ticket_no,
+            metadata_json={"reason": reason},
+        ))
+        self.db.commit()
+        self._notify(
+            plant_id=row.plant_id, assigned_to=None,
+            event_type="issue_deletion_requested",
+            title=f"Deletion approval needed — {row.ticket_no}",
+            message=reason[:240],
+            target_id=row.ticket_no, include_heads=True,
+            dedupe_key=f"issue-deletion-request:{entry.id}",
+        )
+        return {"id": str(entry.id), "ticket_no": row.ticket_no, "review_state": "Pending"}
+
+    def review_deletion(self, issue_id, request_id, data: IssueDeletionReview, user: User):
+        if user.role != "O&M Head":
+            raise HTTPException(403, "Only the O&M Head can approve or reject a deletion request")
+        row = self.repo.by_id(issue_id, include_deleted=True, for_update=True)
+        if not row:
+            raise HTTPException(404, "Issue not found")
+        if row.deleted_at is not None:
+            raise HTTPException(409, "The ticket is already in Deleted tickets")
+        request = self.db.get(IssueHistory, request_id)
+        if not request or request.issue_id != row.id or request.action != "issue.deletion_requested":
+            raise HTTPException(404, "Deletion request not found")
+        if request.review_state != "Pending":
+            raise HTTPException(409, "This deletion request has already been reviewed")
+        if (request.metadata_json or {}).get("confirm_ticket") != row.ticket_no:
+            raise HTTPException(409, "The ticket number no longer matches the deletion request")
+
+        now = datetime.now(timezone.utc)
+        reason = data.reason.strip()
+        request.review_state = "Approved" if data.approved else "Rejected"
+        request.reviewed_by = user.id
+        request.reviewed_by_name = user.display_name
+        request.reviewed_at = now
+        request.review_note = reason or "Approved by O&M Head"
+        row.updated_at = now
+
+        if data.approved:
+            row.deleted_at = now
+            row.deleted_by = user.id
+            row.deletion_reason = request.note
+            self._history(
+                row, "issue.deleted", user, note=request.note,
+                metadata={"deleted_at": now.isoformat(), "approved_request_id": str(request.id)},
+            )
+            result = {"ticket_no": row.ticket_no, "deleted": True, "restorable": True}
+            event_type = "issue_deletion_approved"
+            title = f"Deletion approved — {row.ticket_no}"
+            message = "Your ticket was moved to the reversible Deleted tickets archive."
+        else:
+            self._history(
+                row, "issue.deletion_rejected", user, note=reason,
+                metadata={"request_id": str(request.id)},
+            )
+            result = {"ticket_no": row.ticket_no, "deleted": False, "review_state": "Rejected"}
+            event_type = "issue_deletion_rejected"
+            title = f"Deletion request declined — {row.ticket_no}"
+            message = reason
+
+        self.db.commit()
+        if request.actor_id and request.actor_id != user.id:
+            self._notify(
+                plant_id=row.plant_id, assigned_to=None,
+                event_type=event_type, title=title, message=message[:240],
+                target_id=row.ticket_no, include_heads=False,
+                additional_user_ids=[request.actor_id],
+                dedupe_key=f"issue-deletion-review:{request.id}:{request.review_state}",
+            )
+        return result
 
     def restore(self,issue_id,data,user:User):
         row=self.repo.by_id(issue_id,include_deleted=True,for_update=True)

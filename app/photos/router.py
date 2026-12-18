@@ -1478,6 +1478,18 @@ def _slot_not_permitted_by_database(error: Exception, kind: str | None, slot: in
     )
 
 
+_PHASE_CONSTRAINT = "site_photos_phase_check"
+
+
+def _staff_phase_not_permitted_by_database(error: Exception, phase: str | None) -> bool:
+    """True when the database refused a staff Entry/Exit photo because migration 070 is not applied."""
+    if phase not in WASHING_STAFF_PHASES:
+        return False
+    orig = getattr(error, "orig", None)
+    name = getattr(getattr(orig, "diag", None), "constraint_name", None)
+    return name == _PHASE_CONSTRAINT or _PHASE_CONSTRAINT in str(orig or error)
+
+
 def _photo_database_failure(error: Exception, *, user: User, plant: Plant, kind: str | None,
                             ref: str | None, phase: str | None, slot: int | None) -> HTTPException:
     """Name a photo-upload database failure so it can be found afterwards.
@@ -1499,6 +1511,13 @@ def _photo_database_failure(error: Exception, *, user: User, plant: Plant, kind:
         "plant=%s link_type=%s link_id=%s phase=%s slot=%s",
         reference, sqlstate, constraint, user.id, user.role, plant.site_code, kind, ref, phase, slot,
     )
+    if _staff_phase_not_permitted_by_database(error, phase):
+        return HTTPException(
+            503,
+            "Staff Entry/Exit photos are not enabled in this database yet, so this photo cannot be "
+            f"saved and retrying will not help. Give your O&M Head reference {reference}: an "
+            "administrator must apply database/migrations/070_washing_staff_photo_phases.sql in Supabase.",
+        )
     pending_migration = _slot_not_permitted_by_database(error, kind, slot)
     if pending_migration is not None:
         return HTTPException(503, pending_migration.format(reference=reference))

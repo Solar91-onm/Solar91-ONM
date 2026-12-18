@@ -3985,7 +3985,10 @@
           });
           var uploads = [];
           reports.forEach(function (report) {
-            ["before", "after"].forEach(function (phase) {
+            // Every phase the day takes, staff Entry and Exit included: a staff photo whose
+            // draft upload had not finished when the day was saved is carried onto the entry too,
+            // not silently left behind.
+            ["before", "after", "entry", "exit"].forEach(function (phase) {
               [1, 2, 3, 4].forEach(function (slot) {
                 var draftKey = recordPhotoKey("draft:" + report.report_date, phase, slot);
                 var file = state.recordPendingPhotos[draftKey];

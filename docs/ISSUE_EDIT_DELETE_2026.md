@@ -2,13 +2,13 @@
 
 ## User workflow
 
-Only a signed-in **O&M Head** sees **Edit**, **Move to Deleted**, and **Deleted tickets**.
+Only a signed-in **O&M Head** sees **Move to Deleted** and **Deleted tickets**. The assigned **Assignee** can edit their ticket and request deletion from the Status menu in Edit; an O&M Head must approve the request before it enters the reversible archive.
 
 - Open Site Issues → ticket → **Edit details** to correct severity, description, category, maker, equipment or occurrence date. Add a correction reason and **Save changes**. Fields are patched through the authenticated `/api/issues/{id}` endpoint. Changes are recorded with old/new values in the audit history.
 - Open the same ticket → **Move to Deleted**. Enter a reason (at least 8 characters) and the **exact ticket number**. The server archives the ticket without destroying private evidence, work-step records, history or ticket number. It disappears from active registers, search, dashboard counts and reports.
 - Open **Site Issues → Deleted tickets**, find the ticket and choose **Restore**. Enter a reason and confirm. Its original status, work history, attached photos and ticket number return to the active system. There is no automatic irreversible purge.
 
-Administration, Site Engineers, Assignees and Viewers **cannot** list, delete, restore or edit tickets using these management endpoints. Role enforcement is server-side, not just a hidden button. Mutations require a verified Supabase bearer token.
+Administration, Site Engineers, Assignees and Viewers **cannot** directly archive or restore tickets or list the archive using the management endpoints. An Assignee may only request deletion of their own assigned ticket; only an O&M Head can approve or reject it. Role enforcement is server-side, not just a hidden button. Mutations require a verified Supabase bearer token.
 
 ## Database requirements
 
@@ -22,10 +22,13 @@ Take a Supabase backup before applying migrations. Use staging before production
 
 - `PATCH /api/issues/{uuid}` — existing endpoint improved to record before/after changes, accepts optional `change_reason`.
 - `DELETE /api/issues/{uuid}` — O&M Head only; JSON body `{ "reason": "Duplicate entered by mistake", "confirm_ticket": "ISS-0009" }`. Soft deletion only.
+- `POST /api/issues/{uuid}/deletion-request` — assigned Assignee only; requires a reason and exact ticket number.
+- `POST /api/issues/{uuid}/deletion-requests/{request_id}/review` — O&M Head only; approval moves the ticket to the reversible archive, rejection keeps it active.
 - `GET /api/issues/deleted?limit=100` — O&M Head only, newest deleted first.
 - `POST /api/issues/{uuid}/restore` — O&M Head only; JSON body `{ "reason": "Restored after verification" }`.
 
 `GET /api/issues`, bootstrap/state collections and site issue counts exclude deleted records. Browser state-sync cannot recreate a ticket if an archived record with the same ticket number exists. Archived tickets cannot be edited or progressed until restored.
+The Site Issues sort dropdown includes **All issues (including closed)**; the default remains focused on active issues.
 
 ## Verification
 
@@ -36,7 +39,7 @@ Take a Supabase backup before applying migrations. Use staging before production
 
 ## Edit, dates and close by the ticket's Assignee; configurable deadlines (October 2026)
 
-- **Who can edit / close.** The O&M Head on any ticket, and an **Assignee on a ticket assigned to them**. Site Engineers, Administration and other Assignees get 403. An Assignee cannot edit a Closed ticket (409) and cannot move a ticket to equipment outside their own equipment types (403). Deleting and restoring stay O&M Head only.
+- **Who can edit / close / request deletion.** The O&M Head on any ticket, and an **Assignee on a ticket assigned to them**. Site Engineers, Administration and other Assignees get 403. An Assignee cannot edit a Closed ticket (409) and cannot move a ticket to equipment outside their own equipment types (403). An assigned Assignee may request deletion in the Edit status dropdown by entering a reason and confirming the ticket number. The request remains pending until an O&M Head approves or rejects it; approval archives the ticket reversibly, while direct archive and restore remain O&M Head only.
 - **One edit dialog** (*⋯ → Edit details* on the ticket desk, or *Edit* in the register): priority, issue type, sub-category, equipment, description, maker, start date and deadline, with a required reason. It sends one `PATCH /api/issues/{id}`; a deadline change made there is also written to `issue_etc_changes`, and a deadline before the start (or, without a start, before the ticket was raised) is refused. Changing the priority moves an untouched deadline to that priority's default so the effect is visible before saving.
 - **Close and closure approval.** The compact issue drawer starts with the ticket number, plant, equipment, status, description and current actions. The full record and photos are behind **Edit full details**, collapsed by default with a per-user browser preference. **Close issue** asks for a required remark and whether the issue is resolved. Yes uses the existing Resolved workflow and records the remark as the resolution note. No by an Assignee moves an in-progress ticket to **Pending Closure**, records who requested it and the remark, and notifies the plant's O&M Head(s); the ticket remains open until an O&M Head confirms closure or sends it back to **In Progress** with a remark. No by an O&M Head closes immediately with the remark as the closure reason. Notification failures are logged without undoing a committed status change. Pending Closure remains in open ticket counts.
 - **Default deadlines.** *Site Issues → ⏱ Deadlines* (O&M Head): hours or days for new Critical and Medium tickets (standard 48 h / 96 h, 1 h – 90 days). Stored in `app_settings` (`issue_deadline_hours`, no migration), audited in `audit_logs`, served by `GET /api/issues/deadlines` and changed by `PUT /api/issues/deadlines` (`{"critical_hours":24,"medium_hours":72}`). They apply to tickets raised afterwards: the raise form, the Excel upload and any ticket created without a deadline. Ticking *Also move open tickets that still have the old default* (preview via `dry_run`, then `apply_to_open`) moves open tickets whose deadline is still the old default — counted from when each was raised — and logs each move in the ticket's deadline history. A ticket whose deadline was ever changed by hand, or that was given its own target date, keeps it; Resolved and Closed tickets are never touched.

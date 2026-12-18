@@ -14,8 +14,8 @@ def test_issue_editor_and_personal_register(chromium,role,width):
         page.evaluate('''role=>{
           window.Solar91PortalFormat={escape:v=>String(v==null?'':v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')};
           const user={id:'a',name:'Owner A',role}; const day=new Date().toISOString();
-          const tickets=[{id:'i1',ticket_no:'ISS-0001',plant_id:'p',vertical:'Other',subcategory:'Other',description:'Camera bad',assigned_to:'a',assignee_text:'Owner A',status:'Assigned',created_at:day,occurred_at:day},{id:'i2',ticket_no:'ISS-0002',plant_id:'p',vertical:'Other',description:'Other owner',assigned_to:'b',assignee_text:'Owner B',status:'Assigned',created_at:day,occurred_at:day}];
-          window.calls=[];window.refreshes=[];window.Solar91PortalOverview={refreshInverterHealth:()=>{refreshes.push('inverter');return Promise.resolve()},refreshStringHealth:()=>{refreshes.push('string');return Promise.resolve()}};window.Solar91PortalAPI={currentUser:()=>user,session:()=>Promise.resolve({user}),plants:()=>Promise.resolve([{dbId:'p',siteCode:'COR01',plantName:'Plant'}]),isPortalRoute:()=>true,request:(url,opts)=>{calls.push([url,opts||null]);if(url.startsWith('/api/issues/status-counts'))return Promise.resolve({total:tickets.length,open:tickets.length,byStatus:{}});if(url==='/api/categories')return Promise.resolve({categories:[{name:'Other',sub_problems:['Other']},{name:'CCTV',sub_problems:['No video']}]});if(url==='/api/issues/assignees')return Promise.resolve([{id:'a',name:'Owner A'},{id:'b',name:'Owner B'}]);if(url.startsWith('/api/issues?'))return Promise.resolve(url.includes('mine=true')?tickets.filter(t=>t.assigned_to==='a'):tickets);if(url==='/api/issues/i1' && opts.method==='PATCH'){Object.assign(tickets[0],opts.body,{assigned_to:'b',assignee_text:'Owner B'});return Promise.resolve(tickets[0]);}if(url.startsWith('/api/photos'))return Promise.resolve([]);return Promise.reject(new Error(url));}};
+          const tickets=[{id:'i1',ticket_no:'ISS-0001',plant_id:'p',vertical:'Other',subcategory:'Other',description:'Camera bad',assigned_to:'a',assignee_text:'Owner A',status:'Assigned',created_at:day,occurred_at:day},{id:'i2',ticket_no:'ISS-0002',plant_id:'p',vertical:'Other',description:'Other owner',assigned_to:'b',assignee_text:'Owner B',status:'Assigned',created_at:day,occurred_at:day},{id:'i3',ticket_no:'ISS-0003',plant_id:'p',vertical:'Other',description:'Closed ticket',assigned_to:'a',assignee_text:'Owner A',status:'Closed',created_at:day,occurred_at:day}];
+          window.calls=[];window.refreshes=[];window.Solar91PortalOverview={refreshInverterHealth:()=>{refreshes.push('inverter');return Promise.resolve()},refreshStringHealth:()=>{refreshes.push('string');return Promise.resolve()}};window.Solar91PortalAPI={currentUser:()=>user,session:()=>Promise.resolve({user}),plants:()=>Promise.resolve([{dbId:'p',siteCode:'COR01',plantName:'Plant'}]),isPortalRoute:()=>true,request:(url,opts)=>{calls.push([url,opts||null]);if(url.startsWith('/api/issues/status-counts'))return Promise.resolve({total:tickets.length,open:tickets.length,byStatus:{}});if(url==='/api/categories')return Promise.resolve({categories:[{name:'Other',sub_problems:['Other']},{name:'CCTV',sub_problems:['No video']}]});if(url==='/api/issues/assignees')return Promise.resolve([{id:'a',name:'Owner A'},{id:'b',name:'Owner B'}]);if(url.startsWith('/api/issues?'))return Promise.resolve((url.includes('mine=true')?tickets.filter(t=>t.assigned_to==='a'):tickets).filter(t=>!url.includes('status=open')||t.status!=='Closed'));if(url==='/api/issues/i1' && opts.method==='PATCH'){Object.assign(tickets[0],opts.body,{assigned_to:'b',assignee_text:'Owner B'});return Promise.resolve(tickets[0]);}if(url==='/api/issues/i1/deletion-request' && opts.method==='POST')return Promise.resolve({id:'dr1',ticket_no:'ISS-0001',review_state:'Pending'});if(url==='/api/issues/i1/activity')return Promise.resolve([{id:'dr1',action:'issue.deletion_requested',note:'Accidentally entered',actor:'Owner A',review_state:'Pending'}]);if(url.startsWith('/api/photos'))return Promise.resolve([]);return Promise.reject(new Error(url));}};
         }''',role)
         for name in ('tokens.css','site-issues.css'): page.add_style_tag(path=str(root/'assets/css'/name))
         # The edit drawer renders the evidence control from photo-evidence.js, which the portal
@@ -29,10 +29,24 @@ def test_issue_editor_and_personal_register(chromium,role,width):
             assert page.locator('[data-issue-open="ISS-0002"]').count()==0
             page.locator('[data-issue-owner-view]').select_option('all')
             page.locator('[data-issue-open="ISS-0002"]').wait_for(timeout=5000)
+            assert page.locator('[data-issue-open="ISS-0003"]').count()==0
+            page.locator('[data-issue-filter="sort"]').select_option('all')
+            page.locator('[data-issue-open="ISS-0003"]').wait_for(timeout=5000)
+            page.locator('[data-issue-filter="sort"]').select_option('priority')
+            page.wait_for_function("!document.querySelector('[data-issue-open=\"ISS-0003\"]')")
             assert page.locator('[data-issue-edit="ISS-0002"]').count()==0
             page.locator('[data-issue-edit="ISS-0001"]').click()
             assert page.locator('[name=equipment]').count()==0 and page.locator('[name=problem]').count()==0
-            page.locator('[data-issue-edit-form] [data-issue-action=close]').click()
+            page.locator('[name=status]').select_option('__request_deletion__')
+            assert page.locator('[data-issue-deletion-request]').is_visible()
+            page.locator('[name=deletionReason]').fill('This issue was raised accidentally')
+            page.locator('[name=confirmTicket]').fill('ISS-0001')
+            page.locator('[data-issue-edit-form] button[type=submit]').click()
+            page.get_by_text('Deletion request submitted; awaiting O&M Head approval.').wait_for(timeout=5000)
+            assert page.locator('[data-issue-action=approve-deletion]').count()==0
+            request_body=page.evaluate("calls.find(c=>c[0]==='/api/issues/i1/deletion-request')[1].body")
+            assert request_body=={'reason':'This issue was raised accidentally','confirm_ticket':'ISS-0001'}
+            page.locator('[data-issue-action=close].ep-issues__drawer-x').click()
             page.evaluate("Solar91PortalIssues.render(document.getElementById('host'), {resetOwnerView:true})")
             page.locator('[data-issue-open="ISS-0001"]').wait_for(timeout=5000)
             assert page.locator('[data-issue-owner-view]').input_value()=='mine'
@@ -64,6 +78,10 @@ def test_issue_editor_and_personal_register(chromium,role,width):
             assert page.evaluate("refreshes") == ['inverter','string']
             payload=page.evaluate("calls.find(c=>c[0]==='/api/issues/i1')[1].body")
             assert payload=={'vertical':'CCTV','subcategory':'No video','description':'','assignment_mode':'auto'},payload
+            page.locator('[data-issue-action=close].ep-issues__drawer-x').click()
+            page.locator('[data-issue-open="ISS-0001"]').click()
+            page.locator('[data-issue-action=approve-deletion]').wait_for(timeout=5000)
+            assert page.locator('[data-issue-action=reject-deletion]').count()==1
         assert not errors,errors
     finally:
         page.close()

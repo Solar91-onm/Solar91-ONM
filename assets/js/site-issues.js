@@ -225,6 +225,8 @@
     // The Edit drawer's action log: what this ticket's Assignee has recorded so far.
     actionsFor: "",
     actions: [],
+    deletionRequests: [],
+    deletionReviewError: "",
     actionsLoading: false,
     actionsRequestId: 0,
     actionsError: "",
@@ -679,7 +681,8 @@
           : '<label class="ep-issues__select"><span class="ep-issues__sr-only">Filter by plant</span><select data-issue-filter="plant">' +
             plantOptions() + '</select></label>') +
         '<label class="ep-issues__select"><span class="ep-issues__sr-only">Sort issues</span><select data-issue-filter="sort">' +
-          '<option value="priority">Default order</option><option value="recent">Recently reported</option><option value="oldest">Oldest first</option></select></label>' +
+          '<option value="priority">Default order</option><option value="recent">Recently reported</option><option value="oldest">Oldest first</option>' +
+          '<option value="all">All issues (including closed)</option></select></label>' +
       '</div>' + activeFilterSummary() + '</section>';
   }
 
@@ -980,6 +983,7 @@
     if (STEPS_BEFORE_RESOLVE[status] !== undefined) choices.push("Resolved");
     // Sending a ticket back to Open is a reset, which only the O&M Head may do.
     if (state.isHead && status !== "Open") choices.push("Open");
+    if (state.isAssignee && status !== "Closed") choices.push("__request_deletion__");
     return choices.filter(function (value, index) { return choices.indexOf(value) === index; });
   }
 
@@ -1085,11 +1089,23 @@
         '<select name="status">' +
           statusChoicesFor(issue.status).map(function (choice) {
             return '<option value="' + escape(choice) + '"' +
-              (status === choice ? " selected" : "") + ">" + escape(choice) +
-              (choice === issue.status ? " (no change)" : "") + "</option>";
+              (status === choice ? " selected" : "") + ">" +
+              (choice === "__request_deletion__" ? "Request deletion (O&amp;M Head approval)" :
+                escape(choice) + (choice === issue.status ? " (no change)" : "")) + "</option>";
           }).join("") +
         '</select></label>' +
       '</div>' +
+      (state.isAssignee
+        ? '<fieldset class="ep-issues__wizard-field ep-issues__edit-resolution" data-issue-deletion-request' +
+          (status === "__request_deletion__" ? "" : " hidden") + '><legend>Request issue deletion</legend>' +
+          '<small>An O&amp;M Head must approve. Approval moves this issue to the reversible Deleted tickets archive.</small>' +
+          '<label class="ep-issues__wizard-field">Reason (at least 8 characters)' +
+            '<textarea name="deletionReason" rows="2" maxlength="500">' +
+              escape(value("deletionReason", "")) + '</textarea></label>' +
+          '<label class="ep-issues__wizard-field">Confirm ticket number: ' + escape(issue.id) +
+            '<input name="confirmTicket" value="' + escape(value("confirmTicket", "")) + '" /></label>' +
+          '</fieldset>'
+        : "") +
       '<label class="ep-issues__wizard-field">Issue details' +
         (state.isHead ? '<textarea name="problem" rows="3" maxlength="4000">' + escape(value("problem", issue.problem)) + '</textarea><small>Clear the text to remove the remark. Original text is retained in history.</small>' : '<span class="ep-issues__readonly">' + escape(issue.problem || 'No remark recorded.') + '</span>') + '</label>' +
       // Shown only when Resolved is chosen; date and closing remark are optional.
@@ -1259,6 +1275,32 @@
       '</div></form>';
   }
 
+  function renderDeletionRequest(issue) {
+    var requests = state.deletionRequests || [];
+    var request = requests.find(function (entry) { return entry.review_state === "Pending"; }) ||
+      requests[requests.length - 1];
+    if (!request) return "";
+    var pending = request.review_state === "Pending";
+    return '<section class="ep-issues__closure-request"><h3>Deletion request ' +
+      (pending ? "awaiting O&amp;M Head approval" : "· " + escape(request.review_state || "Reviewed")) +
+      '</h3><p>Requested by ' + escape(request.actor || "Assignee") + ': ' +
+      escape(request.note || "No reason recorded.") + '</p>' +
+      (request.review_note && !pending ? '<p>' + escape(request.review_note) + '</p>' : "") +
+      (pending && state.isHead
+        ? '<label class="ep-issues__wizard-field">Reason if declining' +
+          '<input type="text" maxlength="500" data-deletion-review-reason value="" /></label>' +
+          '<div class="ep-issues__drawer-actions">' +
+            '<button type="button" class="ep-issues__button ep-issues__button--primary" data-issue-action="approve-deletion" data-deletion-request="' +
+              escape(request.id) + '"' + (state.submitting ? " disabled" : "") + '>Approve and archive</button>' +
+            '<button type="button" class="ep-issues__button" data-issue-action="reject-deletion" data-deletion-request="' +
+              escape(request.id) + '"' + (state.submitting ? " disabled" : "") + '>Decline request</button>' +
+          '</div>'
+        : pending ? '<p class="ep-issues__drawer-note">Awaiting O&amp;M Head approval.</p>' : "") +
+      (state.deletionReviewError
+        ? '<p class="ep-issues__inline-error" role="alert">' + escape(state.deletionReviewError) + '</p>' : "") +
+      '</section>';
+  }
+
   function renderDetails(issue, closeMode) {
     var status = statusTone(issue.status);
     var request = issue.closure && issue.closure.closure_request || {};
@@ -1293,6 +1335,7 @@
         ? '<section class="ep-issues__closure-request"><h3>Closure requested by ' +
           escape(request.requested_by || "Assignee") + '</h3><p>' + escape(request.remark || "No remark recorded.") + '</p></section>'
         : "") +
+      (!closeMode ? renderDeletionRequest(issue) : "") +
       (pendingClosure && state.closeError
         ? '<p class="ep-issues__inline-error" role="alert">' + escape(state.closeError) + '</p>' : "") +
       (closeMode ? renderClosePanel() : actions) +
@@ -2100,7 +2143,7 @@
     // Thumbnails load as they come into view, never all at once with the page.
     if (photoEvidence()) photoEvidence().watch(host);
     var sort = host.querySelector('[data-issue-filter="sort"]');
-    if (sort) sort.value = state.sort || "priority";
+    if (sort) sort.value = state.statusFilter === "All" ? "all" : (state.sort || "priority");
   }
 
   function load() {
@@ -2158,6 +2201,8 @@
     var requestId = ++state.actionsRequestId;
     state.actionsFor = issue.dbId;
     state.actions = [];
+    state.deletionRequests = [];
+    state.deletionReviewError = "";
     state.actionsLoading = true;
     state.actionsError = "";
     renderDrawerOnly();
@@ -2165,6 +2210,9 @@
       if (!active || active.host !== host || state.actionsRequestId !== requestId) return;
       var history = Array.isArray(rows) ? rows : (rows && rows.activity) || [];
       state.actions = history.filter(function (row) { return row.action === "issue.progress"; }).reverse();
+      state.deletionRequests = history.filter(function (row) {
+        return row.action === "issue.deletion_requested";
+      }).reverse();
       var mapped = state.rows.find(function (row) { return row.dbId === issue.dbId; });
       if (mapped) { mapped.actionCount = state.actions.length; mapped.latestAction = state.actions[0] || null; mapped.actionSearch = state.actions.map(function(a){return [a.note,a.next_step].join(" ");}).join(" "); }
       // The same read serves the conversation, so opening a ticket still costs one request.
@@ -2512,6 +2560,8 @@
         var statusForm = event.target.closest("[data-issue-edit-form]");
         var resolution = statusForm && statusForm.querySelector("[data-issue-resolution]");
         if (resolution) resolution.hidden = event.target.value !== "Resolved";
+        var deletionRequest = statusForm && statusForm.querySelector("[data-issue-deletion-request]");
+        if (deletionRequest) deletionRequest.hidden = event.target.value !== "__request_deletion__";
         return;
       }
       // Edit form: a new Equipment changes which sub-problems apply, so refill
@@ -2590,7 +2640,22 @@
       }
       var filter = event.target.dataset.issueFilter;
       if (filter === "plant") { state.plantFilter = event.target.value; state.selectedIssuePlantCode = ""; }
-      else if (filter === "sort") { state.sort = event.target.value; state.columnSort = {key:"", dir:"asc"}; }
+      else if (filter === "sort") {
+        var wasShowingAll = state.statusFilter === "All";
+        if (event.target.value === "all") {
+          state.statusFilter = "All";
+          delete state.columnFilters.status;
+          state.sort = "priority";
+        } else {
+          state.statusFilter = "Active";
+          state.sort = event.target.value;
+        }
+        state.columnSort = {key:"", dir:"asc"};
+        if (wasShowingAll !== (state.statusFilter === "All")) {
+          load();
+          return;
+        }
+      }
       else if (filter === "equipment") state.equipmentFilter = event.target.value;
       else if (filter === "category") state.categoryGroupFilter = event.target.value;
       else if (filter === "deadline") state.deadlineFilter = event.target.value;
@@ -2883,6 +2948,10 @@
       var actionButton = event.target.closest("[data-issue-action]");
       if (!actionButton) return;
       var action = actionButton.dataset.issueAction;
+      if (action === "approve-deletion" || action === "reject-deletion") {
+        reviewIssueDeletion(host, actionButton.dataset.deletionRequest, action === "approve-deletion");
+        return;
+      }
       if (action === "start-close") {
         state.modalMode = "close";
         state.closeError = "";
@@ -3220,7 +3289,7 @@
     if (!form) return;
     var draft = { id: form.dataset.issueEditForm };
     ["equipment", "subpart", "supplierMaker", "serialNo", "unitCount", "assignedTo", "assignmentMode", "status",
-      "fixedOn", "resolutionRemark", "problem", "closeNote"]
+      "fixedOn", "resolutionRemark", "problem", "closeNote", "deletionReason", "confirmTicket"]
       .forEach(function (name) {
         var control = form.elements[name];
         if (control) draft[name] = control.value;
@@ -3459,6 +3528,84 @@
    * something another person changed in the meantime. The API allows this for the
    * O&M Head on any ticket, and an Assignee on an open ticket of theirs.
    */
+  function submitIssueDeletionRequest(form, issue) {
+    var reason = (form.elements.deletionReason.value || "").trim();
+    var confirmTicket = (form.elements.confirmTicket.value || "").trim();
+    function fail(message) {
+      state.submitting = false;
+      state.submitError = message;
+      renderView();
+    }
+    if (reason.length < 8) return fail("Explain why this issue should be deleted (at least 8 characters).");
+    if (confirmTicket !== issue.id) return fail("Enter the exact ticket number to confirm the request.");
+    if (!state.liveMode) return fail("This preview cannot submit deletion requests.");
+    state.submitting = true;
+    state.submitError = "";
+    renderView();
+    global.Solar91PortalAPI.request("/api/issues/" + encodeURIComponent(issue.dbId) + "/deletion-request", {
+      method: "POST",
+      body: { reason: reason, confirm_ticket: confirmTicket }
+    }).then(function (result) {
+      var user = global.Solar91PortalAPI.currentUser();
+      state.deletionRequests.unshift({
+        id: result.id, action: "issue.deletion_requested", note: reason,
+        actor: user && (user.display_name || user.name || user.email) || "Assignee",
+        review_state: "Pending"
+      });
+      state.submitting = false;
+      state.submitError = "";
+      state.editDraft = null;
+      state.modalMode = "details";
+      state.modalId = issue.id;
+      state.submitNotice = "Deletion request submitted; awaiting O&M Head approval.";
+      renderView();
+    }).catch(function (error) {
+      fail(error.message || "Could not submit the deletion request.");
+    });
+  }
+
+  function reviewIssueDeletion(host, requestId, approved) {
+    if (!state.isHead || state.submitting) return;
+    var issue = state.rows.find(function (row) { return row.id === state.modalId; });
+    if (!issue) return;
+    var reasonInput = host.querySelector("[data-deletion-review-reason]");
+    var reason = reasonInput ? reasonInput.value.trim() : "";
+    if (!approved && reason.length < 3) {
+      state.deletionReviewError = "Add a reason of at least 3 characters before declining.";
+      renderDrawerOnly();
+      return;
+    }
+    state.submitting = true;
+    state.deletionReviewError = "";
+    renderDrawerOnly();
+    global.Solar91PortalAPI.request(
+      "/api/issues/" + encodeURIComponent(issue.dbId) + "/deletion-requests/" +
+        encodeURIComponent(requestId) + "/review",
+      { method: "POST", body: { approved: approved, reason: reason } }
+    ).then(function (result) {
+      state.submitting = false;
+      if (result.deleted) {
+        state.modalMode = "";
+        state.modalId = "";
+        state.deletionRequests = [];
+        load();
+        invalidateOverviewData();
+        return;
+      }
+      state.deletionRequests = state.deletionRequests.map(function (entry) {
+        return entry.id === requestId
+          ? Object.assign({}, entry, { review_state: "Rejected", review_note: reason })
+          : entry;
+      });
+      state.submitNotice = "Deletion request declined.";
+      renderView();
+    }).catch(function (error) {
+      state.submitting = false;
+      state.deletionReviewError = error.message || "Could not review the deletion request.";
+      renderDrawerOnly();
+    });
+  }
+
   function saveIssueEdit(form) {
     var api = global.Solar91PortalAPI;
     var issue = state.rows.find(function (row) { return row.dbId === form.dataset.issueEditForm; });
@@ -3501,6 +3648,10 @@
     });
     var base = "/api/issues/" + encodeURIComponent(issue.dbId);
     var nextStatus = read("status");
+    if (nextStatus === "__request_deletion__") {
+      submitIssueDeletionRequest(form, issue);
+      return;
+    }
     var mode = read("assignmentMode");
     var ownerProtected = ["Closed", "Resolved", "Pending Closure"].indexOf(issue.status) !== -1;
     if (state.isHead) {

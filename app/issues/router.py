@@ -18,7 +18,7 @@ from app.core.security import ROLE_PERMISSIONS, ensure_plant_scope, has_portfoli
 from app.issues import importer as issue_importer
 from app.issues.deadlines import deadline_settings, save_deadline_hours
 from app.issues.repository import OPEN_ISSUE_STATUSES, EQUIPMENT_PRIORITY, IssueRepository
-from app.issues.schemas import AssignmentRequest, BulkAssignRequest, CloseRequest, StepBackRequest, IssueCommentCreate, IssueCommentReview, IssueCreate, IssueDatesUpdate, IssueDeadlinesUpdate, IssueETCUpdate, IssueExportSelection, IssueOut, IssueStatusRequest, IssueStepCreate, IssueStepUpdate, IssueUpdate, IssueDeleteRequest, IssueRestoreRequest, ProgressRequest, ResolveRequest, ReopenRequest, normalize_issue_severity
+from app.issues.schemas import AssignmentRequest, BulkAssignRequest, CloseRequest, StepBackRequest, IssueCommentCreate, IssueCommentReview, IssueCreate, IssueDatesUpdate, IssueDeadlinesUpdate, IssueETCUpdate, IssueExportSelection, IssueOut, IssueStatusRequest, IssueStepCreate, IssueStepUpdate, IssueUpdate, IssueDeleteRequest, IssueDeletionRequestCreate, IssueDeletionReview, IssueRestoreRequest, ProgressRequest, ResolveRequest, ReopenRequest, normalize_issue_severity
 from app.issues.service import IssueService
 from app.photos.imaging import header_matches, optimize_photo
 from app.photos.router import _photo_settings
@@ -296,6 +296,14 @@ def list_deleted_issues(db:Annotated[Session,Depends(get_db)],user:Annotated[Use
 @router.delete("/{issue_id}", dependencies=[Depends(require_csrf)])
 def delete_issue(issue_id:UUID, data:IssueDeleteRequest, db:Annotated[Session,Depends(get_db)], user:Annotated[User,Depends(require_permission("issues.manage"))]):
     return IssueService(db).archive(issue_id,data,user)
+
+@router.post("/{issue_id}/deletion-request", dependencies=[Depends(require_csrf)])
+def request_issue_deletion(issue_id:UUID, data:IssueDeletionRequestCreate, db:Annotated[Session,Depends(get_db)], user:Annotated[User,Depends(get_current_user)]):
+    return IssueService(db).request_deletion(issue_id,data,user)
+
+@router.post("/{issue_id}/deletion-requests/{request_id}/review", dependencies=[Depends(require_csrf)])
+def review_issue_deletion(issue_id:UUID, request_id:UUID, data:IssueDeletionReview, db:Annotated[Session,Depends(get_db)], user:Annotated[User,Depends(get_current_user)]):
+    return IssueService(db).review_deletion(issue_id,request_id,data,user)
 
 @router.post("/{issue_id}/restore", response_model=IssueOut, dependencies=[Depends(require_csrf)])
 def restore_issue(issue_id:UUID, data:IssueRestoreRequest, db:Annotated[Session,Depends(get_db)], user:Annotated[User,Depends(require_permission("issues.manage"))]):

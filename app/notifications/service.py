@@ -162,7 +162,8 @@ def notify_issue_assignee_and_heads(
 _CATEGORY = {
     "issue": {"issue_created", "critical_issue", "issue_status_changed", "issue_progress",
               "issue_reopened", "issue_stepped_back", "issue_message", "issue_etc_changed",
-              "issue_closure_requested", "ticket_assigned", "ticket_reassigned", "ticket_completed",
+              "issue_closure_requested", "issue_deletion_requested", "issue_deletion_approved",
+              "issue_deletion_rejected", "ticket_assigned", "ticket_reassigned", "ticket_completed",
               "issue_unassigned"},
     "pm": {"pm_daily_plan", "pm_submitted", "pm_approved", "pm_unapproved", "pm_returned",
            "pm_overdue", "pm_permission_requested", "pm_permission_granted", "pm_permission_denied"},
@@ -174,7 +175,8 @@ _CATEGORY = {
 }
 _PRIORITY = {
     "critical": {"critical_issue", "washing_monthly_target_missed"},
-    "high": {"pm_overdue", "pm_returned", "pm_unapproved", "issue_closure_requested", "washing_overdue",
+    "high": {"pm_overdue", "pm_returned", "pm_unapproved", "issue_closure_requested",
+             "issue_deletion_requested", "washing_overdue",
              "washing_cycle_compliance_low", "task_anomaly", "ptw_pending", "issue_reopened",
              "pm_permission_requested", "issue_unassigned"},
     "normal": set(),
