@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select, func
 from app.core.models import Issue, Notification, IssueHistory, PlantResponsibility
+from app.pmplan.checklist_templates import HISTORICAL_CHECKLISTS
 from app.pmplan.tracking import CHECKLISTS, PMTrackingActivity
 from tests.conftest import login_user, seed_work_categories
 from tests.test_pm_tracking import setup_rows, engineer, submit as _submit_checklist, act, BASE
@@ -50,7 +51,8 @@ def submit(client, row, checks=None):
 
 
 def findings(row):
-    checks = [{'result': 'OK'} for _ in CHECKLISTS[row.equipment]]
+    tasks = CHECKLISTS.get(row.equipment, HISTORICAL_CHECKLISTS.get(row.equipment, []))
+    checks = [{'result': 'OK'} for _ in tasks]
     checks[0] = {'result': 'Not OK', 'note': 'Dust and debris found'}
     checks[1] = {'result': 'Not OK', 'note': 'Loose terminal observed'}
     checks[2] = {'result': 'N/A', 'note': 'Not applicable to this unit'}
@@ -277,9 +279,9 @@ def test_combined_equipment_routes_specific_check_section(client, db, monkeypatc
     assert set_rule(client, [plant], 'acdb', a).status_code == 200
     assert set_rule(client, [plant], 'aux_transformer', b).status_code == 200
     engineer(client, db, plant)
-    checks = [{'result': 'OK'} for _ in CHECKLISTS[row.equipment]]
+    checks = [{'result': 'OK'} for _ in HISTORICAL_CHECKLISTS[row.equipment]]
     for prefix in ('ACDB', 'Auxiliary Transformer'):
-        i = next(i for i, text in enumerate(CHECKLISTS[row.equipment]) if text.startswith(prefix))
+        i = next(i for i, text in enumerate(HISTORICAL_CHECKLISTS[row.equipment]) if text.startswith(prefix))
         checks[i] = {'result': 'Not OK', 'note': 'Corrective work required'}
     assert submit(client, row, checks).status_code == 200
     _act_as(db, head)

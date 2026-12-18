@@ -125,9 +125,11 @@ PM's `4 Pole + ACDB + Aux. TX` and an issue's `VCB Panel` resolve to the same re
 instead of creating a second category. Categories configured in `work_categories` that match no
 alias are added as they are, so that master table stays authoritative.
 
-- A combined PM activity maps to **each** of its sections: `4 Pole + ACDB + Aux. TX` →
-  `four_pole`, `acdb`, `aux_transformer`.
-- `GSS visit` maps to `gss` only, keeping GSS-side responsibility distinct from plant-side.
+- From 1 December 2026, `4 Pole + ACDB` maps to `four_pole` and `acdb`, while `Aux. Transformer`
+  maps to `aux_transformer`. Their issues are raised from independent activity/checklist records.
+- `GSS VCB & Kiosk` and `GSS Switchyard` each map to `gss`, keeping GSS-side responsibility
+  distinct from plant-side. Historical combined PM activities retain the same routing:
+  `4 Pole + ACDB + Aux. TX` maps to all three plant-side categories, and `GSS visit` maps to `gss`.
 
 ### Configuration
 

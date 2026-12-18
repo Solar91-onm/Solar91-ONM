@@ -7,14 +7,22 @@ from sqlalchemy import select, event
 from app.core.models import Issue, SitePhoto
 from app.photos.router import PM_CHECKPOINT_SLOTS
 from app.pmplan import tracking
-from app.pmplan.checklist_templates import CHECKLISTS, GUIDANCE, LEGACY_CHECKLISTS, guidance_for
+from app.pmplan.checklist_templates import (
+    CHECKLISTS, GUIDANCE, HISTORICAL_CHECKLISTS, LEGACY_CHECKLISTS, guidance_for,
+)
 from tests.conftest import login_user
 from tests.test_pm_tracking import setup_rows, engineer, submit, act, BASE, state, seed_pm_photos
 from tests.test_site_issue_responsibility_dialog import chromium
 
 COUNTS = {'Inverter':17, 'ACCB':24, 'IDT Transformer':25, 'VCB':22,
-          '4 Pole + ACDB + Aux. TX':51, 'Transmission line':27, 'GSS visit':49,
-          'Earth pit':1, 'Miscellaneous':4}
+          '4 Pole + ACDB':26, 'Aux. Transformer':25, 'Transmission line':27,
+          'GSS VCB & Kiosk':22, 'GSS Switchyard':27, 'Earth pit':1, 'Miscellaneous':4}
+LEGACY_SOURCES = {
+    '4 Pole + ACDB': '4 Pole + ACDB + Aux. TX',
+    'Aux. Transformer': '4 Pole + ACDB + Aux. TX',
+    'GSS VCB & Kiosk': 'GSS visit',
+    'GSS Switchyard': 'GSS visit',
+}
 RETIRED_CHECKS = {
     'Inverter': [
         'Check/visually inspect the inverter-side MC4. Ensure all MC4 connectors are properly locked. '
@@ -49,23 +57,39 @@ def test_catalogue_uses_updated_sheet_and_drops_legacy_only_items():
     assert sum(COUNTS.values()) == 220
     for equipment, tasks in CHECKLISTS.items():
         assert len(tasks) == len(set(tasks)) <= 64
-        assert set(LEGACY_CHECKLISTS[equipment]) - set(RETIRED_CHECKS.get(equipment, ())) <= set(tasks)
+        source = LEGACY_SOURCES.get(equipment, equipment)
+        source_tasks = set(LEGACY_CHECKLISTS[source])
+        if source == '4 Pole + ACDB + Aux. TX':
+            active_tasks = set(CHECKLISTS['4 Pole + ACDB']) | set(CHECKLISTS['Aux. Transformer'])
+            retired = RETIRED_CHECKS[source]
+        elif source == 'GSS visit':
+            active_tasks = set(CHECKLISTS['GSS VCB & Kiosk']) | set(CHECKLISTS['GSS Switchyard'])
+            retired = ()
+        else:
+            active_tasks = set(tasks)
+            retired = RETIRED_CHECKS.get(equipment, ())
+        assert source_tasks - set(retired) <= active_tasks
         assert set(guidance_for(equipment)) <= set(tasks)
     # ACCB has guidance for 23 of its 24 items: of its five retired checks only four carried
     # guidance ('Inspect MCBs, DPs, fuses...' never had any), and the new 24th item
     # ('Check All Mcccb on condition after Maintenance ON or OFF') has none either.
-    assert [len(guidance_for(e)) for e in COUNTS] == [17,23,22,22,46,24,49,0,0]
+    assert [len(guidance_for(e)) for e in COUNTS] == [17,23,22,22,24,22,24,22,27,0,0]
     for equipment, retired in RETIRED_CHECKS.items():
         assert set(retired) <= set(LEGACY_CHECKLISTS[equipment])
-        assert set(retired).isdisjoint(CHECKLISTS[equipment])
+        active = HISTORICAL_CHECKLISTS[equipment] if equipment in HISTORICAL_CHECKLISTS else CHECKLISTS[equipment]
+        assert set(retired).isdisjoint(active)
         assert set(retired).isdisjoint(GUIDANCE.get(equipment, {}))
         assert set(retired).isdisjoint(guidance_for(equipment))
     assert guidance_for('Inverter')['Check inverter cleanliness']['parameters'] == 'Surface and vent cleanliness'
     assert guidance_for('Inverter')['Check inverter cleanliness']['source_item'] == 1
     assert 'Check IR Values of HT nad LT Winding' not in CHECKLISTS['IDT Transformer']
     assert 'Check OTI Alarm and Trip' in CHECKLISTS['IDT Transformer']
-    assert all(t.startswith(('Four Pole — ', 'ACDB — ', 'Auxiliary Transformer — ')) for t in CHECKLISTS['4 Pole + ACDB + Aux. TX'])
-    assert all(t.startswith('GSS-side ') for t in CHECKLISTS['GSS visit'])
+    assert all(t.startswith(('Four Pole — ', 'ACDB — ')) for t in CHECKLISTS['4 Pole + ACDB'])
+    assert all(t.startswith('Auxiliary Transformer — ') for t in CHECKLISTS['Aux. Transformer'])
+    assert all(t.startswith('GSS-side VCB & Kiosk — ') for t in CHECKLISTS['GSS VCB & Kiosk'])
+    assert all(t.startswith('GSS-side Switchyard — ') for t in CHECKLISTS['GSS Switchyard'])
+    assert len(guidance_for('4 Pole + ACDB + Aux. TX')) == 46
+    assert len(guidance_for('GSS visit')) == 49
 
 
 def test_accb_mccb_post_maintenance_checkpoint_is_an_active_item_not_legacy():

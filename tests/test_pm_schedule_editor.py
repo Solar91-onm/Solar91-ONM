@@ -495,6 +495,45 @@ def test_a_this_month_move_plans_one_operation_for_that_month_only():
     assert all(op[2].month == 12 for op in ops)
 
 
+@pytest.mark.parametrize(
+    ("selected", "other"),
+    [
+        ("4 Pole + ACDB", "Aux. Transformer"),
+        ("Aux. Transformer", "4 Pole + ACDB"),
+        ("GSS VCB & Kiosk", "GSS Switchyard"),
+        ("GSS Switchyard", "GSS VCB & Kiosk"),
+    ],
+)
+def test_split_activities_reschedule_independently_in_month_and_future(selected, other):
+    december, january = date(2026, 12, 1), date(2027, 1, 1)
+    selected_key, other_key = (selected, None), (other, None)
+    rows = {}
+    for month in (december, january):
+        for key in (selected_key, other_key):
+            activity = row(equipment=key[0], equipment_id=key[0], day=5)
+            activity.scheduled_on = month.replace(day=5)
+            rows[(month, key)] = activity
+
+    month_ops, refused = ed._plan_operations(
+        [december], {selected_key: 25}, {}, rows, set(), [],
+    )
+    assert refused == []
+    assert [(op[0], op[2]) for op in month_ops] == [(selected_key, date(2026, 12, 25))]
+    assert rows[(december, other_key)].scheduled_on == date(2026, 12, 5)
+    assert rows[(january, selected_key)].scheduled_on == date(2027, 1, 5)
+
+    future_ops, refused = ed._plan_operations(
+        [december, january], {selected_key: 25}, {}, rows, set(), [],
+    )
+    assert refused == []
+    assert [(op[0], op[2]) for op in future_ops] == [
+        (selected_key, date(2026, 12, 25)),
+        (selected_key, date(2027, 1, 25)),
+    ]
+    assert rows[(december, other_key)].scheduled_on == date(2026, 12, 5)
+    assert rows[(january, other_key)].scheduled_on == date(2027, 1, 5)
+
+
 def test_rule_changes_are_built_only_for_the_recurring_scope():
     """The one line that keeps next month untouched, read from the source it governs."""
     import inspect

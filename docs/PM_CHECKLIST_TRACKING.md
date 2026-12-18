@@ -7,16 +7,23 @@
 3. For the permanent recurring workflow, use Manage PM schedule as O&M Head or Assignee after verifying the existing recurrence schema. No sample records have been inserted into your live database.
 4. Sign in as a Site Engineer assigned to one or more plants to record a checklist; Site Engineer submissions await O&M Head approval. Assignees and O&M Heads can also record eligible checklists, which are approved on submission. An O&M Head or an Assignee can grant/deny a permission request. Existing portal authentication and Site Engineer plant scope are used.
 
+For the four-activity split effective **1 December 2026**, follow [PM_ACTIVITY_SPLIT_RELEASE.md](./PM_ACTIVITY_SPLIT_RELEASE.md) and apply migration 072 only after its read-only preview, staging validation and backup. Pause PM entry and the recurrence worker during the migration. December 2026 and later generated months are converted in place; the existing combined activities before December remain historical records.
+
 ## SQL scheduling
 
-Allowed `equipment` values (exact case/spelling):
+For December 2026 and later, allowed `equipment` values include:
 
 - `Inverter`
 - `ACCB`
-- `4 Pole + ACDB + Aux. TX` (four-pole structure inspection only; use an equipment ID such as the actual four-pole structure ID)
+- `4 Pole + ACDB`
+- `Aux. Transformer`
+- `GSS VCB & Kiosk`
+- `GSS Switchyard`
 - `Transmission line`
 - `Earth pit`
 - `Miscellaneous`
+
+The historical `4 Pole + ACDB + Aux. TX` and `GSS visit` categories remain valid only for existing activities scheduled before 1 December 2026.
 
 Use your actual database values. The following is a **commented example**, not a preloaded schedule:
 
@@ -59,6 +66,7 @@ Enter one row for each physical inverter. The migration prohibits repeating the 
 - The all-plants dashboard opens a plant straight on **that plant's PM calendar**, in the month the dashboard was showing, from both the Matrix and the Cards view. The calendar carries **← Back to all plants**, which returns the dashboard with its search, filters, layout and scroll position unchanged. The plant's PM tracker is reached from the Plants tab, where its **Open PM calendar** button opens the same calendar with **← Back to plant tracker**.
 - The portfolio summary tiles are interactive filters: **Plants planned** filters the planning scope, **Scheduled** shows plants with assigned activities, and Approved / Pending approval / Overdue / Locked filter plants with a matching activity. Click a selected tile again to clear that tile's filter; the other search and filter controls continue to apply.
 - The all-plants matrix defaults to site-code alphabetical order. The portfolio's **Date** filter requests only activities scheduled for that day and shows plants with activity on that date; clicking a plant carries the selected date into its PM calendar. The date must belong to the selected **Period**; changing Period clears an incompatible date. **Compliance** filters plants by their period status: On schedule, Behind, Not started or Not planned. Clear filters resets both. The date and compliance filters do not change activity scheduling, approvals or locking.
+- Each split record is counted separately in the PM activity totals, portfolio monthly checklist counts, tracker, calendar, equipment matrix and PM summary export. Migration 072 recalculates existing generated-month ledger counts from the persisted activities.
 - The Plants-tab PM tracker shows equipment-wise progress and sequence control. Open the PM calendar to view individual activities and their checklist or approval details.
 - An activity that is not open to the signed-in user for recording can still be opened read-only: the checklist renders with a "Preview only — nothing is saved" banner, its submit button disabled, and the submit path refuses to send it. The server refuses it as well.
 - Checklist actions now also raise notifications (submission, approval, return, permission request and decision) and a daily reminder for overdue activities and the approval queue. See `docs/NOTIFICATION_CENTRE_AND_EQUIPMENT_RESPONSIBILITY.md`.
@@ -67,6 +75,6 @@ Enter one row for each physical inverter. The migration prohibits repeating the 
 
 `pytest -q tests/test_pm_tracking.py` exercises cross-plant scope, incomplete/abnormal check validation, unlock on the activity's scheduled date despite earlier unfinished work, future-activity locks and permission overrides, independent inverter approval, reasoned O&M Head approval of returned activities, return/resubmit, same-date unlock and legacy marker visibility. Browser tests cover the returned-activity approval control and the PM checklist flows. The standalone design preview is illustrative and is not a live database or an authentication system. Run the complete project test suite and verify on a staging Supabase/PostgreSQL instance before production. No live Supabase credentials were provided and no migration has been executed against your database.
 
-## December 2026 checklist catalogue v2
+## Checklist catalogue releases
 
-See `docs/PM_CHECKLIST_V3_RELEASE.md` for the current 219-check catalogue and revision details. `docs/PM_CHECKLIST_V2_RELEASE.md` is the historical v2 release record. The legacy scheduling examples earlier in this document are historical context; do not rerun existing loaders or migrations for this content update.
+See [PM_ACTIVITY_SPLIT_RELEASE.md](./PM_ACTIVITY_SPLIT_RELEASE.md) for the December 2026 split and deployment sequence. [PM_CHECKLIST_V3_RELEASE.md](./PM_CHECKLIST_V3_RELEASE.md) and [PM_CHECKLIST_V2_RELEASE.md](./PM_CHECKLIST_V2_RELEASE.md) are historical catalogue release records. The legacy scheduling examples earlier in this document are historical context; do not rerun existing loaders or migrations for this content update.

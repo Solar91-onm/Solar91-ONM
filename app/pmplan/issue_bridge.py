@@ -9,7 +9,7 @@ independently) and no network calls inside this transaction.
 from datetime import datetime, time, timedelta, timezone
 from uuid import UUID, uuid5
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.models import Issue, Plant, User, WorkCategory
@@ -35,9 +35,20 @@ def raised_tickets(db: Session, rows) -> dict[str, dict[str, str]]:
     out: dict[str, dict[str, str]] = {}
     ids = list(keys)
     for start in range(0, len(ids), 500):
-        for issue_id, ticket in db.execute(select(Issue.id, Issue.ticket_no).where(Issue.id.in_(ids[start:start + 500]))):
-            activity, item = keys[issue_id]
-            out.setdefault(activity, {})[item] = ticket
+        batch = ids[start:start + 500]
+        sources = [f"PM:{activity}:{item}" for activity, item in (keys[i] for i in batch)]
+        source_keys = {f"PM:{activity}:{item}": (activity, item) for activity, item in (keys[i] for i in batch)}
+        for issue_id, ticket, source in db.execute(select(
+                Issue.id, Issue.ticket_no, Issue.source_task).where(
+                    or_(Issue.id.in_(batch), Issue.source_task.in_(sources)))):
+            linked = keys.get(issue_id) or source_keys.get(source)
+            if linked is None:
+                continue
+            activity, item = linked
+            existing = out.setdefault(activity, {}).get(item)
+            if existing is not None and existing != ticket:
+                raise RuntimeError(f"Multiple corrective issues are linked to PM checkpoint {activity}:{item}")
+            out[activity][item] = ticket
     return out
 
 
@@ -45,11 +56,22 @@ def _equipment(activity_equipment: str, task: str) -> str:
     # Explicit section labels from the PM templates, not keyword guessing from
     # free-text observations. GSS sections share the existing GSS responsibility.
     if activity_equipment == '4 Pole + ACDB + Aux. TX':
-        return {'Four Pole': '4 Pole', 'ACDB': 'ACDB',
-                'Auxiliary Transformer': 'Aux. Transformer'}.get(task.split(' — ', 1)[0], activity_equipment)
+        return {
+            'Four Pole': '4 Pole',
+            'ACDB': 'ACDB',
+            'Auxiliary Transformer': 'Aux. Transformer',
+        }.get(task.split(' — ', 1)[0], activity_equipment)
+    if activity_equipment == '4 Pole + ACDB':
+        return {'Four Pole': '4 Pole', 'ACDB': 'ACDB'}.get(task.split(' — ', 1)[0], activity_equipment)
     if activity_equipment == 'GSS visit':
         return {'GSS-side VCB & Kiosk': 'VCB - GSS side',
                 'GSS-side Switchyard': 'Switchyard'}.get(task.split(' — ', 1)[0], activity_equipment)
+    if activity_equipment == 'Aux. Transformer':
+        return 'Aux. Transformer'
+    if activity_equipment == 'GSS VCB & Kiosk':
+        return 'VCB - GSS side'
+    if activity_equipment == 'GSS Switchyard':
+        return 'Switchyard'
     if activity_equipment == 'Miscellaneous':
         return {'Water pipe line and motor': 'Water Pipeline and Motor',
                 'Comminication system check': 'Communication System',
@@ -68,12 +90,25 @@ def create_corrective_issues(db: Session, row, plant: Plant, actor: User, now: d
     faults = [c for c in findings(row) if item_ids is None or c['id'] in item_ids]
     if not faults:
         return []
-    items = [(uuid5(_NAMESPACE, f"{row.id}:{c['id']}"), c) for c in faults]
-    existing = dict(db.execute(select(Issue.id, Issue.ticket_no).where(
-        Issue.id.in_([i for i, _ in items]))).all())
-    new_items = [(i, c) for i, c in items if i not in existing]
+    items = [(uuid5(_NAMESPACE, f"{row.id}:{c['id']}"), f"PM:{row.id}:{c['id']}", c) for c in faults]
+    expected_ids = {issue_id: source for issue_id, source, _ in items}
+    expected_sources = {source: issue_id for issue_id, source, _ in items}
+    existing = {}
+    rows = db.execute(select(Issue.id, Issue.ticket_no, Issue.source_task).where(or_(
+        Issue.id.in_(list(expected_ids)),
+        Issue.source_task.in_(list(expected_sources)),
+    )))
+    for issue_id, ticket, source in rows:
+        expected = issue_id if issue_id in expected_ids else expected_sources.get(source)
+        if expected is None:
+            continue
+        previous = existing.get(expected)
+        if previous is not None and previous[0] != issue_id:
+            raise RuntimeError(f"Multiple corrective issues are linked to PM checkpoint {row.id}:{expected}")
+        existing[expected] = (issue_id, ticket)
+    new_items = [(i, c) for i, _source, c in items if i not in existing]
     if not new_items:
-        return [{'ticket_no': existing[i], 'created': False} for i, _ in items]
+        return [{'ticket_no': existing[i][1], 'created': False} for i, _source, _ in items]
 
     # One catalogue, routing and deadline lookup for the batch. Use the actual
     # active master name where possible (e.g. VCB Panel rather than VCB).
@@ -81,7 +116,7 @@ def create_corrective_issues(db: Session, row, plant: Plant, actor: User, now: d
     def category(task):
         label = _equipment(row.equipment, task)
         exact = next((n for n in names if n.casefold() == label.casefold()), None)
-        if exact or row.equipment == 'GSS visit':
+        if exact or row.equipment in {'GSS VCB & Kiosk', 'GSS Switchyard'}:
             return exact or label
         return next((n for n in names if canonical_key(n) == canonical_key(label)), label)
     categories = {i: category(c['task']) for i, c in new_items}
@@ -140,4 +175,4 @@ def create_corrective_issues(db: Session, row, plant: Plant, actor: User, now: d
                      target_type='issue', target_id=issue.ticket_no,
                      dedupe_key=f'pm-corrective:{issue.id}')
     return [{'ticket_no': created[i][0].ticket_no, 'created': True} if i in created else
-            {'ticket_no': existing[i], 'created': False} for i, _ in items]
+            {'ticket_no': existing[i][1], 'created': False} for i, _source, _ in items]

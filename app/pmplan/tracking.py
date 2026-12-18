@@ -55,7 +55,7 @@ def _ensure_checklist_ids(db: Session, row: "PMTrackingActivity") -> None:
         # Unsubmitted row: pre-populate from the current template.
         row.checklist = [
             {"id": _checklist_item_id(row.id, task), "task": task}
-            for task in CHECKLISTS.get(row.equipment, [])
+            for task in _checklist_template(row)
         ]
     db.add(row)
     db.commit()
@@ -66,11 +66,25 @@ router = APIRouter(prefix="/tracking", tags=["PM checklist tracking"])
 # unique Monthly-ticked items from Operation & Maintenance Schedule updated.xls.
 # Descriptions are inspection scope, not live electrical work instructions.
 # ACDB has no dedicated source sheet: two shared monthly panel checks are used.
-from app.pmplan.checklist_templates import CHECKLISTS, TEMPLATE_VERSION, guidance_for
+from app.pmplan.checklist_templates import (
+    CHECKLISTS, HISTORICAL_CHECKLISTS, SPLIT_EFFECTIVE_DATE, TEMPLATE_VERSION, guidance_for,
+)
 from app.pmplan.issue_bridge import create_corrective_issues, findings, raised_tickets
-CATEGORIES =["Inverter", "ACCB", "IDT Transformer", "VCB", "4 Pole + ACDB + Aux. TX",
-              "Transmission line", "GSS visit", "Earth pit", "Miscellaneous"]
+CATEGORIES = list(CHECKLISTS)
+_SPLIT_EFFECTIVE_DATE = date.fromisoformat(SPLIT_EFFECTIVE_DATE)
 ROLES = {"Site Engineer", "Assignee", "O&M Head", "Supervisor"}
+
+
+def _checklist_template(row):
+    if row.equipment in HISTORICAL_CHECKLISTS and row.scheduled_on < _SPLIT_EFFECTIVE_DATE:
+        return HISTORICAL_CHECKLISTS[row.equipment]
+    return CHECKLISTS.get(row.equipment, [])
+
+
+def _supported_checklist_activity(row):
+    return row.equipment in CHECKLISTS or (
+        row.scheduled_on < _SPLIT_EFFECTIVE_DATE and row.equipment in HISTORICAL_CHECKLISTS
+    )
 
 
 class PMTrackingActivity(Base, TimestampMixin):
@@ -204,7 +218,7 @@ def _checks_for(row):
     if row.checklist and all(isinstance(c, dict) and isinstance(c.get("task"), str)
                              and c["task"] for c in row.checklist):
         return [c["task"] for c in row.checklist]
-    return CHECKLISTS.get(row.equipment, [])
+    return _checklist_template(row)
 
 
 RAISABLE_STATUSES = {"Pending approval", "Approved"}
@@ -256,7 +270,7 @@ def _out(row, blocker, user, today, summary=False, raised=None, pm_owner_id=None
             "can_raise_issues": status in RAISABLE_STATUSES and _may_raise_issues(user, pm_owner_id)
                                 and any(c["id"] not in raised for c in open_findings),
             "can_submit": user.role in {"Site Engineer", "Assignee", "O&M Head"} and not blocker and status in {"Scheduled", "Returned"}
-                          and row.scheduled_on <= today and row.equipment in CHECKLISTS,
+                          and row.scheduled_on <= today and _supported_checklist_activity(row),
             "can_request": user.role == "Site Engineer" and bool(blocker) and row.permission in {"None", "Denied"},
             "can_grant": user.role in {"O&M Head", "Assignee"} and bool(blocker) and (
                 row.permission == "Requested"
@@ -616,7 +630,11 @@ def tracking_month(db: Annotated[Session, Depends(get_db)], user: Annotated[User
         if first < starts:
             return False
         # Explicit SQL assignments replace the old calculated phase markers.
-        if plant_id in portal_managed or (plant_id, entry.get("planPhase")) in assigned_categories:
+        tracking_categories = entry.get("trackingCategories") or [entry.get("planPhase")]
+        tracked = [category for category in tracking_categories if category]
+        if plant_id in portal_managed or (
+            tracked and all((plant_id, category) in assigned_categories for category in tracked)
+        ):
             return False
         # Retain the nominal dates for remaining plan-only categories, not
         # artificial chained dates generated from the old uniform intervals.
@@ -649,8 +667,13 @@ def tracking_month(db: Annotated[Session, Depends(get_db)], user: Annotated[User
         for activity, row in zip(activities, rows):
             if not row.checklist:
                 templates.setdefault(row.equipment, activity.pop("checks"))
-    return json_response({"month": month, "as_of": datetime.now(timezone.utc).isoformat(), "today": _iso(today), "role": user.role, "categories": CATEGORIES,
-            "covered": list(CHECKLISTS), "plants": [{"id": str(p.id), "site_code": p.site_code,
+    displayed_categories = list(CATEGORIES)
+    covered_categories = list(CHECKLISTS)
+    if first < _SPLIT_EFFECTIVE_DATE:
+        displayed_categories.extend(HISTORICAL_CHECKLISTS)
+        covered_categories.extend(HISTORICAL_CHECKLISTS)
+    return json_response({"month": month, "as_of": datetime.now(timezone.utc).isoformat(), "today": _iso(today), "role": user.role, "categories": displayed_categories,
+            "covered": covered_categories, "plants": [{"id": str(p.id), "site_code": p.site_code,
                 "name": p.plant_name, "district": p.district or "", "supervisor": p.supervisor or "",
                 "configured": p.id in configured, "compliance": compliance_by_plant[p.id], "pm_assignee": pm_owners[p.id],
                 "last_pm_at": _iso(last_pm.get(p.id))} for p in portfolio_plants],
@@ -662,7 +685,7 @@ def tracking_month(db: Annotated[Session, Depends(get_db)], user: Annotated[User
 def checklist_guidance(equipment: str, user: Annotated[User, Depends(get_current_user)]):
     if user.role not in ROLES:
         raise HTTPException(403, "PM checklist guidance is not available to your role")
-    if equipment not in CHECKLISTS:
+    if equipment not in CHECKLISTS and equipment not in HISTORICAL_CHECKLISTS:
         raise HTTPException(404, "Checklist equipment not found")
     return {"version": TEMPLATE_VERSION, "equipment": equipment, "items": guidance_for(equipment)}
 
@@ -725,7 +748,7 @@ def bulk_grant_options(db: Annotated[Session, Depends(get_db)],
     today = business_today()
     for row in rows:
         blocker = _blocker(row, first_open.get(row.plant_id), today)
-        if (row.equipment in CHECKLISTS and row.status in {"Scheduled", "Returned"}
+        if (_supported_checklist_activity(row) and row.status in {"Scheduled", "Returned"}
                 and row.permission in {"None", "Denied", "Requested"} and blocker):
             activities.append({
                 "id": str(row.id), "plant_id": str(row.plant_id), "equipment": row.equipment,
@@ -783,7 +806,7 @@ def bulk_grant(payload: BulkGrantRequest, db: Annotated[Session, Depends(get_db)
     for row in rows:
         blocker = _blocker(row, first_open.get(row.plant_id), today)
         caps = _out(row, blocker, user, today)
-        if row.equipment not in CHECKLISTS or not caps["can_grant"]:
+        if not _supported_checklist_activity(row) or not caps["can_grant"]:
             raise HTTPException(409, f"{row.equipment_id} is no longer a blocked activity eligible for authorization. Refresh and retry.")
 
     now = datetime.now(timezone.utc)
@@ -824,7 +847,7 @@ def tracking_action(activity_id: uuid.UUID, payload: TrackingAction,
         raise HTTPException(404, "Plant not available")
     row = db.scalar(select(PMTrackingActivity).where(PMTrackingActivity.id == activity_id,
         PMTrackingActivity.plant_id == target_plant).with_for_update().execution_options(populate_existing=True))
-    if row is None or row.equipment not in CHECKLISTS:
+    if row is None or not _supported_checklist_activity(row):
         raise HTTPException(404, "Checklist activity not available")
     first, last = _bounds(row.scheduled_on.strftime("%Y-%m"))
     first_open = _first_open_by_plant(_rows(db, [target_plant], first, last)).get(target_plant)

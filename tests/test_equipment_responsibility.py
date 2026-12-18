@@ -77,7 +77,12 @@ def test_module_specific_names_resolve_to_one_canonical_category():
     assert canonical_key("Earth pit") == canonical_key("Earthing") == "earthing"
     assert canonical_key("GSS visit") == canonical_key("Switchyard") == "gss"
     assert canonical_key("washing") == canonical_key("Module Cleaning") == "washing"
-    # A combined PM activity belongs to each of its sections' equipment.
+    # Split PM activities retain the responsibility of their own sections.
+    assert pm_keys("4 Pole + ACDB") == ["four_pole", "acdb"]
+    assert pm_keys("Aux. Transformer") == ["aux_transformer"]
+    assert pm_keys("GSS VCB & Kiosk") == ["gss"]
+    assert pm_keys("GSS Switchyard") == ["gss"]
+    # Historical combined PM activities retain their previous routing.
     assert pm_keys("4 Pole + ACDB + Aux. TX") == ["four_pole", "acdb", "aux_transformer"]
     assert pm_keys("GSS visit") == ["gss"], "GSS side stays its own responsibility"
     # Something the portal does not know yet still gets a stable key, not a crash.

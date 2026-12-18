@@ -10,9 +10,9 @@
     const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit"}).formatToParts(new Date()).map(x => [x.type, x.value]));
     return p.year + "-" + p.month;
   };
-  const short = {"Inverter":"Inverter","ACCB":"ACCB","IDT Transformer":"IDT","VCB":"VCB","4 Pole + ACDB + Aux. TX":"4 Pole + ACDB + Aux","Transmission line":"TX line","GSS visit":"GSS","Earth pit":"Earth pit","Miscellaneous":"Misc."};
+  const short = {"Inverter":"Inverter","ACCB":"ACCB","IDT Transformer":"IDT","VCB":"VCB","4 Pole + ACDB":"4 Pole + ACDB","Aux. Transformer":"Aux. Transformer","Transmission line":"TX line","GSS VCB & Kiosk":"GSS VCB & Kiosk","GSS Switchyard":"GSS Switchyard","Earth pit":"Earth pit","Miscellaneous":"Misc."};
   // The short code shown under each equipment column's name in the matrix header.
-  const shortCode = {"Inverter":"INV","ACCB":"AC","IDT Transformer":"IDT","VCB":"VCB","4 Pole + ACDB + Aux. TX":"4P","Transmission line":"TX","GSS visit":"GSS","Earth pit":"EP","Miscellaneous":"MISC"};
+  const shortCode = {"Inverter":"INV","ACCB":"AC","IDT Transformer":"IDT","VCB":"VCB","4 Pole + ACDB":"4P/AC","Aux. Transformer":"AT","Transmission line":"TX","GSS VCB & Kiosk":"GSS/VCB","GSS Switchyard":"GSS/SY","Earth pit":"EP","Miscellaneous":"MISC"};
   const statuses = ["Approved","Pending approval","Overdue","Returned","Locked","Due today","Scheduled","Permission requested","Permission granted","Permission denied","Not assigned","Existing work order"];
   const tones = {"Approved":"green","Pending approval":"amber","Overdue":"red","Returned":"orange","Locked":"purple","Due today":"today-tone","Scheduled":"blue","Not assigned":"neutral","Existing work order":"neutral","Existing completed":"green","Existing plan":"neutral"};
   const statusTone = a => tones[a.label] || "neutral";
@@ -56,9 +56,10 @@
 
   const pct = s => s.total?Math.round(s.approved/s.total*100):null;
   const matches = (a,s) => (!s.equipment||a.equipment===s.equipment) && (!s.status||(s.status==="Overdue"?a.late||a.label==="Overdue":s.status==="Locked"?!!a.blocker||a.label==="Locked":s.status.startsWith("Permission ")?a.permission?.toLowerCase()===s.status.slice(11):a.label===s.status)) && (!s.day||a.date===s.day) && (!s.query||[a.equipment,a.equipment_id,a.label,a.date,a.reference].join(" ").toLowerCase().includes(s.query.toLowerCase()));
-  function category(a) {
+  function category(a, month) {
     const v=String(a.planPhase||a.equipmentType||a.title||"");
-    const map={"ACCB Panel":"ACCB","VCB Panel":"VCB","Transformer":"IDT Transformer","Earthing":"Earth pit","4 Pole":"4 Pole + ACDB + Aux. TX","Aux. Transformer":"4 Pole + ACDB + Aux. TX","ACDB":"4 Pole + ACDB + Aux. TX","Aux. Transformer + ACDB":"4 Pole + ACDB + Aux. TX"};
+    if(month<"2026-12"&&v==="GSS visit")return v;
+    const map={"ACCB Panel":"ACCB","VCB Panel":"VCB","Transformer":"IDT Transformer","Earthing":"Earth pit","4 Pole":"4 Pole + ACDB","ACDB":"4 Pole + ACDB","Aux. Transformer + ACDB":"Aux. Transformer","VCB - GSS side":"GSS VCB & Kiosk","4 Pole - GSS side":"GSS VCB & Kiosk","Switchyard":"GSS Switchyard","GSS visit":"GSS VCB & Kiosk"};
     return map[v]||v;
   }
   function enrich(s) {
@@ -68,7 +69,7 @@
       checks:a.checks||s.data.templates?.[a.equipment]||[],
       equipment_id:a.equipment==="4 Pole + ACDB + Aux. TX"&&a.equipment_id==="4 Pole — structure inspection"?"4 Pole + ACDB + Aux. TX — plant visit":a.equipment_id}));
     s.legacy=s.data.legacy.map(a=>{
-      const p=byCode.get(a.plantSiteCode), equipment=category(a), marker=a.source==="cycle_plan";
+      const p=byCode.get(a.plantSiteCode), equipment=category(a,s.month), marker=a.source==="cycle_plan";
       return {id:"legacy:"+a.id,plant_id:p?.id,equipment,equipment_id:marker?(a.title+(a.cyclePlanState==="chained"?" · runs":"")):a.title,date:a.date,
         label:marker?(s.data.covered.includes(equipment)?"Not assigned":"Existing plan"):a.status==="Completed"?"Existing completed":a.status==="Overdue"?"Overdue":"Existing work order",
         status:a.status,late:!marker&&a.status==="Overdue",source:marker?"plan":"legacy",reference:a.reference,raw:a};
@@ -337,7 +338,10 @@
     global.Solar91PhotoEvidence?.watch(body);
   }
   async function loadGallery(node,a,reset=false){if(!node.isConnected)return;let g=node._pmGallery;if(reset||!g)g=node._pmGallery={items:[],cursor:null,loading:false,error:''};if(g.loading)return;g.loading=true;g.error='';galleryRender(node,a);try{const result=await api().request('/api/photos?link=pm&link_id='+encodeURIComponent(a.id)+'&window=all&meta=false&limit=24'+(g.cursor?'&cursor='+encodeURIComponent(g.cursor):''));if(node._pmGallery!==g||!node.isConnected)return;const seen=new Set(g.items.map(p=>p.id));g.items.push(...(result.items||[]).filter(p=>!seen.has(p.id)));g.cursor=result.has_more?result.next_cursor:null;}catch(err){g.error=err?.message||'Photos could not be loaded.';}finally{g.loading=false;if(node._pmGallery===g&&node.isConnected)galleryRender(node,a);}}
-  function pmPhotoDeleteButton(photo,activity){return photo.canDelete?`<button type="button" class="s91pm-btn s91pm-outline" data-pmx-delete-photo="${e(photo.id)}" data-activity-id="${e(activity.id)}">Remove photo</button>`:'';}
+  // A photo already assigned to a checkpoint of this PM record is saved evidence: no Remove button.
+  // Only photos not yet assigned (same test the "General PM Evidence" list uses) can be removed.
+  function pmPhotoLinked(photo,activity){const id=photo?.checklistItemId;if(!id)return false;return (activity?.checklist||[]).some(c=>c?.id===id)||(activity?.checklistItemIds||[]).includes(id);}
+  function pmPhotoDeleteButton(photo,activity){return photo.canDelete&&!pmPhotoLinked(photo,activity)?`<button type="button" class="s91pm-btn s91pm-outline" data-pmx-delete-photo="${e(photo.id)}" data-activity-id="${e(activity.id)}">Remove photo</button>`:'';}
   function recordedPhotoCards(items,checkpoint,a){return `<div class="s91pm-inline-photos">${items.map(p=>`<figure><button type="button" data-pmx-recorded-photo="${e(p.id)}" aria-label="Open ${e(p.phase||'General evidence')} photo"><img data-photo-src="${e(p.thumbnailUrl)}" alt="${e(p.phase||'General evidence')} photo" loading="lazy"></button><figcaption><b>${e(p.phase==='before'?'Before':p.phase==='after'?'After':'General evidence')}</b>${photoContext(a,checkpoint)}<small>Uploaded: ${e(p.uploader||'Unknown')}${p.uploadedAt?' · '+e(stamp(p.uploadedAt)||dlabel(p.uploadedAt)):''}</small>${p.originalPurgedAt?'<small>Thumbnail retained</small>':''}${pmPhotoDeleteButton(p,a)}</figcaption></figure>`).join('')}</div>`;}
   function recordedUnassignedPhotoCards(items,a,allowAssign){
     if(!allowAssign)return recordedPhotoCards(items,null,a);
@@ -398,12 +402,12 @@
     if(a.blocker) h+=`<div class="s91pm-callout"><b>Earlier activity is unfinished</b><p>${e(a.blocker.equipment_id)} · ${dlabel(a.blocker.date)}. ${s.data?.role==='O&M Head'?'Use Manage PM schedule to authorize selected activities without changing their dates or approving the earlier activity.':'Approval or specific permission is required before recording this activity.'}</p></div>`;
     if(a.permission_reason)h+=`<div class="s91pm-note"><b>Permission ${e(a.permission.toLowerCase())}</b><p>${e(a.permission_reason)}</p><small>${e(a.requested_name||'')} · ${dlabel(a.requested_at)}</small>${a.authorisation_note?`<p>${e(a.authorisation_note)}</p><small>${e(a.authorised_name||'')} · ${dlabel(a.authorised_at)}</small>`:''}</div>`;
     if(a.review_note)h+=`<div class="s91pm-note"><b>Review note</b><p>${e(a.review_note)}</p><small>${e(a.reviewed_name||'')} · ${dlabel(a.reviewed_at)}</small></div>`;
-    if(a.equipment==='GSS visit')h+='<div class="s91pm-note"><b>GSS side only</b><p>Record authorised inspections or verified utility-maintenance records. Do not operate utility-owned equipment without authorisation.</p></div>';
+    if(a.equipment==='GSS VCB & Kiosk'||a.equipment==='GSS Switchyard')h+='<div class="s91pm-note"><b>GSS side only</b><p>Record authorised inspections or verified utility-maintenance records. Do not operate utility-owned equipment without authorisation.</p></div>';
     const raised=a.raised_issues||{};
     if(a.checklist?.some(c=>c.result))h+=recordedChecklistSummary(a)+`${a.remarks?`<p><b>Remarks:</b> ${e(a.remarks)}</p>`:''}`;
     h+=(a.checklist?.some(c=>c.result)?"":gallery(a))+raiseSection(a,raised);
     if(a.can_capture_rectification){const faults=(a.checklist||[]).filter(c=>c.result==='Not OK'&&phaseComplete(a,c.id,'before'));if(faults.length)h+=`<form data-pmx-rectification><h3>Rectification evidence</h3><p>Capture After photos only after rectification; they do not change the inspection result.</p>${faults.map(c=>`<div class="s91pm-note"><b>${e(c.task)}</b><div class="s91pm-photo-phase"><strong>After photos</strong><div class="s91pm-check-photos">${PM_SLOT_LIST.map(slot=>{const photo=pointSlot(a,c.id,'after',slot);return `<div class="s91pm-photo-slot"><small>${photo?'Captured':'Awaiting rectification'}</small><button type="button" class="s91pm-btn" data-pmx-photo-btn data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(c.id)}" data-phase="after" data-slot="${slot}" aria-label="${photo?'View':'Add'} after photo ${slot}">${photo?'View':'Add'} ${slot}</button>${photo?.photo_id?`<button type="button" class="s91pm-btn s91pm-outline" data-pmx-retake data-activity-id="${e(a.id)}" data-plant-id="${e(a.plant_id)}" data-item-id="${e(c.id)}" data-phase="after" data-slot="${slot}">Retake After ${slot}</button>`:''}</div>`;}).join('')}</div></div></div>`).join('')}</form>`;}
-    if(a.equipment.startsWith('4 Pole'))h+='<p class="s91pm-foot">Four Pole, shared ACDB panel checks and Auxiliary Transformer. Each section must be reviewed.</p>';
+    if(a.equipment==='4 Pole + ACDB')h+='<p class="s91pm-foot">Four Pole structure and ACDB panel checks.</p>';
     // Record PM only, and only for somebody who may actually record it. Recorded checklists are
     // available through "View checklist & photos".
     if(a.can_submit)h+=btn("Record PM","record","",true);
@@ -567,7 +571,7 @@
     // Gallery/file upload is additive and role-gated: only an Assignee gets it, so a Site
     // Engineer keeps exactly the existing camera-only capture experience.
     const canPick=s.data?.role==='Assignee';
-    const checks=a.checks.map((c,i)=>{const prev=a.checklist?.find(x=>x.task===c)||{};const parts=c.split(" — ");const group=parts.length>1?parts[0]:"";const label=group?parts.slice(1).join(" — "):c;const heading=group&&group!==section?`<h3 class="s91pm-check-group">${e(group)}</h3>`:"";section=group;return `${heading}<fieldset data-pmx-check data-result="${e(prev.result||'pending')}"><legend>${i+1}. ${e(label)}</legend><select name="result${i}" required aria-label="Result ${i+1}">${option("","Select result",prev.result||"")}${['OK','Not OK'].map(x=>option(x,x,prev.result||"")).join('')}</select><textarea rows="2" maxlength="2000" name="note${i}" placeholder="Observation (required unless OK)" aria-label="Observation ${i+1}">${e(prev.note||'')}</textarea>${inspectionExtras(a,c,i,prev)}${checkpointButtons(a,i,preview,canPick)}</fieldset>`;}).join('');
+    const checks=a.checks.map((c,i)=>{const prev=a.checklist?.find(x=>x.task===c)||{};const parts=c.split(" — ");const group=parts.length>1?parts[0]:"";const label=group?parts.slice(1).join(" — "):c;const heading=group&&group!==section?`<h3 class="s91pm-check-group">${e(group)}</h3>`:"";section=group;return `${heading}<fieldset data-pmx-check data-result="${e(prev.result||'pending')}"><legend>${i+1}. ${e(label)}</legend><select name="result${i}" required aria-label="Result ${i+1}">${option("","Select result",prev.result||"")}${['OK','Not OK','N/A'].map(x=>option(x,x,prev.result||"")).join('')}</select><textarea rows="2" maxlength="2000" name="note${i}" placeholder="Observation (required unless OK)" aria-label="Observation ${i+1}">${e(prev.note||'')}</textarea>${inspectionExtras(a,c,i,prev)}${checkpointButtons(a,i,preview,canPick)}</fieldset>`;}).join('');
     const photosUnfinished=s.photoBusy||s.photoPending?.has(a.id)||s.photoDrafts?.get(a.id)?.length;
     return `<form class="s91pm-modal-form" data-pmx-submit-form${preview?' data-pmx-preview':' data-draft="pm-checklist:'+e(a.id)+'"'}><div class="s91pm-modal-body">${preview?`<div class="s91pm-callout"><b>Preview only — nothing is saved</b><p>This checklist is not open to you for recording${a.date>s.data.today?' until '+dlabel(a.date):''}. You can read and walk through it; no entry is created and no approval is requested.</p></div>`:''}<div class="s91pm-note"><b>Safety and applicability</b><p>Use approved OEM limits, authorised personnel and applicable isolation/permit-to-work procedures. Leave incomplete or deferred work unsubmitted. Not OK results are sent to the plant's PM Assignee, who reviews this record and raises the site issues; OK raises none.</p></div><div class="s91pm-check-progress" data-pmx-check-progress role="status"><strong>0 / ${a.checks.length} checkpoints completed</strong><progress max="${a.checks.length||1}" value="0"></progress><small></small></div>${preview?"":'<p class="s91pm-photo-progress" data-pmx-photo-progress role="status"></p>'}${preview?"":gallery(a)}<label>Inspection date<input name="inspected_on" type="date" min="${e(a.date)}" max="${e(s.data.today)}" value="${e(a.inspected_on||s.data.today)}" required></label>${preview?`<section class="s91pm-results" data-pmx-recorded-photos="${e(a.id)}"><div data-pmx-photo-status role="status">Loading saved photographs…</div>${checks}<section data-pmx-general-evidence></section></section>`:checks}<label>General remarks<textarea name="reason" maxlength="4000" rows="3">${e(a.remarks||'')}</textarea></label></div><footer class="s91pm-modal-foot"><div class="s91pm-wrap">${preview?"":`<button class="s91pm-btn s91pm-primary" type="submit"${preview?' disabled title="Preview only: this activity is not open to you for recording"':!requiredPhotosComplete(a)||photosUnfinished?' disabled title="Capture all required checkpoint photos before submitting"':''}>${submitLabel}</button>`}${btn(preview?"Close preview":"Cancel","cancel-record")}</div><p class="s91pm-foot">${preview?'Preview only: the entry is not stored and no approval is requested.':autoApproval?'This record is approved on submission. Your identity and submission time are captured automatically. Photos upload separately; wait for confirmation and complete every required checkpoint photo set before submitting.':'Site Engineer submissions await O&M Head or the plant PM Assignee approval. Your identity and submission time are captured automatically. Photos upload separately; complete every required checkpoint photo set before submitting.'}</p></footer></form>`;
   }
@@ -762,11 +766,13 @@
     }
     function syncBulkControls(){
       const count=d.querySelector('[data-ed-bulk-count]');
+      const visible=[...d.querySelectorAll('[data-ed-bulk-row]')].filter(row=>!row.hidden).length;
       if(count){
-        const visible=[...d.querySelectorAll('[data-ed-bulk-row]')].filter(row=>!row.hidden).length;
         const eligible=bulkRows.filter(activity=>activity.blocker&&['Scheduled','Returned'].includes(activity.status)&&activity.permission!=='Granted').length;
         count.textContent=`${visible} shown · ${eligible} eligible activities · ${bulkSelected.size} selected`;
       }
+      const selectShown=d.querySelector('[data-ed="bulk-select-shown"]');
+      if(selectShown){selectShown.disabled=working||!visible;selectShown.textContent=`Select all ${visible} shown`;}
       const limit=d.querySelector('[data-ed-bulk-limit]');
       if(limit)limit.hidden=bulkSelected.size<=200;
       const button=d.querySelector('[data-ed="bulk-grant"]');
@@ -869,7 +875,7 @@
       if(action==='bulk-clear-selection'){if(working)return;bulkSelected.clear();bulkMessage='';draw();return;}
       if(action!=='bulk-grant')return;
       if(working)return;
-      const activityIds=Array.from(bulkSelected),reason=bulkReason.trim();
+      const activityIds=bulkCandidates().filter(activity=>bulkSelected.has(activity.id)).map(activity=>activity.id),reason=bulkReason.trim();
       if(!activityIds.length||activityIds.length>200||!reason)return;
       working=true;bulkError='';bulkMessage='';draw();
       try{

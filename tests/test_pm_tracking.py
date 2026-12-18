@@ -256,7 +256,9 @@ def test_unassigned_marker_and_future_activity(client,db,monkeypatch):
     assert not state(client)['EARTH-01']['can_submit']
     assert len(CHECKLISTS['VCB']) == 22 and len(CHECKLISTS['IDT Transformer']) == 25
     assert 'Weather Station & UPS' not in CHECKLISTS and 'Fire & Safety' not in CHECKLISTS
-    assert len(CHECKLISTS['4 Pole + ACDB + Aux. TX'])==51
+    assert [len(CHECKLISTS[name]) for name in (
+        '4 Pole + ACDB', 'Aux. Transformer', 'GSS VCB & Kiosk', 'GSS Switchyard'
+    )] == [26,25,22,27]
 
 
 def test_head_bulk_grant_is_atomic_and_scoped_to_selected_activities(client,db,monkeypatch):
@@ -396,18 +398,58 @@ def test_recurring_plan_start_and_explicit_dates(client, db, monkeypatch):
     assert any(a.get("planPhase")=="IDT Transformer" and a["date"]=="2026-12-17" for a in dec["legacy"])
 
 
-def test_new_equipment_and_large_combined_checklist(client, db, monkeypatch):
+def test_cycle_plan_split_categories_are_effective_only_from_december(client, db):
+    from app.portal.service import _cycle_plan_calendar
+
+    plant = Plant(site_code="ABH01", plant_name="ABHANERI", status="active")
+    db.add(plant); db.flush()
+    db.add(PMCyclePlan(plant_id=plant.id, phases=[
+        {
+            "phase": "4 Pole + ACDB + Aux. TX", "area": "Plant side",
+            "categories": ["4 Pole + ACDB + Aux. TX"], "tracking_categories": ["4 Pole + ACDB", "Aux. Transformer"],
+            "start_day": 1, "days": 1, "step_days": 1,
+        },
+        {
+            "phase": "GSS visit", "area": "GSS",
+            "categories": ["GSS visit"], "tracking_categories": ["GSS VCB & Kiosk", "GSS Switchyard"],
+            "start_day": 2, "days": 1, "step_days": 1,
+        },
+    ]))
+    db.commit()
+    user = engineer(client, db, plant)
+    codes = {plant.id: plant.site_code}
+    names = {plant.id: plant.plant_name}
+
+    november = _cycle_plan_calendar(
+        db, user, [plant.id], date(2026, 11, 1), date(2026, 11, 30), codes, names, 100,
+    )
+    assert {entry["planPhase"] for entry in november} == {
+        "4 Pole + ACDB + Aux. TX", "GSS visit",
+    }
+
+    december = _cycle_plan_calendar(
+        db, user, [plant.id], date(2026, 12, 1), date(2026, 12, 31), codes, names, 100,
+    )
+    assert {entry["planPhase"] for entry in december} == {
+        "4 Pole + ACDB", "Aux. Transformer", "GSS VCB & Kiosk", "GSS Switchyard",
+    }
+
+
+def test_split_equipment_and_historical_combined_checklist(client, db, monkeypatch):
+    from app.pmplan.checklist_templates import HISTORICAL_CHECKLISTS
     from app.pmplan.tracking import CATEGORIES
     assert set(CATEGORIES) == set(CHECKLISTS)
-    combined=CHECKLISTS['4 Pole + ACDB + Aux. TX']
-    assert [c.removeprefix('Auxiliary Transformer — ') for c in combined if c.startswith('Auxiliary Transformer — ')] == CHECKLISTS['IDT Transformer']
-    assert len(combined)==51 and len(CHECKLISTS['GSS visit'])==49
-    assert all(c.startswith('GSS-side ') for c in CHECKLISTS['GSS visit'])
+    combined=HISTORICAL_CHECKLISTS['4 Pole + ACDB + Aux. TX']
+    assert len(CHECKLISTS['4 Pole + ACDB']) == 26
+    assert len(CHECKLISTS['Aux. Transformer']) == 25
+    assert len(CHECKLISTS['GSS VCB & Kiosk']) == 22
+    assert len(CHECKLISTS['GSS Switchyard']) == 27
+    assert len(combined)==51 and len(HISTORICAL_CHECKLISTS['GSS visit'])==49
     monkeypatch.setattr('app.pmplan.tracking.business_today', lambda: date(2026,11,25))
     plant=Plant(site_code='ABH01',plant_name='ABHANERI',status='active'); db.add(plant); db.flush()
     row=PMTrackingActivity(plant_id=plant.id,equipment='4 Pole + ACDB + Aux. TX',equipment_id='4 Pole — structure inspection',scheduled_on=date(2026,11,1))
     db.add(row); db.commit(); engineer(client,db,plant)
-    seed_pm_photos(db, row)
+    seed_pm_photos(db, row, combined)
     assert len(state(client)[row.equipment_id]['checks'])==51
     data=[{'result':'OK'} for _ in combined]; data[-1]={'result':'N/A'}
     assert submit(client,row,data).status_code==422

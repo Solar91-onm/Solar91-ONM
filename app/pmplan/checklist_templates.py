@@ -1,12 +1,12 @@
-"""Version 3 of monthly inspection templates (updated PM check sheet).
+"""Version 4 of monthly inspection templates (updated PM check sheet).
 
 Workbook guidance is reference material, not approved operating limits or permission
 for electrical work. Existing task strings are stable identifiers for evidence and
 corrective issues. The updated check sheet is authoritative; legacy-only items have been
-dropped from active templates. Combined visits remain single activities.
+dropped from active templates. Section-prefixed activities are separate checklist records.
 """
 
-TEMPLATE_VERSION = "2026-12-v3"
+TEMPLATE_VERSION = "2026-12-v4"
 
 LEGACY_CHECKLISTS = {'Inverter': ['Check inverter cleanliness',
               'Check tourqing of AC Termination',
@@ -378,6 +378,44 @@ CHECKLISTS = {'Inverter': ['Check inverter cleanliness',
                    'Comminication system check- System online monitoring',
                    'WMS calibration checked- Check data as per Ambient Condition',
                    'Water Drainage System Check- Check for leakage']}
+
+_ACTIVITY_SPLITS = {
+    '4 Pole + ACDB + Aux. TX': {
+        'Four Pole': '4 Pole + ACDB',
+        'ACDB': '4 Pole + ACDB',
+        'Auxiliary Transformer': 'Aux. Transformer',
+    },
+    'GSS visit': {
+        'GSS-side VCB & Kiosk': 'GSS VCB & Kiosk',
+        'GSS-side Switchyard': 'GSS Switchyard',
+    },
+}
+
+
+def _split_current_checklists(checklists):
+    split = {}
+    for equipment, tasks in checklists.items():
+        prefixes = _ACTIVITY_SPLITS.get(equipment)
+        if prefixes is None:
+            split[equipment] = tasks
+            continue
+        groups = {name: [] for name in dict.fromkeys(prefixes.values())}
+        for task in tasks:
+            prefix, separator, _ = task.partition(' — ')
+            activity = prefixes.get(prefix)
+            if not separator or activity is None:
+                raise ValueError(f'No activity mapping for checklist task: {task}')
+            groups[activity].append(task)
+        split.update(groups)
+    return split
+
+
+SPLIT_EFFECTIVE_DATE = '2026-12-01'
+HISTORICAL_CHECKLISTS = {
+    equipment: CHECKLISTS[equipment]
+    for equipment in ('4 Pole + ACDB + Aux. TX', 'GSS visit')
+}
+CHECKLISTS = _split_current_checklists(CHECKLISTS)
 
 GUIDANCE = {'Inverter': {'Check inverter cleanliness': {'description': 'Check inverter cleanliness',
                                              'parameters': 'Surface and vent cleanliness',
@@ -3164,8 +3202,16 @@ def guidance_for(equipment: str) -> dict:
     """Return one equipment group only; do not embed it in monthly portfolio payloads."""
     if equipment == "4 Pole + ACDB + Aux. TX":
         groups = [("Four Pole", "Four Pole"), ("Auxiliary Transformer", "IDT Transformer")]
+    elif equipment == "4 Pole + ACDB":
+        groups = [("Four Pole", "Four Pole")]
+    elif equipment == "Aux. Transformer":
+        groups = [("Auxiliary Transformer", "IDT Transformer")]
     elif equipment == "GSS visit":
         groups = [("GSS-side VCB & Kiosk", "VCB"), ("GSS-side Switchyard", "GSS-side Switchyard")]
+    elif equipment == "GSS VCB & Kiosk":
+        groups = [("GSS-side VCB & Kiosk", "VCB")]
+    elif equipment == "GSS Switchyard":
+        groups = [("GSS-side Switchyard", "GSS-side Switchyard")]
     else:
         return GUIDANCE.get(equipment, {})
     return {prefix + " — " + task: item for prefix, source in groups for task, item in GUIDANCE[source].items()}

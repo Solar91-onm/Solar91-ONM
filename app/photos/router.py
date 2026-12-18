@@ -1654,8 +1654,9 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
     # what the ceiling is for: a replacement passes, a further photograph does not.
     checkpoint_ceiling = MAX_CHECKPOINT_PHOTOS
     if pm_tracking_activity:
-        from app.pmplan.tracking import (CHECKLISTS,
-            _checks_for, _checklist_item_id, _bounds, _blocker)
+        from app.pmplan.tracking import (
+            _checks_for, _checklist_item_id, _bounds, _blocker, _supported_checklist_activity,
+        )
         from app.core.timeutil import business_today
 
         def validate_pm_activity(activity_row):
@@ -1679,7 +1680,7 @@ def create_photos(db: Annotated[Session, Depends(get_db)], user: Annotated[User,
                              and activity_row.status in {"Pending approval", "Approved"}
                              and user.role in {"Assignee", "O&M Head"})
             if not rectification and not supplementary and (activity_row.status not in {"Scheduled", "Returned"} or activity_row.scheduled_on > today
-                    or activity_row.equipment not in CHECKLISTS or
+                    or not _supported_checklist_activity(activity_row) or
                     _blocker(activity_row, first_open, today)):
                 raise HTTPException(409, "PM activity is not open for recording")
             if checklist_item_id:

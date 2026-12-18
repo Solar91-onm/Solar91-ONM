@@ -1655,6 +1655,8 @@ def _cycle_plan_calendar(
         .where(PMCyclePlan.plant_id.in_(plant_ids))
         .order_by(PMCyclePlan.plant_id)
     )
+    from app.pmplan.recurrence import START_MONTH
+
     entries: list[dict[str, Any]] = []
     for row in plans:
         if not row.phases:
@@ -1677,37 +1679,42 @@ def _cycle_plan_calendar(
                 )
                 if nominal_date > last and scheduled_date > last:
                     continue
-                activity_id = f"{row.id}:{phase_index}:{work_day}"
-                base = {
-                    "planActivityId": activity_id,
-                    "planPhase": phase["phase"],
-                    "categories": list(equipment),
-                    "equipmentType": phase["phase"],
-                    "frequency": "Monthly cycle",
-                    "title": phase["phase"],
-                    "taskName": phase["phase"],
-                    "status": "Planned",
-                    "reference": "Cycle plan",
-                    "plantSiteCode": codes.get(row.plant_id),
-                    "plantName": names.get(row.plant_id),
-                    "plannedDate": nominal_date.isoformat(),
-                    "scheduledDate": scheduled_date.isoformat(),
-                    "source": "cycle_plan",
-                }
-                if first <= nominal_date <= last:
-                    entries.append({
-                        **base,
-                        "id": activity_id + ":planned",
-                        "date": nominal_date.isoformat(),
-                        "cyclePlanState": "planned",
-                    })
-                if scheduled_date != nominal_date and first <= scheduled_date <= last:
-                    entries.append({
-                        **base,
-                        "id": activity_id + ":chained",
-                        "date": scheduled_date.isoformat(),
-                        "cyclePlanState": "chained",
-                    })
+                tracking_categories = (
+                    phase.get("tracking_categories") if first >= START_MONTH else None
+                ) or [phase["phase"]]
+                for category_index, tracking_category in enumerate(tracking_categories):
+                    activity_id = f"{row.id}:{phase_index}:{work_day}:{category_index}"
+                    base = {
+                        "planActivityId": activity_id,
+                        "planPhase": tracking_category,
+                        "trackingCategories": [tracking_category],
+                        "categories": list(equipment),
+                        "equipmentType": tracking_category,
+                        "frequency": "Monthly cycle",
+                        "title": tracking_category,
+                        "taskName": tracking_category,
+                        "status": "Planned",
+                        "reference": "Cycle plan",
+                        "plantSiteCode": codes.get(row.plant_id),
+                        "plantName": names.get(row.plant_id),
+                        "plannedDate": nominal_date.isoformat(),
+                        "scheduledDate": scheduled_date.isoformat(),
+                        "source": "cycle_plan",
+                    }
+                    if first <= nominal_date <= last:
+                        entries.append({
+                            **base,
+                            "id": activity_id + ":planned",
+                            "date": nominal_date.isoformat(),
+                            "cyclePlanState": "planned",
+                        })
+                    if scheduled_date != nominal_date and first <= scheduled_date <= last:
+                        entries.append({
+                            **base,
+                            "id": activity_id + ":chained",
+                            "date": scheduled_date.isoformat(),
+                            "cyclePlanState": "chained",
+                        })
     return sorted(
         entries,
         key=lambda event: (

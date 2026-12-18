@@ -304,7 +304,7 @@ def test_recorded_checklist_opens_overlay_and_legacy_photos_can_be_assigned(chro
 
 
 @pytest.mark.parametrize("tagged", [False, True], ids=["untagged", "tagged"])
-def test_assignee_can_remove_their_supplementary_photo_from_the_recorded_pm_view(chromium, tagged):
+def test_recorded_pm_view_lets_only_an_untagged_photo_be_removed(chromium, tagged):
     page = chromium.new_page(viewport={"width": 430, "height": 900})
     page.set_default_timeout(5000)
     try:
@@ -343,6 +343,11 @@ def test_assignee_can_remove_their_supplementary_photo_from_the_recorded_pm_view
                       "{siteCode:'P1',calendar:true,initialMonth:'2026-12',eventId:'a1'})")
         page.get_by_role("button", name="View checklist & photos (1)").click()
         dialog = page.get_by_role("dialog", name="INV 1 · Recorded checklist")
+        if tagged:
+            # Once a photo is assigned to a checkpoint it is saved evidence: no Remove button.
+            dialog.locator('[data-pmx-recorded-photo="supplement-1"]').wait_for()
+            assert dialog.locator('[data-pmx-delete-photo]').count() == 0
+            return
         photo = dialog.locator('[data-pmx-delete-photo="supplement-1"]')
         photo.wait_for()
         page.on("dialog", lambda browser_dialog: browser_dialog.accept())

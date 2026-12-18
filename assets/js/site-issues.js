@@ -892,7 +892,7 @@
   }
 
   function pmSourceBadge(issue) {
-    return issue.sourceTask ? '<span class="ep-issues__pm-source" title="Raised from Preventive Maintenance">From PM</span>' : '';
+    return issue.sourceTask ? '<span class="ep-issues__pm-source" title="Raised from Preventive Maintenance">Preventive Maintenance</span>' : '';
   }
 
   function renderIssueRow(issue, labels) {

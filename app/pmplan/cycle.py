@@ -156,6 +156,9 @@ def resolve_cycle(phases: list[dict[str, Any]], derived_days: dict[str, int] | N
         start_day = int(p["start_day"])
         phase = {"area": str(p.get("area") or "Plant side"), "phase": str(p["phase"]),
                  "equipment_types": categories, "start_day": start_day, "days": days, "step_days": step}
+        tracking_categories = p.get("tracking_categories")
+        if tracking_categories:
+            phase["tracking_categories"] = [str(category) for category in tracking_categories]
         phase["end_day"] = start_day + _span(phase) - 1
         out.append(phase)
     return out

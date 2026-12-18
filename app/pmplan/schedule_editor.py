@@ -30,19 +30,25 @@ DB = Annotated[Session, Depends(get_db)]
 Actor = Annotated[User, Depends(get_current_user)]
 SINGLE = tuple(k for k in CHECKLISTS if k != "Inverter")
 LABELS = {k: k + " — plant visit" for k in SINGLE}
-LABELS["GSS visit"] = "GSS visit — GSS side"
-LABELS["4 Pole + ACDB + Aux. TX"] = "4 Pole — structure inspection"
+LABELS["GSS VCB & Kiosk"] = "GSS VCB & Kiosk — GSS side"
+LABELS["GSS Switchyard"] = "GSS Switchyard — GSS side"
 ALIASES = {
     "Inverter": ["inverter"], "ACCB": ["accb", "accb panel"],
     "IDT Transformer": ["idt", "idt transformer", "transformer"], "VCB": ["vcb", "vcb panel"],
-    "GSS visit": ["gss visit", "vcb - gss side", "4 pole - gss side", "switchyard"],
-    "4 Pole + ACDB + Aux. TX": ["4 pole", "4 pole + acdb + aux. tx", "acdb", "aux. transformer", "auxiliary transformer", "aux. transformer + acdb"],
+    "GSS VCB & Kiosk": ["gss vcb & kiosk", "gss visit", "vcb - gss side", "4 pole - gss side"],
+    "GSS Switchyard": ["gss switchyard", "gss visit", "switchyard"],
+    "4 Pole + ACDB": ["4 pole + acdb", "4 pole + acdb + aux. tx", "4 pole", "acdb"],
+    "Aux. Transformer": ["aux. transformer", "auxiliary transformer", "aux. transformer + acdb",
+                         "4 pole + acdb + aux. tx"],
     "Transmission line": ["transmission line"], "Earth pit": ["earthing", "earth pit"], "Miscellaneous": ["miscellaneous"],
 }
-PHASE_CATEGORIES = {"Inverter": ["Inverter"], "ACCB": ["ACCB Panel"], "IDT Transformer": ["Transformer"],
-    "VCB": ["VCB Panel"], "GSS visit": ["VCB - GSS side", "4 Pole - GSS side", "Switchyard"],
-    "4 Pole + ACDB + Aux. TX": ["4 Pole", "ACDB", "Aux. Transformer"], "Transmission line": ["Transmission line"],
-    "Earth pit": ["Earthing"], "Miscellaneous": ["Miscellaneous"]}
+PHASE_CATEGORIES = {
+    "Inverter": ["Inverter"], "ACCB": ["ACCB Panel"], "IDT Transformer": ["Transformer"],
+    "VCB": ["VCB Panel"], "GSS VCB & Kiosk": ["VCB - GSS side", "4 Pole - GSS side"],
+    "GSS Switchyard": ["Switchyard"], "4 Pole + ACDB": ["4 Pole", "ACDB"],
+    "Aux. Transformer": ["Aux. Transformer"], "Transmission line": ["Transmission line"],
+    "Earth pit": ["Earthing"], "Miscellaneous": ["Miscellaneous"],
+}
 
 
 class Change(BaseModel):
@@ -313,7 +319,7 @@ def _prepare(db, plant, payload, lock=False):
         if db.scalar(select(OMTask.id).where(OMTask.plant_id == plant.id).limit(1)):
             _fail("Plant already has legacy PM work orders; reconcile history before creation")
         if any(day is None for day in changes.values()) or set(k[0] for k in changes) != set(CHECKLISTS):
-            _fail("Creation requires every inverter and all eight single-visit equipment types", 422)
+            _fail("Creation requires every inverter and all ten single-visit equipment types", 422)
         _validate_inverters(changes, count)
     else:
         if not rules:
@@ -391,13 +397,34 @@ def _sync_legacy_marker(db, plant, rules, user):
     plan.updated_by = user.id
     # Preserve phase data for unrelated legacy equipment, but remove stale covered phases.
     # Legacy cycle engine cannot accurately represent grouped/irregular inverter days.
-    phases = [p for p in (plan.phases or []) if p.get("phase") not in CHECKLISTS]
+    managed_phase_names = set(CHECKLISTS) | {"4 Pole + ACDB + Aux. TX", "GSS visit"}
+    phases = [p for p in (plan.phases or [])
+              if p.get("phase") not in managed_phase_names and not p.get("tracking_categories")]
+    inverter_days = [r["day_no"] for k, r in rules.items() if k[0] == "Inverter"]
+    if inverter_days:
+        phases.append({"phase": "Inverter", "area": "Plant side", "categories": ["Inverter"],
+            "tracking_categories": ["Inverter"], "start_day": min(inverter_days), "days": None,
+            "step_days": 1, "days_list": inverter_days})
+    by_day = {}
     for equipment in CHECKLISTS:
-        days = [r["day_no"] for k, r in rules.items() if k[0] == equipment]
-        if days:
-            phases.append({"phase": equipment, "area": "GSS side" if equipment == "GSS visit" else "Plant side",
-                "categories": PHASE_CATEGORIES[equipment], "start_day": min(days), "days": None if equipment == "Inverter" else 1,
-                "step_days": 1, **({"days_list": days} if equipment == "Inverter" else {})})
+        if equipment == "Inverter":
+            continue
+        rule = rules.get((equipment, None))
+        if rule is not None:
+            by_day.setdefault(rule["day_no"], []).append(equipment)
+    for day, equipment_types in by_day.items():
+        legacy_categories = list(dict.fromkeys(
+            category for equipment in equipment_types for category in PHASE_CATEGORIES[equipment]
+        ))
+        phases.append({
+            "phase": " + ".join(equipment_types),
+            "area": "GSS side" if all(equipment.startswith("GSS ") for equipment in equipment_types) else "Plant side",
+            "categories": legacy_categories,
+            "tracking_categories": equipment_types,
+            "start_day": day,
+            "days": 1,
+            "step_days": 1,
+        })
     plan.phases = sorted(phases, key=lambda p: p["start_day"])
 
 

@@ -8,6 +8,7 @@ never executed when the file is opened.
 from __future__ import annotations
 
 import io
+from datetime import date
 
 from fastapi import HTTPException
 from openpyxl import Workbook
@@ -171,6 +172,7 @@ def export_tracking_summary_bytes(db, user, month: str, *, assigned_plants: bool
     import re as _re
     from openpyxl import Workbook as _WB
     from openpyxl.styles import PatternFill as _PF, Font as _Font, Alignment as _Align
+    from app.pmplan.checklist_templates import HISTORICAL_CHECKLISTS, SPLIT_EFFECTIVE_DATE
     from app.pmplan.tracking import CATEGORIES, _bounds, _rows, _blocker, _out
     from app.core.models import PMCyclePlan
     from app.core.timeutil import business_today
@@ -202,6 +204,9 @@ def export_tracking_summary_bytes(db, user, month: str, *, assigned_plants: bool
             woc_months[plan.plant_id] = marker.group(1)
 
     first, last = _bounds(month)
+    eq_cols = list(CATEGORIES)
+    if first < date.fromisoformat(SPLIT_EFFECTIVE_DATE):
+        eq_cols.extend(HISTORICAL_CHECKLISTS)
     rows = _rows(db, ids, first, last, summary=True)
     today = business_today()
 
@@ -303,7 +308,6 @@ def export_tracking_summary_bytes(db, user, month: str, *, assigned_plants: bool
 
     # Sheet 2: Equipment Matrix
     s2 = workbook.create_sheet("Equipment Matrix")
-    eq_cols = CATEGORIES
     hdrs2 = ["Site code"] + list(eq_cols)
     s2.append(hdrs2)
     for cell in s2[1]:
