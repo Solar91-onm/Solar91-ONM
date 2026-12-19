@@ -448,9 +448,11 @@
       if (!ignoreStatus && !state.columnFilters.status && state.statusFilter !== "All" &&
           (state.statusFilter === "Active"
             ? statusGroup(issue.status) === "Solved"
-            : state.statusFilter === "Pending Closure"
-              ? issue.status !== "Pending Closure"
-              : statusGroup(issue.status) !== state.statusFilter)) return false;
+            : state.statusFilter === "Closed"
+              ? statusGroup(issue.status) !== "Solved"
+              : state.statusFilter === "Pending Closure"
+                ? issue.status !== "Pending Closure"
+                : statusGroup(issue.status) !== state.statusFilter)) return false;
       var term = state.search.trim().toLowerCase();
       if (!term) return true;
       return [
@@ -504,10 +506,11 @@
     return state.statusCounts;
   }
 
-  function totalForStatus(totals, status) {
+  function totalForStatus(totals, status, includeResolvedClosed) {
     var sum = 0;
     Object.keys(totals).forEach(function (key) {
-      var matches = status === "All" ? true
+      var matches = includeResolvedClosed ? statusGroup(key) === "Solved"
+        : status === "All" ? true
         : status === "Active" ? statusGroup(key) !== "Solved"
         : status === "Pending Closure" ? key === "Pending Closure"
         : Object.prototype.hasOwnProperty.call(totals, status) ? key === status
@@ -682,7 +685,7 @@
             plantOptions() + '</select></label>') +
         '<label class="ep-issues__select"><span class="ep-issues__sr-only">Sort issues</span><select data-issue-filter="sort">' +
           '<option value="priority">Default order</option><option value="recent">Recently reported</option><option value="oldest">Oldest first</option>' +
-          '<option value="all">All issues (including closed)</option></select></label>' +
+          '<option value="closed">All closed issues</option></select></label>' +
       '</div>' + activeFilterSummary() + '</section>';
   }
 
@@ -981,6 +984,10 @@
   function statusChoicesFor(status) {
     var choices = [status].concat(STATUS_FLOW[status] || []);
     if (STEPS_BEFORE_RESOLVE[status] !== undefined) choices.push("Resolved");
+    if (state.isAssignee &&
+        ["Open", "Assigned", "Acknowledged", "In Progress", "Pending Vendor", "Pending Parts/Vendor"].indexOf(status) !== -1) {
+      choices.push("__request_closure__");
+    }
     // Sending a ticket back to Open is a reset, which only the O&M Head may do.
     if (state.isHead && status !== "Open") choices.push("Open");
     if (state.isAssignee && status !== "Closed") choices.push("__request_deletion__");
@@ -1091,6 +1098,7 @@
             return '<option value="' + escape(choice) + '"' +
               (status === choice ? " selected" : "") + ">" +
               (choice === "__request_deletion__" ? "Request deletion (O&amp;M Head approval)" :
+                choice === "__request_closure__" ? "Request closure without resolving (O&amp;M Head approval)" :
                 escape(choice) + (choice === issue.status ? " (no change)" : "")) + "</option>";
           }).join("") +
         '</select></label>' +
@@ -1104,6 +1112,15 @@
               escape(value("deletionReason", "")) + '</textarea></label>' +
           '<label class="ep-issues__wizard-field">Confirm ticket number: ' + escape(issue.id) +
             '<input name="confirmTicket" value="' + escape(value("confirmTicket", "")) + '" /></label>' +
+          '</fieldset>'
+        : "") +
+      (state.isAssignee
+        ? '<fieldset class="ep-issues__wizard-field ep-issues__edit-resolution" data-issue-closure-request' +
+          (status === "__request_closure__" ? "" : " hidden") + '><legend>Request closure without resolving</legend>' +
+          '<small>The issue will remain open until an O&amp;M Head approves or sends it back.</small>' +
+          '<label class="ep-issues__wizard-field">Reason' +
+            '<textarea name="closureRemark" rows="2" maxlength="2000">' +
+              escape(value("closureRemark", "")) + '</textarea></label>' +
           '</fieldset>'
         : "") +
       '<label class="ep-issues__wizard-field">Issue details' +
@@ -1305,6 +1322,7 @@
     var status = statusTone(issue.status);
     var request = issue.closure && issue.closure.closure_request || {};
     var pendingClosure = issue.status === "Pending Closure";
+    var closureReturnStatus = request.status_from || "In Progress";
     var actions = "";
     if (pendingClosure && canConfirmClosure()) {
       actions = '<div class="ep-issues__drawer-actions">' +
@@ -1315,7 +1333,8 @@
           '<input type="text" maxlength="1000" data-closure-reject-remark value="' +
             escape(state.closureRejectRemark) + '" /></label>' +
           '<button type="button" class="ep-issues__button" data-issue-action="reject-closure"' +
-            (state.submitting ? " disabled" : "") + '>Send back to In Progress</button></div>';
+            ' data-closure-return-status="' + escape(closureReturnStatus) + '"' +
+            (state.submitting ? " disabled" : "") + '>Send back to ' + escape(closureReturnStatus) + '</button></div>';
     } else if (pendingClosure) {
       actions = '<p class="ep-issues__drawer-note">Awaiting O&amp;M Head confirmation.</p>';
     } else if (canCloseIssue(issue)) {
@@ -2070,6 +2089,7 @@
         statusGroup(issue.status) !== "Solved";
     }).length;
     var statusView = String(state.columnFilters.status || state.statusFilter);
+    var showingAllClosed = !state.columnFilters.status && state.statusFilter === "Closed";
     var issueHeading = statusView === "Active" ? "Open Issues:"
       : statusView === "All" ? "Issues:" : escape(statusView) + " Issues:";
     var content = "";
@@ -2089,12 +2109,13 @@
     } else {
       content = '<section class="ep-issues__results"><div class="ep-issues__section-head">' +
             '<h2>' + issueHeading + ' <span>' +
-              (headingTotals ? totalForStatus(headingTotals, statusView) : rows.length) +
+              (headingTotals ? totalForStatus(headingTotals, statusView, showingAllClosed) : rows.length) +
             '</span></h2>' +
             '<span>' + rows.length + ' visible · ' + (statusView === "All" ? "All statuses"
               : statusView === "Active" ? "Open + in progress"
               : escape(statusView)) +
-            (state.issueDateStart || state.issueDateEnd
+            (showingAllClosed ? " · Closed + resolved"
+              : state.issueDateStart || state.issueDateEnd
               ? " · Occurred " + escape(state.issueDateStart || "any date") +
                 " to " + escape(state.issueDateEnd || "any date")
               : "") +
@@ -2143,7 +2164,8 @@
     // Thumbnails load as they come into view, never all at once with the page.
     if (photoEvidence()) photoEvidence().watch(host);
     var sort = host.querySelector('[data-issue-filter="sort"]');
-    if (sort) sort.value = state.statusFilter === "All" ? "all" : (state.sort || "priority");
+    if (sort) sort.value = state.statusFilter === "All" ? "all"
+      : state.statusFilter === "Closed" ? "closed" : (state.sort || "priority");
   }
 
   function load() {
@@ -2252,6 +2274,7 @@
     var selectedStatus = String(state.columnFilters.status || "");
     if (selectedStatus) url += "&status=" + encodeURIComponent(selectedStatus);
     else if (state.statusFilter === "Active") url += "&status=open";
+    else if (state.statusFilter === "Closed") url += "&status=closed";
     if (state.issueDateStart) {
       url += "&occurred_from=" + encodeURIComponent(state.issueDateStart + "T00:00:00Z");
     }
@@ -2562,6 +2585,8 @@
         if (resolution) resolution.hidden = event.target.value !== "Resolved";
         var deletionRequest = statusForm && statusForm.querySelector("[data-issue-deletion-request]");
         if (deletionRequest) deletionRequest.hidden = event.target.value !== "__request_deletion__";
+        var closureRequest = statusForm && statusForm.querySelector("[data-issue-closure-request]");
+        if (closureRequest) closureRequest.hidden = event.target.value !== "__request_closure__";
         return;
       }
       // Edit form: a new Equipment changes which sub-problems apply, so refill
@@ -2641,9 +2666,13 @@
       var filter = event.target.dataset.issueFilter;
       if (filter === "plant") { state.plantFilter = event.target.value; state.selectedIssuePlantCode = ""; }
       else if (filter === "sort") {
-        var wasShowingAll = state.statusFilter === "All";
+        var previousStatusFilter = state.statusFilter;
         if (event.target.value === "all") {
           state.statusFilter = "All";
+          delete state.columnFilters.status;
+          state.sort = "priority";
+        } else if (event.target.value === "closed") {
+          state.statusFilter = "Closed";
           delete state.columnFilters.status;
           state.sort = "priority";
         } else {
@@ -2651,7 +2680,7 @@
           state.sort = event.target.value;
         }
         state.columnSort = {key:"", dir:"asc"};
-        if (wasShowingAll !== (state.statusFilter === "All")) {
+        if (previousStatusFilter !== state.statusFilter) {
           load();
           return;
         }
@@ -2971,7 +3000,7 @@
         return;
       }
       if (action === "reject-closure") {
-        transitionPendingClosure("In Progress");
+        transitionPendingClosure(actionButton.dataset.closureReturnStatus || "In Progress");
         return;
       }
       if (action === "retry-photo-list") { state.photoError = ""; delete state.issuePhotos[state.modalId]; loadIssuePhotos(state.modalId); return; }
@@ -3210,6 +3239,7 @@
     state.closeError = "";
     state.closeDraft = null;
     state.closureRejectRemark = "";
+    state.editDraft = null;
     state.modalMode = "details";
     state.modalId = saved.id;
     state.submitNotice = successMessage;
@@ -3260,8 +3290,8 @@
       renderView();
       return;
     }
-    var note = nextStatus === "In Progress" ? state.closureRejectRemark.trim() : null;
-    if (nextStatus === "In Progress" && !note) {
+    var note = nextStatus === "Closed" ? null : state.closureRejectRemark.trim();
+    if (nextStatus !== "Closed" && !note) {
       state.closeError = "Add a remark before sending this issue back.";
       renderView();
       var remark = active.host.querySelector("[data-closure-reject-remark]");
@@ -3276,7 +3306,7 @@
       body: { status: nextStatus, note: note }
     }).then(function (updated) {
       applyCloseWorkflowResult(updated, nextStatus === "Closed"
-        ? "Closure confirmed." : "Issue sent back to In Progress.");
+        ? "Closure confirmed." : "Issue sent back to " + nextStatus + ".");
     }).catch(function (error) {
       state.submitting = false;
       state.closeError = error.message || "Could not update the closure request.";
@@ -3289,7 +3319,7 @@
     if (!form) return;
     var draft = { id: form.dataset.issueEditForm };
     ["equipment", "subpart", "supplierMaker", "serialNo", "unitCount", "assignedTo", "assignmentMode", "status",
-      "fixedOn", "resolutionRemark", "problem", "closeNote", "deletionReason", "confirmTicket"]
+      "fixedOn", "resolutionRemark", "problem", "closeNote", "deletionReason", "confirmTicket", "closureRemark"]
       .forEach(function (name) {
         var control = form.elements[name];
         if (control) draft[name] = control.value;
@@ -3650,6 +3680,23 @@
     var nextStatus = read("status");
     if (nextStatus === "__request_deletion__") {
       submitIssueDeletionRequest(form, issue);
+      return;
+    }
+    if (nextStatus === "__request_closure__") {
+      var closureRemark = read("closureRemark");
+      if (!closureRemark) return fail("Add a reason before requesting closure.");
+      if (state.submitting) return;
+      state.submitting = true;
+      renderView();
+      api.request(base + "/close", {
+        method: "POST",
+        body: { resolved: false, remark: closureRemark }
+      }).then(function (updated) {
+        applyCloseWorkflowResult(updated, "Closure request sent to the O&M Head.");
+      }).catch(function (error) {
+        state.submitting = false;
+        fail(error.message || "Could not request closure.");
+      });
       return;
     }
     var mode = read("assignmentMode");

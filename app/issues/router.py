@@ -617,7 +617,7 @@ def transition_issue_status(issue_id:UUID, data:IssueStatusRequest, db:Annotated
     status = data.status.strip()
     if status=="Pending Parts/Vendor":
         status="Pending Vendor"
-    allowed_statuses = {"Acknowledged","In Progress","Pending Vendor","Pending Parts/Vendor","Closed"}
+    allowed_statuses = {"Open","Assigned","Acknowledged","In Progress","Pending Vendor","Pending Parts/Vendor","Closed"}
     if status not in allowed_statuses:
         raise HTTPException(422, "Unsupported issue status")
     _require_issue_workflow_scope(db,user,issue_id)

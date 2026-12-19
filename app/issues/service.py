@@ -614,18 +614,21 @@ class IssueService:
         row=self.repo.by_id(issue_id,for_update=True)
         if not row: raise HTTPException(404,"Issue not found")
         transitions = {
-            "Open": {"Assigned", "Acknowledged"},
-            "Assigned": {"Acknowledged"},
-            "Acknowledged": {"In Progress"},
+            "Open": {"Assigned", "Acknowledged", "Pending Closure"},
+            "Assigned": {"Acknowledged", "Pending Closure"},
+            "Acknowledged": {"In Progress", "Pending Closure"},
             "In Progress": {"Pending Vendor", "Pending Parts/Vendor", "Pending Closure", "Resolved"},
             "Pending Vendor": {"In Progress", "Pending Closure", "Resolved"},
             "Pending Parts/Vendor": {"In Progress", "Pending Closure", "Resolved"},
-            "Pending Closure": {"Closed", "In Progress"},
+            "Pending Closure": {"Closed", "Open", "Assigned", "Acknowledged", "In Progress",
+                                "Pending Vendor", "Pending Parts/Vendor"},
         }
         if row.status == "Pending Closure" and user.role != "O&M Head":
             raise HTTPException(403, "Only the O&M Head can confirm or reject a closure request")
-        if row.status == "Pending Closure" and next_status == "In Progress" and not (note or "").strip():
-            raise HTTPException(422, "Add a remark when sending this issue back to In Progress")
+        if row.status == "Pending Closure" and next_status != "Closed" and not (note or "").strip():
+            raise HTTPException(422, "Add a remark when sending this issue back")
+        if row.status != "Pending Closure" and next_status in {"Open", "Assigned"}:
+            raise HTTPException(409, "Use the issue assignment or reset action to change this status")
         if next_status not in transitions.get(row.status, set()):
             raise HTTPException(409, f"Cannot move an issue from {row.status} to {next_status}")
         if next_status == "Closed" and (row.status != "Pending Closure" or user.role != "O&M Head"):
@@ -716,7 +719,7 @@ class IssueService:
             action = "issue.closure_requested"
         elif before == "Pending Closure" and next_status == "Closed":
             action = "issue.closure_confirmed"
-        elif before == "Pending Closure" and next_status == "In Progress":
+        elif before == "Pending Closure":
             action = "issue.closure_rejected"
         else:
             action = "issue.status_changed"
@@ -1073,8 +1076,9 @@ class IssueService:
                     resolve=ResolveRequest(note=remark, remark=remark),
                 )
             if user.role == "Assignee":
-                if row.status not in {"In Progress", "Pending Vendor", "Pending Parts/Vendor"}:
-                    raise HTTPException(409, "Only an in-progress issue can be sent for closure approval")
+                if row.status not in {"Open", "Assigned", "Acknowledged", "In Progress",
+                                      "Pending Vendor", "Pending Parts/Vendor"}:
+                    raise HTTPException(409, "Only an open issue can be sent for closure approval")
                 before = row.status
                 now = datetime.now(timezone.utc)
                 closure = dict(row.closure or {})
@@ -1082,6 +1086,7 @@ class IssueService:
                     "remark": remark,
                     "requested_by": user.display_name,
                     "requested_at": now.isoformat(),
+                    "status_from": row.status,
                 }
                 row.closure = closure
                 row.status = "Pending Closure"

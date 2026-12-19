@@ -75,6 +75,8 @@ class IssueRepository:
         if plant_id: stmt = stmt.where(Issue.plant_id == plant_id)
         if status == "open":
             stmt = stmt.where(Issue.status.in_(OPEN_ISSUE_STATUSES))
+        elif status == "closed":
+            stmt = stmt.where(Issue.status.in_(("Resolved", "Closed")))
         elif status:
             stmt = stmt.where(Issue.status == status)
         if severity: stmt = stmt.where(Issue.severity.in_(SEVERITY_STORED_AS.get(severity, (severity,))))

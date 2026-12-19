@@ -88,6 +88,25 @@ def test_assignee_requests_closure_then_head_can_reject_with_a_remark(client, db
     assert rejection.note == "The investigation is not complete yet."
 
 
+def test_assignee_can_request_unresolved_closure_before_work_starts(client, db):
+    head, assignee, _, issue = _issue_in_progress(client, db, "CLOSE08", started=False)
+    _set_user(db, assignee.id)
+
+    requested = client.post(f"/api/issues/{issue['id']}/close", json={
+        "resolved": False, "remark": "Raised by mistake; please review.",
+    })
+    assert requested.status_code == 200, requested.text
+    assert requested.json()["status"] == "Pending Closure"
+    assert requested.json()["closure"]["closure_request"]["status_from"] == "Assigned"
+
+    _set_user(db, head.id)
+    rejected = client.post(f"/api/issues/{issue['id']}/status", json={
+        "status": "Assigned", "note": "The ticket is valid; continue the normal workflow.",
+    })
+    assert rejected.status_code == 200, rejected.text
+    assert rejected.json()["status"] == "Assigned"
+
+
 def test_pending_closure_can_only_be_confirmed_by_an_om_head(client, db):
     head, assignee, _, issue = _issue_in_progress(client, db, "CLOSE02")
     _set_user(db, assignee.id)

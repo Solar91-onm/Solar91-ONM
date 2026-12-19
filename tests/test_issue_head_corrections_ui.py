@@ -15,7 +15,7 @@ def test_issue_editor_and_personal_register(chromium,role,width):
           window.Solar91PortalFormat={escape:v=>String(v==null?'':v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')};
           const user={id:'a',name:'Owner A',role}; const day=new Date().toISOString();
           const tickets=[{id:'i1',ticket_no:'ISS-0001',plant_id:'p',vertical:'Other',subcategory:'Other',description:'Camera bad',assigned_to:'a',assignee_text:'Owner A',status:'Assigned',created_at:day,occurred_at:day},{id:'i2',ticket_no:'ISS-0002',plant_id:'p',vertical:'Other',description:'Other owner',assigned_to:'b',assignee_text:'Owner B',status:'Assigned',created_at:day,occurred_at:day},{id:'i3',ticket_no:'ISS-0003',plant_id:'p',vertical:'Other',description:'Closed ticket',assigned_to:'a',assignee_text:'Owner A',status:'Closed',created_at:day,occurred_at:day}];
-          window.calls=[];window.refreshes=[];window.Solar91PortalOverview={refreshInverterHealth:()=>{refreshes.push('inverter');return Promise.resolve()},refreshStringHealth:()=>{refreshes.push('string');return Promise.resolve()}};window.Solar91PortalAPI={currentUser:()=>user,session:()=>Promise.resolve({user}),plants:()=>Promise.resolve([{dbId:'p',siteCode:'COR01',plantName:'Plant'}]),isPortalRoute:()=>true,request:(url,opts)=>{calls.push([url,opts||null]);if(url.startsWith('/api/issues/status-counts'))return Promise.resolve({total:tickets.length,open:tickets.length,byStatus:{}});if(url==='/api/categories')return Promise.resolve({categories:[{name:'Other',sub_problems:['Other']},{name:'CCTV',sub_problems:['No video']}]});if(url==='/api/issues/assignees')return Promise.resolve([{id:'a',name:'Owner A'},{id:'b',name:'Owner B'}]);if(url.startsWith('/api/issues?'))return Promise.resolve((url.includes('mine=true')?tickets.filter(t=>t.assigned_to==='a'):tickets).filter(t=>!url.includes('status=open')||t.status!=='Closed'));if(url==='/api/issues/i1' && opts.method==='PATCH'){Object.assign(tickets[0],opts.body,{assigned_to:'b',assignee_text:'Owner B'});return Promise.resolve(tickets[0]);}if(url==='/api/issues/i1/deletion-request' && opts.method==='POST')return Promise.resolve({id:'dr1',ticket_no:'ISS-0001',review_state:'Pending'});if(url==='/api/issues/i1/activity')return Promise.resolve([{id:'dr1',action:'issue.deletion_requested',note:'Accidentally entered',actor:'Owner A',review_state:'Pending'}]);if(url.startsWith('/api/photos'))return Promise.resolve([]);return Promise.reject(new Error(url));}};
+          window.calls=[];window.refreshes=[];window.Solar91PortalOverview={refreshInverterHealth:()=>{refreshes.push('inverter');return Promise.resolve()},refreshStringHealth:()=>{refreshes.push('string');return Promise.resolve()}};window.Solar91PortalAPI={currentUser:()=>user,session:()=>Promise.resolve({user}),plants:()=>Promise.resolve([{dbId:'p',siteCode:'COR01',plantName:'Plant'}]),isPortalRoute:()=>true,request:(url,opts)=>{calls.push([url,opts||null]);if(url.startsWith('/api/issues/status-counts'))return Promise.resolve({total:tickets.length,open:tickets.length,byStatus:{}});if(url==='/api/categories')return Promise.resolve({categories:[{name:'Other',sub_problems:['Other']},{name:'CCTV',sub_problems:['No video']}]});if(url==='/api/issues/assignees')return Promise.resolve([{id:'a',name:'Owner A'},{id:'b',name:'Owner B'}]);if(url.startsWith('/api/issues?')){const params=new URLSearchParams(url.split('?')[1]);let rows=params.get('mine')==='true'?tickets.filter(t=>t.assigned_to==='a'):tickets;const status=params.get('status');if(status==='open')rows=rows.filter(t=>t.status!=='Closed'&&t.status!=='Resolved');if(status==='closed')rows=rows.filter(t=>t.status==='Closed'||t.status==='Resolved');return Promise.resolve(rows);}if(url==='/api/issues/i1' && opts.method==='PATCH'){Object.assign(tickets[0],opts.body,{assigned_to:'b',assignee_text:'Owner B'});return Promise.resolve(tickets[0]);}if(url==='/api/issues/i1/deletion-request' && opts.method==='POST')return Promise.resolve({id:'dr1',ticket_no:'ISS-0001',review_state:'Pending'});if(url==='/api/issues/i1/activity')return Promise.resolve([{id:'dr1',action:'issue.deletion_requested',note:'Accidentally entered',actor:'Owner A',review_state:'Pending'}]);if(url.startsWith('/api/photos'))return Promise.resolve([]);return Promise.reject(new Error(url));}};
         }''',role)
         for name in ('tokens.css','site-issues.css'): page.add_style_tag(path=str(root/'assets/css'/name))
         # The edit drawer renders the evidence control from photo-evidence.js, which the portal
@@ -30,7 +30,7 @@ def test_issue_editor_and_personal_register(chromium,role,width):
             page.locator('[data-issue-owner-view]').select_option('all')
             page.locator('[data-issue-open="ISS-0002"]').wait_for(timeout=5000)
             assert page.locator('[data-issue-open="ISS-0003"]').count()==0
-            page.locator('[data-issue-filter="sort"]').select_option('all')
+            page.locator('[data-issue-filter="sort"]').select_option('closed')
             page.locator('[data-issue-open="ISS-0003"]').wait_for(timeout=5000)
             page.locator('[data-issue-filter="sort"]').select_option('priority')
             page.wait_for_function("!document.querySelector('[data-issue-open=\"ISS-0003\"]')")
@@ -83,5 +83,50 @@ def test_issue_editor_and_personal_register(chromium,role,width):
             page.locator('[data-issue-action=approve-deletion]').wait_for(timeout=5000)
             assert page.locator('[data-issue-action=reject-deletion]').count()==1
         assert not errors,errors
+    finally:
+        page.close()
+
+
+def test_assignee_can_request_unresolved_closure_from_edit_status(chromium):
+    page=chromium.new_page(viewport={'width':390,'height':844})
+    try:
+        page.set_content('<main id="host"></main>')
+        page.evaluate('''() => {
+          window.Solar91PortalFormat={escape:v=>String(v==null?'':v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')};
+          const user={id:'a',name:'Owner A',role:'Assignee'};
+          const ticket={id:'i1',ticket_no:'ISS-0001',plant_id:'p',vertical:'Inverter',subcategory:'Other',
+            description:'Unresolved fault',assigned_to:'a',assignee_text:'Owner A',status:'Assigned',
+            created_at:new Date().toISOString(),occurred_at:new Date().toISOString()};
+          window.calls=[];
+          window.Solar91PortalAPI={currentUser:()=>user,session:()=>Promise.resolve({user}),
+            plants:()=>Promise.resolve([{dbId:'p',siteCode:'COR01',plantName:'Plant'}]),isPortalRoute:()=>true,
+            request:(url,opts)=>{calls.push([url,opts||null]);
+              if(url.startsWith('/api/issues/status-counts'))return Promise.resolve({total:1,open:1,byStatus:{'In Progress':1}});
+              if(url==='/api/categories')return Promise.resolve({categories:[]});
+              if(url.startsWith('/api/issues?'))return Promise.resolve([ticket]);
+              if(url==='/api/issues/i1/close'&&opts.method==='POST'){
+                ticket.status='Pending Closure';
+                ticket.closure={closure_request:{remark:opts.body.remark,requested_by:'Owner A'}};
+                return Promise.resolve(ticket);
+              }
+              if(url.startsWith('/api/photos'))return Promise.resolve([]);
+              return Promise.reject(new Error(url));
+            }};
+        }''')
+        for name in ('tokens.css','site-issues.css'): page.add_style_tag(path=str(root/'assets/css'/name))
+        for name in ('table-sort.js','table-column-filter.js','photo-evidence.js','site-issues.js'):
+            page.add_script_tag(path=str(root/'assets/js'/name))
+        page.evaluate("Solar91PortalIssues.render(document.getElementById('host'), {})")
+        page.locator('[data-issue-edit="ISS-0001"]').wait_for(timeout=5000)
+        page.locator('[data-issue-edit="ISS-0001"]').click()
+        page.locator('[name=status]').select_option('__request_closure__')
+        assert page.locator('[data-issue-closure-request]').is_visible()
+        page.locator('[name=closureRemark]').fill('Raised in error; please review before closing.')
+        page.locator('[data-issue-edit-form] button[type=submit]').click()
+        page.get_by_text('Closure request sent to the O&M Head.').wait_for(timeout=5000)
+        request=page.evaluate("calls.find(c=>c[0]==='/api/issues/i1/close')[1]")
+        assert request['method']=='POST'
+        assert request['body']=={'resolved':False,'remark':'Raised in error; please review before closing.'}
+        assert 'Pending Closure' in page.locator('[data-issue-overlay]').inner_text()
     finally:
         page.close()

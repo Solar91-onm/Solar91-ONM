@@ -6,8 +6,10 @@ any scope whose tickets fall outside the date range the register happens to be s
 ``GET /api/issues/status-counts`` is what both screens count instead.
 """
 from datetime import datetime, timezone
+from uuid import UUID
 
-from app.core.models import Plant
+import pytest
+from app.core.models import Issue, Plant
 from tests.conftest import grant_assignee_plants, login_user
 
 
@@ -83,6 +85,27 @@ def test_status_counts_group_a_closed_ticket_out_of_open(client, db):
     assert body['total'] == 2
     assert body['open'] == 1
     assert body['byStatus'].get('Resolved') == 1
+
+
+def test_closed_status_filter_returns_only_resolved_and_closed_tickets(client, db):
+    plant = make_plant(db, 'COUNT-CLOSED')
+    login_user(client, db, role='O&M Head', name='Closed Issues Head',
+               email='closed-issues-head@example.com')
+    tickets = [
+        raise_issue(client, plant, 'Resolved fault'),
+        raise_issue(client, plant, 'Closed fault'),
+        raise_issue(client, plant, 'Open fault'),
+    ]
+    for ticket, status in zip(tickets, ('Resolved', 'Closed', 'Open')):
+        db.get(Issue, UUID(ticket['id'])).status = status
+    db.commit()
+
+    direct_assignment = client.post(
+        f"/api/issues/{tickets[2]['id']}/status", json={'status': 'Assigned'})
+    assert direct_assignment.status_code == 409
+    response = client.get('/api/issues?status=closed&limit=10')
+    assert response.status_code == 200, response.text
+    assert {row['status'] for row in response.json()} == {'Resolved', 'Closed'}
 
 
 def test_status_counts_stay_inside_a_site_engineers_plant(client, db):
@@ -179,7 +202,7 @@ def test_status_counts_are_database_backed_not_page_limited():
     # Filters the server was never told about fall back to counting the rows on screen.
     assert "if (state.search.trim() || state.plantFilter || state.equipmentFilter) return null;" in issues
     # Database counts feed the heading and the Status menu; they must not be limited to one page.
-    assert 'totalForStatus(headingTotals, statusView)' in issues
+    assert 'totalForStatus(headingTotals, statusView, showingAllClosed)' in issues
     assert 'data-issue-status=' not in issues
 
 
@@ -220,6 +243,8 @@ REGISTER_STUB = '''() => {
         const status = new URLSearchParams(url.split('?')[1]).get('status');
         if (status === 'open') return Promise.resolve(rows.filter(issue =>
           issue.status !== 'Resolved' && issue.status !== 'Closed'));
+        if (status === 'closed') return Promise.resolve(rows.filter(issue =>
+          issue.status === 'Resolved' || issue.status === 'Closed'));
         if (status) return Promise.resolve(rows.filter(issue => issue.status === status));
         return Promise.resolve(rows);
       }
@@ -416,6 +441,17 @@ def test_status_column_fetches_resolved_and_closed_from_database(chromium):
             new URLSearchParams(url.split('?')[1]).get('status') === 'open') &&
           document.querySelectorAll('.ep-issues__row').length === 2
         ''')
+        page.locator('[data-issue-filter="sort"]').select_option('closed')
+        page.wait_for_function('''() =>
+          calls.some(url => url.startsWith('/api/issues?') &&
+            new URLSearchParams(url.split('?')[1]).get('status') === 'closed') &&
+          document.querySelectorAll('.ep-issues__row').length === 2
+        ''')
+        assert set(page.locator('.ep-issues__row td[data-label="Status"]').all_text_contents()) == {
+            'Resolved', 'Closed'
+        }
+        assert 'All closed issues' in page.locator('[data-issue-filter="sort"]').text_content()
+        assert 'Closed + resolved' in page.locator('.ep-issues__section-head').inner_text()
     finally:
         page.close()
 
