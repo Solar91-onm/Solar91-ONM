@@ -572,8 +572,12 @@ def test_portfolio_date_and_compliance_controls_request_filtered_data_and_clear(
         // available from the clickable equipment detail.
         const invCell = host.html.slice(host.html.indexOf('data-cat="Inverter"'));
         const invBody = invCell.slice(0, invCell.indexOf('</td>'));
-        assert(invBody.indexOf('0 / 2') !== -1, 'the selected day two activities are not counted');
-        assert(invBody.indexOf('>Pending</span>') !== -1, 'the selected day status is not shown');
+        // The restyled matrix cell writes the count tight ("0/2"), not spaced; the spaced form
+        // is the PM Progress column's (matrixProgress). See test_pm_matrix_cell_style.py.
+        assert(invBody.indexOf('0/2') !== -1, 'the selected day two activities are not counted');
+        // The status line under the count now names a number too ("2 pending", not bare
+        // "Pending"), so an operator reads how much work it is without the tooltip.
+        assert(invBody.indexOf('>2 pending</span>') !== -1, 'the selected day status is not shown');
         assert(host.html.indexOf('Clear date') !== -1, 'there is no one-click way back to the full month');
 
         host.handlers.change({ target: { dataset: { pmxFilter: 'compliance' }, value: 'behind' } });

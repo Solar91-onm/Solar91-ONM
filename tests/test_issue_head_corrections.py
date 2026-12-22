@@ -83,14 +83,25 @@ def test_mine_filter_before_paging_and_role_restrictions(client,db,setup):
     finally: event.remove(db.get_bind(),'before_cursor_execute',capture)
     assert {i['id'] for i in client.get('/api/issues?mine=true').json()}=={mine['id'],elsewhere['id']}
     assert {i['id'] for i in client.get('/api/issues').json()}=={mine['id'],other['id'],elsewhere['id']}
-    for fields in ({'vertical':'CCTV'},{'subcategory':'No video'},{'description':''},{'description':'New remark'},{'assignment_mode':'manual','assigned_to':str(b.id)},{'assignment_mode':'auto'}):
+    # Equipment and assignment stay the O&M Head's to correct. The REMARK no longer does:
+    # commit 2410c98 took "description" out of that list on purpose, reworded the refusal to
+    # "equipment or assignment", and documented the remark as part of the one edit dialog an
+    # Assignee uses (docs/ISSUE_EDIT_DELETE_2026.md).
+    for fields in ({'vertical':'CCTV'},{'subcategory':'No video'},{'assignment_mode':'manual','assigned_to':str(b.id)},{'assignment_mode':'auto'}):
         assert client.patch('/api/issues/'+mine['id'],json=fields).status_code==403
+    assert client.patch('/api/issues/'+mine['id'],json={'description':'New remark'}).status_code==200
+    assert client.patch('/api/issues/'+mine['id'],json={'description':''}).status_code==200
     assert client.patch('/api/issues/'+other['id'],json={'severity':'Critical'}).status_code==403
     assert client.patch('/api/issues/'+mine['id'],json={'severity':'Critical'}).status_code==200
     engineer=login_user(client,db,role='Site Engineer',email='cor-se@example.com')
     db.add(UserPlantAssignment(user_id=engineer.id,plant_id=p.id,assignment_role='Site Engineer'));db.commit()
-    assert client.get('/api/issues?mine=true').json()==[]
-    assert {i['id'] for i in client.get('/api/issues').json()}=={mine['id'],other['id']}
+    # A Site Engineer reads the register one plant at a time; the portfolio-wide read is limited
+    # to O&M Heads, Assignees and Supervisors (test_issue_status_counts.py ::
+    # test_portfolio_issue_register_is_role_limited), so both unfiltered reads are refused.
+    assert client.get('/api/issues?mine=true').status_code==403
+    assert client.get('/api/issues').status_code==403
+    assert {i['id'] for i in client.get('/api/issues?site_code='+p.site_code).json()}=={mine['id'],other['id']}
+    assert client.get('/api/issues?mine=true&site_code='+p.site_code).json()==[]
     assert client.patch('/api/issues/'+mine['id'],json={'description':''}).status_code==403
 
 

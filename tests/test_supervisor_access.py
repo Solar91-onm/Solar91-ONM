@@ -101,7 +101,12 @@ def test_plant_team_manager_can_share_engineers_across_plants(client, db):
         "site_engineer_ids": [str(engineer_one.id)],
     })
     assert shared.status_code == 200, shared.text
-    assert shared.json()["moved_engineers"] == []
+    # Assigning engineer_one to a second plant now lists them on that plant's register too --
+    # this endpoint used to write the assignment rows and report a hardcoded empty list.
+    shared_changes = shared.json()["register_changes"]
+    assert [row["name"] for row in shared_changes] == [engineer_one.display_name]
+    assert [entry["site_code"] for entry in shared_changes[0]["added"]
+            + shared_changes[0]["moved"]] == [second.site_code]
 
     assert client.put(f"/api/users/plant-teams/{first.id}", json={
         "supervisor_user_id": str(supervisor_two.id),

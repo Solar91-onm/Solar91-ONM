@@ -143,6 +143,10 @@
     padding-inline: 14px;
   }
   .s91pm-modal-x { min-width: 44px; }
+  /* .ep-btn (Requirements, Spare parts) carries no styling anywhere in the stylesheets, so it
+     was drawn at the browser's own 29px. Only the touch floor is set here: giving it a full
+     button style belongs with that page's design, not with a reachability fix. */
+  .ep-btn { min-height: 44px; padding-inline: 14px; }
   .s91pm-modal-foot { gap: 10px; padding: 12px 13px calc(12px + env(safe-area-inset-bottom)); }
   .s91pm-modal-foot .s91pm-btn { flex: 1 1 auto; }
 

@@ -6,81 +6,15 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+# One shared validator, imported rather than copied: this module and app/imports/schemas.py used
+# to hold byte-identical duplicates that had to be edited in lockstep. Re-exported here because
+# both module paths are the established import sites for it.
+from app.plants.custom_fields import validate_custom_fields
 
-def validate_custom_fields(value: dict[str, Any] | None) -> dict[str, Any] | None:
-    if value is None:
-        return None
-    fields = dict(value)
-    if "security_guard" in fields and fields["security_guard"] is not None:
-        guard = fields["security_guard"]
-        if not isinstance(guard, dict):
-            raise ValueError("security_guard must be an object")
-        guard = dict(guard)
-        name = guard.get("guard_name", "")
-        mobile = guard.get("mobile_no", "")
-        if not isinstance(name, str) or not isinstance(mobile, str):
-            raise ValueError("Guard name and mobile number must be text")
-        name = name.strip()
-        mobile = mobile.strip()
-        if len(name) > 160:
-            raise ValueError("Guard name must be 160 characters or fewer")
-        if mobile and (len(mobile) != 10 or not mobile.isascii() or not mobile.isdigit()):
-            raise ValueError("Guard mobile number must contain exactly 10 digits")
-        guard["guard_name"] = name
-        guard["mobile_no"] = mobile
-        fields["security_guard"] = guard
-
-    if "security_contacts" in fields and fields["security_contacts"] is not None:
-        contacts = fields["security_contacts"]
-        if not isinstance(contacts, dict):
-            raise ValueError("security_contacts must be an object")
-        contacts = dict(contacts)
-        for group, label in (("site_engineers", "Site engineer"), ("guards", "Guard")):
-            people = contacts.get(group, [])
-            if not isinstance(people, list):
-                raise ValueError(f"{group} must be a list")
-            validated = []
-            for index, person in enumerate(people, start=1):
-                if not isinstance(person, dict):
-                    raise ValueError(f"{label} {index} must be an object")
-                person = dict(person)
-                name = person.get("name", "")
-                mobile = person.get("mobile_no", "")
-                shift = person.get("shift", "day")
-                if not isinstance(name, str) or not isinstance(mobile, str) or not isinstance(shift, str):
-                    raise ValueError(f"{label} {index} fields must be text")
-                name = name.strip()
-                mobile = mobile.strip()
-                shift = shift.strip().lower()
-                if not name and not mobile:
-                    continue
-                if not name:
-                    raise ValueError(f"{label} {index} name is required")
-                if len(name) > 160:
-                    raise ValueError(f"{label} {index} name must be 160 characters or fewer")
-                if mobile and (len(mobile) != 10 or not mobile.isascii() or not mobile.isdigit()):
-                    raise ValueError(f"{label} {index} mobile number must contain exactly 10 digits")
-                if shift not in {"day", "night"}:
-                    raise ValueError(f"{label} {index} shift must be day or night")
-                person["name"] = name
-                person["mobile_no"] = mobile
-                person["shift"] = shift
-                if group == "site_engineers":
-                    # Who this engineer reports to -- optional free text, shown as its own column
-                    # next to "Site Engineer" on the register. Guards have no such field.
-                    reporting_manager = person.get("reporting_manager", "")
-                    if not isinstance(reporting_manager, str):
-                        raise ValueError(f"{label} {index} reporting manager must be text")
-                    reporting_manager = reporting_manager.strip()
-                    if len(reporting_manager) > 160:
-                        raise ValueError(
-                            f"{label} {index} reporting manager must be 160 characters or fewer"
-                        )
-                    person["reporting_manager"] = reporting_manager
-                validated.append(person)
-            contacts[group] = validated
-        fields["security_contacts"] = contacts
-    return fields
+__all__ = [
+    "PlantBase", "PlantCreate", "PlantOut", "PlantUpdate", "SecurityContactMove",
+    "SecurityContactMoveOut", "SecurityContactsUpdate", "validate_custom_fields",
+]
 
 
 class PlantBase(BaseModel):
@@ -188,10 +122,17 @@ class SecurityContactMove(BaseModel):
 
 
 class SecurityContactMoveOut(BaseModel):
-    """Both plants as they now stand, so the register can update the two rows without a reload."""
+    """Both plants as they now stand, so the register can update the two rows without a reload.
+
+    ``access_moved`` says which of the two kinds of move just happened: ``True`` when the person
+    was linked to a Site Engineer account and their login access moved with the register entry,
+    ``False`` when this was a free-text row (or a guard) and only the register changed. The
+    confirmation text names the difference so the operator knows which one they did.
+    """
 
     kind: Literal["engineer", "guard"]
     person: dict[str, Any]
+    access_moved: bool = False
     from_plant: PlantOut
     to_plant: PlantOut
 

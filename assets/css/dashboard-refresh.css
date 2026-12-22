@@ -189,6 +189,10 @@
 
 /* Narrow screens: the unit stays a step under its figure. */
 @media (max-width: 760px) {
+  /* 420px of min-width is wider than the phone it is drawn on, and .ep-page clips its overflow
+     rather than scrolling it (layout.css), so the right-hand figures were simply cut off --
+     68px of them at 360px wide. The strip already wraps; it just needs to be allowed to. */
+  [data-tab-view="overview"] .ep-top .ep-headstrip { min-width: 0; }
   [data-tab-view="overview"] .ep-metrics .ep-generation__value small { font-size: 13px; line-height: 17px; }
   [data-tab-view="overview"] .ep-metrics [data-tile="gen"] .ep-generation__chart { min-height: 48px; }
 }

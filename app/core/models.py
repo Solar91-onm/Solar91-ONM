@@ -65,6 +65,13 @@ class Plant(Base, TimestampMixin):
     # edit there would show one plant's generation under another plant's name. The partial unique
     # index in migration 066 also stops two plants claiming the same site.
     solarsmart_site_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
+    # Free-form plant JSON. ``security_contacts`` inside it is the Site Engineer & Security
+    # register: ``{"site_engineers": [{name, mobile_no, shift, reporting_manager, user_id?}],
+    # "guards": [{name, mobile_no, shift}]}``. ``user_id`` is the OPTIONAL link from a register
+    # entry to the Site Engineer account it describes (migration 073); an entry without one is a
+    # valid free-text row for someone with no login. Guards are never linked -- they hold no
+    # account -- and a ``user_id`` on a guard is rejected. Shape is enforced by the one validator
+    # in app/plants/custom_fields.py; who may READ it is enforced by visible_custom_fields.
     custom_fields: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     legacy_payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
@@ -153,17 +160,27 @@ class UserPlantAssignment(Base):
 
 
 class PlantRelocationRequest(Base, TimestampMixin):
-    """A Site Engineer's self-reported "I need access to another plant" request.
+    """A Site Engineer's self-reported plant access request, of one of two kinds.
 
-    They type the plant they are currently on (for context) and one plant they want ADDED to
-    their access; an O&M Head or Assignee reviews it from the Site Engineer and Security page.
-    Requesting more than one new plant at once creates one row per plant, so each is reviewed
-    (and can be confirmed or rejected) independently. Confirming grants the account an additional
-    ``user_plant_assignments`` row for the TO plant -- the FROM plant's access is never removed,
-    this is additive, not a move -- and adds the engineer's name to the TO plant's
-    ``security_contacts.site_engineers`` register if it is not already listed there. A Site
-    Engineer may request up to two additional plants in one request. Existing plant access does
-    not reduce that per-request selection limit.
+    They name the plant they are currently on and where they want to be; an O&M Head or Assignee
+    reviews it from the Site Engineer and Security page.
+
+    ``request_kind = 'add'`` -- *"I need access to another plant too."* The original behaviour and
+    still the default, so every row written before migration 073 keeps its meaning. Up to
+    ``MAX_PLANTS_PER_ACCESS_REQUEST`` destinations may be named at once; each becomes its own
+    independently reviewable row. Confirming ADDS a ``user_plant_assignments`` row for the TO
+    plant and leaves the FROM plant's access alone -- the FROM plant is context here, not a plant
+    being given up.
+
+    ``request_kind = 'transfer'`` -- *"I've moved to a new plant."* Exactly ONE destination; more
+    than one is refused at the schema level, because a person cannot be in two places at once.
+    Confirming adds access at the TO plant, REMOVES access at the FROM plant, and carries the
+    engineer's register entry across whole -- mobile number, shift, reporting manager and account
+    link together. The requester must still hold ``from_site_code`` at confirm time, which is
+    re-checked then: their access may have changed while the request sat in the queue.
+
+    Either kind reconciles the register through ``PlantService.sync_engineer_register``, so the
+    register and ``user_plant_assignments`` cannot come out of a confirmation disagreeing.
     """
 
     __tablename__ = "plant_relocation_requests"
@@ -171,6 +188,10 @@ class PlantRelocationRequest(Base, TimestampMixin):
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     from_site_code: Mapped[str] = mapped_column(String(80), nullable=False)
     to_site_code: Mapped[str] = mapped_column(String(80), nullable=False)
+    # 'add' (default, the pre-073 meaning) or 'transfer'. See this class's docstring.
+    request_kind: Mapped[str] = mapped_column(
+        String(20), default="add", server_default=text("'add'"), nullable=False
+    )
     note: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
     decided_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
@@ -180,6 +201,10 @@ class PlantRelocationRequest(Base, TimestampMixin):
         CheckConstraint(
             "status IN ('pending', 'confirmed', 'rejected')",
             name="ck_plant_relocation_requests_status",
+        ),
+        CheckConstraint(
+            "request_kind IN ('add', 'transfer')",
+            name="ck_plant_relocation_requests_kind",
         ),
         Index("ix_plant_relocation_requests_status_created", "status", "created_at"),
     )

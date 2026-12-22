@@ -9,9 +9,11 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import AuditLog, Plant, PlantResponsibility, User, UserPlantAssignment, WashingConfig
-from app.core.security import require_csrf, require_permission
-from app.plants.service import PlantService
+from app.core.models import (AuditLog, Plant, PlantRelocationRequest, PlantResponsibility, User,
+                             UserPlantAssignment, WashingConfig)
+from app.core.security import (can_view_security_contacts, get_current_user, require_csrf,
+                              require_permission)
+from app.plants.service import PlantService, entry_user_id, site_engineer_rows
 
 router = APIRouter(prefix="/api/users", tags=["Users"])
 ALLOWED_ROLES = {"O&M Head", "Assignee", "Administration", "Supervisor", "Site Engineer", "Viewer"}
@@ -212,6 +214,49 @@ def list_plant_teams(
         )
         engineer_plants_by_user.setdefault(user_id, []).append(site_code)
     active_supervisor_ids = {str(user_id) for user_id, _ in supervisors}
+
+    # The register rows themselves, so the panel can show each engineer's mobile number beside
+    # their chip, mark which rows carry an account link, and count the ones that do not. Read
+    # from the same JSON the register page writes -- there is no second copy of it.
+    #
+    # Mobile numbers are role-gated the same way the register is (``can_view_security_contacts``).
+    # Every role that can reach this endpoint happens to be allowed them today, but the check is
+    # made here rather than assumed, so a future role with ``plants.assign`` cannot acquire the
+    # numbers by accident.
+    show_contact_details = can_view_security_contacts(user)
+    register_by_plant: dict[UUID, list[dict]] = {}
+    register_by_user: dict[str, dict] = {}
+    unlinked_register_rows = 0
+    for plant in plants:
+        rows = []
+        for index, person in enumerate(site_engineer_rows(plant.custom_fields)):
+            if not isinstance(person, dict):
+                continue
+            linked = entry_user_id(person)
+            if linked is None:
+                unlinked_register_rows += 1
+            entry = {
+                "index": index,
+                "name": str(person.get("name") or ""),
+                "mobile_no": str(person.get("mobile_no") or "") if show_contact_details else "",
+                "shift": person.get("shift") or "day",
+                "reporting_manager": str(person.get("reporting_manager") or ""),
+                "user_id": linked,
+            }
+            rows.append(entry)
+            if linked and linked not in register_by_user:
+                register_by_user[linked] = dict(entry, site_code=plant.site_code)
+        register_by_plant[plant.id] = rows
+
+    pending_requests = int(db.scalar(
+        select(func.count()).select_from(PlantRelocationRequest)
+        .where(PlantRelocationRequest.status == "pending")
+    ) or 0)
+
+    engineer_accounts = list(db.scalars(
+        select(User).where(User.role == "Site Engineer").order_by(User.display_name)
+    ))
+
     return {
         "plants": [
             {
@@ -225,6 +270,7 @@ def list_plant_teams(
                     else None
                 ),
                 "site_engineers": engineers_by_plant.get(plant.id, []),
+                "register": register_by_plant.get(plant.id, []),
             }
             for plant in plants
         ],
@@ -238,7 +284,83 @@ def list_plant_teams(
             }
             for user_id, name in engineers
         ],
+        # Every Site Engineer ACCOUNT, active or not, with what the register says about them.
+        # The "By engineer" view and the coverage strip are about accounts, not about who happens
+        # to be assigned somewhere, so a disabled account and an account with no plants both have
+        # to be visible here.
+        "engineer_accounts": [
+            {
+                "id": str(row.id),
+                "name": row.display_name,
+                "email": row.email or "",
+                "active": row.is_active,
+                "invited": (row.external_subject or "").startswith("invite:"),
+                "plant_codes": engineer_plants_by_user.get(row.id, []),
+                "plant_count": len(engineer_plants_by_user.get(row.id, [])),
+                "register": register_by_user.get(str(row.id)),
+            }
+            for row in engineer_accounts
+        ],
+        "coverage": {
+            "plants_without_engineer": sum(
+                1 for plant in plants if not engineers_by_plant.get(plant.id)
+            ),
+            "engineers_without_plant": sum(
+                1 for row in engineer_accounts
+                if row.is_active and not engineer_plants_by_user.get(row.id)
+            ),
+            "unlinked_register_rows": unlinked_register_rows,
+            "pending_requests": pending_requests,
+        },
     }
+
+
+# Who may read the Site Engineer account list for the register's "Link to account" picker and the
+# assignment picker. Deliberately NOT `plants.assign`: that permission belongs to the O&M Head and
+# Administration, while the register is edited by the O&M Head and Assignees (see
+# SECURITY_MOVE_ROLES in app/plants/router.py). The union of both sets is what needs the list.
+ENGINEER_DIRECTORY_ROLES = {"O&M Head", "Assignee", "Administration"}
+
+
+@router.get("/site-engineers")
+def list_site_engineer_accounts(
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+):
+    """Every Site Engineer account with how many plants it already covers.
+
+    Feeds two searchable pickers: "Link to account" on the register, and "+ Assign engineer" in
+    Settings. The plant count is there so an O&M Head can see who is already stretched across
+    five sites before handing them a sixth -- a 90-row dropdown of bare names cannot show that.
+
+    Names, e-mail addresses and plant codes only. No mobile numbers: those live on the register,
+    which is redacted by role, and this endpoint is read by roles that may not see them.
+    """
+    if user.role not in ENGINEER_DIRECTORY_ROLES:
+        raise HTTPException(403, "Only the O&M Head, an Assignee or Administration can read the "
+                                 "Site Engineer account list")
+    assignments = db.execute(
+        select(UserPlantAssignment.user_id, Plant.site_code)
+        .join(Plant, Plant.id == UserPlantAssignment.plant_id)
+        .order_by(Plant.site_code)
+    ).all()
+    codes_by_user: dict[UUID, list[str]] = {}
+    for engineer_id, site_code in assignments:
+        codes_by_user.setdefault(engineer_id, []).append(site_code)
+    return [
+        {
+            "id": str(row.id),
+            "name": row.display_name,
+            "email": row.email or "",
+            "active": row.is_active,
+            "invited": (row.external_subject or "").startswith("invite:"),
+            "plant_codes": codes_by_user.get(row.id, []),
+            "plant_count": len(codes_by_user.get(row.id, [])),
+        }
+        for row in db.scalars(
+            select(User).where(User.role == "Site Engineer").order_by(User.display_name)
+        )
+    ]
 
 
 @router.put("/plant-teams/{plant_id}", dependencies=[Depends(require_csrf)])
@@ -309,6 +431,41 @@ def update_plant_team(
 
     plant.supervisor_user_id = data.supervisor_user_id
     after_engineer_ids = set(wanted_engineers)
+
+    # Every engineer this call adds to or removes from THIS plant has their register entries
+    # reconciled against their whole post-change plant set. Until now this endpoint wrote the
+    # assignment rows and never touched the register at all -- the widest of the three gaps, and
+    # the reason the O&M team maintained the register by hand. The assignment rows above are
+    # flushed first so sync_engineer_register reads the post-change access, and this all stays
+    # inside the SINGLE existing transaction with the audit log below: no second commit.
+    touched_engineer_ids = (set(before_engineer_ids) | after_engineer_ids) - (
+        set(before_engineer_ids) & after_engineer_ids
+    )
+    register_changes: dict[str, dict] = {}
+    if touched_engineer_ids:
+        db.flush()
+        service = PlantService(db)
+        for engineer_id in sorted(touched_engineer_ids, key=str):
+            engineer = people_by_id.get(engineer_id) or db.get(User, engineer_id)
+            if engineer is None or not engineer.display_name:
+                continue
+            if engineer.role != "Site Engineer":
+                continue
+            target_plant_ids = set(db.scalars(
+                select(UserPlantAssignment.plant_id)
+                .where(UserPlantAssignment.user_id == engineer_id)
+            ))
+            changes = service.sync_engineer_register(
+                engineer_id, engineer.display_name,
+                target_plant_ids=target_plant_ids, reason="plant_team_edit",
+            )
+            if changes["added"] or changes["moved"] or changes["removed"]:
+                register_changes[str(engineer_id)] = {
+                    "name": engineer.display_name,
+                    "summary": service.register_entry_summary(changes),
+                    **changes,
+                }
+
     if (
         before_supervisor_id != data.supervisor_user_id
         or set(before_engineer_ids) != after_engineer_ids
@@ -328,14 +485,14 @@ def update_plant_team(
                 "supervisor_user_id": str(data.supervisor_user_id) if data.supervisor_user_id else None,
                 "site_engineer_ids": [str(engineer_id) for engineer_id in wanted_engineers],
             },
-            metadata_json={"moved_engineers": []},
+            metadata_json={"register_changes": register_changes},
         ))
     db.commit()
     return {
         "plant_id": str(plant.id),
         "supervisor_user_id": str(plant.supervisor_user_id) if plant.supervisor_user_id else None,
         "site_engineer_ids": [str(engineer_id) for engineer_id in wanted_engineers],
-        "moved_engineers": [],
+        "register_changes": list(register_changes.values()),
     }
 
 
@@ -434,17 +591,37 @@ def update_access(
     db.execute(delete(UserPlantAssignment).where(UserPlantAssignment.user_id == user_id))
     for pid in unique_ids:
         db.add(UserPlantAssignment(user_id=user_id, plant_id=pid, assignment_role=data.role))
-    if before["role"] == "Site Engineer" and data.role == "Site Engineer" and target.display_name:
-        # A plant-access edit here moves this person between plants exactly like a confirmed
-        # relocation request does -- the Site Engineer and Guard details page should not go
-        # stale just because this came from User Management instead. No separate commit: this
-        # is written into the same transaction as the assignment rows and audit log below.
-        removed_ids = [pid for pid in before_plant_ids if pid not in unique_ids]
-        added_ids = [pid for pid in unique_ids if pid not in before_plant_ids]
-        if removed_ids or added_ids:
-            PlantService(db).sync_site_engineer_register_on_reassignment(
-                target.display_name, removed_ids, added_ids
+    # ── Keep the register in step with this access edit ──────────────────────────────────────
+    #
+    # This used to run ONLY when the role stayed Site Engineer -> Site Engineer, which left three
+    # of the four ways this endpoint can change the register unhandled. All four are covered now:
+    #
+    #   * plants added or removed, role still Site Engineer -> list them at exactly those plants
+    #   * role changed TO Site Engineer                     -> list them at their assigned plants
+    #   * role changed AWAY from Site Engineer              -> remove every register entry
+    #   * is_active flipped to false                        -> remove every register entry
+    #
+    # The last two are leavers: the entries removed are kept VERBATIM in this request's audit
+    # entry (before_state.register_entries_removed), so POST /api/users/{id}/register-entries/
+    # restore can put them back if the disable was a mistake. No separate commit -- this is the
+    # same transaction as the assignment rewrite and the audit log.
+    register_changes: dict[str, list[dict]] = {"added": [], "moved": [], "removed": []}
+    was_engineer = before["role"] == "Site Engineer"
+    is_engineer = data.role == "Site Engineer" and new_active
+    if target.display_name and (was_engineer or is_engineer):
+        register_target_ids = set(unique_ids) if is_engineer else set()
+        if is_engineer or was_engineer:
+            register_changes = PlantService(db).sync_engineer_register(
+                target.id, target.display_name,
+                target_plant_ids=register_target_ids,
+                reason=(
+                    "access_edit" if is_engineer and was_engineer
+                    else "access_edit" if is_engineer
+                    else "deactivated" if not new_active
+                    else "role_change"
+                ),
             )
+    before["register_entries_removed"] = register_changes["removed"]
     if washing_ids is not None:
         selected_washing_ids = set(washing_ids)
         for config in washing_configs:
@@ -472,7 +649,8 @@ def update_access(
     db.add(AuditLog(
         user_id=user.id, actor_name=user.display_name, action="Changed user access",
         module="Users", entity_type="user", entity_id=str(target.id),
-        before_state=before, after_state=after, metadata_json={"target_email": target.email},
+        before_state=before, after_state=after,
+        metadata_json={"target_email": target.email, "register_changes": register_changes},
     ))
     if before["role"] != after["role"]:
         from app.notifications.service import create_notification
@@ -486,6 +664,9 @@ def update_access(
     db.refresh(target)
     item = out(target)
     item["plant_ids"] = after["plant_ids"]
+    # What the register did, so Settings can say "Removed Ajay Singh from the register at ALN01,
+    # ALN02, ALN03." with an Undo, instead of a silent change nobody can see or reverse.
+    item["register_changes"] = register_changes
     return item
 
 
@@ -551,17 +732,29 @@ def set_active(
         if target.role == "Supervisor" and not data.is_active
         else []
     )
+    # A disabled Site Engineer is a leaver: they stop being the person to ring for a plant the
+    # moment their login goes, so their register entries come off every plant. The entries are
+    # kept verbatim in before_state so the restore endpoint can put them back; the account's
+    # user_plant_assignments rows are deliberately NOT deleted, so re-enabling restores access
+    # exactly as it was and the register can be restored to match.
+    register_changes: dict[str, list[dict]] = {"added": [], "moved": [], "removed": []}
+    if target.role == "Site Engineer" and not data.is_active and target.display_name:
+        register_changes = PlantService(db).sync_engineer_register(
+            target.id, target.display_name, target_plant_ids=set(), reason="deactivated",
+        )
     db.add(AuditLog(
         user_id=user.id, actor_name=user.display_name,
         action="Activated user" if data.is_active else "Deactivated user",
         module="Users", entity_type="user", entity_id=str(target.id),
-        before_state={"active": before, "supervisor_plant_ids": [str(pid) for pid in _supervisor_plant_ids(db, target.id)] + [str(pid) for pid in cleared_supervisor_plants]},
+        before_state={"active": before, "supervisor_plant_ids": [str(pid) for pid in _supervisor_plant_ids(db, target.id)] + [str(pid) for pid in cleared_supervisor_plants], "register_entries_removed": register_changes["removed"]},
         after_state={"active": data.is_active, "supervisor_plant_ids": [str(pid) for pid in _supervisor_plant_ids(db, target.id)]},
-        metadata_json={"target_email": target.email},
+        metadata_json={"target_email": target.email, "register_changes": register_changes},
     ))
     db.commit()
     db.refresh(target)
-    return out(target)
+    result = out(target)
+    result["register_changes"] = register_changes
+    return result
 
 
 @router.patch("/{user_id}/role", dependencies=[Depends(require_csrf)])
@@ -598,21 +791,38 @@ def update_role(
     # Portfolio roles see every plant, so their per-plant rows are dropped.
     if data.role in PORTFOLIO_ROLES or data.role == "Assignee":
         db.execute(delete(UserPlantAssignment).where(UserPlantAssignment.user_id == row.id))
+    # A role changed away from Site Engineer, or onto it, moves the register with it -- the same
+    # four cases update_access covers, because this endpoint can change the same fact.
+    register_changes: dict[str, list[dict]] = {"added": [], "moved": [], "removed": []}
+    if row.display_name and (before == "Site Engineer" or data.role == "Site Engineer"):
+        db.flush()
+        register_changes = PlantService(db).sync_engineer_register(
+            row.id, row.display_name,
+            target_plant_ids=(
+                set(db.scalars(select(UserPlantAssignment.plant_id)
+                               .where(UserPlantAssignment.user_id == row.id)))
+                if data.role == "Site Engineer" and row.is_active else set()
+            ),
+            reason="role_change",
+        )
     db.add(AuditLog(
         user_id=user.id, actor_name=user.display_name, action="Changed user role",
         module="Users", entity_type="user", entity_id=str(row.id),
-        before_state={"role": before, "supervisor_plant_ids": before_supervisor_ids},
+        before_state={"role": before, "supervisor_plant_ids": before_supervisor_ids,
+                      "register_entries_removed": register_changes["removed"]},
         after_state={
             "role": row.role,
             "supervisor_plant_ids": (
                 before_supervisor_ids if row.role == "Supervisor" else []
             ),
         },
-        metadata_json={"target_email": row.email},
+        metadata_json={"target_email": row.email, "register_changes": register_changes},
     ))
     db.commit()
     db.refresh(row)
-    return out(row)
+    result = out(row)
+    result["register_changes"] = register_changes
+    return result
 
 
 @router.get("/{user_id}/plants")
@@ -697,3 +907,145 @@ def replace_plant_assignments(
     ))
     db.commit()
     return {"ok": True, "assigned": len(unique_ids)}
+
+
+# ── Leavers: undoing a register removal ─────────────────────────────────────────────────────
+
+REGISTER_REMOVAL_ACTIONS = ("Changed user access", "Deactivated user", "Changed user role")
+
+
+@router.post("/{user_id}/register-entries/restore", dependencies=[Depends(require_csrf)])
+def restore_register_entries(
+    user_id: UUID,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_permission("users.manage"))],
+):
+    """Put back the register entries the most recent disable / role change took off.
+
+    Disabling a Site Engineer, or moving them off the role, removes them from every plant's
+    register at once. That is right far more often than not, but it is also the one change here
+    that is tedious to undo by hand -- three plants means three edits, with the mobile number and
+    reporting manager retyped from memory. So the removal writes the entries VERBATIM into its
+    audit row's ``before_state.register_entries_removed``, and this reads the most recent one
+    back.
+
+    It refuses rather than guesses when the state has moved on, because a stale restore would
+    write a person onto a plant they are no longer at:
+
+    * no removal recorded for this account;
+    * a plant in the record no longer exists;
+    * the account is already listed at that plant (restoring would duplicate them);
+    * another register change has happened for this account since the removal.
+
+    Entries are restored exactly as they were stored, ``user_id`` included, merged into each
+    plant's ``custom_fields`` so nothing else on the plant is touched. One transaction, one
+    commit, plus an audit row of its own.
+    """
+    target = db.get(User, user_id)
+    if not target:
+        raise HTTPException(404, "User not found")
+
+    recent = list(db.scalars(
+        select(AuditLog)
+        .where(
+            AuditLog.entity_type == "user",
+            AuditLog.entity_id == str(user_id),
+            AuditLog.action.in_(REGISTER_REMOVAL_ACTIONS),
+        )
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        .limit(20)
+    ))
+    removal = next(
+        (row for row in recent if (row.before_state or {}).get("register_entries_removed")), None
+    )
+    if removal is None:
+        raise HTTPException(
+            404,
+            "No register removal to undo for this account. Nothing was changed.",
+        )
+
+    records = removal.before_state["register_entries_removed"]
+    plant_ids = []
+    for record in records:
+        try:
+            plant_ids.append(UUID(str(record.get("plant_id"))))
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(409, "That removal record is unreadable; restore it by hand.") from exc
+    plants = {
+        plant.id: plant
+        for plant in db.scalars(
+            select(Plant).where(Plant.id.in_(plant_ids)).order_by(Plant.id).with_for_update()
+        )
+    }
+    missing = [str(pid) for pid in plant_ids if pid not in plants]
+    if missing:
+        raise HTTPException(
+            409,
+            detail={
+                "message": "A plant in that removal no longer exists, so it cannot be restored. "
+                           "Nothing was changed.",
+                "plant_ids": missing,
+            },
+        )
+
+    from app.plants.service import site_engineer_rows
+
+    # Check everything BEFORE writing anything, so a refusal leaves the register untouched rather
+    # than half restored.
+    #
+    # The staleness test is "is this account listed ANYWHERE now?", not "has a later audit row
+    # appeared?". A removal takes the account off every plant, so any current listing means
+    # something has happened since and the record no longer describes the register. Deciding that
+    # from audit timestamps would be wrong: audit rows carry a database-side ``now()``, which on
+    # SQLite has one-second resolution, so several changes in one test -- or one busy second in
+    # production -- are indistinguishable by time.
+    service = PlantService(db)
+    listed_now = service._engineer_register_locations(user_id, target.display_name)
+    if listed_now:
+        recorded_plant_ids = set(plant_ids)
+        clash = sorted(
+            (db.get(Plant, plant_id).site_code for plant_id in listed_now),
+            key=str,
+        )
+        if recorded_plant_ids & set(listed_now):
+            raise HTTPException(
+                409,
+                f"{target.display_name or 'This person'} is already listed on "
+                f"{', '.join(clash)}'s register, so restoring would list them twice. "
+                "Nothing was changed.",
+            )
+        raise HTTPException(
+            409,
+            f"{target.display_name or 'This person'} has been listed at {', '.join(clash)} since "
+            "that removal, so the register has changed since that removal and restoring would "
+            "overwrite the newer state. Add the entries from the register instead.",
+        )
+
+    restored = []
+    for record in records:
+        plant = plants[UUID(str(record["plant_id"]))]
+        people = [dict(person) if isinstance(person, dict) else person
+                  for person in site_engineer_rows(plant.custom_fields)]
+        people.append(dict(record["entry"]))
+        # The one merge-safe writer: every other custom_fields key on the plant survives.
+        service._write_site_engineers(plant, people)
+        db.add(plant)
+        restored.append({"plant_id": str(plant.id), "site_code": plant.site_code})
+
+    db.add(AuditLog(
+        user_id=user.id, actor_name=user.display_name,
+        action="Restored register entries", module="Users",
+        entity_type="user", entity_id=str(target.id),
+        before_state={"restored_from_audit_id": str(removal.id)},
+        after_state={"register_entries_restored": restored},
+        metadata_json={"target_email": target.email},
+    ))
+    db.commit()
+    return {
+        "restored": restored,
+        "site_codes": [row["site_code"] for row in restored],
+        "message": (
+            f"{target.display_name or 'They'} are back on the register at "
+            + ", ".join(row["site_code"] for row in restored) + "."
+        ),
+    }

@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session, aliased
 
@@ -23,10 +23,19 @@ MAX_PLANTS_PER_ACCESS_REQUEST = 2
 
 
 class RelocationRequestCreate(BaseModel):
+    """What a Site Engineer sends: either *"I've moved"* or *"I need another plant too"*.
+
+    ``request_kind="add"`` (the default, and what every request meant before migration 073) may
+    name up to ``MAX_PLANTS_PER_ACCESS_REQUEST`` destinations; one independently reviewable row
+    is created per plant, and existing assignments do not reduce that limit.
+
+    ``request_kind="transfer"`` may name exactly ONE destination -- a person cannot be in two
+    places at once -- and confirming it withdraws access at ``from_site_code``.
+    """
+
     from_site_code: str = Field(min_length=1, max_length=80)
-    # One row is created per plant here (see create_relocation_request), each independently
-    # reviewable. Existing assignments do not reduce the per-request selection limit.
     to_site_codes: list[str] = Field(min_length=1, max_length=MAX_PLANTS_PER_ACCESS_REQUEST)
+    request_kind: Literal["add", "transfer"] = "add"
     note: str | None = Field(default=None, max_length=1000)
 
     @field_validator("note")
@@ -36,6 +45,19 @@ class RelocationRequestCreate(BaseModel):
             return None
         value = value.strip()
         return value or None
+
+    @model_validator(mode="after")
+    def _one_destination_for_a_transfer(self) -> "RelocationRequestCreate":
+        # Refused here rather than in the endpoint so the 422 names the field, and so a client
+        # that never shows the second dropdown for a transfer cannot send one anyway.
+        if self.request_kind == "transfer":
+            distinct = {normalize_site_code(code) for code in self.to_site_codes}
+            if len(distinct) != 1:
+                raise ValueError(
+                    "A transfer moves you to one plant. Choose a single new plant, or ask for "
+                    "additional access instead."
+                )
+        return self
 
 
 class RelocationRequestDecision(BaseModel):
@@ -58,6 +80,7 @@ class RelocationRequestOut(BaseModel):
     user_name: str | None = Field(serialization_alias="userName")
     from_site_code: str = Field(serialization_alias="fromSiteCode")
     to_site_code: str = Field(serialization_alias="toSiteCode")
+    request_kind: str = Field(serialization_alias="requestKind")
     note: str | None
     status: str
     decided_by_name: str | None = Field(serialization_alias="decidedByName")
@@ -73,6 +96,7 @@ def _dict(request: PlantRelocationRequest, user_name: str | None, decided_by_nam
         "user_name": user_name,
         "from_site_code": request.from_site_code,
         "to_site_code": request.to_site_code,
+        "request_kind": request.request_kind or "add",
         "note": request.note,
         "status": request.status,
         "decided_by_name": decided_by_name,
@@ -170,6 +194,7 @@ def create_relocation_request(
             user_id=user.id,
             from_site_code=from_plant.site_code,
             to_site_code=plant.site_code,
+            request_kind=data.request_kind,
             note=data.note,
             status="pending",
         )
@@ -179,6 +204,50 @@ def create_relocation_request(
     for request in requests:
         db.refresh(request)
     return [_dict(request, user.display_name, None) for request in requests]
+
+
+def _decision_note(
+    request: PlantRelocationRequest,
+    requester_name: str | None,
+    is_transfer: bool,
+    changes: dict[str, list[dict]],
+) -> str:
+    """What the confirmation actually did, in the words a reviewer can act on.
+
+    The old note said only that access was granted and the name had been added, which was true
+    but not useful: it never said whether the mobile number and reporting manager came across, so
+    whoever keeps the register had to go and look. This states it.
+    """
+    who = f'"{requester_name}"' if requester_name else "The requester"
+    moved = next((row for row in changes.get("moved", [])
+                  if row["site_code"] == request.to_site_code), None)
+    added = next((row for row in changes.get("added", [])
+                  if row["site_code"] == request.to_site_code), None)
+
+    if is_transfer:
+        head = (f"Transferred from {request.from_site_code} to {request.to_site_code}. "
+                f"Access at {request.from_site_code} has been withdrawn.")
+    else:
+        head = f"Access added at {request.to_site_code}. Access at {request.from_site_code} is unchanged."
+
+    if moved:
+        entry = moved.get("entry") or {}
+        carried = [label for label, key in (("mobile number", "mobile_no"),
+                                           ("reporting manager", "reporting_manager"))
+                   if str(entry.get(key) or "").strip()]
+        detail = (" " + " and ".join(carried).capitalize() + " carried over."
+                  if carried else
+                  " The register entry moved across; it holds no mobile number or reporting "
+                  "manager to carry.")
+        return f"{head} {who}'s register entry moved from {moved.get('from_site_code')}.{detail}"
+    if added:
+        entry = added.get("entry") or {}
+        if str(entry.get("mobile_no") or "").strip() or str(entry.get("reporting_manager") or "").strip():
+            return (f"{head} {who} has been added to {request.to_site_code}'s register, with the "
+                    "mobile number and reporting manager taken from their existing entry.")
+        return (f"{head} No existing register entry found -- {who} was added with name only; "
+                "fill in the mobile number and reporting manager.")
+    return f"{head} {who} was already listed in {request.to_site_code}'s register."
 
 
 def _pending_request(db: Session, request_id: UUID) -> PlantRelocationRequest:
@@ -207,25 +276,49 @@ def confirm_relocation_request(
         destination = find_plant_by_code(db, request.to_site_code)
         if destination is None:
             raise HTTPException(404, f"No plant with site code {request.to_site_code}")
-        # Additive: the account keeps whatever plants it already had. Confirming this request only
-        # ever adds the destination -- it never removes the "from" plant this request named, which
-        # is here for context (which plant the engineer was already on when they asked), not a
-        # plant being given up.
+        is_transfer = (request.request_kind or "add") == "transfer"
+        source = find_plant_by_code(db, request.from_site_code) if is_transfer else None
+        if is_transfer and source is None:
+            raise HTTPException(404, f"No plant with site code {request.from_site_code}")
+
+        # Re-checked HERE, not only at creation: the engineer's access may have changed while the
+        # request sat in the queue, and withdrawing access to a plant they no longer hold -- or
+        # worse, that someone has since moved them off deliberately -- is not what the reviewer
+        # thinks they are approving.
+        if is_transfer and not db.get(UserPlantAssignment, (requester.id, source.id)):
+            raise HTTPException(
+                409,
+                f"{requester_name or 'This person'} is no longer assigned to "
+                f"{request.from_site_code}, so there is nothing to transfer from. Their access "
+                "changed after this request was raised -- reject it and ask for a new one.",
+            )
+
         if not db.get(UserPlantAssignment, (requester.id, destination.id)):
             db.add(UserPlantAssignment(
                 user_id=requester.id, plant_id=destination.id, assignment_role=requester.role
             ))
-        added = None
-        if requester_name:
+        if is_transfer:
+            # The half an "add" never does: the plant being left is given up.
+            leaving = db.get(UserPlantAssignment, (requester.id, source.id))
+            if leaving is not None:
+                db.delete(leaving)
+        db.flush()
+
+        # One reconciler for both kinds, so the mobile number, shift, reporting manager and
+        # account link travel with the engineer instead of the destination getting a name-only
+        # row for someone to fill in by hand.
+        changes = {"added": [], "moved": [], "removed": []}
+        if requester_name and requester.role == "Site Engineer":
             service = PlantService(db)
-            added = service.add_site_engineer_entry(destination, requester_name)
-        decision_note = (
-            f"Plant access granted at {request.to_site_code}; \"{requester_name}\" has been added "
-            "to its register -- fill in the mobile number, shift and reporting manager there."
-            if added else
-            f"Plant access granted at {request.to_site_code}."
-            + (f" \"{requester_name}\" was already listed in its register." if requester_name else "")
-        )
+            changes = service.sync_engineer_register(
+                requester.id, requester_name,
+                target_plant_ids=set(db.scalars(
+                    select(UserPlantAssignment.plant_id)
+                    .where(UserPlantAssignment.user_id == requester.id)
+                )),
+                reason="relocation_confirm",
+            )
+        decision_note = _decision_note(request, requester_name, is_transfer, changes)
     else:
         decision_note = "The requester's account no longer exists; the register was not changed."
 

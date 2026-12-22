@@ -240,3 +240,150 @@ DROP SCHEMA archive_032 CASCADE;
 ```
 
 Until you run that, every dropped row is still recoverable from `archive_032`.
+
+---
+
+# Site Engineer assignments, transfers and register sync (migration 073)
+
+> Added 2026-12-22. Everything above this line describes the 032–036 release and
+> is kept for reference. **Migrations 069–072 were applied without being written
+> up here**, so check which of them your database already has before you start —
+> `073` is the only one this section covers.
+
+## 1. What changes, and why
+
+The portal kept **two records of the same fact** — which Site Engineer works at
+which plant:
+
+| Record | Where | Edited from |
+|---|---|---|
+| Login access (**authoritative**) | `users` + `user_plant_assignments` | Settings → Plant & engineer assignments |
+| The Site Engineer & Security register | `plants.custom_fields → security_contacts → site_engineers[]` (free-text JSON) | The Site Engineer & Security page |
+
+Nothing linked them. The only sync that existed matched on the **spelling of a
+hand-typed name** and ran on one of the several paths that change access, so the
+register went stale constantly. This release makes login access the source of
+truth and gives each register entry an optional link to the account it describes.
+
+`073` does two things:
+
+1. Adds **`plant_relocation_requests.request_kind`** — `varchar(20) NOT NULL
+   DEFAULT 'add'`, checked against `('add','transfer')`. Every existing row
+   already meant `add`, which is exactly what the default gives it.
+2. **Backfills `user_id`** into `site_engineers[]` entries, by exact
+   normalized-name match against active `Site Engineer` accounts, and **only
+   where the answer is unambiguous**: exactly one account normalizes to that
+   name, *and* that name appears once in that plant's array.
+
+It never removes an entry, renames anyone, changes a mobile number, shift or
+reporting manager, or writes an account's access. The only value it can write
+into the register is a `user_id` onto an entry that has none. It does not read
+or write `guards[]`, `design_link`, `liasoning` or any other `custom_fields`
+key. It is wrapped in `BEGIN; … COMMIT;` and is safe to re-run.
+
+## 2. What to run, in order
+
+**Step 1 — read the dry run first.** It writes nothing and opens no transaction:
+
+```bash
+python scripts/report_register_account_links.py
+# or, machine-readable:
+python scripts/report_register_account_links.py --json
+```
+
+It needs `DATABASE_URL` in the environment and prints the same three groups the
+migration reports, before anything has happened:
+
+```
+Register account links — DRY RUN. Nothing was written.
+
+  Register entries (site engineers): 90
+  Active Site Engineer accounts:     86
+  Already linked:                    0
+  Would be linked by migration 073:  71
+  Left unlinked (no account):        15
+  Ambiguous (left unlinked):         4
+
+1. WOULD BE LINKED
+   SITE     #   REGISTER NAME                ACCOUNT
+   ABH01    0   Ajay Singh                   ajay.singh@example.com
+
+2. AMBIGUOUS — left unlinked on purpose; link these by hand
+   ALN02    1   Ramesh Kumar                 2 accounts normalize to this name
+            candidate: ramesh.kumar@example.com
+            candidate: ramesh.kumar2@example.com
+
+3. LEFT UNLINKED — free-text entries, which is a valid state
+   BHT01    0   Hari Lal                     no active Site Engineer account
+```
+
+(The numbers above are the shape of the output, not a prediction — run it to see
+your own.)
+
+**Step 2 — read group 2.** An ambiguous name is left alone deliberately: a wrong
+link is worse than no link, because the reconciler then carries that entry and
+its mobile number to whatever plants the account covers. Decide those by hand
+after the migration, with the register's **Link to account** control.
+
+**Step 3 — back up, then run the migration.** Supabase → **Database → Backups**
+(or run it on staging first), then paste
+`database/migrations/073_security_contact_user_links.sql` into Supabase →
+**SQL Editor** and run it. It prints its own summary as `NOTICE` lines:
+
+```
+NOTICE:  --- migration 073: register account links ---
+NOTICE:  Entries linked to an account this run: 71
+NOTICE:  Entries left WITHOUT a link:           19
+NOTICE:  Names matching more than one account, or listed twice on one plant
+         (left unlinked on purpose -- link these by hand from the register):
+         ramesh kumar, suresh yadav
+NOTICE:  Names with no active Site Engineer account at all (free-text entries,
+         which are valid and stay as they are): hari lal, mohan das
+NOTICE:  Guards were not read or written. No entry was removed, renamed or edited.
+```
+
+Those counts should match the dry run. If they do not, something changed between
+the two runs — re-run the dry run and compare before going further.
+
+Re-running `073` prints `Entries linked to an account this run: 0`, because every
+link it could make is already there. That is the expected second run, not a
+failure.
+
+**Step 4 — deploy.** `request_kind` must exist before the deploy that carries
+it: the plant access request API writes it on every new request, and the review
+card reads it.
+
+## 3. Entries left unlinked are fine
+
+An entry with no `user_id` is a **valid, supported state** — the register has
+always held guards and engineers with no portal login, and it still does. The
+only consequence is that an unlinked row is **not kept in step automatically**:
+the reconciler matches on `user_id` first and falls back to the normalized name,
+and it never name-matches a row that already carries a link. The register page
+marks each engineer row **Account linked** or **not linked** so this is visible
+where it matters.
+
+## 4. What someone relying on today's workflow will notice
+
+- **Changing a Site Engineer's plants now changes the register too**, on every
+  path: Settings → Plant & engineer assignments, Settings → Team & access, a
+  role change, deactivating an account, and confirming a plant access request.
+  Previously only one of those touched the register at all.
+- **Disabling an engineer, or moving them off Site Engineer, removes their
+  register entries.** The removed entries are written verbatim into the audit log
+  and the toast offers **Undo**, which restores them.
+- **A plant access request can now be a transfer.** "I've moved to a new plant"
+  removes the old plant's access on confirm; "I need access to another plant
+  too" behaves exactly as every request did before.
+- **Moving a *linked* engineer with the register's Move button moves their login
+  access as well.** Moving an unlinked, free-text person still touches only the
+  register. The confirmation text says which of the two is about to happen.
+
+## 5. Nothing else changes
+
+- **No new table, no RLS change, no index.** `request_kind` is one column on an
+  existing table; the backfill writes into an existing `jsonb` column.
+- **No new runtime dependency**, no Redis and no queue.
+- **`render.yaml` and all Render settings are untouched.**
+- Every `custom_fields` write stays **merged server-side**, so a stale client
+  still cannot drop `design_link`, `liasoning` or anything else.

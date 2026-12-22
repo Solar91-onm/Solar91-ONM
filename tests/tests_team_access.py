@@ -167,12 +167,17 @@ def test_access_edit_carries_site_engineer_register_entry_to_the_new_plant(clien
     assert arrived[0]["reporting_manager"] == "R. Mehta"
 
 
-def test_access_edit_away_from_site_engineer_leaves_the_register_untouched(client, db):
+def test_access_edit_away_from_site_engineer_clears_the_register_and_keeps_it_for_undo(client, db):
+    """A role changed away from Site Engineer is a leaver: they are no longer the person to ring
+    for that plant, so every register entry comes off. The removed entries are kept verbatim in
+    the audit row so the Undo can put them back -- this used to leave them in place, which is how
+    the register filled up with people who had not worked there for months."""
     source = Plant(site_code="ACC03", plant_name="Source", custom_fields={
+        "design_link": "https://example.test/acc03",
         "security_contacts": {
             "site_engineers": [{"name": "Rohit", "mobile_no": "9111111111", "shift": "day",
                                  "reporting_manager": "Manager"}],
-            "guards": [],
+            "guards": [{"name": "Gopal", "mobile_no": "9222222221", "shift": "night"}],
         },
     })
     destination = Plant(site_code="ACC04", plant_name="Destination")
@@ -182,12 +187,26 @@ def test_access_edit_away_from_site_engineer_leaves_the_register_untouched(clien
     db.add(UserPlantAssignment(user_id=engineer.id, plant_id=source.id, assignment_role="Site Engineer"))
     db.commit()
 
-    # Promoted to Administration -- a portfolio role, so the register must not move with it.
     r = client.put(f"/api/users/{engineer.id}/access", json={"role": "Administration", "plant_ids": []})
     assert r.status_code == 200, r.text
+    assert [row["site_code"] for row in r.json()["register_changes"]["removed"]] == ["ACC03"]
 
-    assert [p["name"] for p in _plant_by_code(client, "ACC03")["custom_fields"]["security_contacts"]["site_engineers"]] == ["Rohit"]
+    source_fields = _plant_by_code(client, "ACC03")["custom_fields"]
+    assert source_fields["security_contacts"]["site_engineers"] == []
+    # Only the engineer list changed: the guards and every other custom_fields key survive.
+    assert [g["name"] for g in source_fields["security_contacts"]["guards"]] == ["Gopal"]
+    assert source_fields["design_link"] == "https://example.test/acc03"
     assert not (_plant_by_code(client, "ACC04")["custom_fields"] or {}).get("security_contacts", {}).get("site_engineers")
+
+    # And it is undoable, with the mobile number and reporting manager intact.
+    undo = client.post(f"/api/users/{engineer.id}/register-entries/restore")
+    assert undo.status_code == 200, undo.text
+    assert undo.json()["site_codes"] == ["ACC03"]
+    restored = _plant_by_code(client, "ACC03")["custom_fields"]["security_contacts"]["site_engineers"]
+    assert len(restored) == 1
+    assert restored[0]["name"] == "Rohit"
+    assert restored[0]["mobile_no"] == "9111111111"
+    assert restored[0]["reporting_manager"] == "Manager"
 
 
 def test_access_edit_adds_a_blank_register_entry_for_a_brand_new_site_engineer(client, db):
@@ -206,9 +225,11 @@ def test_access_edit_adds_a_blank_register_entry_for_a_brand_new_site_engineer(c
     assert arrived[0]["mobile_no"] == ""
 
 
-def test_access_edit_dropping_one_of_two_plants_leaves_its_register_entry_alone(client, db):
-    """Removing a plant with no corresponding addition is not a move -- the person may still be
-    at that plant in some other capacity, so the register entry is left untouched, not deleted."""
+def test_access_edit_dropping_one_of_two_plants_removes_its_register_entry(client, db):
+    """Login access is the register's source of truth, so a plant taken away takes the register
+    entry with it. This used to leave the entry in place on the argument that the person might
+    still be at that plant in some other capacity -- which is how the register came to list
+    engineers at plants they no longer cover, with nothing to say which listings were real."""
     kept, dropped = _plants(db)
     db.refresh(dropped)
     dropped.custom_fields = {
@@ -232,7 +253,13 @@ def test_access_edit_dropping_one_of_two_plants_leaves_its_register_entry_alone(
     })
     assert r.status_code == 200, r.text
 
-    assert [p["name"] for p in _plant_by_code(client, dropped.site_code)["custom_fields"]["security_contacts"]["site_engineers"]] == ["Priya"]
+    assert _plant_by_code(client, dropped.site_code)["custom_fields"]["security_contacts"]["site_engineers"] == []
+    # The plant they kept now carries their details, moved across rather than retyped.
+    still_there = _plant_by_code(client, kept.site_code)["custom_fields"]["security_contacts"]["site_engineers"]
+    assert [p["name"] for p in still_there] == ["Priya"]
+    assert still_there[0]["mobile_no"] == "9222222222"
+    assert still_there[0]["reporting_manager"] == "Boss"
+    assert still_there[0]["shift"] == "night"
 
 
 def test_cannot_demote_or_deactivate_self_or_last_head(client, db):

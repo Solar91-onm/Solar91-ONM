@@ -1,6 +1,12 @@
 from datetime import date, timedelta
 
-from app.photos.router import WASHING_SLOTS
+from app.photos.router import WASHING_AFTER_SLOTS, WASHING_SLOTS
+
+# Before and After do NOT hold the same number of photos: a washing day takes more
+# After shots than Before ones, so the required set is the SUM of the two phases,
+# never one phase doubled.
+WASHING_PHASE_SLOTS = {"before": WASHING_SLOTS, "after": WASHING_AFTER_SLOTS}
+WASHING_REQUIRED_PHOTOS = WASHING_SLOTS + WASHING_AFTER_SLOTS
 from tests import conftest
 from tests.test_washing_cycles import BASE, _plant, _setup_cycle_users
 from tests.test_washing_day_evidence import _engineer, _photo
@@ -25,12 +31,12 @@ def test_plant_photo_policy_is_optional_and_when_enabled_requires_every_slot(cli
     assert report.status_code == 200, report.text
     row = report.json()
     assert row["photos_required"] is True
-    assert len(row["missing_photo_slots"]) == WASHING_SLOTS * 2
+    assert len(row["missing_photo_slots"]) == WASHING_REQUIRED_PHOTOS
     conftest._CURRENT_USER = head
     review = f"{BASE}/daily-reports/{row['id']}/review"
     assert client.post(review, json={"decision": "Confirm"}).status_code == 409
-    for kind in ("before", "after"):
-        for _ in range(WASHING_SLOTS):
+    for kind, slots in WASHING_PHASE_SLOTS.items():
+        for _ in range(slots):
             assert _photo(client, row["id"], kind).status_code == 200
     assert client.post(review, json={"decision": "Confirm"}).status_code == 200
     assert client.put(url, json={"required": False}).status_code == 200
@@ -87,7 +93,7 @@ def test_changing_the_policy_governs_entries_already_awaiting_review(client, db,
     assert client.put(url, json={"required": True}).status_code == 200
     blocked = client.post(f"{BASE}/daily-reports/{lenient_id}/review", json={"decision": "Confirm"})
     assert blocked.status_code == 409, blocked.text
-    for kind in ("before", "after"):
-        for _ in range(WASHING_SLOTS):
+    for kind, slots in WASHING_PHASE_SLOTS.items():
+        for _ in range(slots):
             assert _photo(client, lenient_id, kind).status_code == 200
     assert client.post(f"{BASE}/daily-reports/{lenient_id}/review", json={"decision": "Confirm"}).status_code == 200

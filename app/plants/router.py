@@ -57,13 +57,14 @@ def move_security_contact(data:SecurityContactMove,db:Annotated[Session,Depends(
             plant=PlantRepository(db).by_site_code(code)
             if plant is not None and plant.id not in scope:
                 raise HTTPException(403,f"{code} is outside your assigned plants")
-    source,destination,person=PlantService(db).move_security_contact(data)
+    source,destination,person,access_moved=PlantService(db).move_security_contact(data)
     out=[]
     for plant in (source,destination):
         validated=PlantOut.model_validate(plant)
         validated.custom_fields=visible_custom_fields(validated.custom_fields,user)
         out.append(validated)
-    return SecurityContactMoveOut(kind=data.kind,person=person,from_plant=out[0],to_plant=out[1])
+    return SecurityContactMoveOut(kind=data.kind,person=person,access_moved=access_moved,
+                                  from_plant=out[0],to_plant=out[1])
 
 
 @router.patch("/plants/{plant_id}/security-contacts", response_model=PlantOut, dependencies=[Depends(require_csrf)])

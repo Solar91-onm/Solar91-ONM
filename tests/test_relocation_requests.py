@@ -281,9 +281,13 @@ def test_confirming_an_already_listed_name_at_the_destination_does_not_duplicate
     assert [p["name"] for p in arrived] == ["Asha"]
     assert arrived[0]["mobile_no"] == "9998887776"
 
-    # The source register is still untouched too.
+    # The source plant keeps the person who was already on it -- and gains Asha, because she
+    # holds access to it and the register had not caught up. Reconciling against the whole access
+    # set, rather than only the plant this request names, is what stops the register drifting;
+    # it is the same self-healing pass the "Fix register" control runs.
     from_plant = _by_code(client, source.site_code)
-    assert [p["name"] for p in from_plant["custom_fields"]["security_contacts"]["site_engineers"]] == ["Someone Else"]
+    listed_at_source = from_plant["custom_fields"]["security_contacts"]["site_engineers"]
+    assert sorted(p["name"] for p in listed_at_source) == ["Asha", "Someone Else"]
     assert _assigned_plant_ids(db, engineer.id) == {source.id, destination.id}
 
 

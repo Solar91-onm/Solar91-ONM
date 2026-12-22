@@ -142,6 +142,11 @@
   .s91pm-filters-portfolio{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end}.s91pm-filters-portfolio label{min-width:0}.s91pm-filters-portfolio>input,.s91pm-filters-portfolio>select{width:100%;max-width:100%;min-width:0}.s91pm-filters-portfolio>input[type=search]{grid-column:1/-1}.s91pm-filter-toggle{display:block}.s91pm-filters-portfolio:not(.is-expanded)>select{display:none}.s91pm-filters-portfolio.is-expanded>select{display:block}
   .s91pm-legend{flex-wrap:nowrap;overflow-x:auto;padding:2px 0;scrollbar-width:thin}.s91pm-legend .s91pm-pill{flex:none;white-space:nowrap}
   .s91pm-scroll,.s91pm-cards{max-height:none;min-height:0;overscroll-behavior:auto}.s91pm-matrix th:first-child{min-width:116px;width:116px;max-width:140px}.s91pm-matrix .s91pm-plant-link{overflow-wrap:anywhere}.s91pm-reg th:first-child{min-width:138px}.s91pm table{font-size: var(--ep-fs-md)}.s91pm table thead th{font-size: var(--ep-fs-xs)}.s91pm-table{min-width:680px}.s91pm .s91pm-btn,.s91pm-plant-link,.s91pm-reg-toggle{min-height:44px}.s91pm input,.s91pm select,.s91pm textarea{font-size: var(--ep-fs-lg);min-height:44px;min-width:0;max-width:100%}
+  /* The portfolio header's denser sizing (.s91pm-head--portfolio .s91pm-head-actions
+     .s91pm-btn, 0-3-0) outranks the touch floor set on `.s91pm .s91pm-btn` (0-2-0) above,
+     so Manage PM schedule / Export / Refresh stayed 32px tall on a phone. Restated here
+     at matching specificity: dense is for the mouse, not the thumb. */
+  .s91pm-head--portfolio .s91pm-head-actions .s91pm-btn{min-height:44px;font-size: var(--ep-fs-md);padding:8px 13px}
   .s91pm-head-actions{gap:5px}.s91pm-head-actions .s91pm-btn{flex:1 1 auto;white-space:normal}.s91pm-cal-scroll{overflow-x:auto}.s91pm-cal-grid{min-width:560px}.s91pm-editor{max-width:calc(100% - 12px);max-height:calc(100dvh - 12px)}.s91pm-editor input,.s91pm-editor select{font-size: var(--ep-fs-lg);min-height:44px}.s91pm-editor button{min-height:44px}
 }
 /* Not OK review: the plant's PM Assignee raises the ticked findings as site issues in one go. */

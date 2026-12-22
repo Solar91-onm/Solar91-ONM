@@ -73,7 +73,9 @@ def test_dashboard_access_request_offers_two_distinct_new_plant_selectors():
     assert 'name="toCode1"' in overview
     assert 'name="toCode2"' in overview
     assert "MAX_PLANTS_PER_ACCESS_REQUEST = 2" in overview
-    assert 'form.toCode1.value, form.toCode2.value' in overview
+    # Both selectors are still read on submit, but toCode2 is now guarded: a transfer renders
+    # one destination only, so reading .value off a field that is not in the form would throw.
+    assert 'form.toCode1.value, form.toCode2 ? form.toCode2.value : ""' in overview
     assert 'name="toCodes" multiple' not in overview
 
 
@@ -655,7 +657,10 @@ def test_security_tab_label_and_header_count_people():
     assert "Site Engineer and Security" in page
     assert 'navState.activeView === "security"' in navigation
     assert 'titleEl.textContent = "Site Engineer and Security"' in navigation
-    assert '<h1 class="ep-pt__title">Site Engineer and Security</h1>' in security
+    # The heading still carries the page label; a pending-requests count badge now sits inside
+    # it, so the </h1> no longer follows the text directly.
+    assert '<h1 class="ep-pt__title">Site Engineer and Security' in security
+    assert 'ep-security__pending-badge' in security
     # The counts moved out of a pluralised subtitle and into the column headings (commit 44ab719),
     # so the helper that built "3 site engineers" is gone. What matters is unchanged and still
     # asserted here: the header reports how many PEOPLE are on the register, not how many plants.
@@ -773,7 +778,11 @@ def test_merged_health_controls_and_compact_close_drawer():
     assert 'data-issue-close-form' in issues
     assert '<textarea name="remark" rows="3" maxlength="2000" required>' in issues
     assert '<select name="resolved" required>' in issues
-    assert 'Confirm closure' in issues and 'Send back to In Progress' in issues
+    # "Send back to" now names the status the ticket actually came from (`status_from`), rather
+    # than always saying "In Progress"; In Progress remains the fallback when none was recorded.
+    assert 'Confirm closure' in issues
+    assert "'>Send back to ' + escape(closureReturnStatus)" in issues
+    assert 'request.status_from || "In Progress"' in issues
     assert '.ep-pd__health-head' in styles and 'flex-wrap: wrap' in styles
 
 
@@ -1108,8 +1117,11 @@ def test_overview_plant_combo_reopens_full_list_and_range_accepts_one_day():
     assert "function setDateMode(mode, apply)" in overview
     assert 'applyRange(onDate.value, onDate.value);' in overview
     assert "onDate.max = today;" in overview
-    # Revealing or resetting the form must not fire a request for a period nobody chose.
-    assert "setDateMode('range', false);" in overview
+    # Revealing the form must not fire a request for a period nobody chose, which is what the
+    # `apply` argument is for. The "Clear view" button that used to call setDateMode('range',
+    # false) was retired in commit f743663 -- handler, markup and CSS together -- so only the
+    # guard itself is asserted here, not a caller that no longer exists.
+    assert "if (!apply) return;" in overview
     assert "function activeDateMode()" in overview
     assert ".ep-date-mode button.is-active" in (
         (PORTAL_ASSETS / "css" / "components.css").read_text(encoding="utf-8")
@@ -2077,7 +2089,9 @@ def test_site_issue_register_places_id_before_action_and_labels_description():
     # server counted this exact scope, so it cannot disagree with the Status menu or with
     # the Dashboard's "Open Site Issues" tile; the loaded rows are the fallback.
     assert "'<h2>' + issueHeading + ' <span>' +" in issues
-    assert "(headingTotals ? totalForStatus(headingTotals, statusView) : rows.length)" in issues
+    # The count now also says whether every closed ticket is on screen, so the heading agrees
+    # with the Status menu when the reader has asked for the closed ones too.
+    assert "(headingTotals ? totalForStatus(headingTotals, statusView, showingAllClosed) : rows.length)" in issues
 
 
 def test_portal_scripts_do_not_reference_removed_endpoints():
@@ -3319,7 +3333,10 @@ def test_health_month_filter_uses_complete_month_bounds():
 def test_assignee_issue_register_defaults_to_all_dates_and_recent_order():
     issues = (PORTAL_ASSETS / "js" / "site-issues.js").read_text(encoding="utf-8")
     styles = (PORTAL_ASSETS / "css" / "site-issues.css").read_text(encoding="utf-8")
-    assert "if (state.isAssignee) applyAssigneeRegisterDefaults();" in issues
+    # The call now carries whether the Dashboard sent the reader here from "Open Site Issues",
+    # which widens the default from "mine" to the whole backlog; the defaults themselves are
+    # still applied for an Assignee on load, and are exercised for real further down.
+    assert "if (state.isAssignee) applyAssigneeRegisterDefaults(" in issues
     assert "if (state.assigneeDefaultPending && state.isAssignee)" in issues
     assert ".ep-issues__table td .ep-issues__plant-code-filter strong { font-size: 1.3em; }" in styles
     script = r"""

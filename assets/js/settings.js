@@ -58,10 +58,28 @@
     history: [], historyOpen: false, historyLoading: false,
     routing: {}, plants: [], routeOpen: false, routeLoading: false, routeLoaded: false, routeSaving: false, routeError: "", routeMessage: "", routeDraft: {plants: [], keys: ["*"], primary: "", backup: "", ownersTouched: false, applyExisting: true}, routeSearch: {plant: "", key: ""}, routeMissing: "", routeLoadedAt: 0, routePromise: null
   };
+  // "Plant & engineer assignments". Two views over the SAME data and the same save path, because
+  // the panel answers two different questions: "who covers this plant?" and "which plants does
+  // this person cover?". A 44 x 90 matrix would answer neither -- nobody can scan 3,960 cells.
   var plantTeams = {
     loaded: false, loading: false, saving: "", error: "", message: "",
-    plants: [], supervisors: [], siteEngineers: [], openPlantId: "",
-    search: "", coverage: "all"
+    plants: [], supervisors: [], siteEngineers: [], engineerAccounts: [],
+    coverage: { plants_without_engineer: 0, engineers_without_plant: 0,
+                unlinked_register_rows: 0, pending_requests: 0 },
+    openPlantId: "",
+    search: "",
+    // "plant" | "engineer"
+    view: "plant",
+    // Which coverage chip is filtering the view below: "" | "no-engineer" | "no-plant" |
+    // "unlinked" | "pending". Clicking the active chip again clears it.
+    chip: "",
+    // Unsaved per-plant edits: {plantId: {supervisorId, engineerIds: []}}. Nothing auto-saves --
+    // an assignment change takes someone's access away, so it waits for an explicit Save.
+    drafts: Object.create(null),
+    // The searchable "+ Assign engineer" picker: which plant it is open on, and its search text.
+    picker: { plantId: "", search: "" },
+    // The last register removal, offered as an Undo toast rather than applied silently.
+    lastRemoval: null
   };
 
   function escape(value) {
@@ -97,87 +115,341 @@
     });
   }
 
-  function renderPlantTeamRow(plant, hidden) {
-    var selectedEngineers = selectedPlantEngineerIds(plant);
-    var engineerOptionsList = plantTeams.siteEngineers.slice();
-    (plant.site_engineers || []).forEach(function (person) {
-      if (!person.active && !engineerOptionsList.some(function (candidate) {
-        return candidate.id === person.id;
-      })) {
-        engineerOptionsList.push({
-          id: person.id, name: person.name, plant_code: plant.site_code, active: false
-        });
-      }
+  // ── Plant & engineer assignments ───────────────────────────────────────────────────────────
+
+  function initials(name) {
+    return String(name || "?").split(/\s+/).map(function (part) {
+      return part.charAt(0);
+    }).join("").slice(0, 2).toUpperCase() || "?";
+  }
+
+  /** The draft for one plant, created from what is stored the first time it is touched. */
+  function plantDraft(plant) {
+    var existing = plantTeams.drafts[plant.id];
+    if (existing) return existing;
+    return {
+      supervisorId: plant.supervisor_user_id || "",
+      engineerIds: selectedPlantEngineerIds(plant)
+    };
+  }
+
+  function plantIsDirty(plant) {
+    var draft = plantTeams.drafts[plant.id];
+    if (!draft) return false;
+    var stored = selectedPlantEngineerIds(plant);
+    if ((plant.supervisor_user_id || "") !== draft.supervisorId) return true;
+    if (stored.length !== draft.engineerIds.length) return true;
+    return stored.some(function (id) { return draft.engineerIds.indexOf(id) === -1; });
+  }
+
+  function engineerAccount(id) {
+    return plantTeams.engineerAccounts.find(function (row) { return row.id === String(id); }) || null;
+  }
+
+  /** This engineer's register row on this plant, if the register holds one. */
+  function registerRowFor(plant, engineerId) {
+    return (plant.register || []).find(function (row) {
+      return row.user_id === String(engineerId);
+    }) || null;
+  }
+
+  /** Site codes this engineer covers OTHER than this plant, for the chip's "+N" badge. */
+  function otherPlantCodes(engineerId, plant) {
+    var account = engineerAccount(engineerId);
+    var codes = account ? account.plant_codes : [];
+    return codes.filter(function (code) { return code !== plant.site_code; });
+  }
+
+  // ── Coverage strip ─────────────────────────────────────────────────────────────────────────
+  // Four numbers that say whether the portfolio is actually covered, each one a filter. They are
+  // real buttons, not decorations: the point of "3 plants with no Site Engineer" is to be able to
+  // see WHICH three without hunting.
+  var COVERAGE_CHIPS = [
+    { key: "no-engineer", tone: "danger", field: "plants_without_engineer",
+      label: function (n) { return n === 1 ? "plant with no Site Engineer" : "plants with no Site Engineer"; } },
+    { key: "no-plant", tone: "warn", field: "engineers_without_plant",
+      label: function (n) { return n === 1 ? "engineer with no plant" : "engineers with no plant"; } },
+    { key: "unlinked", tone: "warn", field: "unlinked_register_rows",
+      label: function (n) { return n === 1 ? "register row not linked to an account" : "register rows not linked to an account"; } },
+    { key: "pending", tone: "accent", field: "pending_requests",
+      label: function (n) { return n === 1 ? "pending request" : "pending requests"; } }
+  ];
+
+  function renderCoverageStrip() {
+    var counts = plantTeams.coverage || {};
+    return '<div class="ep-settings__coverage" role="group" aria-label="Coverage summary and filters">' +
+      COVERAGE_CHIPS.map(function (chip) {
+        var count = Number(counts[chip.field] || 0);
+        var active = plantTeams.chip === chip.key;
+        // A zero count is shown in a calm tone: "0 plants with no Site Engineer" is good news,
+        // and colouring it red would make the strip permanently alarming.
+        var tone = count > 0 ? chip.tone : "calm";
+        if (chip.key === "pending") {
+          return '<a class="ep-settings__chip ep-settings__chip--accent' +
+            (count ? "" : " is-zero") + '" href="#/security" ' +
+            'aria-label="' + escape(count + " " + chip.label(count) + ". Opens the Site Engineer and Security page.") + '">' +
+            '<strong>' + count + '</strong><span>' + escape(chip.label(count)) + '</span></a>';
+        }
+        return '<button type="button" class="ep-settings__chip ep-settings__chip--' + tone +
+          (active ? " is-on" : "") + '" data-settings-chip="' + chip.key + '"' +
+          ' aria-pressed="' + (active ? "true" : "false") + '">' +
+          '<strong>' + count + '</strong><span>' + escape(chip.label(count)) + '</span></button>';
+      }).join("") +
+      (plantTeams.chip
+        ? '<button type="button" class="ep-settings__chip-clear" data-settings-chip="">' +
+          'Clear filter</button>'
+        : "") +
+    '</div>';
+  }
+
+  // ── View 1: by plant ───────────────────────────────────────────────────────────────────────
+
+  function renderEngineerChip(plant, engineerId) {
+    var account = engineerAccount(engineerId);
+    var stored = (plant.site_engineers || []).find(function (person) {
+      return String(person.id) === String(engineerId);
     });
+    var name = (account && account.name) || (stored && stored.name) || "Unnamed";
+    var row = registerRowFor(plant, engineerId);
+    var others = otherPlantCodes(engineerId, plant);
+    var disabled = account ? account.active === false : (stored ? stored.active === false : false);
+    return '<span class="ep-settings__eng-chip' + (disabled ? " is-disabled" : "") + '">' +
+      '<span class="ep-settings__eng-avatar" aria-hidden="true">' + escape(initials(name)) + '</span>' +
+      '<span class="ep-settings__eng-text">' +
+        '<strong>' + escape(name) + (disabled ? " (disabled)" : "") + '</strong>' +
+        '<span>' + (row && row.mobile_no ? escape(row.mobile_no)
+          : '<em>no mobile number on the register</em>') + '</span>' +
+      '</span>' +
+      (others.length
+        ? '<span class="ep-settings__eng-count" title="' +
+          escape("Also covers " + others.join(", ")) + '">+' + others.length + '</span>'
+        : "") +
+      '<button type="button" class="ep-settings__eng-remove" data-settings-unassign="' +
+        escape(engineerId) + '" data-plant-id="' + escape(plant.id) + '" aria-label="' +
+        escape("Unassign " + name + " from " + plant.site_code) + '">\u00d7</button>' +
+    '</span>';
+  }
+
+  function renderEngineerPicker(plant) {
+    if (plantTeams.picker.plantId !== plant.id) {
+      return '<button type="button" class="ep-settings__assign-open" data-settings-assign-open="' +
+        escape(plant.id) + '">+ Assign engineer</button>';
+    }
+    var draft = plantDraft(plant);
+    var term = plantTeams.picker.search.trim().toLowerCase();
+    var listId = "ep-settings-assign-list-" + plant.id;
+    var candidates = plantTeams.engineerAccounts.filter(function (row) {
+      if (draft.engineerIds.indexOf(row.id) !== -1) return false;
+      if (!row.active) return false;
+      if (!term) return true;
+      return (row.name + " " + row.email).toLowerCase().indexOf(term) !== -1;
+    }).slice(0, 20);
+    return '<div class="ep-settings__assign" data-settings-assign-panel>' +
+      '<label class="ep-settings__assign-search">' +
+        '<span class="ep-settings__sr-only">Search Site Engineer accounts for ' +
+          escape(plant.site_code) + '</span>' +
+        '<input type="search" role="combobox" aria-expanded="true" aria-controls="' + listId +
+          '" aria-autocomplete="list" autocomplete="off" placeholder="Search name or e-mail" ' +
+          'data-settings-assign-search value="' + escape(plantTeams.picker.search) + '">' +
+      '</label>' +
+      (candidates.length
+        // Each candidate shows how many plants they already cover: handing a sixth plant to
+        // someone already on five is a decision, and it cannot be made from a list of bare names.
+        ? '<ul class="ep-settings__assign-list" id="' + listId + '" role="listbox" aria-label="' +
+          escape("Site Engineer accounts") + '">' + candidates.map(function (row, position) {
+            return '<li role="option" aria-selected="false" id="' + listId + "-" + position + '">' +
+              '<button type="button" data-settings-assign-pick="' + escape(row.id) +
+                '" data-plant-id="' + escape(plant.id) + '">' +
+                '<span class="ep-settings__eng-avatar" aria-hidden="true">' +
+                  escape(initials(row.name)) + '</span>' +
+                '<span class="ep-settings__eng-text"><strong>' + escape(row.name || "Unnamed") +
+                  '</strong><span>' + escape(row.email || "no e-mail") + ' \u00b7 ' +
+                  (row.plant_count
+                    ? row.plant_count + (row.plant_count === 1 ? " plant" : " plants") +
+                      " (" + row.plant_codes.join(", ") + ")"
+                    : "no plants yet") + '</span></span>' +
+              '</button></li>';
+          }).join("") + '</ul>'
+        : '<p class="ep-settings__assign-empty" role="status">' +
+          (plantTeams.engineerAccounts.length
+            ? "No unassigned Site Engineer account matches."
+            : "No Site Engineer accounts exist yet.") + '</p>') +
+      '<button type="button" class="ep-settings__assign-cancel" data-settings-assign-cancel>' +
+        'Done</button>' +
+    '</div>';
+  }
+
+  function renderPlantCard(plant) {
+    var draft = plantDraft(plant);
+    var dirty = plantIsDirty(plant);
+    var saving = plantTeams.saving === plant.id;
+    var bare = draft.engineerIds.length === 0;
     var supervisorOptions = '<option value="">No Supervisor assigned</option>' +
       plantTeams.supervisors.map(function (person) {
         return '<option value="' + escape(person.id) + '"' +
-          (plant.supervisor_user_id === person.id ? " selected" : "") + ">" +
+          (draft.supervisorId === person.id ? " selected" : "") + ">" +
           escape(person.name || "Unnamed") + "</option>";
       }).join("");
-    var engineerOptions = engineerOptionsList.map(function (person) {
-      var assignedElsewhere = (person.plant_codes || (person.plant_code ? [person.plant_code] : []))
-        .filter(function (code) { return code !== plant.site_code; });
-      var suffix = assignedElsewhere.length ? " (also assigned: " + assignedElsewhere.join(", ") + ")" : "";
-      if (person.active === false) suffix += " (disabled)";
-      return '<option value="' + escape(person.id) + '" data-plant-code="' +
-        escape(person.plant_code || "") + '"' +
-        (selectedEngineers.indexOf(person.id) !== -1 ? " selected" : "") + ">" +
-        escape((person.name || "Unnamed") + suffix) + "</option>";
-    }).join("");
-    var saving = plantTeams.saving === plant.id;
-    return '<details class="ep-settings__plant-team"' + (hidden ? " hidden" : "") +
-      (plantTeams.openPlantId === plant.id ? " open" : "") + ' data-plant-team="' +
-      escape(plant.id) + '">' +
-      "<summary><strong>" + escape(plant.site_code) + " · " + escape(plant.plant_name) +
-      "</strong><span>" + selectedEngineers.length + " Site Engineer" +
-      (selectedEngineers.length === 1 ? "" : "s") + "</span></summary>" +
-      '<form data-plant-team-form data-plant-id="' + escape(plant.id) +
-      '" data-site-code="' + escape(plant.site_code) + '" data-previous-supervisor="' +
-      escape(plant.supervisor_user_id || "") + '">' +
-      '<label>Supervisor<select name="supervisor_user_id">' + supervisorOptions + "</select></label>" +
-      '<label>Site Engineers<select name="site_engineer_ids" multiple size="6">' +
-      engineerOptions + "</select></label>" +
-      '<p>One Supervisor can cover multiple plants. Multiple Site Engineers can share this plant, and an engineer may be assigned to multiple plants.</p>' +
-      '<button type="submit" class="ep-settings__button ep-settings__button--primary"' +
-      (saving ? " disabled" : "") + ">" + (saving ? "Saving…" : "Save plant team") + "</button>" +
-      "</form></details>";
+    return '<article class="ep-settings__plant-card' + (bare ? " is-bare" : "") +
+      '" data-plant-team="' + escape(plant.id) + '">' +
+      '<header class="ep-settings__plant-card-head">' +
+        '<h3><span class="ep-settings__plant-dot is-' +
+          ((plant.status || "active").toLowerCase() === "active" ? "on" : "off") +
+          '" aria-hidden="true"></span>' +
+          escape(plant.site_code) + ' \u00b7 <span>' + escape(plant.plant_name) + '</span></h3>' +
+        (dirty ? '<span class="ep-settings__dirty" role="status">Unsaved</span>' : "") +
+      '</header>' +
+      '<label class="ep-settings__plant-supervisor">Supervisor' +
+        '<select data-settings-supervisor="' + escape(plant.id) + '"' +
+        (saving ? " disabled" : "") + '>' + supervisorOptions + '</select></label>' +
+      (bare
+        ? '<p class="ep-settings__plant-bare">No Site Engineer assigned</p>'
+        : '<div class="ep-settings__eng-chips">' +
+          draft.engineerIds.map(function (id) { return renderEngineerChip(plant, id); }).join("") +
+          '</div>') +
+      renderEngineerPicker(plant) +
+      '<footer class="ep-settings__plant-card-foot">' +
+        '<button type="button" class="ep-settings__button ep-settings__button--primary ' +
+          'ep-settings__button--small" data-settings-save-plant="' + escape(plant.id) + '"' +
+          (saving || !dirty ? " disabled" : "") + '>' +
+          (saving ? "Saving\u2026" : "Save") + '</button>' +
+        (dirty ? '<button type="button" class="ep-settings__button ep-settings__button--small" ' +
+          'data-settings-discard-plant="' + escape(plant.id) + '"' + (saving ? " disabled" : "") +
+          '>Discard</button>' : "") +
+      '</footer>' +
+    '</article>';
   }
+
+  // ── View 2: by engineer ────────────────────────────────────────────────────────────────────
+
+  function engineerPlantsFromAssignments(account) {
+    return plantTeams.plants.filter(function (plant) {
+      return selectedPlantEngineerIds(plant).indexOf(account.id) !== -1;
+    });
+  }
+
+  /** Plants the register lists this account at, which SHOULD equal their assignments. */
+  function engineerPlantsFromRegister(account) {
+    return plantTeams.plants.filter(function (plant) {
+      return (plant.register || []).some(function (row) { return row.user_id === account.id; });
+    });
+  }
+
+  function renderEngineerCard(account) {
+    var assigned = engineerPlantsFromAssignments(account);
+    var listed = engineerPlantsFromRegister(account);
+    var assignedCodes = assigned.map(function (plant) { return plant.site_code; }).sort();
+    var listedCodes = listed.map(function (plant) { return plant.site_code; }).sort();
+    var disagree = assignedCodes.join("|") !== listedCodes.join("|");
+    var loginStatus = !account.active ? "Disabled"
+      : account.invited ? "Not signed in yet" : "Enabled";
+    var register = account.register;
+    var fixing = plantTeams.saving === "fix:" + account.id;
+    return '<article class="ep-settings__eng-card" data-engineer-card="' + escape(account.id) + '">' +
+      '<header class="ep-settings__eng-card-head">' +
+        '<span class="ep-settings__eng-avatar is-large" aria-hidden="true">' +
+          escape(initials(account.name)) + '</span>' +
+        '<span class="ep-settings__eng-text">' +
+          '<strong>' + escape(account.name || "Unnamed") + '</strong>' +
+          '<span>' + escape(account.email || "no e-mail") + '</span>' +
+        '</span>' +
+        '<span class="ep-settings__eng-login is-' +
+          loginStatus.toLowerCase().replace(/[^a-z]+/g, "-") + '">' + escape(loginStatus) + '</span>' +
+      '</header>' +
+      (assigned.length
+        ? '<div class="ep-settings__eng-chips">' + assigned.map(function (plant) {
+            return '<span class="ep-settings__plant-chip">' + escape(plant.site_code) +
+              '<button type="button" data-settings-unassign="' + escape(account.id) +
+              '" data-plant-id="' + escape(plant.id) + '" data-immediate="1" aria-label="' +
+              escape("Remove " + (account.name || "this engineer") + " from " + plant.site_code) +
+              '">\u00d7</button></span>';
+          }).join("") + '</div>'
+        : '<p class="ep-settings__plant-bare">No plants assigned</p>') +
+      '<dl class="ep-settings__eng-details">' +
+        '<dt>Mobile</dt><dd>' + (register && register.mobile_no
+          ? escape(register.mobile_no)
+          : '<button type="button" class="ep-settings__edit-link" data-settings-add-details="' +
+            escape(account.id) + '">Add details</button>') + '</dd>' +
+        '<dt>Reporting manager</dt><dd>' + (register && register.reporting_manager
+          ? escape(register.reporting_manager)
+          : '<button type="button" class="ep-settings__edit-link" data-settings-add-details="' +
+            escape(account.id) + '">Add details</button>') + '</dd>' +
+      '</dl>' +
+      (disagree
+        // The safety valve. After the sync covers every path this should be rare, but a register
+        // edited by hand, or a plant deleted mid-edit, can still leave the two disagreeing --
+        // and an operator needs one button for that, not a support ticket.
+        ? '<p class="ep-settings__eng-warning" role="status">' +
+          'Access and register disagree: access says ' +
+          escape(assignedCodes.join(", ") || "no plants") + ', the register lists ' +
+          escape(listedCodes.join(", ") || "no plants") + '. ' +
+          '<button type="button" class="ep-settings__button ep-settings__button--small" ' +
+            'data-settings-fix-register="' + escape(account.id) + '"' +
+            (fixing ? " disabled" : "") + '>' + (fixing ? "Fixing\u2026" : "Fix register") +
+          '</button></p>'
+        : "") +
+      '<footer class="ep-settings__plant-card-foot">' +
+        '<button type="button" class="ep-settings__button ep-settings__button--small" ' +
+          'data-settings-transfer="' + escape(account.id) + '"' +
+          (assigned.length ? "" : " disabled") + '>Transfer\u2026</button>' +
+      '</footer>' +
+    '</article>';
+  }
+
+  // ── The panel ──────────────────────────────────────────────────────────────────────────────
 
   function renderPlantTeams(canAssign) {
     if (!canAssign) return "";
-    var plants = filteredPlants();
-    var visiblePlantIds = {};
-    plants.forEach(function (plant) { visiblePlantIds[String(plant.id)] = true; });
-    // Keep non-matches mounted so in-place filters can restore rows without closing forms.
-    var content = !plantTeams.loaded && plantTeams.loading
-      ? '<p class="ep-settings__empty" role="status">Loading plant assignments…</p>'
-      : plantTeams.plants.length
-        ? plantTeams.plants.map(function (plant) {
-          return renderPlantTeamRow(plant, !visiblePlantIds[String(plant.id)]);
-        }).join("") + '<p class="ep-settings__empty" data-plant-team-empty' +
-          (plants.length ? " hidden" : "") + '>No plants match this search.</p>'
-        : '<p class="ep-settings__empty">No plants are available to assign.</p>';
+    var body;
+    if (!plantTeams.loaded && plantTeams.loading) {
+      body = '<p class="ep-settings__empty" role="status">Loading plant assignments\u2026</p>';
+    } else if (plantTeams.view === "engineer") {
+      var accounts = filteredEngineerAccounts();
+      body = '<div class="ep-settings__card-grid">' + (accounts.length
+        ? accounts.map(renderEngineerCard).join("")
+        : '<p class="ep-settings__empty">' + escape(plantTeams.engineerAccounts.length
+            ? "No Site Engineer account matches this search or filter."
+            : "No Site Engineer accounts exist yet.") + '</p>') + '</div>';
+    } else {
+      var shown = filteredPlants();
+      body = '<div class="ep-settings__card-grid">' + (shown.length
+        ? shown.map(renderPlantCard).join("")
+        : '<p class="ep-settings__empty">' + escape(plantTeams.plants.length
+            ? "No plant matches this search or filter."
+            : "No plants are available to assign.") + '</p>') + '</div>';
+    }
+    var totalShown = plantTeams.view === "engineer"
+      ? [filteredEngineerAccounts().length, plantTeams.engineerAccounts.length]
+      : [filteredPlants().length, plantTeams.plants.length];
     return '<section class="ep-settings__panel ep-settings__plant-teams" aria-labelledby="settings-plant-teams-title">' +
       '<div class="ep-settings__panel-intro"><div class="ep-settings__team-title"><div class="ep-settings__team-copy">' +
-      '<h2 id="settings-plant-teams-title">Plant team assignments</h2>' +
+      '<h2 id="settings-plant-teams-title">Plant &amp; engineer assignments</h2>' +
+      '<p>Login access is what decides who covers a plant. The Site Engineer and Security ' +
+        'register follows it automatically.</p>' +
       "</div></div></div>" +
       (plantTeams.message ? '<p class="ep-settings__message" role="status">' + escape(plantTeams.message) + "</p>" : "") +
       (plantTeams.error ? '<p class="ep-settings__form-error" role="alert">' + escape(plantTeams.error) + "</p>" : "") +
+      renderCoverageStrip() +
       '<div class="ep-settings__toolbar">' +
-      '<label class="ep-settings__sr-only" for="settings-plant-team-search">Search plant code or name</label>' +
-      '<input id="settings-plant-team-search" type="search" placeholder="Search plant code or name" value="' +
-      escape(plantTeams.search) + '" data-settings-filter="plant-team-search" />' +
-      '<label class="ep-settings__sr-only" for="settings-plant-team-coverage">Filter plants by Site Engineer coverage</label>' +
-      '<select id="settings-plant-team-coverage" data-settings-filter="plant-team-coverage">' +
-      '<option value="all"' + (plantTeams.coverage === "all" ? " selected" : "") + '>All plants</option>' +
-      '<option value="unassigned"' + (plantTeams.coverage === "unassigned" ? " selected" : "") + '>No Site Engineer</option>' +
-      '<option value="assigned"' + (plantTeams.coverage === "assigned" ? " selected" : "") + '>Has Site Engineers</option></select>' +
+      '<div class="ep-settings__view-toggle" role="group" aria-label="Choose how to group assignments">' +
+        '<button type="button" data-settings-view="plant" aria-pressed="' +
+          (plantTeams.view === "plant" ? "true" : "false") + '"' +
+          (plantTeams.view === "plant" ? ' class="is-on"' : "") + '>By plant</button>' +
+        '<button type="button" data-settings-view="engineer" aria-pressed="' +
+          (plantTeams.view === "engineer" ? "true" : "false") + '"' +
+          (plantTeams.view === "engineer" ? ' class="is-on"' : "") + '>By engineer</button>' +
+      '</div>' +
+      '<label class="ep-settings__sr-only" for="settings-plant-team-search">' +
+        (plantTeams.view === "engineer" ? "Search engineer name or e-mail" : "Search plant code or name") +
+      '</label>' +
+      '<input id="settings-plant-team-search" type="search" placeholder="' +
+      (plantTeams.view === "engineer" ? "Search engineer name or e-mail" : "Search plant code or name") +
+      '" value="' + escape(plantTeams.search) + '" data-settings-filter="plant-team-search" />' +
       '<button type="button" class="ep-settings__button" data-settings-action="refresh-plant-teams"' +
       (plantTeams.loading ? " disabled" : "") + ">Refresh</button></div>" +
       '<p class="ep-settings__result-count" role="status" data-plant-team-result-count>' +
-      resultCount(plants.length, plantTeams.plants.length) + "</p>" +
-      '<div class="ep-settings__plant-team-list">' + content + "</div></section>";
+      resultCount(totalShown[0], totalShown[1]) + "</p>" +
+      body + "</section>";
   }
 
   function plantScope(person) {
@@ -211,10 +483,26 @@
   function filteredPlants() {
     var term = plantTeams.search.trim().toLowerCase();
     return plantTeams.plants.filter(function (plant) {
-      if (plantTeams.coverage === "unassigned" && selectedPlantEngineerIds(plant).length) return false;
-      if (plantTeams.coverage === "assigned" && !selectedPlantEngineerIds(plant).length) return false;
+      if (plantTeams.chip === "no-engineer" && selectedPlantEngineerIds(plant).length) return false;
+      if (plantTeams.chip === "unlinked" &&
+          !(plant.register || []).some(function (row) { return !row.user_id; })) return false;
+      // "engineers with no plant" is a statement about accounts, so in the By plant view it can
+      // only narrow to the plants those accounts are on -- which is none of them. Switching view
+      // is the honest response, so the chip does that instead of showing an empty grid.
+      if (plantTeams.chip === "no-plant") return false;
       if (!term) return true;
       return [plant.site_code, plant.plant_name].join(" ").toLowerCase().indexOf(term) !== -1;
+    });
+  }
+
+  function filteredEngineerAccounts() {
+    var term = plantTeams.search.trim().toLowerCase();
+    return plantTeams.engineerAccounts.filter(function (account) {
+      if (plantTeams.chip === "no-plant" && (account.plant_count || !account.active)) return false;
+      if (plantTeams.chip === "unlinked" && account.register) return false;
+      if (plantTeams.chip === "no-engineer") return false;
+      if (!term) return true;
+      return [account.name, account.email].join(" ").toLowerCase().indexOf(term) !== -1;
     });
   }
 
@@ -222,17 +510,23 @@
     return "Showing " + shown + " of " + total;
   }
 
+  /**
+   * Re-render just this panel, keeping the search box focused and the caret where it was.
+   *
+   * The old version hid non-matching `<details>` rows in place, which it had to do because
+   * re-rendering would have closed every open form. The cards keep their state in `plantTeams`
+   * instead, so a re-render is safe -- and it is the only way a view toggle or a coverage filter
+   * can change WHICH cards exist rather than only which are hidden.
+   */
   function updatePlantTeamVisibility() {
-    var plants = filteredPlants();
-    var visible = {};
-    plants.forEach(function (plant) { visible[String(plant.id)] = true; });
-    Array.prototype.forEach.call(activeHost.querySelectorAll("[data-plant-team]"), function (row) {
-      row.hidden = !visible[row.getAttribute("data-plant-team")];
-    });
-    var empty = activeHost.querySelector("[data-plant-team-empty]");
-    if (empty) empty.hidden = plants.length !== 0;
-    var count = activeHost.querySelector("[data-plant-team-result-count]");
-    if (count) count.textContent = resultCount(plants.length, plantTeams.plants.length);
+    var search = activeHost.querySelector('[data-settings-filter="plant-team-search"]');
+    var caret = search ? search.selectionStart : null;
+    render();
+    var again = activeHost.querySelector('[data-settings-filter="plant-team-search"]');
+    if (again && search) {
+      again.focus();
+      if (caret !== null) again.setSelectionRange(caret, caret);
+    }
   }
 
   function renderRow(person) {
@@ -573,7 +867,7 @@
       '</section>'
       : "";
     var pageHTML = '<div class="ep-settings">' +
-      '<header class="ep-settings__page-head"><div><h1>' + (canManage ? "Login access" : "Plant team assignments") + '</h1>' +
+      '<header class="ep-settings__page-head"><div><h1>' + (canManage ? "Login access" : "Plant &amp; engineer assignments") + '</h1>' +
         '<p>' + (canManage
           ? "Manage who can sign in with Google, account status, roles, and plant access."
           : "Manage Supervisor and Site Engineer assignments without access to invitations or general role changes.") +
@@ -605,6 +899,17 @@
       plantTeams.plants = Array.isArray(body.plants) ? body.plants : [];
       plantTeams.supervisors = Array.isArray(body.supervisors) ? body.supervisors : [];
       plantTeams.siteEngineers = Array.isArray(body.site_engineers) ? body.site_engineers : [];
+      plantTeams.engineerAccounts = Array.isArray(body.engineer_accounts) ? body.engineer_accounts : [];
+      plantTeams.coverage = body.coverage || {
+        plants_without_engineer: 0, engineers_without_plant: 0,
+        unlinked_register_rows: 0, pending_requests: 0
+      };
+      // A reload is the stored truth, so any draft it contradicts is stale. Drafts for plants
+      // this reload did not change are kept, so a refresh does not discard someone's half-made
+      // edit on another card.
+      plantTeams.plants.forEach(function (plant) {
+        if (plantTeams.drafts[plant.id] && !plantIsDirty(plant)) delete plantTeams.drafts[plant.id];
+      });
       plantTeams.loaded = true;
       plantTeams.error = "";
     }).catch(function (error) {
@@ -615,18 +920,20 @@
     });
   }
 
-  function savePlantTeam(form) {
+  /**
+   * Save one plant's team from its draft. Explicit, never on change: assigning or unassigning an
+   * engineer changes what that person can sign in to, and the register follows it, so it waits
+   * for a button.
+   */
+  function savePlantTeam(plantId) {
     if (plantTeams.saving) return Promise.resolve();
-    var plantId = form.dataset.plantId;
-    var siteCode = form.dataset.siteCode;
-    var supervisorSelect = form.querySelector('[name="supervisor_user_id"]');
-    var engineerSelect = form.querySelector('[name="site_engineer_ids"]');
-    var supervisorId = supervisorSelect.value || null;
-    var engineerIds = Array.from(engineerSelect.selectedOptions).map(function (option) {
-      return option.value;
-    });
-    if (form.dataset.previousSupervisor !== (supervisorId || "") &&
-        form.dataset.previousSupervisor && !global.confirm("Replace or remove the current Supervisor for " + siteCode + "?")) {
+    var plant = plantTeams.plants.find(function (row) { return String(row.id) === String(plantId); });
+    if (!plant) return Promise.resolve();
+    var draft = plantDraft(plant);
+    var supervisorId = draft.supervisorId || null;
+    var previousSupervisor = plant.supervisor_user_id || "";
+    if (previousSupervisor && previousSupervisor !== (supervisorId || "") &&
+        !global.confirm("Replace or remove the current Supervisor for " + plant.site_code + "?")) {
       return Promise.resolve();
     }
 
@@ -637,16 +944,112 @@
     render();
     return api().request("/api/users/plant-teams/" + encodeURIComponent(plantId), {
       method: "PUT",
-      body: { supervisor_user_id: supervisorId, site_engineer_ids: engineerIds }
-    }).then(function () {
+      body: { supervisor_user_id: supervisorId, site_engineer_ids: draft.engineerIds }
+    }).then(function (result) {
       plantTeams.saving = "";
-      plantTeams.message = "Plant team saved for " + siteCode + ".";
-      if (global.Solar91PortalToast) global.Solar91PortalToast.success("Plant team saved");
+      delete plantTeams.drafts[plantId];
+      // Say what happened to the REGISTER, not just that the team saved: the register change is
+      // the part nobody can see from this screen.
+      var changes = (result && result.register_changes) || [];
+      var summary = changes.map(function (change) {
+        return change.name + ": " + (change.summary || "register updated").replace(/^Register entry /, "");
+      }).join(" ");
+      plantTeams.message = "Plant team saved for " + plant.site_code + "." +
+        (summary ? " " + summary : "");
+      if (global.Solar91PortalToast) {
+        global.Solar91PortalToast.success("Plant team saved for " + plant.site_code, summary || "");
+      }
       return loadPlantTeams(true);
     }).catch(function (error) {
       plantTeams.saving = "";
       plantTeams.error = error.message || "Plant assignments could not be saved.";
       render();
+    });
+  }
+
+  /**
+   * "Fix register" on an engineer card: reconcile their register entries against the plants their
+   * login actually covers. Re-saving the first plant they are on routes through the same
+   * sync_engineer_register the server runs on every other path, so there is no second code path
+   * that can disagree with it.
+   */
+  function fixEngineerRegister(engineerId) {
+    if (plantTeams.saving) return Promise.resolve();
+    var account = engineerAccount(engineerId);
+    if (!account) return Promise.resolve();
+    var plant = engineerPlantsFromAssignments(account)[0] ||
+      engineerPlantsFromRegister(account)[0];
+    if (!plant) {
+      plantTeams.error = "There is nothing to reconcile: this account has no plants and no " +
+        "register entries.";
+      render();
+      return Promise.resolve();
+    }
+    plantTeams.saving = "fix:" + account.id;
+    plantTeams.error = "";
+    plantTeams.message = "";
+    render();
+    return api().request("/api/users/plant-teams/" + encodeURIComponent(plant.id), {
+      method: "PUT",
+      body: {
+        supervisor_user_id: plant.supervisor_user_id || null,
+        site_engineer_ids: selectedPlantEngineerIds(plant)
+      }
+    }).then(function () {
+      plantTeams.saving = "";
+      plantTeams.message = "Register reconciled for " + (account.name || "this engineer") + ".";
+      return loadPlantTeams(true);
+    }).catch(function (error) {
+      plantTeams.saving = "";
+      plantTeams.error = error.message || "The register could not be reconciled.";
+      render();
+    });
+  }
+
+  /**
+   * Put back the register entries a disable or role change took off.
+   *
+   * Offered as an Undo on a toast that does NOT time out after a few seconds: deciding whether
+   * three plants should still list someone is not a five-second decision, and a toast that has
+   * already gone cannot be acted on.
+   */
+  function restoreRegisterEntries(engineerId, name) {
+    return api().request("/api/users/" + encodeURIComponent(engineerId) + "/register-entries/restore", {
+      method: "POST", body: {}
+    }).then(function (result) {
+      plantTeams.lastRemoval = null;
+      if (global.Solar91PortalToast) {
+        global.Solar91PortalToast.success("Register entries restored",
+          (result && result.message) || "");
+      }
+      return loadPlantTeams(true);
+    }).catch(function (error) {
+      if (global.Solar91PortalToast) {
+        global.Solar91PortalToast.error("Could not undo that",
+          (error && error.message) || "Add the entries from the register instead.");
+      }
+    });
+  }
+
+  /**
+   * The toast a register removal raises. It NAMES the plants -- "removed from the register" with
+   * no list is not something anyone can check or act on -- and stays until it is dismissed.
+   */
+  function announceRegisterRemoval(engineerId, name, removed) {
+    if (!removed || !removed.length) return;
+    var codes = removed.map(function (row) { return row.site_code; });
+    plantTeams.lastRemoval = { userId: engineerId, name: name, siteCodes: codes };
+    if (!global.Solar91PortalToast) return;
+    global.Solar91PortalToast.show({
+      key: "register-removal-" + engineerId,
+      title: "Removed " + (name || "this person") + " from the register at " + codes.join(", ") + ".",
+      message: "Their mobile number and reporting manager were kept, so this can be undone.",
+      tone: "alert",
+      ms: 0,
+      action: {
+        label: "Undo",
+        run: function () { restoreRegisterEntries(engineerId, name); }
+      }
     });
   }
 
@@ -1696,6 +2099,17 @@
         updatePlantTeamVisibility();
         return;
       }
+      if (event.target.matches("[data-settings-assign-search]")) {
+        var caret = event.target.selectionStart;
+        plantTeams.picker.search = event.target.value;
+        render();
+        var again = host.querySelector("[data-settings-assign-search]");
+        if (again) {
+          again.focus();
+          try { again.setSelectionRange(caret, caret); } catch (_) {}
+        }
+        return;
+      }
       var routingSearch = event.target.getAttribute("data-routing-search");
       if (routingSearch) {
         // Filters in place: re-rendering would steal the caret and close the checklist.
@@ -1775,9 +2189,19 @@
       if (event.target.dataset.settingsFilter === "role") {
         filters.role = event.target.value;
         render();
-      } else if (event.target.dataset.settingsFilter === "plant-team-coverage") {
-        plantTeams.coverage = event.target.value;
-        updatePlantTeamVisibility();
+      } else if (event.target.matches("[data-settings-supervisor]")) {
+        // Into the draft only. Nothing is written until Save -- replacing a Supervisor takes
+        // their read access to the plant away.
+        var supervisorPlantId = event.target.getAttribute("data-settings-supervisor");
+        var supervisorPlant = plantTeams.plants.find(function (row) {
+          return String(row.id) === supervisorPlantId;
+        });
+        if (supervisorPlant) {
+          var supervisorDraft = plantDraft(supervisorPlant);
+          supervisorDraft.supervisorId = event.target.value;
+          plantTeams.drafts[supervisorPlantId] = supervisorDraft;
+          render();
+        }
       } else if (event.target.matches("[data-settings-role]")) {
         updatePlantField(event.target.form);
       }
@@ -1822,6 +2246,128 @@
         if (opening) setCover(coverListEl, true);
         return;
       }
+      // ── Plant & engineer assignments ──────────────────────────────────────────────────
+      var viewButton = event.target.closest("[data-settings-view]");
+      if (viewButton) {
+        plantTeams.view = viewButton.getAttribute("data-settings-view") === "engineer"
+          ? "engineer" : "plant";
+        // The filter is deliberately KEPT across the toggle: "3 engineers with no plant" is the
+        // reason someone switches to the engineer view in the first place.
+        plantTeams.picker = { plantId: "", search: "" };
+        render();
+        return;
+      }
+      var chipButton = event.target.closest("[data-settings-chip]");
+      if (chipButton) {
+        var chip = chipButton.getAttribute("data-settings-chip");
+        // Pressing the active chip again clears it.
+        plantTeams.chip = plantTeams.chip === chip ? "" : chip;
+        // "engineers with no plant" is only answerable in the engineer view, so it takes you
+        // there rather than showing an empty plant grid.
+        if (plantTeams.chip === "no-plant") plantTeams.view = "engineer";
+        if (plantTeams.chip === "no-engineer") plantTeams.view = "plant";
+        plantTeams.picker = { plantId: "", search: "" };
+        render();
+        return;
+      }
+      var assignOpen = event.target.closest("[data-settings-assign-open]");
+      if (assignOpen) {
+        plantTeams.picker = { plantId: assignOpen.getAttribute("data-settings-assign-open"), search: "" };
+        render();
+        var pickerSearch = host.querySelector("[data-settings-assign-search]");
+        if (pickerSearch) pickerSearch.focus();
+        return;
+      }
+      if (event.target.closest("[data-settings-assign-cancel]")) {
+        plantTeams.picker = { plantId: "", search: "" };
+        render();
+        return;
+      }
+      var assignPick = event.target.closest("[data-settings-assign-pick]");
+      if (assignPick) {
+        var pickPlantId = assignPick.getAttribute("data-plant-id");
+        var pickPlant = plantTeams.plants.find(function (row) {
+          return String(row.id) === pickPlantId;
+        });
+        if (pickPlant) {
+          var pickDraft = plantDraft(pickPlant);
+          var pickedId = assignPick.getAttribute("data-settings-assign-pick");
+          if (pickDraft.engineerIds.indexOf(pickedId) === -1) pickDraft.engineerIds.push(pickedId);
+          plantTeams.drafts[pickPlantId] = pickDraft;
+          plantTeams.picker.search = "";
+          render();
+          var reopened = host.querySelector("[data-settings-assign-search]");
+          if (reopened) reopened.focus();
+        }
+        return;
+      }
+      var unassign = event.target.closest("[data-settings-unassign]");
+      if (unassign) {
+        var unassignPlantId = unassign.getAttribute("data-plant-id");
+        var unassignPlant = plantTeams.plants.find(function (row) {
+          return String(row.id) === unassignPlantId;
+        });
+        if (unassignPlant) {
+          var unassignDraft = plantDraft(unassignPlant);
+          var removeId = unassign.getAttribute("data-settings-unassign");
+          unassignDraft.engineerIds = unassignDraft.engineerIds.filter(function (id) {
+            return id !== removeId;
+          });
+          plantTeams.drafts[unassignPlantId] = unassignDraft;
+          render();
+          // From the engineer view there is no per-plant Save button to press, so that chip's ×
+          // saves straight away -- after asking, because it takes access away.
+          if (unassign.getAttribute("data-immediate") === "1") {
+            var who = engineerAccount(removeId);
+            if (global.confirm("Remove " + ((who && who.name) || "this engineer") + " from " +
+                unassignPlant.site_code + "? Their register entry there is removed too.")) {
+              savePlantTeam(unassignPlantId);
+            } else {
+              delete plantTeams.drafts[unassignPlantId];
+              render();
+            }
+          }
+        }
+        return;
+      }
+      var savePlant = event.target.closest("[data-settings-save-plant]");
+      if (savePlant) {
+        savePlantTeam(savePlant.getAttribute("data-settings-save-plant"));
+        return;
+      }
+      var discardPlant = event.target.closest("[data-settings-discard-plant]");
+      if (discardPlant) {
+        delete plantTeams.drafts[discardPlant.getAttribute("data-settings-discard-plant")];
+        plantTeams.picker = { plantId: "", search: "" };
+        render();
+        return;
+      }
+      var fixRegister = event.target.closest("[data-settings-fix-register]");
+      if (fixRegister) {
+        fixEngineerRegister(fixRegister.getAttribute("data-settings-fix-register"));
+        return;
+      }
+      var transfer = event.target.closest("[data-settings-transfer]");
+      if (transfer) {
+        // The same move the register page performs, so there is ONE move flow rather than two
+        // that can drift. An O&M Head can start it here without waiting for a request.
+        var transferAccount = engineerAccount(transfer.getAttribute("data-settings-transfer"));
+        plantTeams.message = (transferAccount ? transferAccount.name : "This engineer") +
+          " is moved from the Site Engineer and Security register, where the move carries their " +
+          "mobile number and reporting manager across. Opening it now\u2026";
+        render();
+        if (global.location) global.location.hash = "#/security";
+        return;
+      }
+      var addDetails = event.target.closest("[data-settings-add-details]");
+      if (addDetails) {
+        plantTeams.message = "Mobile numbers and reporting managers are filled in on the Site " +
+          "Engineer and Security register. Opening it now\u2026";
+        render();
+        if (global.location) global.location.hash = "#/security";
+        return;
+      }
+
       var button = event.target.closest("[data-settings-action]");
       if (!button) return;
       var action = button.dataset.settingsAction;
@@ -1923,14 +2469,24 @@
           });
       } else if (action === "toggle-active" && person) {
         var nextActive = !person.active;
+        // Disabling a Site Engineer also takes them off every plant's register, so the
+        // confirmation says so rather than springing it on the operator afterwards.
+        var alsoRegister = !nextActive && person.role === "Site Engineer";
         if (!global.confirm((nextActive ? "Enable" : "Disable") + " login access for " +
-            (person.name || person.email) + "?")) return;
+            (person.name || person.email) + "?" +
+            (alsoRegister
+              ? "\n\nThis also removes them from every plant's Site Engineer and Security " +
+                "register. You can undo that straight afterwards."
+              : ""))) return;
         button.disabled = true;
         api().request("/api/users/" + encodeURIComponent(person.id) + "/active", {
           method: "PATCH",
           body: { is_active: nextActive }
-        }).then(function () {
+        }).then(function (result) {
           statusMessage = nextActive ? "Login access enabled." : "Login access disabled.";
+          announceRegisterRemoval(person.id, person.name,
+            ((result && result.register_changes) || {}).removed);
+          if (plantTeams.loaded) loadPlantTeams(true);
           return loadUsers();
         }).catch(function (error) {
           statusMessage = error.message || "Could not update login access.";
@@ -1950,11 +2506,7 @@
     });
     host.addEventListener("submit", function (event) {
       var form = event.target;
-      if (form.matches("[data-plant-team-form]")) {
-        event.preventDefault();
-        savePlantTeam(form);
-        return;
-      }
+
       if (!form.matches("[data-settings-form]")) return;
       event.preventDefault();
       var submit = form.querySelector('[type="submit"]');
@@ -2021,13 +2573,21 @@
         var plantIds = role === "Site Engineer" && plantSelect
           ? Array.from(plantSelect.selectedOptions).map(function (option) { return option.value; })
           : [];
-        request = api().request("/api/users/" + encodeURIComponent(form.dataset.userId) + "/access", {
+        var accessUserId = form.dataset.userId;
+        var accessName = (users.find(function (item) { return item.id === accessUserId; }) || {}).name;
+        request = api().request("/api/users/" + encodeURIComponent(accessUserId) + "/access", {
           method: "PUT",
           body: { role: role, plant_ids: plantIds }
-        }).then(function () {
+        }).then(function (result) {
           statusMessage = role === "Assignee"
             ? "Role saved. Equipment responsibility continues to control automatic assignment."
             : "Role and plant access saved.";
+          // A disable or a role change away from Site Engineer takes register entries off every
+          // plant. That is invisible from this screen, so it is announced by name and by plant,
+          // with an Undo that stays up until it is dismissed.
+          var changes = (result && result.register_changes) || {};
+          announceRegisterRemoval(accessUserId, accessName, changes.removed);
+          if (plantTeams.loaded) loadPlantTeams(true);
         });
       } else {
         var profile = {

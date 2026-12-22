@@ -128,7 +128,11 @@ def test_issue_register_download_is_limited_to_the_callers_plants(client, db):
     from tests import conftest
     conftest._CURRENT_USER = db.get(User, engineer.id)
 
-    rows = _rows(_sheet(client.get("/api/issues/export")))
+    # The portfolio-wide download is limited to O&M Heads, Assignees and Supervisors
+    # (test_issue_status_counts.py :: test_portfolio_issue_register_is_role_limited), so a Site
+    # Engineer names the plant they want.
+    assert client.get("/api/issues/export").status_code == 403
+    rows = _rows(_sheet(client.get("/api/issues/export?site_code=RG01")))
     # Only the assigned plant's tickets, and the other plant cannot be requested by name.
     assert {row[1] for row in rows[1:]} == {"RG01"}
     assert client.get("/api/issues/export?site_code=RG02").status_code == 403

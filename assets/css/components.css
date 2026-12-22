@@ -292,6 +292,20 @@
 }
 .ep-metric__trend-edit:hover { color: var(--ep-accent-strong); }
 @media (max-width: 760px) {
+  /* 9px is below the 11px floor a phone screen can actually resolve. */
+  .ep-metric__trend-arrow { font-size: 11px; }
+  /* The pencil stays its small self visually -- it sits inside a dense metric line -- but its
+     TAP area is grown to a thumb's size with an absolutely positioned ::after carrying negative
+     insets, so the hit target is 40px+ without the glyph growing to match. */
+  .ep-metric__trend-edit { position: relative; }
+  .ep-metric__trend-edit::after {
+    content: "";
+    position: absolute;
+    top: -15px;
+    right: -15px;
+    bottom: -15px;
+    left: -15px;
+  }
   .ep-metric__secondary { grid-template-columns: 1fr; }
   .ep-metric__secondary-panel { min-height: 82px; }
   .ep-metric__secondary-value { font-size: clamp(18px, 5vw, 24px); }
@@ -2606,6 +2620,33 @@ th.num .ep-sort { justify-content: center; }
 .ep-relocation__review p { margin: 0 0 10px; font-size: var(--ep-fs-sm); color: var(--ep-text-strong); }
 .ep-relocation__note { font-style: italic; color: var(--ep-text-muted); }
 .ep-relocation__hint { font-size: var(--ep-fs-xs) !important; color: var(--ep-text-faint) !important; }
+
+/* The two kinds of plant access request. Worded as the engineer would say them, and chosen
+   BEFORE the plant fields, because the choice decides how many of those fields there are. */
+.ep-relocation__kind { display: grid; margin: 0 0 var(--ep-s-3); padding: 0; border: 0; gap: var(--ep-s-2); }
+.ep-relocation__kind legend {
+  padding: 0; margin-bottom: var(--ep-s-2);
+  color: var(--ep-text-muted); font-size: var(--ep-fs-xs); font-weight: 700;
+}
+.ep-relocation__kind-option {
+  display: grid; box-sizing: border-box; padding: var(--ep-s-3);
+  border: 1px solid var(--ep-border); border-radius: var(--ep-radius-md);
+  background: var(--ep-bg); cursor: pointer;
+  grid-template-columns: auto minmax(0, 1fr); column-gap: var(--ep-s-2); row-gap: 2px;
+}
+.ep-relocation__kind-option.is-on { border-color: var(--ep-accent); background: var(--ep-accent-soft); }
+.ep-relocation__kind-option input { grid-row: 1 / span 2; align-self: start; margin: 2px 0 0; }
+.ep-relocation__kind-label { color: var(--ep-text-strong); font-size: var(--ep-fs-sm); font-weight: 700; }
+.ep-relocation__kind-hint { color: var(--ep-text-muted); font-size: var(--ep-fs-xs); line-height: var(--ep-lh); }
+.ep-relocation__kind-option:focus-within { outline: 2px solid var(--ep-accent-ring); outline-offset: 2px; }
+/* A transfer takes access away. The review step says so in full, in its own emphasised block --
+   not as another line of hint text nobody reads. */
+.ep-relocation__consequence {
+  margin: 0 0 var(--ep-s-3) !important; padding: var(--ep-s-3);
+  border: 1px solid var(--ep-amber); border-radius: var(--ep-radius-sm);
+  background: var(--ep-amber-soft); color: var(--ep-text) !important;
+  font-size: var(--ep-fs-sm) !important; line-height: var(--ep-lh);
+}
 .ep-issues__wizard-error button[data-relocation-action="retry-plants"] {
   margin-left: 6px;
   border: 0;

@@ -270,12 +270,17 @@ def test_same_day_next_cycle_requires_the_next_cycle_not_to_have_started_later(c
 
 
 def _upload_every_slot(client, report_id):
-    """Fill every Before and After slot a daily cleaning report takes."""
-    from app.photos.router import WASHING_SLOT_TUPLE
+    """Fill every Before and After slot a daily cleaning report takes.
+
+    Before and After hold DIFFERENT numbers of photographs -- a washing day takes more After
+    shots than Before ones -- so the count comes from washing_slot_set(), the one helper the API
+    itself asks, rather than from one phase's tuple used for both.
+    """
+    from app.photos.router import WASHING_SITE_PHASES, washing_slot_set
 
     png = tiny_png_bytes()
-    for kind in ("before", "after"):
-        for index in WASHING_SLOT_TUPLE:
+    for kind in WASHING_SITE_PHASES:
+        for index in sorted(washing_slot_set(kind)):
             response = client.post(
                 f"{BASE}/daily-reports/{report_id}/evidence",
                 files=[("files", (f"{kind}-{index}.png", png, "image/png"))],

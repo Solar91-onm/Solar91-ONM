@@ -31,6 +31,17 @@
   var relocationLoading = false;
   var relocationError = "";
   var relocationBusy = Object.create(null);
+  // The reviewer's reason for turning a request down. The reject endpoint has always accepted a
+  // note; the page used to post {} and throw the reviewer's words away.
+  var relocationRejecting = "";
+  var relocationRejectNote = "";
+  // Site Engineer accounts, for linking a free-text register row to the person's login. Loaded
+  // once, only for roles that can edit the register, and only when the picker is first opened --
+  // nobody who cannot link needs the list.
+  var accountOptions = { rows: [], loaded: false, loading: false, error: "" };
+  // Which register row is being linked: {siteCode, index}, or null.
+  var linking = null;
+  var linkSearch = "";
 
   function canEdit() {
     // Editing the register is gated the same as moving a person between plants: the O&M Head and
@@ -84,26 +95,72 @@
     } else {
       body = '<ul class="ep-security__relocation-list">' + relocationRequests.map(function (req) {
         var busy = !!relocationBusy[req.id];
-        return '<li class="ep-security__relocation-item">' +
-          '<div class="ep-security__relocation-info">' +
-            '<strong>' + fmt.escape(req.userName || "Someone") + '</strong> (currently on ' +
+        var transfer = req.requestKind === "transfer";
+        // The two kinds are decided differently -- one withdraws access, the other does not -- so
+        // they must never look alike in the queue.
+        var badge = transfer
+          ? '<span class="ep-security__relocation-kind is-transfer">Transfer</span>'
+          : '<span class="ep-security__relocation-kind is-add">Added access</span>';
+        var summary = transfer
+          ? '<strong>' + fmt.escape(req.userName || "Someone") + '</strong> has moved: ' +
+            '<span class="ep-security__relocation-route">' +
+              '<span class="ep-security__relocation-from">' + fmt.escape(req.fromSiteCode) + '</span>' +
+              '<span aria-hidden="true"> \u2192 </span>' +
+              '<span class="ep-security__relocation-to">' + fmt.escape(req.toSiteCode) + '</span>' +
+            '</span>' +
+            '<span class="ep-security__relocation-consequence">Confirming grants access at ' +
+              fmt.escape(req.toSiteCode) + ' and withdraws access at ' +
+              fmt.escape(req.fromSiteCode) + '. Their register entry, mobile number and ' +
+              'reporting manager move with them.</span>'
+          : '<strong>' + fmt.escape(req.userName || "Someone") + '</strong> (currently on ' +
             '<strong>' + fmt.escape(req.fromSiteCode) + '</strong>) wants access to <strong>' +
             fmt.escape(req.toSiteCode) + '</strong> as well' +
-            (req.note ? '<div class="ep-security__relocation-note">“' + fmt.escape(req.note) + '”</div>' : "") +
+            '<span class="ep-security__relocation-consequence">Confirming adds ' +
+              fmt.escape(req.toSiteCode) + '. Access at ' + fmt.escape(req.fromSiteCode) +
+              ' is kept.</span>';
+        var rejecting = relocationRejecting === req.id;
+        return '<li class="ep-security__relocation-item">' +
+          '<div class="ep-security__relocation-info">' + badge + summary +
+            (req.note ? '<div class="ep-security__relocation-note">\u201c' + fmt.escape(req.note) + '\u201d</div>' : "") +
+            (rejecting
+              ? '<div class="ep-security__relocation-reject-form">' +
+                  '<label for="ep-reloc-note-' + fmt.escape(req.id) + '">Why is this being ' +
+                    'turned down? The requester sees this.</label>' +
+                  '<textarea id="ep-reloc-note-' + fmt.escape(req.id) + '" rows="2" ' +
+                    'maxlength="1000" data-relocation-reject-note ' +
+                    'placeholder="Optional, but far more use than a bare rejection">' +
+                    fmt.escape(relocationRejectNote) + '</textarea>' +
+                '</div>'
+              : "") +
           '</div>' +
           '<div class="ep-security__relocation-actions">' +
-            '<button type="button" class="ep-security__relocation-confirm" data-relocation-confirm="' +
-              fmt.escape(req.id) + '"' + (busy ? " disabled" : "") + '>' +
-              (busy ? "Working…" : "Confirm") + '</button>' +
-            '<button type="button" class="ep-security__relocation-reject" data-relocation-reject="' +
-              fmt.escape(req.id) + '"' + (busy ? " disabled" : "") + '>Reject</button>' +
+            (rejecting
+              ? '<button type="button" class="ep-security__relocation-reject" ' +
+                  'data-relocation-reject-send="' + fmt.escape(req.id) + '"' +
+                  (busy ? " disabled" : "") + '>' + (busy ? "Working\u2026" : "Send rejection") + '</button>' +
+                '<button type="button" data-relocation-reject-cancel' +
+                  (busy ? " disabled" : "") + '>Cancel</button>'
+              : '<button type="button" class="ep-security__relocation-confirm" data-relocation-confirm="' +
+                  fmt.escape(req.id) + '"' + (busy ? " disabled" : "") + '>' +
+                  (busy ? "Working\u2026" : "Confirm") + '</button>' +
+                '<button type="button" class="ep-security__relocation-reject" data-relocation-reject="' +
+                  fmt.escape(req.id) + '"' + (busy ? " disabled" : "") + '>Reject</button>') +
           '</div>' +
         '</li>';
       }).join("") + '</ul>';
     }
-    return '<div class="ep-pt__card ep-security__relocation-card">' +
-      '<h2 class="ep-security__relocation-title">Pending plant access requests</h2>' + body +
+    return '<div class="ep-pt__card ep-security__relocation-card" id="ep-security-requests">' +
+      '<h2 class="ep-security__relocation-title">Pending plant access requests' +
+        (relocationRequests.length
+          ? '<span class="ep-security__relocation-count">' + relocationRequests.length + '</span>'
+          : "") +
+      '</h2>' + body +
     '</div>';
+  }
+
+  /** How many requests are waiting, for the badge beside the page title. */
+  function pendingRequestCount() {
+    return canManageRelocation() ? relocationRequests.length : 0;
   }
 
   function confirmRelocationRequest(container, id) {
@@ -115,9 +172,11 @@
         delete relocationBusy[id];
         relocationRequests = relocationRequests.filter(function (req) { return req.id !== id; });
         render(container);
+        // The decision note now states what actually happened to the register -- which plant the
+        // entry moved from, and whether the mobile number and reporting manager came with it --
+        // so it is the message, not a caveat appended to one.
         var decisionNote = result && result.decisionNote;
-        showNotice(container, decisionNote ? "Confirmed, but: " + decisionNote :
-          "Confirmed. The register has been updated.", false);
+        showNotice(container, decisionNote || "Confirmed. The register has been updated.", false);
         // The register entry (added, not moved) is stored; the cached plant list the rest of the
         // portal reads must not stay stale, mirroring the existing manual "Move" button.
         api.plants(true).then(function (rows) {
@@ -135,16 +194,31 @@
       });
   }
 
+  /**
+   * Turn a request down, WITH the reviewer's reason.
+   *
+   * The reject endpoint has accepted a `note` since it was written; this page used to post an
+   * empty body, so every reason a reviewer typed was discarded and the requester saw a bare
+   * "rejected" with nothing to act on.
+   */
   function rejectRelocationRequest(container, id) {
     if (relocationBusy[id]) return;
+    var note = relocationRejectNote.trim();
     relocationBusy[id] = true;
     render(container);
-    api.request("/api/relocation-requests/" + id + "/reject", { method: "POST", body: {} })
+    api.request("/api/relocation-requests/" + id + "/reject", {
+      method: "POST",
+      body: { note: note || null }
+    })
       .then(function () {
         delete relocationBusy[id];
         relocationRequests = relocationRequests.filter(function (req) { return req.id !== id; });
+        relocationRejecting = "";
+        relocationRejectNote = "";
         render(container);
-        showNotice(container, "Request rejected.", false);
+        showNotice(container, note
+          ? "Request rejected, with your reason."
+          : "Request rejected.", false);
       }).catch(function (error) {
         delete relocationBusy[id];
         render(container);
@@ -153,8 +227,106 @@
       });
   }
 
+  function loadAccountOptions(container) {
+    if (accountOptions.loaded || accountOptions.loading || !canEdit()) return;
+    accountOptions.loading = true;
+    accountOptions.error = "";
+    api.request("/api/users/site-engineers").then(function (rows) {
+      accountOptions.rows = Array.isArray(rows) ? rows : [];
+      accountOptions.loaded = true;
+      accountOptions.loading = false;
+      render(container);
+    }).catch(function (error) {
+      accountOptions.loading = false;
+      accountOptions.error = (error && error.message) || "The account list could not be loaded.";
+      render(container);
+    });
+  }
+
+  /** The account a register row is linked to, if that account is one we know about. */
+  function accountFor(userId) {
+    if (!userId) return null;
+    return accountOptions.rows.find(function (row) { return row.id === userId; }) || null;
+  }
+
+  function isLinking(siteCode, index) {
+    return !!linking && linking.siteCode === siteCode && linking.index === index;
+  }
+
+  /**
+   * "Account linked" for one register row.
+   *
+   * A linked row is kept in step automatically: every path that changes a Site Engineer's plants
+   * reconciles it. An unlinked row is free text -- valid, because the register holds people with
+   * no portal login at all, but nothing keeps it current. Saying which is which is the difference
+   * between a register someone trusts and one they re-check by hand.
+   */
+  function linkIndicator(contact, kind, index, siteCode, editingRow) {
+    if (kind !== "engineer") return "";
+    var account = accountFor(contact.userId);
+    if (contact.userId) {
+      var who = account ? (account.name || account.email || "an account") : "an account";
+      return '<span class="ep-security__link is-linked" title="' + fmt.escape(
+        "Linked to " + who + ". Register entries linked to an account are kept in step " +
+        "automatically when that person's plants change.") + '">' +
+        '<span aria-hidden="true">\u2713</span> Account linked</span>';
+    }
+    var control = editingRow && canEdit() && !isLinking(siteCode, index)
+      ? '<button type="button" class="ep-security__link-open" data-security-link-start="' + index +
+        '" data-security-site="' + fmt.escape(siteCode) + '" aria-label="Link ' +
+        (fmt.escape(contact.name) || "this site engineer") + ' to a portal account">Link to account</button>'
+      : "";
+    return '<span class="ep-security__link is-unlinked" title="' + fmt.escape(
+      "Not linked to a portal account. This row is free text: it is not kept in step " +
+      "automatically when someone's plants change.") + '">Not linked</span>' + control;
+  }
+
+  /** The searchable account picker, shown in place under the row being linked. */
+  function linkPanel(contact, kind, index, siteCode) {
+    if (kind !== "engineer" || !isLinking(siteCode, index)) return "";
+    var term = linkSearch.trim().toLowerCase();
+    var listId = "ep-security-link-list";
+    var matches = accountOptions.rows.filter(function (row) {
+      if (!term) return true;
+      return (row.name + " " + row.email).toLowerCase().indexOf(term) !== -1;
+    }).slice(0, 25);
+    var body;
+    if (accountOptions.loading) {
+      body = '<p class="ep-security__link-status" role="status">Loading accounts…</p>';
+    } else if (accountOptions.error) {
+      body = '<p class="ep-security__link-status is-error" role="alert">' +
+        fmt.escape(accountOptions.error) + '</p>';
+    } else if (!matches.length) {
+      body = '<p class="ep-security__link-status" role="status">No Site Engineer account matches.</p>';
+    } else {
+      body = '<ul class="ep-security__link-list" id="' + listId + '" role="listbox" ' +
+        'aria-label="Site Engineer accounts">' + matches.map(function (row, position) {
+        var scope = row.plant_count
+          ? row.plant_count + (row.plant_count === 1 ? " plant" : " plants") +
+            " (" + row.plant_codes.join(", ") + ")"
+          : "no plants assigned";
+        return '<li role="option" aria-selected="false" id="' + listId + '-' + position + '">' +
+          '<button type="button" data-security-link-pick="' + fmt.escape(row.id) + '">' +
+            '<strong>' + fmt.escape(row.name || "Unnamed") + '</strong>' +
+            '<span>' + fmt.escape(row.email || "no e-mail") + ' · ' + fmt.escape(scope) +
+            (row.active ? "" : " · disabled") + '</span>' +
+          '</button></li>';
+      }).join("") + '</ul>';
+    }
+    return '<div class="ep-security__link-panel" data-security-link-panel>' +
+      '<label class="ep-security__link-search"><span>Link ' +
+        (fmt.escape(contact.name) || "this site engineer") + ' to an account</span>' +
+        '<input type="search" role="combobox" aria-expanded="true" aria-controls="' + listId +
+        '" aria-autocomplete="list" autocomplete="off" placeholder="Search name or e-mail" ' +
+        'data-security-link-search value="' + fmt.escape(linkSearch) + '"></label>' +
+      body +
+      '<div class="ep-security__link-actions">' +
+        '<button type="button" data-security-link-cancel>Cancel</button>' +
+      '</div></div>';
+  }
+
   function blankContact() {
-    return { name: "", mobile: "", shift: "day", reportingManager: "" };
+    return { name: "", mobile: "", shift: "day", reportingManager: "", userId: "" };
   }
 
   function normalizeContacts(rows) {
@@ -166,7 +338,12 @@
         shift: row.shift === "night" ? "night" : "day",
         // Site engineers only -- guards are never read through this field, but it's harmless
         // (and simpler) to normalize it the same way for both lists.
-        reportingManager: typeof row.reporting_manager === "string" ? row.reporting_manager : ""
+        reportingManager: typeof row.reporting_manager === "string" ? row.reporting_manager : "",
+        // The link to this person's portal account. Carried through the editor UNCHANGED and
+        // written back on save: the editor rebuilds each person from named fields, so a link not
+        // carried here is a link destroyed the first time anyone saves this plant. Guards never
+        // carry one and the server rejects one on a guard, so it stays "" for them.
+        userId: typeof row.user_id === "string" ? row.user_id : ""
       };
     }) : [];
   }
@@ -199,7 +376,7 @@
       engineers: contacts.engineers.map(function (contact) {
         return {
           name: contact.name, mobile: contact.mobile, shift: contact.shift,
-          reportingManager: contact.reportingManager
+          reportingManager: contact.reportingManager, userId: contact.userId || ""
         };
       }),
       guards: contacts.guards.map(function (contact) {
@@ -279,6 +456,15 @@
         fmt.escape(plant.siteCode + " · " + (plant.displayName || plant.plantName)) + "</option>";
     }).join("");
     var target = moving.target || "";
+    // A linked engineer's LOGIN moves with them; an unlinked (free-text) person has no account
+    // to move, so only the register changes. The operator is told which of the two they are about
+    // to do, because one of them changes what that person can sign in to and the other does not.
+    var linkedAccount = kind === "engineer" && contact.userId;
+    var consequence = linkedAccount
+      ? "Their plant access moves too: they will lose access to " + fmt.escape(siteCode) +
+        " and gain " + fmt.escape(target || "the new plant") + "."
+      : "This row is not linked to a portal account, so only the register changes — no login " +
+        "access is moved.";
     return '<div class="ep-security__move" data-security-move-panel>' +
       '<label><span class="ep-security__move-label">Move ' + (fmt.escape(contact.name) || label) +
         ' from ' + fmt.escape(siteCode) + ' to</span>' +
@@ -288,7 +474,8 @@
         ? targetHasDrafts
           ? "Save changes for " + fmt.escape(target) + " before moving a person there."
           : "Move <strong>" + (fmt.escape(contact.name) || label) + "</strong> from <strong>" +
-            fmt.escape(siteCode) + "</strong> to <strong>" + fmt.escape(target) + "</strong>?"
+            fmt.escape(siteCode) + "</strong> to <strong>" + fmt.escape(target) + "</strong>?" +
+            '<span class="ep-security__move-consequence">' + consequence + "</span>"
         : "Choose the plant this " + label + " now works at.") + "</p>" +
       '<div class="ep-security__move-actions">' +
         '<button type="button" class="ep-security__move-confirm-btn" data-security-move-confirm' +
@@ -314,6 +501,8 @@
           (index + 1) + " for " + fmt.escape(siteCode) + '"' +
           (saving ? " disabled" : "") + '>×</button>' +
           moveButton(contact, kind, index, siteCode) + '</div>' +
+          linkIndicator(contact, kind, index, siteCode, true) +
+          linkPanel(contact, kind, index, siteCode) +
           movePanel(contact, kind, index, siteCode);
       }
       if (editingRow && canEdit() && editingKind(kind) && field === "mobile") {
@@ -344,8 +533,11 @@
       }
       return '<div class="ep-security__entry">' +
         (contact[field] ? fmt.escape(contact[field]) : '<span class="ep-pt__dash">—</span>') +
+        (field === "name" ? linkIndicator(contact, kind, index, siteCode, editingRow) : "") +
         (editingRow && field === "name"
-          ? moveButton(contact, kind, index, siteCode) + movePanel(contact, kind, index, siteCode)
+          ? moveButton(contact, kind, index, siteCode) +
+            linkPanel(contact, kind, index, siteCode) +
+            movePanel(contact, kind, index, siteCode)
           : "") +
         "</div>";
     }).join("") + "</div>";
@@ -564,7 +756,15 @@
     var counts = registerCounts();
     container.innerHTML = "" +
       '<div class="ep-pt">' +
-        '<div class="ep-pt__head"><h1 class="ep-pt__title">Site Engineer and Security</h1></div>' +
+        '<div class="ep-pt__head"><h1 class="ep-pt__title">Site Engineer and Security' +
+          // The requests card only appears when there ARE requests, so a reviewer who scrolls
+          // past the top of the page would otherwise never know one is waiting.
+          (pendingRequestCount()
+            ? '<a class="ep-security__pending-badge" href="#ep-security-requests">' +
+              pendingRequestCount() + ' pending request' +
+              (pendingRequestCount() === 1 ? "" : "s") + '</a>'
+            : "") +
+        '</h1></div>' +
         '<div class="ep-security__filter-row">' +
           '<div class="ep-security__register-filter"><label><span>Search by plant code, site engineer, or security name</span>' +
             '<input type="search" data-security-register-search value="' + fmt.escape(registerSearch) +
@@ -602,7 +802,10 @@
         name: name ? name.value.trim() : contact.name,
         mobile: mobile ? mobile.value.trim() : contact.mobile,
         shift: shift ? shift.value : contact.shift,
-        reportingManager: manager ? manager.value.trim() : contact.reportingManager
+        reportingManager: manager ? manager.value.trim() : contact.reportingManager,
+        // Never read from an input: there is none. The link is set by "Link to account", and
+        // reading the draft back must not drop it.
+        userId: contact.userId || ""
       };
     });
   }
@@ -633,6 +836,7 @@
 
   function checkedContacts(rows, label, includeManager) {
     var checked = [];
+    var linkedIds = Object.create(null);
     for (var index = 0; index < rows.length; index += 1) {
       var name = String(rows[index].name || "").trim();
       var mobile = String(rows[index].mobile || "").trim();
@@ -652,6 +856,19 @@
           return { error: label + " " + (index + 1) + "'s reporting manager is too long." };
         }
         person.reporting_manager = manager;
+        // Sent back only when there is one, so an entry that never had a link keeps exactly the
+        // keys it always had rather than gaining an explicit null.
+        var userId = String(rows[index].userId || "").trim();
+        if (userId) {
+          if (linkedIds[userId]) {
+            return {
+              error: "Two site engineer rows are linked to the same account. One account can " +
+                "only be listed once on a plant."
+            };
+          }
+          linkedIds[userId] = true;
+          person.user_id = userId;
+        }
       }
       checked.push(person);
     }
@@ -842,7 +1059,10 @@
       refreshRow(container, request.to_site_code);
       updateRegisterHeadings(container);
       showNotice(container, (person.name || "The person") + " moved from " + request.from_site_code +
-        " to " + request.to_site_code + ".", false);
+        " to " + request.to_site_code + ". " + (result && result.access_moved
+          ? "Their plant access moved with them."
+          : "Register only — this row is not linked to a portal account, so no access changed."),
+        false);
       // The move is stored; the cached plant list the rest of the portal reads must not stay stale.
       api.plants(true).catch(function (error) {
         showNotice(container, (person.name || "The person") + " moved, but other portal views could not refresh: " +
@@ -866,10 +1086,15 @@
     dirty = Object.create(null);
     moving = null;
     movePending = false;
+    linking = null;
+    linkSearch = "";
     filterText = "";
     filterSiteCode = "";
     notice = "";
     noticeIsError = false;
+    // Needed to NAME the account a linked row points at, not just to pick one, so it loads as
+    // the editor opens rather than waiting for someone to press "Link to account".
+    loadAccountOptions(container);
     render(container);
     var search = container.querySelector("[data-security-search]");
     if (search) search.focus();
@@ -882,6 +1107,8 @@
     drafts = null;
     dirty = Object.create(null);
     moving = null;
+    linking = null;
+    linkSearch = "";
     filterText = "";
     filterSiteCode = "";
     notice = "";
@@ -903,6 +1130,20 @@
       if (event.target.matches("[data-security-search]")) {
         filterText = event.target.value;
         applyEditorFilters(container);
+        return;
+      }
+      if (event.target.matches("[data-security-link-search]")) {
+        linkSearch = event.target.value;
+        if (linking) refreshRow(container, linking.siteCode);
+        var search = container.querySelector("[data-security-link-search]");
+        if (search) {
+          search.focus();
+          search.setSelectionRange(search.value.length, search.value.length);
+        }
+        return;
+      }
+      if (event.target.matches("[data-relocation-reject-note]")) {
+        relocationRejectNote = event.target.value;
         return;
       }
       var field = event.target.closest(
@@ -968,6 +1209,8 @@
         syncDrafts(container);
         guardMode = guardToggle.getAttribute("data-security-guard-mode") === "on";
         moving = null;
+        linking = null;
+        linkSearch = "";
         notice = "";
         noticeIsError = false;
         render(container);
@@ -975,6 +1218,53 @@
       }
       if (event.target.matches("[data-security-overlay]")) {
         closeEditor(container);
+        return;
+      }
+      var linkStart = event.target.closest("[data-security-link-start]");
+      if (linkStart) {
+        var linkSite = linkStart.getAttribute("data-security-site");
+        var previousLink = linking ? linking.siteCode : "";
+        linking = { siteCode: linkSite, index: Number(linkStart.getAttribute("data-security-link-start")) };
+        linkSearch = "";
+        loadAccountOptions(container);
+        if (previousLink && previousLink !== linkSite) refreshRow(container, previousLink);
+        refreshRow(container, linkSite);
+        var linkInput = container.querySelector("[data-security-link-search]");
+        if (linkInput) linkInput.focus();
+        return;
+      }
+      if (event.target.closest("[data-security-link-cancel]")) {
+        if (!linking) return;
+        var cancelledLink = linking.siteCode;
+        linking = null;
+        linkSearch = "";
+        refreshRow(container, cancelledLink);
+        return;
+      }
+      var linkPick = event.target.closest("[data-security-link-pick]");
+      if (linkPick && linking && drafts) {
+        syncDrafts(container);
+        var pickSite = linking.siteCode;
+        var draft = drafts[pickSite];
+        var picked = linkPick.getAttribute("data-security-link-pick");
+        if (draft && draft.engineers[linking.index]) {
+          var clash = draft.engineers.some(function (person, position) {
+            return position !== linking.index && person.userId === picked;
+          });
+          if (clash) {
+            showNotice(container, "That account is already linked to another site engineer on " +
+              pickSite + ". One account can only be listed once on a plant.", true);
+            return;
+          }
+          draft.engineers[linking.index].userId = picked;
+          // The register row keeps whatever name was typed; linking states WHO the row is, it
+          // does not rename them. The account's own name is what the sync writes from here on.
+          dirty[pickSite] = true;
+        }
+        linking = null;
+        linkSearch = "";
+        render(container);
+        showNotice(container, "Linked. Save this plant to store the link.", false);
         return;
       }
       var moveStart = event.target.closest("[data-security-move-start]");
@@ -1050,7 +1340,23 @@
       }
       var relocReject = event.target.closest("[data-relocation-reject]");
       if (relocReject) {
-        rejectRelocationRequest(container, relocReject.getAttribute("data-relocation-reject"));
+        // Opens the reason box; nothing is sent until "Send rejection".
+        relocationRejecting = relocReject.getAttribute("data-relocation-reject");
+        relocationRejectNote = "";
+        render(container);
+        var noteBox = container.querySelector("[data-relocation-reject-note]");
+        if (noteBox) noteBox.focus();
+        return;
+      }
+      var relocRejectSend = event.target.closest("[data-relocation-reject-send]");
+      if (relocRejectSend) {
+        rejectRelocationRequest(container, relocRejectSend.getAttribute("data-relocation-reject-send"));
+        return;
+      }
+      if (event.target.closest("[data-relocation-reject-cancel]")) {
+        relocationRejecting = "";
+        relocationRejectNote = "";
+        render(container);
         return;
       }
       if (event.target.closest("[data-relocation-retry]")) {

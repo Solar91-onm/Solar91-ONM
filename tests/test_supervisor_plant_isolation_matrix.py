@@ -148,7 +148,12 @@ def test_withdrawing_an_assignment_removes_access_on_the_next_request(client, db
     db.commit()
     _act_as(db, removed)
     assert user_scoped_plant_ids(db, removed) == set()
-    assert client.get("/api/issues").json() == []
+    # Their scope is empty, so there is nothing left to read. The unfiltered register is refused
+    # to a Site Engineer whatever their scope (test_issue_status_counts.py ::
+    # test_portfolio_issue_register_is_role_limited); naming a plant they no longer hold returns
+    # no rows rather than the plant's tickets.
+    assert client.get("/api/issues").status_code == 403
+    assert client.get("/api/issues?site_code=" + plant_b.site_code).json() == []
 
 
 def test_one_plant_never_holds_two_supervisors(client, db):
@@ -181,3 +186,73 @@ def test_a_supervisor_cannot_change_plant_teams(client, db):
         "supervisor_user_id": str(supervisor_a.id), "site_engineer_ids": [],
     }).status_code == 403
     assert client.get("/api/users").status_code == 403
+
+
+# ── The register's account links and the assignment surface ─────────────────────────────────
+
+def test_a_supervisor_and_a_site_engineer_cannot_reach_the_register_sync_surface(client, db):
+    """Every endpoint added for the register/access link, asked for by the two roles that must
+    never reach it. A list endpoint that filters correctly is not proof of isolation."""
+    _, (plant_a, _b, _c), (supervisor_a, _sb), engineers = _matrix(client, db)
+    engineer = engineers["A1"]
+
+    for actor in (supervisor_a, engineer):
+        _act_as(db, actor)
+        assert client.get("/api/users/site-engineers").status_code == 403
+        assert client.get("/api/users/plant-teams").status_code == 403
+        assert client.post(
+            "/api/users/" + str(engineer.id) + "/register-entries/restore"
+        ).status_code == 403
+        assert client.put("/api/users/plant-teams/" + str(plant_a.id), json={
+            "supervisor_user_id": None, "site_engineer_ids": [],
+        }).status_code == 403
+        # The register write itself, which is where a user_id would be stored.
+        assert client.patch("/api/plants/" + str(plant_a.id) + "/security-contacts", json={
+            "site_engineers": [{"name": "Nobody", "mobile_no": "", "shift": "day",
+                                "user_id": str(engineer.id)}],
+            "guards": [],
+        }).status_code == 403
+        assert client.post("/api/plants/security/move", json={
+            "from_site_code": plant_a.site_code, "to_site_code": _c.site_code,
+            "kind": "engineer", "index": 0,
+        }).status_code == 403
+
+
+def test_the_register_and_its_account_links_stay_hidden_from_roles_that_may_not_read_it(client, db):
+    """``visible_custom_fields`` drops the WHOLE ``security_contacts`` key for a role outside
+    SECURITY_CONTACT_ROLES -- not just the mobile numbers -- so a Supervisor or Site Engineer
+    never sees the register or who it is linked to. The portal's own plant list takes the
+    narrower route and redacts mobile numbers while keeping the names."""
+    from app.core.security import can_view_security_contacts, visible_custom_fields
+
+    head, (plant_a, _b, _c), (supervisor_a, _sb), engineers = _matrix(client, db)
+    engineer = engineers["A1"]
+    plant_a.custom_fields = {"security_contacts": {"site_engineers": [
+        {"name": "Matrix Engineer", "mobile_no": "9876543210", "shift": "day",
+         "reporting_manager": "Boss", "user_id": str(engineer.id)},
+    ], "guards": []}}
+    db.add(plant_a)
+    db.commit()
+
+    assert can_view_security_contacts(head) is True
+    for actor in (supervisor_a, engineer):
+        assert can_view_security_contacts(actor) is False
+        redacted = visible_custom_fields(plant_a.custom_fields, actor)
+        assert "security_contacts" not in redacted
+        # And over the wire, on the route each of them actually uses.
+        _act_as(db, actor)
+        body = client.get("/api/portal/plants").json()
+        rows = body["plants"] if isinstance(body, dict) else body
+        for row in rows:
+            assert "security_contacts" not in (row.get("custom_fields") or {})
+            for contact in row.get("site_engineer_contacts") or []:
+                assert contact["mobile"] == "", "a mobile number reached a role that may not see it"
+
+    # The O&M Head does see it, link and all -- otherwise this test would pass on a broken redactor.
+    _act_as(db, head)
+    head_body = client.get("/api/portal/plants").json()
+    head_rows = head_body["plants"] if isinstance(head_body, dict) else head_body
+    listed = next(row for row in head_rows if row["site_code"] == plant_a.site_code)
+    stored = listed["custom_fields"]["security_contacts"]["site_engineers"][0]
+    assert stored["user_id"] == str(engineer.id)
+    assert stored["mobile_no"] == "9876543210"

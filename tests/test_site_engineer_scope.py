@@ -59,8 +59,12 @@ def test_site_engineer_reads_only_their_assigned_plants(client, db):
     assert client.get(f"/api/issues/{other_issue.id}/activity").status_code in (403, 404)
     assert client.get(f"/api/scheduled/tasks/WO-OTHER/followups").status_code in (403, 404)
 
-    # and their own plant is visible
-    assert "ISS-OWN" in client.get("/api/issues").text
-    assert "ISS-OWN2" in client.get("/api/issues").text
+    # and their own plant is visible. A Site Engineer reads the register one plant at a time:
+    # the portfolio-wide register is limited to O&M Heads, Assignees and Supervisors
+    # (test_issue_status_counts.py :: test_portfolio_issue_register_is_role_limited), so an
+    # unfiltered read is refused rather than silently narrowed.
+    assert client.get("/api/issues").status_code == 403
+    assert "ISS-OWN" in client.get(f"/api/issues?site_code={mine.site_code}").text
+    assert "ISS-OWN2" in client.get(f"/api/issues?site_code={mine_too.site_code}").text
     assert "Own Plant" in client.get("/api/scheduled/washing/overview").text
     assert "Second Own Plant" in client.get("/api/scheduled/washing/overview").text

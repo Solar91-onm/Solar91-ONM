@@ -40,8 +40,11 @@ HARNESS = r"""
 
     // One plant, one equipment category per state, so every cell on the row is a different
     // state: Complete, Overdue, Returned, Awaiting review, Locked, Pending, Not scheduled.
+    // The real equipment names, as app/pmplan/tracking.py :: CHECKLISTS and pm-tracking.js's own
+    // `short`/`shortCode` maps spell them. They were invented names here, which silently stopped
+    // matching when the PM plan split "4 Pole + ACDB + Aux" and "GSS" into separate columns.
     const CATEGORIES = ['Inverter', 'ACCB', 'IDT Transformer', 'VCB',
-                        '4 Pole + ACDB + Aux. TX', 'Transmission line', 'GSS visit'];
+                        '4 Pole + ACDB', 'Transmission line', 'GSS Switchyard'];
     const PLANTS = [{ id: 'p1', site_code: 'ABH01', name: 'Abhaneri', district: 'Dausa',
                       configured: true, last_pm_at: '2026-11-20T06:00:00Z' }];
     let seq = 0;
@@ -58,11 +61,11 @@ HARNESS = r"""
       activity('ACCB', { label: 'Overdue', late: true }),
       activity('IDT Transformer', { status: 'Returned', label: 'Returned' }),
       activity('VCB', { status: 'Pending approval', label: 'Pending approval' }),
-      activity('4 Pole + ACDB + Aux. TX', { label: 'Locked',
+      activity('4 Pole + ACDB', { label: 'Locked',
         blocker: { id: 'x', equipment_id: 'U-99', date: '2026-11-02' } }),
       activity('Transmission line', {}),
       activity('Transmission line', {})
-      // 'GSS visit' deliberately has nothing assigned.
+      // 'GSS Switchyard' deliberately has nothing assigned.
     ];
     const BODY = {
       month: '2026-11', as_of: '2026-11-25T06:00:00Z', today: '2026-11-25', role: 'O&M Head',
@@ -116,7 +119,7 @@ def test_every_cell_state_keeps_its_tone_and_now_counts_its_own_work():
           ['ACCB', 'red', '1 overdue', '1/2'],
           ['IDT Transformer', 'orange', '1 returned', '0/1'],
           ['VCB', 'amber', '1 approval', '0/1'],
-          ['4 Pole + ACDB + Aux. TX', 'purple', '1 locked', '0/1'],
+          ['4 Pole + ACDB', 'purple', '1 locked', '0/1'],
           ['Transmission line', 'blue', '2 pending', '0/2']
         ];
         for (const [cat, tone, line, count] of expected) {
@@ -168,7 +171,7 @@ def test_a_category_with_nothing_assigned_is_a_cell_of_its_own():
         Solar91PMTracking.show(host, {});
         await settle();
 
-        const gss = cellFor(host, 'GSS visit');
+        const gss = cellFor(host, 'GSS Switchyard');
         assert(gss, 'the empty category has no cell at all');
         assert(gss.indexOf('s91pm-matrix-cell-empty') !== -1, 'the empty cell is not styled as one');
         assert(gss.indexOf('s91pm-cell-neutral') !== -1, 'the empty cell lost its neutral tone');
@@ -176,7 +179,7 @@ def test_a_category_with_nothing_assigned_is_a_cell_of_its_own():
         assert(gss.indexOf('title="Not planned"') !== -1, 'the empty cell tooltip changed: ' + gss);
         // No status to filter the board down to, exactly as before the restyle.
         assert(gss.indexOf('data-status=') === -1, 'the empty cell should carry no status filter');
-        assert(gss.indexOf('data-cat="GSS visit"') !== -1, 'the empty cell lost its category');
+        assert(gss.indexOf('data-cat="GSS Switchyard"') !== -1, 'the empty cell lost its category');
       })().then(() => process.exit(0)).catch(e => { console.error(e.message); process.exit(1); });
     """)
 
@@ -202,16 +205,35 @@ def test_the_percentage_and_bar_leave_the_cell_but_not_the_progress_column():
 
 
 def test_equipment_headers_carry_a_short_code_under_the_name():
+    """Every matrix column shows its shortened name with its code beneath.
+
+    The pairs are read from the module's own `short` and `shortCode` maps rather than restated
+    here: the PM plan's equipment list changes (this release split "4 Pole + ACDB + Aux" into
+    "4 Pole + ACDB" and "Aux. Transformer", and "GSS" into two columns), and a second hardcoded
+    copy of the names turns that into a failure of this test instead of a check on the header.
+    """
     _run(r"""
       (async () => {
+        const fs = require('fs');
+        const source = fs.readFileSync('assets/js/pm-tracking.js', 'utf8');
+        function map(name) {
+          const m = source.match(new RegExp('const ' + name + '\\s*=\\s*(\\{.*?\\});'));
+          assert(m, name + ' map not found in pm-tracking.js');
+          return JSON.parse(m[1]);
+        }
+        const short = map('short'), shortCode = map('shortCode');
+
         const host = makeHost();
         Solar91PMTracking.show(host, {});
         await settle();
-        const pairs = [['Inverter', 'INV'], ['ACCB', 'AC'], ['IDT', 'IDT'], ['VCB', 'VCB'],
-                       ['4 Pole + ACDB + Aux', '4P'], ['TX line', 'TX'], ['GSS', 'GSS']];
-        for (const [name, code] of pairs) {
-          assert(host.html.indexOf('<b>' + esc(name) + '</b><i>' + code + '</i>') !== -1,
-                 name + ' header has no ' + code + ' code');
+        for (const category of CATEGORIES) {
+          // Every category this fixture renders must be one the module knows a code for: a
+          // fixture name that drifts out of the real equipment list is caught here, not by a
+          // header silently falling back to its full name.
+          assert(shortCode[category], category + ' is not in the module\'s shortCode map');
+          const label = short[category] || category;
+          assert(host.html.indexOf('<b>' + esc(label) + '</b><i>' + esc(shortCode[category]) + '</i>') !== -1,
+                 category + ' header has no ' + shortCode[category] + ' code');
         }
       })().then(() => process.exit(0)).catch(e => { console.error(e.message); process.exit(1); });
     """)

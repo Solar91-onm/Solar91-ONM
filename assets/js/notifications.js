@@ -78,12 +78,25 @@
     return { kind: kind, svg: common + art[kind] + "</svg>" };
   }
 
+  /**
+   * How long one toast stays up, in ms. 0 means "until dismissed".
+   *
+   * `toast.ms` overrides the tone's default. It exists for toasts carrying a decision rather than
+   * a status -- an Undo on a register removal, for instance: a 4.5-second success toast is not
+   * long enough to read three site codes and decide whether they are right.
+   */
+  function toastLifetime(toast) {
+    if (typeof toast.ms === "number" && toast.ms >= 0) return toast.ms;
+    if (toast.notification) return toast.tone === "critical" ? 25000 : 18000;
+    return TOAST_MS[toast.tone] != null ? TOAST_MS[toast.tone] : TOAST_MS.info;
+  }
+
   function paint(toast) {
     const key = toast.key;
     const existing = live.get(key);
     if (existing) {                                   // same message again: don't stack it
       if (existing.timer) clearTimeout(existing.timer);
-      const ms = toast.notification ? (toast.tone === "critical" ? 25000 : 18000) : (TOAST_MS[toast.tone] != null ? TOAST_MS[toast.tone] : TOAST_MS.info);
+      const ms = toastLifetime(toast);
       existing.timer = ms ? setTimeout(() => dismissToast(key), ms) : null;
       existing.node.classList.remove("is-repeat");
       void existing.node.offsetWidth;
@@ -108,7 +121,7 @@
         '<button type="button" class="ep-toast__close" data-toast-close aria-label="Dismiss">&times;</button>' +
       "</div>";
     host(toast.notification).appendChild(node);
-    const ms = toast.notification ? (toast.tone === "critical" ? 25000 : 18000) : (TOAST_MS[toast.tone] != null ? TOAST_MS[toast.tone] : TOAST_MS.info);
+    const ms = toastLifetime(toast);
     const entry = { node: node, timer: ms ? setTimeout(() => dismissToast(key), ms) : null };
     live.set(key, entry);
     node.addEventListener("click", ev => {
@@ -129,7 +142,9 @@
       title: opts.title,
       message: opts.message || "",
       tone: opts.tone || "info",
-      action: opts.action || null, notification: !!opts.notification, label: opts.label || "", category: opts.category || "general"
+      action: opts.action || null, notification: !!opts.notification, label: opts.label || "", category: opts.category || "general",
+      // Optional explicit lifetime in ms; 0 keeps the toast up until it is dismissed.
+      ms: typeof opts.ms === "number" ? opts.ms : undefined
     };
     if (live.has(item.key) || live.size < TOAST_MAX) paint(item);
     else {

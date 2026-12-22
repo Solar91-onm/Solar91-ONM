@@ -418,17 +418,25 @@
   }
 
   // ─── Site Engineer plant access request ─────────────────────────────
-  // A Site Engineer reports the plant they are currently on (for context) and one or more
-  // additional plants they want access to; an O&M Head or Assignee reviews and confirms each
-  // from the Site Engineer and Security page. Confirming only ADDS the new plant(s) -- it never
-  // removes the plant(s) the engineer already has (see app/relocation/router.py). A Site Engineer
-  // One dashboard request can ask for up to two additional plants. Each becomes a separate
-  // reviewable request row; existing assignments do not reduce the number of choices.
+  // Two things a Site Engineer may need to report, and they are NOT the same request:
+  //
+  //   transfer -- "I've moved to a new plant."        one destination; confirming grants access
+  //                                                   there and WITHDRAWS it at the current
+  //                                                   plant, carrying the register entry across.
+  //   add      -- "I need access to another plant     up to MAX_PLANTS_PER_ACCESS_REQUEST
+  //                too."                              destinations, each its own reviewable row;
+  //                                                   existing access is kept.
+  //
+  // An O&M Head or Assignee reviews either from the Site Engineer and Security page. Until a
+  // request kind existed, every request was additive, so an engineer who had actually MOVED had
+  // no way to say so and ended up holding access to a plant they had left.
   const MAX_PLANTS_PER_ACCESS_REQUEST = 2;
   let relocation = {
-    open: false, step: "form", fromCode: "", toCodes: [], note: "", submitting: false, error: null,
-    readOnly: false
+    open: false, step: "form", kind: "transfer", fromCode: "", toCodes: [], note: "",
+    submitting: false, error: null, readOnly: false
   };
+
+  function relocationIsTransfer() { return relocation.kind === "transfer"; }
 
   function remainingPlantSlots() {
     const user = global.Solar91PortalAPI && global.Solar91PortalAPI.currentUser
@@ -465,8 +473,8 @@
 
   function closeRelocationForm() {
     relocation = {
-      open: false, step: "form", fromCode: "", toCodes: [], note: "", submitting: false, error: null,
-      readOnly: false
+      open: false, step: "form", kind: "transfer", fromCode: "", toCodes: [], note: "",
+      submitting: false, error: null, readOnly: false
     };
     renderRelocationForm();
   }
@@ -477,7 +485,9 @@
     const user = global.Solar91PortalAPI && global.Solar91PortalAPI.currentUser
       ? global.Solar91PortalAPI.currentUser() : null;
     relocation = {
-      open: true, step: "form", fromCode: "", toCodes: [], note: "", submitting: false, error: null,
+      // Opens on "I've moved", the case that had no way to be reported at all before this.
+      open: true, step: "form", kind: "transfer", fromCode: "", toCodes: [], note: "",
+      submitting: false, error: null,
       readOnly: !user || user.role !== "Site Engineer"
     };
     loadRelocationPlantOptions();
@@ -498,22 +508,56 @@
     return opts.join("");
   }
 
+  /**
+   * The two things this form can ask for. Worded as the engineer would say them, not as the
+   * database stores them: "transfer" and "add" mean nothing to someone standing on a plant.
+   */
+  function renderRelocationKindChoice(readOnly) {
+    const options = [
+      { value: "transfer", label: "I\u2019ve moved to a new plant",
+        hint: "Your access to your current plant will be removed once this is approved." },
+      { value: "add", label: "I need access to another plant too",
+        hint: "You keep the plant you are on now and gain the plant(s) you choose." }
+    ];
+    return '<fieldset class="ep-relocation__kind"' + (readOnly ? " disabled" : "") + '>' +
+      '<legend>What has changed?</legend>' +
+      options.map((option) => {
+        const checked = relocation.kind === option.value;
+        return '<label class="ep-relocation__kind-option' + (checked ? " is-on" : "") + '">' +
+          '<input type="radio" name="requestKind" value="' + option.value + '"' +
+            (checked ? " checked" : "") + '>' +
+          '<span class="ep-relocation__kind-label">' + fmt.escape(option.label) + '</span>' +
+          '<span class="ep-relocation__kind-hint">' + fmt.escape(option.hint) + '</span>' +
+        '</label>';
+      }).join("") +
+    '</fieldset>';
+  }
+
   function renderRelocationFormFields() {
     const readOnly = relocation.readOnly;
     const loading = !relocationPlantOptions && !relocationPlantOptionsError;
     const fieldAttr = (readOnly || loading ? " disabled" : "") + (readOnly ? "" : " required");
+    const transfer = relocationIsTransfer();
     const remaining = remainingPlantSlots();
-    const slotsHint = remaining === null ? "" :
-      '<p class="ep-relocation__hint">Select up to ' + remaining +
-      ' new plants. Each selection is reviewed separately; existing plant access is retained.</p>';
+    // A transfer collapses to ONE destination -- a person cannot be in two places at once, and
+    // the server refuses more than one anyway.
+    const slotsHint = transfer
+      ? '<p class="ep-relocation__hint">Choose the one plant you have moved to. Once an O&amp;M ' +
+        'Head approves this, your access to your current plant is removed and your register ' +
+        'entry \u2014 mobile number and reporting manager included \u2014 moves with you.</p>'
+      : remaining === null ? "" :
+        '<p class="ep-relocation__hint">Select up to ' + remaining +
+        ' new plants. Each selection is reviewed separately; existing plant access is retained.</p>';
     return '<form data-relocation-form>' +
+      renderRelocationKindChoice(readOnly) +
       '<label class="ep-issues__wizard-field">Current plant' +
         '<select name="fromCode"' + fieldAttr + '>' + plantSelectOptions(relocation.fromCode) + '</select></label>' +
-      '<label class="ep-issues__wizard-field">New plant 1' +
+      '<label class="ep-issues__wizard-field">' + (transfer ? "Plant you have moved to" : "New plant 1") +
         '<select name="toCode1"' + fieldAttr + '>' + plantSelectOptions(relocation.toCodes[0], relocation.fromCode) + '</select></label>' +
-      '<label class="ep-issues__wizard-field">New plant 2 (optional)' +
-        '<select name="toCode2"' + (readOnly || loading ? " disabled" : "") + '>' +
-        plantSelectOptions(relocation.toCodes[1], relocation.toCodes[0] || relocation.fromCode) + '</select></label>' +
+      (transfer ? "" :
+        '<label class="ep-issues__wizard-field">New plant 2 (optional)' +
+          '<select name="toCode2"' + (readOnly || loading ? " disabled" : "") + '>' +
+          plantSelectOptions(relocation.toCodes[1], relocation.toCodes[0] || relocation.fromCode) + '</select></label>') +
       slotsHint +
       '<label class="ep-issues__wizard-field">Note (optional)' +
         '<textarea name="note" maxlength="1000" rows="3" placeholder="Anything the reviewer should know"' +
@@ -532,12 +576,26 @@
 
   function renderRelocationReview() {
     const destinations = relocation.toCodes.map((c) => c.toUpperCase()).join(", ");
+    const from = relocation.fromCode.toUpperCase();
+    // The review step states the CONSEQUENCE in full. A transfer takes access away, and nobody
+    // should be able to send one without having read that in plain words first.
+    const consequence = relocationIsTransfer()
+      ? '<p class="ep-relocation__consequence">You will lose access to <strong>' +
+          fmt.escape(from) + '</strong> and gain <strong>' + fmt.escape(destinations) +
+          '</strong>. Your register entry, mobile number and reporting manager move with you.</p>'
+      : '<p class="ep-relocation__consequence">You will keep access to <strong>' +
+          fmt.escape(from) + '</strong> and gain <strong>' + fmt.escape(destinations) +
+          '</strong>. Nothing is taken away.</p>';
     return '<div class="ep-relocation__review">' +
-      '<p>Request access to <strong>' + fmt.escape(destinations) + '</strong> in addition to <strong>' +
-        fmt.escape(relocation.fromCode.toUpperCase()) + '</strong>?</p>' +
-      (relocation.note ? '<p class="ep-relocation__note">“' + fmt.escape(relocation.note) + '”</p>' : '') +
-      '<p class="ep-relocation__hint">An O&M Head or Assignee will confirm this before your entry ' +
-        'is added to the Site Engineer and Security register. Your current plant access is never removed.</p>' +
+      '<p>' + (relocationIsTransfer()
+        ? 'Report that you have moved from <strong>' + fmt.escape(from) + '</strong> to <strong>' +
+          fmt.escape(destinations) + '</strong>?'
+        : 'Request access to <strong>' + fmt.escape(destinations) + '</strong> in addition to <strong>' +
+          fmt.escape(from) + '</strong>?') + '</p>' +
+      consequence +
+      (relocation.note ? '<p class="ep-relocation__note">\u201c' + fmt.escape(relocation.note) + '\u201d</p>' : '') +
+      '<p class="ep-relocation__hint">An O&M Head or Assignee reviews this before anything ' +
+        'changes. Nothing happens to your access until they confirm it.</p>' +
       (relocation.error ? '<p class="ep-issues__wizard-error" role="alert">' + fmt.escape(relocation.error) + '</p>' : '') +
       '<div class="ep-issues__wizard-actions">' +
         '<button type="button" class="ep-issues__button" data-relocation-action="back"' +
@@ -558,7 +616,9 @@
         '<button type="button" class="ep-issues__backdrop" data-relocation-action="close" aria-label="Close"></button>' +
         '<aside class="ep-issues__drawer" role="dialog" aria-modal="true" aria-labelledby="relocation-drawer-title">' +
           '<header class="ep-issues__drawer-head"><div><p>Plant access</p>' +
-            '<h2 id="relocation-drawer-title">' + (reviewing ? "Confirm your request" : "Request plant access") +
+            '<h2 id="relocation-drawer-title">' + (reviewing
+              ? (relocationIsTransfer() ? "Confirm your move" : "Confirm your request")
+              : "Request plant access") +
             '</h2></div>' +
             '<button type="button" class="ep-issues__drawer-x" data-relocation-action="close" aria-label="Close">×</button>' +
           '</header>' +
@@ -577,6 +637,15 @@
     host.addEventListener("change", (ev) => {
       const field = ev.target;
       if (!field || !field.form || !field.form.matches("[data-relocation-form]")) return;
+      if (field.name === "requestKind") {
+        relocation.kind = field.value === "add" ? "add" : "transfer";
+        // A transfer has one destination, so a second choice made as an "add" is dropped rather
+        // than quietly sent and refused by the server.
+        if (relocationIsTransfer()) relocation.toCodes = relocation.toCodes.slice(0, 1);
+        relocation.error = null;
+        renderRelocationForm("requestKind");
+        return;
+      }
       if (field.name === "fromCode") {
         relocation.fromCode = field.value;
         if (relocation.toCodes.includes(field.value)) relocation.toCodes = [];
@@ -598,7 +667,13 @@
       ev.preventDefault();
       if (relocation.readOnly) return;
       const fromCode = form.fromCode.value.trim();
-      const toCodes = [form.toCode1.value, form.toCode2.value].map((code) => code.trim()).filter(Boolean);
+      const toCodes = [form.toCode1.value, form.toCode2 ? form.toCode2.value : ""]
+        .map((code) => code.trim()).filter(Boolean);
+      if (relocationIsTransfer() && toCodes.length > 1) {
+        relocation.error = "A transfer moves you to one plant. Choose a single new plant.";
+        renderRelocationForm();
+        return;
+      }
       if (!fromCode || !toCodes.length) {
         relocation.error = !fromCode ? null : "Choose at least one plant to request.";
         renderRelocationForm();
@@ -640,10 +715,17 @@
         renderRelocationForm();
         global.Solar91PortalAPI.request("/api/relocation-requests", {
           method: "POST",
-          body: { from_site_code: relocation.fromCode, to_site_codes: relocation.toCodes, note: relocation.note || null }
+          body: {
+            from_site_code: relocation.fromCode,
+            to_site_codes: relocation.toCodes,
+            request_kind: relocation.kind,
+            note: relocation.note || null
+          }
         }).then(() => {
           closeRelocationForm();
-          overviewNotice("Request sent. An O&M Head or Assignee will confirm it.");
+          overviewNotice(relocationIsTransfer()
+            ? "Move reported. An O&M Head or Assignee will confirm it; your access changes only then."
+            : "Request sent. An O&M Head or Assignee will confirm it.");
           setTimeout(() => overviewNotice(""), 6000);
         }).catch((error) => {
           relocation.submitting = false;

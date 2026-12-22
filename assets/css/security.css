@@ -491,3 +491,107 @@
   .ep-security__modal-head { padding-right: 14px; padding-left: 14px; }
   .ep-security__modal-foot { padding-right: 14px; padding-left: 14px; }
 }
+
+/* ── Account links, request kinds and the reject note ───────────────────────────────────────
+   Tokens only; no new hex values. */
+
+/* "Account linked" vs "Not linked" on a register row. A linked row is kept in step
+   automatically; an unlinked one is free text. Saying which is which is the whole point. */
+.ep-security__link {
+  display: inline-flex; align-items: center; gap: 3px;
+  margin-top: 2px; padding: 1px 6px; border-radius: 999px;
+  font-size: var(--ep-fs-micro); font-weight: 700; white-space: nowrap;
+}
+.ep-security__link.is-linked { background: var(--ep-accent-soft); color: var(--ep-accent-strong); }
+.ep-security__link.is-unlinked { background: var(--ep-grey-soft); color: var(--ep-text-muted); }
+.ep-security__link-open {
+  margin-top: 2px; margin-left: 4px; padding: 0; border: 0; background: transparent;
+  color: var(--ep-accent-strong); cursor: pointer; font: inherit;
+  font-size: var(--ep-fs-micro); font-weight: 700;
+}
+.ep-security__link-open:focus-visible { outline: 2px solid var(--ep-accent-ring); outline-offset: 2px; }
+
+.ep-security__link-panel {
+  display: grid; margin-top: 6px; padding: var(--ep-s-2); gap: 6px;
+  border: 1px solid var(--ep-border); border-radius: var(--ep-radius-sm);
+  background: var(--ep-bg-subtle);
+}
+.ep-security__link-search { display: grid; gap: 3px; }
+.ep-security__link-search span { color: var(--ep-text-muted); font-size: var(--ep-fs-micro); }
+.ep-security__link-search input {
+  box-sizing: border-box; width: 100%; min-width: 0; min-height: 32px;
+  padding: 0 var(--ep-s-2); border: 1px solid var(--ep-border);
+  border-radius: var(--ep-radius-sm); background: var(--ep-bg); color: var(--ep-text);
+  font: inherit; font-size: var(--ep-fs-xs);
+}
+.ep-security__link-list {
+  max-height: 170px; margin: 0; padding: 0; list-style: none;
+  overflow-y: auto; overscroll-behavior: contain;
+}
+.ep-security__link-list button {
+  display: grid; width: 100%; padding: 4px 6px; gap: 1px;
+  border: 0; border-radius: var(--ep-radius-sm); background: transparent;
+  cursor: pointer; font: inherit; text-align: left;
+}
+.ep-security__link-list button:hover { background: var(--ep-accent-soft); }
+.ep-security__link-list button:focus-visible { outline: 2px solid var(--ep-accent-ring); outline-offset: -2px; }
+.ep-security__link-list strong { color: var(--ep-text-strong); font-size: var(--ep-fs-xs); }
+.ep-security__link-list span { color: var(--ep-text-muted); font-size: var(--ep-fs-micro); }
+.ep-security__link-status { margin: 0; color: var(--ep-text-muted); font-size: var(--ep-fs-micro); }
+.ep-security__link-status.is-error { color: var(--ep-red); }
+.ep-security__link-actions button {
+  padding: 0; border: 0; background: transparent; color: var(--ep-accent-strong);
+  cursor: pointer; font: inherit; font-size: var(--ep-fs-micro); font-weight: 700;
+}
+
+/* A manual move of a linked engineer moves their LOGIN too. That difference has to be on screen
+   before the button is pressed, not afterwards. */
+.ep-security__move-consequence {
+  display: block; margin-top: 4px; color: var(--ep-text-muted);
+  font-size: var(--ep-fs-micro); line-height: var(--ep-lh);
+}
+
+/* The requests card only appears when requests exist, so the count also sits by the page title
+   for a reviewer who never scrolls that far. */
+.ep-security__pending-badge {
+  display: inline-block; margin-left: var(--ep-s-2); padding: 2px 10px;
+  border: 1px solid var(--ep-accent); border-radius: 999px;
+  background: var(--ep-accent-soft); color: var(--ep-accent-strong);
+  font-size: var(--ep-fs-xs); font-weight: 700; text-decoration: none; vertical-align: middle;
+}
+.ep-security__pending-badge:focus-visible { outline: 2px solid var(--ep-accent-ring); outline-offset: 2px; }
+.ep-security__relocation-count {
+  display: inline-block; min-width: 20px; margin-left: var(--ep-s-2); padding: 1px 7px;
+  border-radius: 999px; background: var(--ep-accent); color: var(--ep-text-inverse);
+  font-size: var(--ep-fs-xs); font-weight: 700; text-align: center;
+}
+
+/* A transfer withdraws access; an added-access request does not. They must never look alike. */
+.ep-security__relocation-kind {
+  display: inline-block; align-self: start; margin-bottom: 4px; padding: 1px 8px;
+  border-radius: 999px; font-size: var(--ep-fs-micro); font-weight: 700;
+  letter-spacing: .03em; text-transform: uppercase;
+}
+.ep-security__relocation-kind.is-transfer { background: var(--ep-amber-soft); color: var(--ep-amber); }
+.ep-security__relocation-kind.is-add { background: var(--ep-accent-soft); color: var(--ep-accent-strong); }
+.ep-security__relocation-route { font-weight: 700; white-space: nowrap; }
+.ep-security__relocation-from { color: var(--ep-text-muted); }
+.ep-security__relocation-to { color: var(--ep-text-strong); }
+.ep-security__relocation-consequence {
+  display: block; margin-top: 4px; color: var(--ep-text-muted);
+  font-size: var(--ep-fs-micro); line-height: var(--ep-lh);
+}
+.ep-security__relocation-reject-form { display: grid; margin-top: 6px; gap: 3px; }
+.ep-security__relocation-reject-form label { color: var(--ep-text-muted); font-size: var(--ep-fs-micro); }
+.ep-security__relocation-reject-form textarea {
+  box-sizing: border-box; width: 100%; min-width: 0; padding: var(--ep-s-2);
+  border: 1px solid var(--ep-border); border-radius: var(--ep-radius-sm);
+  background: var(--ep-bg); color: var(--ep-text); font: inherit; font-size: var(--ep-fs-xs);
+  resize: vertical;
+}
+
+@media (max-width: 760px) {
+  .ep-security__link-open,
+  .ep-security__link-actions button { min-height: 32px; }
+  .ep-security__relocation-reject-form textarea { min-height: 64px; }
+}
