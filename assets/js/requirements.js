@@ -74,6 +74,7 @@
     filters: { plantQ: "", equipmentQ: "", specQ: "", makeQ: "", plantId: "",
                category: "", equipment: "", make: "", status: "", coverage: "" },
     matrixCategory: null,           // the category whose columns the matrix shows; "" = every one
+    matrixOpen: null,               // under "All categories", the one category shown expanded
     mode: "catalogue",              // catalogue | requests
     singlePlantId: "",
     req: { group: "", rows: [], total: 0, loading: false, loaded: false, error: "", token: 0, plantId: "" },
@@ -464,22 +465,25 @@
     var change = data.changes && data.changes[item.id];
     var editing = state.edit && state.edit.plantId === plantId && state.edit.itemId === item.id;
     var make = makeText(item, known);
-    var pencil = "";
-    if (canManage()) {
-      pencil = '<button type="button" class="ep-rq-icon-btn" data-rq-act="edit-qty" data-rq-plant="' +
-        esc(plantId) + '" data-rq-item="' + esc(item.id) + '" aria-label="Edit number of items for ' +
-        esc(item.specification) + '" title="Edit number of items">' + icon(ICON_PENCIL) + "</button>";
-    } else if (canPropose() && !change) {
-      pencil = '<button type="button" class="ep-rq-icon-btn" data-rq-act="propose-qty" data-rq-plant="' +
-        esc(plantId) + '" data-rq-item="' + esc(item.id) + '" aria-label="Propose a change to the number of items for ' +
-        esc(item.specification) + '" title="Propose a change (needs approval)">' + icon(ICON_PENCIL) + "</button>";
+    // Number and make are saved together, so both pencils open the same form; each focuses its own field.
+    var act = canManage() ? "edit-qty" : canPropose() && !change ? "propose-qty" : "";
+    function pen(focus, label, title) {
+      return '<button type="button" class="ep-rq-icon-btn" data-rq-act="' + act + '" data-rq-focus="' + focus +
+        '" data-rq-plant="' + esc(plantId) + '" data-rq-item="' + esc(item.id) + '" aria-label="' + esc(label) +
+        '" title="' + esc(title) + '">' + icon(ICON_PENCIL) + "</button>";
     }
+    var asks = act === "propose-qty";
+    var pencil = act ? pen("quantity", (asks ? "Propose a change to the number of items for " : "Edit number of items for ") +
+      item.specification, asks ? "Propose a change (needs approval)" : "Edit number and make") : "";
+    var makePencil = act && !editing ? pen("make", (asks ? "Propose a change to the make for " : "Edit make for ") +
+      item.specification, asks ? "Propose a different make (needs approval)" : "Edit make") : "";
     var qty = editing ? editForm(item, known) : quantityCell(item, known) + pencil + changeNote(change, item, plantId);
     return '<div class="ep-rq-spec" role="row">' +
       '<div class="ep-rq-spec__name" role="cell"><span class="ep-rq-spec__label">Sub Part / Specification</span>' +
         "<strong>" + esc(item.specification) + "</strong></div>" +
       '<div class="ep-rq-spec__make" role="cell"><span class="ep-rq-spec__label">Make</span>' +
-        (make ? esc(make) : '<span class="ep-rq-muted">Not listed</span>') + "</div>" +
+        '<span class="ep-rq-spec__makerow">' + (make ? esc(make) : '<span class="ep-rq-muted">Not listed</span>') +
+        makePencil + "</span></div>" +
       '<div class="ep-rq-spec__qty" role="cell"><span class="ep-rq-spec__label">No. of Items</span>' + qty + "</div>" +
       '<div class="ep-rq-spec__act" role="cell"><span class="ep-rq-spec__label">Requests</span>' +
         openBadge(data.requests[item.id]) + "</div></div>";
@@ -498,8 +502,11 @@
     var propose = state.edit.mode === "propose";
     return '<form class="ep-rq-edit" data-rq-form="qty">' +
       (propose ? '<p class="ep-rq-note">Your change is sent to an O&amp;M Head or Assignee. The number changes only when they approve it.</p>' : "") +
+      (!propose && known && known.source !== "manual" ? '<p class="ep-rq-note">This number is read from ' +
+        (known.source === "pm" ? "the plant's PM unit counts" : "the plant's BOM") + ". Once you save here, the number " +
+        "stays as entered and later BOM changes no longer update it, until you choose Use BOM figure.</p>" : "") +
       '<label><span>Number</span><input name="quantity" type="number" min="0" step="' + step + '" inputmode="decimal" value="' +
-        esc(propose ? (known ? known.quantity : "") : (known && known.source === "manual" ? known.quantity : "")) + '" placeholder="' +
+        esc(known ? known.quantity : "") + '" placeholder="' +
         esc(known ? known.quantity : "") + '" required></label>' +
       '<label><span>Make installed</span><input name="make" maxlength="160" value="' +
         esc(known && known.make ? known.make : "") + '"></label>' +
@@ -643,6 +650,39 @@
              total: unitList.length === 1 ? total : null, unit: unitList.length === 1 ? unitList[0] : "" };
   }
 
+  /** Under "All categories", a category is one column until it is opened. */
+  function categoryOpen(groups, g) {
+    if (state.matrixCategory) return true;
+    return groups.length === 1 || state.matrixOpen === g.category.name;
+  }
+
+  function categoryCell(plant, g) {
+    var data = plantData(plant.id);
+    var recorded = 0, open = 0;
+    g.equipment.forEach(function (eq) {
+      var fig = cellFigure(eq, data);
+      if (fig.recorded) recorded += 1;
+      open += fig.open;
+    });
+    var all = g.equipment.length;
+    var body, label;
+    if (!recorded) {
+      body = '<span class="ep-rq-mx__none">—</span>';
+      label = "nothing recorded";
+    } else {
+      body = "<b>" + esc(recorded) + "/" + esc(all) + "</b>" +
+        '<span class="ep-rq-mx__bar" aria-hidden="true"><i style="width:' + Math.round(recorded / all * 100) + '%"></i></span>';
+      label = recorded + " of " + all + " equipment recorded";
+    }
+    if (open) {
+      body += '<span class="ep-rq-mx__open" title="' + esc(open + " open " + (open === 1 ? "request" : "requests")) + '">' + esc(open) + "</span>";
+      label += ", " + open + " open " + (open === 1 ? "request" : "requests");
+    }
+    return '<td title="' + esc(g.category.name + ": " + label) + '" class="ep-rq-mx__cell ep-rq-mx__cell--cat ep-rq-tone--' + esc(toneOf(g.category.name)) + '"><button type="button" data-rq-act="expand-cat" data-rq-cat="' +
+      esc(g.category.name) + '" aria-label="' + esc(plant.name + ", " + g.category.name + ": " + label + ". Show its equipment") +
+      '">' + body + "</button></td>";
+  }
+
   function matrixCell(plant, eq) {
     var data = plantData(plant.id);
     var fig = cellFigure(eq, data);
@@ -671,11 +711,25 @@
     if (!state.plants.length) return '<p class="ep-rq-empty">No plants match these filters.</p>';
     var groups = matrixColumns();
     if (!groups.length) return '<p class="ep-rq-empty">No equipment matches these searches.</p>';
-    var head1 = '<th rowspan="2" scope="col" class="ep-rq-mx__plant">Plant</th>' + groups.map(function (g) {
-      return '<th colspan="' + g.equipment.length + '" scope="colgroup" class="ep-rq-mx__cat ep-rq-tone--' + esc(toneOf(g.category.name)) + '">' +
-        '<span>' + categoryIcon(g.category.name) + esc(g.category.name) + "</span></th>";
-    }).join("") + '<th rowspan="2" scope="col" class="ep-rq-mx__pending">Pending</th>';
-    var head2 = groups.map(function (g) {
+    // "All categories" shows one column per category; the opened one shows its equipment.
+    var collapsible = !state.matrixCategory && groups.length > 1;
+    var opened = groups.filter(function (g) { return categoryOpen(groups, g); });
+    var span = opened.length ? 2 : 1;
+    var head1 = '<th rowspan="' + span + '" scope="col" class="ep-rq-mx__plant">Plant</th>' + groups.map(function (g) {
+      var tone = esc(toneOf(g.category.name));
+      var title = categoryIcon(g.category.name) + esc(g.category.name);
+      if (!categoryOpen(groups, g)) {
+        return '<th rowspan="' + span + '" scope="col" class="ep-rq-mx__cat ep-rq-mx__cat--shut ep-rq-tone--' + tone + '">' +
+          '<button type="button" data-rq-act="expand-cat" data-rq-cat="' + esc(g.category.name) + '" aria-expanded="false" ' +
+          'title="' + esc(g.category.name + ": " + g.equipment.length + " equipment. Show them") + '"><span>' + esc(g.category.name) +
+          "</span><small>" + esc(g.equipment.length) + "</small></button></th>";
+      }
+      return '<th colspan="' + g.equipment.length + '" scope="colgroup" class="ep-rq-mx__cat ep-rq-tone--' + tone + '">' +
+        (collapsible ? '<button type="button" data-rq-act="expand-cat" data-rq-cat="' + esc(g.category.name) +
+          '" aria-expanded="true" title="Fold back into one column"><span>' + title + '</span><small>◂ Fold</small></button>'
+          : "<span>" + title + "</span>") + "</th>";
+    }).join("") + '<th rowspan="' + span + '" scope="col" class="ep-rq-mx__pending">Pending</th>';
+    var head2 = opened.map(function (g) {
       return g.equipment.map(function (eq) {
         return '<th scope="col" class="ep-rq-mx__eq ep-rq-tone--' + esc(toneOf(g.category.name)) + '">' + esc(eq.name) +
           "<small>" + esc(eq.items.length) + " " + (eq.items.length === 1 ? "sub-part" : "sub-parts") + "</small></th>";
@@ -683,15 +737,18 @@
     }).join("");
     var rows = state.plants.map(function (p) {
       return '<tr><th scope="row" class="ep-rq-mx__plant"><strong>' + esc(p.name) + "</strong><small>" + esc(p.siteCode) + "</small></th>" +
-        groups.map(function (g) { return g.equipment.map(function (eq) { return matrixCell(p, eq); }).join(""); }).join("") +
+        groups.map(function (g) {
+          return categoryOpen(groups, g) ? g.equipment.map(function (eq) { return matrixCell(p, eq); }).join("") : categoryCell(p, g);
+        }).join("") +
         '<td class="ep-rq-mx__pending">' + (p.pending
           ? '<button type="button" class="ep-rq-badge ep-rq-badge--amber" data-rq-act="plant-requests" data-rq-plant="' + esc(p.id) +
             '" aria-label="' + esc(p.pending + " pending requests at " + p.name) + '">' + esc(p.pending) + "</button>"
           : '<span class="ep-rq-badge ep-rq-badge--none">0</span>') + "</td></tr>";
     }).join("");
     var first = state.plantOffset + 1, last = state.plantOffset + state.plants.length;
-    return '<div class="ep-rq-mxwrap" tabindex="0" aria-label="Plants by equipment"><table class="ep-rq-mx">' +
-      "<thead><tr>" + head1 + "</tr><tr>" + head2 + "</tr></thead><tbody>" + rows + "</tbody></table></div>" +
+    return '<div class="ep-rq-mxwrap" tabindex="0" aria-label="Plants by equipment"><table class="ep-rq-mx' +
+      (collapsible ? " ep-rq-mx--fold" : "") + '">' +
+      "<thead><tr>" + head1 + "</tr>" + (head2 ? "<tr>" + head2 + "</tr>" : "") + "</thead><tbody>" + rows + "</tbody></table></div>" +
       '<footer class="ep-rq-pager"><span>' + esc(first) + "–" + esc(last) + " of " + esc(state.plantTotal) + " plants</span>" +
         '<div><button type="button" class="ep-rq-btn ep-rq-btn--ghost" data-rq-act="plant-page" data-rq-dir="-1"' +
           (state.plantOffset === 0 || state.plantsLoading ? " disabled" : "") + ">Previous</button>" +
@@ -1504,9 +1561,10 @@
       } else if (act === "edit-qty" || act === "propose-qty") {
         state.edit = { plantId: plantId, itemId: button.getAttribute("data-rq-item"), error: "", saving: false,
                        mode: act === "propose-qty" ? "propose" : "set" };
+        var field = button.getAttribute("data-rq-focus") === "make" ? "make" : "quantity";
         render();
-        var input = host.querySelector('.ep-rq-edit input[name="quantity"]');
-        if (input) input.focus();
+        var input = host.querySelector('.ep-rq-edit input[name="' + field + '"]');
+        if (input) { input.focus(); if (field === "make") input.select(); }
       } else if (act === "cancel-edit") {
         state.edit = null;
         render();
@@ -1565,8 +1623,25 @@
         var name = button.getAttribute("data-rq-cat") || "";
         state.mode = "catalogue";
         state.matrixCategory = name;
+        state.matrixOpen = null;
         if (state.filters.equipment && equipmentNames(name).indexOf(state.filters.equipment) === -1) state.filters.equipment = "";
         render();
+      } else if (act === "expand-cat") {
+        var cat = button.getAttribute("data-rq-cat") || "";
+        state.matrixOpen = state.matrixOpen === cat ? null : cat;
+        render();
+        var head = Array.prototype.filter.call(host.querySelectorAll('.ep-rq-mx thead [data-rq-act="expand-cat"]'),
+          function (el) { return el.getAttribute("data-rq-cat") === cat; })[0];
+        if (head) {
+          // Bring the category to just right of the pinned Plant column.
+          var wrap = host.querySelector(".ep-rq-mxwrap"), th = head.closest("th");
+          var pinned = wrap && wrap.querySelector("thead .ep-rq-mx__plant");
+          if (wrap && th) {
+            var edge = pinned ? pinned.getBoundingClientRect().right : wrap.getBoundingClientRect().left;
+            wrap.scrollLeft = Math.max(0, wrap.scrollLeft + th.getBoundingClientRect().left - edge);
+          }
+          head.focus({ preventScroll: true });
+        }
       } else if (act === "single-category") {
         setFilter("category", button.getAttribute("data-rq-cat") || "");
       } else if (act === "coverage") {

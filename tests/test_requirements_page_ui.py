@@ -45,6 +45,7 @@ STUB = """([manage, submit, plants]) => {
   window.calls = [];
   window.posts = [];
   window.changePosts = [];
+  window.puts = [];
   window.reviews = [];
   window.releasePost = null;
   window.Solar91PortalFormat = {escape(v) {
@@ -84,7 +85,14 @@ STUB = """([manage, submit, plants]) => {
         });
       }
       if (url.startsWith('/api/requirements?')) return Promise.resolve({items: [], total: 0});
-      const propose = url.match(/^\/api\/requirements\/plants\/(p[12])\/items\/(i\d)\/changes$/);
+      const put = url.match(/^\\/api\\/requirements\\/plants\\/(p[12])\\/items\\/(i\\d)$/);
+      if (put && options && options.method === 'PUT') {
+        window.puts.push({plant: put[1], item: put[2], body: options.body});
+        items[put[1]][put[2]] = {quantity: Number(options.body.quantity), make: options.body.make,
+                                 source: 'manual', version: 1};
+        return Promise.resolve(Object.assign({plantId: put[1]}, detail(put[1])));
+      }
+      const propose = url.match(/^\\/api\\/requirements\\/plants\\/(p[12])\\/items\\/(i\\d)\\/changes$/);
       if (propose && options && options.method === 'POST') {
         window.changePosts.push({plant: propose[1], item: propose[2], body: options.body});
         return Promise.resolve({change: {id: 'c-new', status: 'Pending'}});
@@ -93,7 +101,7 @@ STUB = """([manage, submit, plants]) => {
         const rows = window.changeRows || [];
         return Promise.resolve({changes: rows, total: rows.length});
       }
-      const review = url.match(/^\/api\/requirements\/changes\/([\w-]+)\/(review|withdraw)$/);
+      const review = url.match(/^\\/api\\/requirements\\/changes\\/([\\w-]+)\\/(review|withdraw)$/);
       if (review && options && options.method === 'PATCH') {
         window.reviews.push({id: review[1], action: review[2], body: options.body});
         return Promise.resolve({change: {id: review[1]}});
@@ -176,8 +184,49 @@ def test_category_chips_switch_columns_and_mixed_units_are_never_added_up(chromi
         fencing = cell(page, "p1", "Switchyard Fencing").inner_text()
         assert "142" not in fencing and "2 of 2" in fencing
         page.locator('.ep-rq-matrix [data-rq-act="category"][data-rq-cat=""]').click()
-        assert page.locator(".ep-rq-mx__cat").all_inner_texts() == ["PV & Monitoring", "Structure & Civil", "Cables"]
-        assert len(columns(page)) == 4
+        heads = [t.split("\n")[0] for t in page.locator(".ep-rq-mx__cat").all_inner_texts()]
+        assert heads == ["PV & Monitoring", "Structure & Civil", "Cables"]
+        assert columns(page) == []
+    finally:
+        page.close()
+
+
+def shut(page):
+    return [t.split("\n")[0] for t in page.locator(".ep-rq-mx__cat--shut").all_inner_texts()]
+
+
+def test_all_categories_shows_one_column_per_category_and_opens_one_at_a_time(chromium):
+    page = open_page(chromium, 1440, True, MANAGER_PLANTS)
+    try:
+        ready(page)
+        page.locator('.ep-rq-matrix [data-rq-act="category"][data-rq-cat=""]').click()
+        assert shut(page) == ["PV & Monitoring", "Structure & Civil", "Cables"] and columns(page) == []
+        p1 = page.locator("tbody tr", has_text="Lakhoti Plant")
+        pv = p1.locator('.ep-rq-mx__cell--cat [data-rq-cat="PV & Monitoring"]')
+        # Units differ inside a category, so the cell counts equipment, never adds numbers up.
+        assert pv.inner_text().split() == ["2/2", "1"]
+        assert pv.get_attribute("aria-label") == ("Lakhoti Plant, PV & Monitoring: 2 of 2 equipment recorded, "
+                                                  "1 open request. Show its equipment")
+        cables = p1.locator('.ep-rq-mx__cell--cat [data-rq-cat="Cables"]')
+        assert cables.inner_text().strip() == "—" and "nothing recorded" in cables.get_attribute("aria-label")
+        # The names stand upright so every category fits beside the overview column.
+        assert page.locator(".ep-rq-mx__cat--shut button").first.evaluate("el => getComputedStyle(el).writingMode") == "vertical-rl"
+        assert page.evaluate("(() => { const w = document.querySelector('.ep-rq-mxwrap');"
+                             " return w.scrollWidth <= w.clientWidth; })()")
+        page.locator('.ep-rq-mx thead [data-rq-act="expand-cat"][data-rq-cat="PV & Monitoring"]').click()
+        assert columns(page) == ["Solar PV Module", "String Inverter"]
+        assert shut(page) == ["Structure & Civil", "Cables"]
+        assert page.locator('.ep-rq-mx thead [data-rq-cat="PV & Monitoring"]').get_attribute("aria-expanded") == "true"
+        assert "1,200" in cell(page, "p1", "Solar PV Module").inner_text()
+        # Opening another category, here from a plant's cell, folds the first one away.
+        p1.locator('.ep-rq-mx__cell--cat [data-rq-cat="Structure & Civil"]').click()
+        assert columns(page) == ["Switchyard Fencing"]
+        assert shut(page) == ["PV & Monitoring", "Cables"]
+        page.locator('.ep-rq-mx thead [data-rq-act="expand-cat"][data-rq-cat="Structure & Civil"]').click()
+        assert columns(page) == [] and len(shut(page)) == 3
+        # A category chip still shows that category's columns straight away.
+        page.locator('.ep-rq-matrix [data-rq-act="category"][data-rq-cat="Cables"]').click()
+        assert columns(page) == ["DC Cable"] and shut(page) == []
     finally:
         page.close()
 
@@ -228,10 +277,13 @@ def test_the_plant_column_and_headings_stay_put_while_the_matrix_scrolls(chromiu
     try:
         ready(page)
         page.locator('.ep-rq-matrix [data-rq-act="category"][data-rq-cat=""]').click()
+        # An opened category beside the folded ones is wider than this narrowed box.
+        page.locator('.ep-rq-mx thead [data-rq-act="expand-cat"][data-rq-cat="PV & Monitoring"]').click()
         page.evaluate("document.querySelector('.ep-rq-mxwrap').style.maxWidth = '420px'")
         moved = page.evaluate("""() => {
           const wrap = document.querySelector('.ep-rq-mxwrap');
           const plant = document.querySelector('.ep-rq-mx tbody .ep-rq-mx__plant');
+          wrap.scrollLeft = 0;
           const before = plant.getBoundingClientRect().left;
           wrap.scrollLeft = 300;
           return {scrolled: wrap.scrollLeft, before, after: plant.getBoundingClientRect().left,
@@ -451,7 +503,7 @@ def test_a_site_engineer_proposes_a_change_that_waits_for_approval(chromium):
         page.locator(".ep-rq-cat__head", has_text="PV & Monitoring").click()
         page.locator(".ep-rq-eq__toggle", has_text="Solar PV Module").click()
         assert page.locator('[data-rq-act="edit-qty"]').count() == 0
-        page.locator('[data-rq-act="propose-qty"][data-rq-item="i1"]').click()
+        page.locator('[data-rq-act="propose-qty"][data-rq-focus="quantity"][data-rq-item="i1"]').click()
         form = page.locator('[data-rq-form="qty"]')
         assert "approve" in form.inner_text()
         assert form.locator('input[name="quantity"]').input_value() == "1200"
@@ -514,6 +566,48 @@ def test_an_approver_approves_a_change_from_the_cell_and_from_the_requests_view(
         card.get_by_role("button", name="Reject").click()
         page.locator(".ep-rq-notice", has_text="rejected").wait_for()
         assert page.evaluate("window.reviews")[1]["body"] == {"decision": "reject", "note": "Count again"}
+    finally:
+        page.close()
+
+
+def test_a_manager_edits_the_make_from_the_make_column(chromium):
+    page = open_page(chromium, 1440, True, MANAGER_PLANTS)
+    try:
+        ready(page)
+        cell(page, "p1", "Solar PV Module").click()
+        drawer = page.get_by_role("dialog", name="Solar PV Module")
+        row = drawer.locator(".ep-rq-spec", has_text="545 Wp")
+        row.locator('.ep-rq-spec__make [data-rq-act="edit-qty"]').click()
+        form = drawer.locator('[data-rq-form="qty"]')
+        # The make field is focused, and the BOM number is already filled in so the make alone can change.
+        assert form.locator('input[name="make"]').evaluate("el => el === document.activeElement")
+        assert form.locator('input[name="quantity"]').input_value() == "1200"
+        assert "BOM" in form.locator(".ep-rq-note").inner_text()
+        form.locator('input[name="make"]').fill("Waaree")
+        form.get_by_role("button", name="Save").click()
+        page.locator(".ep-rq-notice", has_text="Saved").wait_for()
+        assert page.evaluate("window.puts") == [{"plant": "p1", "item": "i1",
+                                                 "body": {"version": 0, "quantity": "1200", "make": "Waaree"}}]
+        assert "Waaree" in drawer.locator(".ep-rq-spec", has_text="545 Wp").locator(".ep-rq-spec__make").inner_text()
+    finally:
+        page.close()
+
+
+def test_a_site_engineer_proposes_a_different_make(chromium):
+    page = open_page(chromium, 390, False, MANAGER_PLANTS[:1])
+    try:
+        page.get_by_role("heading", name="Lakhoti Plant").wait_for()
+        page.locator(".ep-rq-cat__head", has_text="PV & Monitoring").click()
+        page.locator(".ep-rq-eq__toggle", has_text="Solar PV Module").click()
+        page.locator('.ep-rq-spec__make [data-rq-act="propose-qty"][data-rq-item="i1"]').click()
+        form = page.locator('[data-rq-form="qty"]')
+        assert form.locator('input[name="make"]').evaluate("el => el === document.activeElement")
+        form.locator('input[name="make"]').fill("Waaree")
+        form.get_by_role("button", name="Send for approval").click()
+        page.locator(".ep-rq-notice", has_text="sent for approval").wait_for()
+        assert page.evaluate("window.changePosts")[0]["body"] == {"quantity": "1200", "make": "Waaree", "note": None}
+        assert page.evaluate("window.puts") == []
+        assert no_sideways_scroll(page)
     finally:
         page.close()
 

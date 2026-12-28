@@ -444,6 +444,66 @@ button.ep-rq-badge--amber:hover { background: #fbe7c4; }
 .ep-rq-mx__cell button:hover { background: var(--rq-mint); box-shadow: inset 0 0 0 1px #cfe6d4; }
 .ep-rq-mx__cell button:focus-visible { outline: 2px solid var(--ep-accent-ring); outline-offset: -2px; }
 
+/* "All categories": one column per category, opened one at a time. */
+.ep-rq-mx__cat button {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 33px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ep-rq-mx__cat button small { color: var(--rq-muted); font-size: var(--ep-fs-xs); font-weight: 600; }
+.ep-rq-mx__cat button:hover small { color: var(--t-ink); }
+.ep-rq-mx__cat button:focus-visible { outline: 2px solid var(--ep-accent-ring); outline-offset: 2px; }
+/* A folded category is a narrow column with its name written upright, so all of them fit. */
+.ep-rq-mx .ep-rq-mx__cat--shut {
+  width: 42px;
+  min-width: 42px;
+  height: auto;
+  padding: 8px 2px;
+  white-space: normal;
+  text-align: center;
+  vertical-align: bottom;
+}
+.ep-rq-mx__cat--shut button {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  max-height: 132px;
+  min-height: 0;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  line-height: 1.2;
+  text-align: left;
+}
+.ep-rq-mx__cat--shut button small {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  padding: 3px 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .7);
+  writing-mode: horizontal-tb;
+  transform: rotate(180deg);
+}
+.ep-rq-mx--fold .ep-rq-mx__plant { min-width: 108px; max-width: 150px; }
+.ep-rq-mx--fold .ep-rq-mx__pending { min-width: 44px; padding: 6px 4px; }
+.ep-rq-mx .ep-rq-mx__cell--cat { min-width: 42px; }
+.ep-rq-mx__cell--cat button { display: grid; justify-items: center; align-content: center; gap: 4px; padding: 6px 3px; text-align: center; }
+.ep-rq-mx__cell--cat b { font-size: var(--ep-fs-sm); white-space: nowrap; }
+.ep-rq-mx__cell--cat .ep-rq-mx__open { margin: 0; padding: 0 6px; }
+.ep-rq-mx__bar { display: block; width: 100%; max-width: 34px; height: 4px; overflow: hidden; border-radius: 999px; background: #e7efe9; }
+.ep-rq-mx__bar i { display: block; height: 100%; border-radius: inherit; background: var(--t-edge, #3f9a5c); }
+
 /* ── One plant: categories, equipment, specifications ───────────────────── */
 
 .ep-rq-tree { display: grid; gap: 10px; container-type: inline-size; min-width: 0; }
@@ -532,6 +592,7 @@ button.ep-rq-badge--amber:hover { background: #fbe7c4; }
 }
 .ep-rq-spec__name strong { color: var(--rq-text); font-weight: 600; margin-right: 6px; }
 .ep-rq-spec__make { color: #3e4d44; }
+.ep-rq-spec__makerow { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
 .ep-rq-spec__qty { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .ep-rq-spec__act { text-align: right; }
 .ep-rq-qty {
