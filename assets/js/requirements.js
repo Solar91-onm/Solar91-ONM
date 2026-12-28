@@ -1,13 +1,19 @@
 /**
- * Requirements: the plant-wise equipment catalogue, and raising a requirement from it.
+ * Requirements: the plant-wise equipment catalogue, and raising a requirement against it.
  *
- * Hierarchy: category > equipment > sub part / specification, each specification with its own
- * make, number of items and Raise Requirement action. The catalogue is the same for every plant and
- * is read once; a plant's quantities are read only when that plant is opened.
+ * Hierarchy: category > equipment > sub part / specification, each specification with its make
+ * and the number installed at a plant. The catalogue is the same for every plant and is read once.
+ *
+ * Those who manage requirements get the all-plants matrix: one row per plant, one column per
+ * equipment, grouped under its category, the PM matrix's layout. A cell holds that plant's own
+ * number of that equipment; opening it lists every sub-part with its make and number. Anyone
+ * else gets their own plant as cards.
+ *
+ * There is one way to raise a requirement: the Raise Requirement button beside the
+ * Catalogue / Requests switch. Its form walks plant > category > equipment > sub-part > make.
  *
  * Who sees what is the server's answer, not this file's: every list is scoped by the API, and a
- * plant outside the reader's scope is a 404. The page only chooses a layout. A reader who manages
- * requirements gets the portfolio dashboard; anyone else gets their own plant as cards.
+ * plant outside the reader's scope is a 404. The page only chooses a layout.
  *
  * A requirement raised here is an ordinary material request: it is approved, rejected or
  * cancelled through /api/inventory/requests, the same maker-checker flow as before.
@@ -22,21 +28,20 @@
   // One soft tone per workbook category, used for its header, icon and badges everywhere on the
   // page. A category added later gets the next spare tone rather than none.
   var TONES = {
-    "PV & Monitoring": "green", "Structure & Civil": "blue", "Cables": "orange",
+    "PV & Monitoring": "green", "Structure & Civil": "blue", "Cables": "yellow",
     "Conduit & Fittings": "teal", "Lugs, Glands & Joints": "indigo",
     "Panels & Transformers": "amber", "Earthing & Protection": "purple",
     "Miscellaneous": "slate", "Water Pipeline & Plumbing": "cyan",
-    "11 kV Four Pole & Line": "rose", "MMS 14x2 Parts": "yellow"
+    "11 kV Four Pole & Line": "rose", "MMS 14x2 Parts": "orange"
   };
   var SPARE_TONES = ["lime", "sky", "peach", "lilac"];
   var GROUPS = [
     ["pending", "Pending approval"], ["approved", "Approved"], ["in_progress", "In progress"],
     ["completed", "Completed"], ["rejected", "Rejected"]
   ];
-  var GROUP_LABEL = {};
-  GROUPS.forEach(function (g) { GROUP_LABEL[g[0]] = g[1]; });
   var SOURCE_LABEL = { bom: "From BOM", pm: "From PM units", manual: "Entered" };
-  var PLANT_PAGE = 10;
+  var ALL_SPECS = "__all";
+  var PLANT_PAGE = 20;
   var REQUEST_PAGE = 20;
 
   var ICON = {
@@ -53,19 +58,22 @@
     yellow: '<path d="M4 20 12 4l8 16"/><path d="M7 14h10M9 9.5h6"/>'
   };
   var ICON_SPARE = '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12h8M12 8v8"/>';
+  var ICON_PLUS = '<path d="M12 5v14M5 12h14"/>';
 
   var state = {
     catalogue: null, tree: [], itemById: {}, toneOf: {}, catalogueError: "",
     overview: null, overviewError: "",
     plantsList: [],                 // every plant in scope, from the cached portal plant list
     plants: [], plantTotal: 0, plantOffset: 0, plantsLoading: false, plantsError: "", plantToken: 0,
-    detail: {},                     // plant id -> {loading, error, data}
-    open: {},                       // "p:<id>", "c:<id>|<cat>", "e:<id>|<cat>|<eq>" -> true
+    detail: {},                     // plant id -> {loading, error, data: {items, requests, unusedBomLines}}
+    open: {},                       // "c:<plant>|<cat>", "e:<plant>|<cat>|<eq>" -> true (plant cards)
     filters: { plantQ: "", equipmentQ: "", specQ: "", makeQ: "", plantId: "",
                category: "", equipment: "", make: "", status: "", coverage: "" },
+    matrixCategory: null,           // the category whose columns the matrix shows; "" = every one
     mode: "catalogue",              // catalogue | requests
     singlePlantId: "",
-    req: { group: "", rows: [], total: 0, loading: false, error: "", token: 0, plantId: "" },
+    req: { group: "", rows: [], total: 0, loading: false, loaded: false, error: "", token: 0, plantId: "" },
+    view: null,                     // the open equipment: {plantId, category, equipment}
     raise: null, edit: null, notice: "", noticeTone: "ok",
     legacyRows: [], legacyTotal: 0, legacyOffset: 0, legacyLimit: 50,
     legacyStatus: "", legacyLoading: false, legacyError: "", legacyToken: 0,
@@ -84,6 +92,8 @@
   function canManage() { return can("requirements.manage"); }
   function canRaise() { return can("inventory.submit"); }
   function canReview() { return can("inventory.approve"); }
+  /** Portfolio matrix for those who manage requirements; their own plant for everyone else. */
+  function singleMode() { return !canManage(); }
   function number(value) {
     return Number(value).toLocaleString("en-IN", { maximumFractionDigits: 3 });
   }
@@ -113,6 +123,12 @@
   }
   function plantCode(p) { return p ? (p.displayCode || p.siteCode || "") : ""; }
   function plantName(p) { return p ? (p.plantName || p.name || "") : ""; }
+  function plantData(plantId) { var d = state.detail[plantId]; return d && d.data; }
+  function openCount(counts) {
+    return counts ? (counts.pending || 0) + (counts.approved || 0) + (counts.in_progress || 0) : 0;
+  }
+  function findCategory(name) { return state.tree.filter(function (c) { return c.name === name; })[0] || null; }
+  function findEquipment(category, name) { var c = findCategory(category); return c ? c.byName[name] || null : null; }
 
   // ── Catalogue ────────────────────────────────────────────────────────────────────────────
 
@@ -123,18 +139,21 @@
       state.itemById[item.id] = item;
       var cat = byCat[item.category];
       if (!cat) {
-        if (!TONES[item.category] && !state.toneOf[item.category]) {
-          state.toneOf[item.category] = SPARE_TONES[spare++ % SPARE_TONES.length];
-        } else if (TONES[item.category]) state.toneOf[item.category] = TONES[item.category];
+        state.toneOf[item.category] = TONES[item.category] || state.toneOf[item.category] ||
+          SPARE_TONES[spare++ % SPARE_TONES.length];
         cat = byCat[item.category] = { name: item.category, equipment: [], byName: {}, count: 0 };
         tree.push(cat);
       }
       var eq = cat.byName[item.equipment];
-      if (!eq) { eq = cat.byName[item.equipment] = { name: item.equipment, items: [] }; cat.equipment.push(eq); }
+      if (!eq) {
+        eq = cat.byName[item.equipment] = { name: item.equipment, category: item.category, items: [] };
+        cat.equipment.push(eq);
+      }
       eq.items.push(item);
       cat.count += 1;
     });
     state.tree = tree;
+    if (state.matrixCategory === null) state.matrixCategory = tree.length ? tree[0].name : "";
   }
 
   function allMakes() {
@@ -143,35 +162,31 @@
     return Object.keys(seen).sort(function (a, b) { return a.localeCompare(b); });
   }
 
-  function equipmentNames() {
+  function equipmentNames(category) {
     var names = [];
     state.tree.forEach(function (cat) {
-      if (state.filters.category && cat.name !== state.filters.category) return;
+      if (category && cat.name !== category) return;
       cat.equipment.forEach(function (eq) { names.push(eq.name); });
     });
     return names;
   }
 
-  /** Item-level filters, which narrow what an opened plant shows. */
-  function itemFiltersActive() {
+  /** A search that narrows which equipment and sub-parts are shown. */
+  function searchActive() {
     var f = state.filters;
-    return !!(f.equipmentQ || f.specQ || f.makeQ || f.equipment || f.make || f.status);
+    return !!(f.equipmentQ || f.specQ || f.makeQ || f.equipment || f.make);
   }
 
-  function itemMatches(item, data) {
+  /** Does this sub-part pass the searches? A plant's installed make counts as one of its makes. */
+  function specMatches(item, data) {
     var f = state.filters;
-    if (f.category && item.category !== f.category) return false;
     if (f.equipment && item.equipment !== f.equipment) return false;
     if (f.equipmentQ && lower(item.equipment).indexOf(lower(f.equipmentQ)) === -1) return false;
     if (f.specQ && lower(item.specification).indexOf(lower(f.specQ)) === -1) return false;
     var known = data && data.items[item.id];
     var makes = (item.makes || []).concat(known && known.make ? [known.make] : []);
-    if (f.make && !makes.some(function (m) { return lower(m).indexOf(lower(f.make)) !== -1; })) return false;
+    if (f.make && !makes.some(function (m) { return lower(m) === lower(f.make); })) return false;
     if (f.makeQ && !makes.some(function (m) { return lower(m).indexOf(lower(f.makeQ)) !== -1; })) return false;
-    if (f.status) {
-      var counts = data && data.requests[item.id];
-      if (!counts || !counts[f.status]) return false;
-    }
     return true;
   }
 
@@ -199,6 +214,7 @@
 
   function plantsQuery() {
     var f = state.filters, params = new URLSearchParams();
+    params.set("detail", "1");
     params.set("offset", String(state.plantOffset));
     params.set("limit", String(PLANT_PAGE));
     if (f.plantQ) params.set("q", f.plantQ);
@@ -208,6 +224,7 @@
     return "/api/requirements/plants?" + params.toString();
   }
 
+  /** One page of plants with every quantity they carry: the whole matrix in one request. */
   function loadPlants() {
     var token = ++state.plantToken;
     state.plantsLoading = true;
@@ -218,10 +235,10 @@
       state.plants = body.plants || [];
       state.plantTotal = Number(body.total) || 0;
       state.plantsLoading = false;
-      // A filtered list with one plant opens it: there is nothing else to choose.
-      if (state.plants.length === 1 && (itemFiltersActive() || state.filters.plantId || state.filters.plantQ)) {
-        openPlant(state.plants[0].id, true);
-      }
+      state.plants.forEach(function (p) {
+        state.detail[p.id] = { loading: false, error: "", data: {
+          items: p.items || {}, requests: p.requests || {}, unusedBomLines: p.unusedBomLines || 0 } };
+      });
       render();
     }).catch(function (error) {
       if (token !== state.plantToken) return;
@@ -232,6 +249,7 @@
   }
 
   function loadDetail(plantId, force) {
+    if (!plantId) return Promise.resolve();
     var current = state.detail[plantId];
     if (current && (current.loading || (current.data && !force))) return Promise.resolve();
     state.detail[plantId] = { loading: true, error: "", data: current && current.data };
@@ -266,6 +284,7 @@
       state.req.rows = (append ? state.req.rows : []).concat(body.requests || []);
       state.req.total = Number(body.total) || 0;
       state.req.loading = false;
+      state.req.loaded = true;
       render();
     }).catch(function (error) {
       if (token !== state.req.token) return;
@@ -302,9 +321,6 @@
     });
   }
 
-  /** Portfolio view for those who manage requirements; their own plant for everyone else. */
-  function singleMode() { return !canManage(); }
-
   function start() {
     var plantsPromise = (api.plants ? api.plants() : Promise.resolve([])).catch(function () { return []; });
     loadLegacy();
@@ -314,7 +330,6 @@
       if (singleMode()) {
         if (!state.singlePlantId && state.plantsList.length) state.singlePlantId = state.plantsList[0].id;
         if (state.singlePlantId) loadDetail(state.singlePlantId, true);
-        loadRequests(false);
       } else {
         loadPlants();
       }
@@ -322,20 +337,13 @@
     });
   }
 
+  /** After a save: the counts, the plant's numbers and the request list all read again. */
   function refreshAfterChange(plantId) {
-    if (plantId) loadDetail(plantId, true);
     loadOverview();
     if (!singleMode()) loadPlants();
-    if (state.mode === "requests" || singleMode()) loadRequests(false);
+    else if (plantId) loadDetail(plantId, true);
+    if (state.req.loaded || state.mode === "requests") loadRequests(false);
     refreshSidebar();
-  }
-
-  function openPlant(plantId, keepOthers) {
-    if (!keepOthers) {
-      Object.keys(state.open).forEach(function (key) { if (key.indexOf("p:") === 0) delete state.open[key]; });
-    }
-    state.open["p:" + plantId] = true;
-    loadDetail(plantId, false);
   }
 
   // ── Rendering: shared pieces ─────────────────────────────────────────────────────────────
@@ -372,17 +380,20 @@
     return (item.makes || []).length ? item.makes.join(" / ") : "";
   }
 
-  function openRequestsBadge(counts) {
-    if (!counts) return "";
-    var open = (counts.pending || 0) + (counts.approved || 0) + (counts.in_progress || 0);
-    return open ? '<span class="ep-rq-badge ep-rq-badge--amber" title="Open requests">' + esc(open) + " open</span>" : "";
+  function openBadge(counts) {
+    var open = openCount(counts);
+    return open ? '<span class="ep-rq-badge ep-rq-badge--amber" title="Open requests">' + esc(open) + " open</span>"
+      : '<span class="ep-rq-muted">None open</span>';
   }
 
-  // ── Rendering: one plant's hierarchy ─────────────────────────────────────────────────────
+  function option(value, label, selected) {
+    return '<option value="' + esc(value) + '"' + (String(selected) === String(value) ? " selected" : "") + ">" + esc(label) + "</option>";
+  }
+
+  // ── Rendering: one sub-part (plant cards and the equipment drawer) ───────────────────────
 
   function specRow(plantId, item, data) {
     var known = data.items[item.id];
-    var counts = data.requests[item.id];
     var editing = state.edit && state.edit.plantId === plantId && state.edit.itemId === item.id;
     var make = makeText(item, known);
     var qty = editing ? editForm(item, known) : quantityCell(item, known) +
@@ -392,15 +403,20 @@
         icon('<path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m14 6 4 4"/>') + "</button>" : "");
     return '<div class="ep-rq-spec" role="row">' +
       '<div class="ep-rq-spec__name" role="cell"><span class="ep-rq-spec__label">Sub Part / Specification</span>' +
-        "<strong>" + esc(item.specification) + "</strong>" + openRequestsBadge(counts) + "</div>" +
+        "<strong>" + esc(item.specification) + "</strong></div>" +
       '<div class="ep-rq-spec__make" role="cell"><span class="ep-rq-spec__label">Make</span>' +
         (make ? esc(make) : '<span class="ep-rq-muted">Not listed</span>') + "</div>" +
       '<div class="ep-rq-spec__qty" role="cell"><span class="ep-rq-spec__label">No. of Items</span>' + qty + "</div>" +
-      '<div class="ep-rq-spec__act" role="cell">' +
-        (canRaise() ? '<button type="button" class="ep-rq-btn ep-rq-btn--outline" data-rq-act="raise-item" data-rq-plant="' +
-          esc(plantId) + '" data-rq-item="' + esc(item.id) + '">+ Raise Requirement</button>'
-          : '<span class="ep-rq-muted">View only</span>') +
-      "</div></div>";
+      '<div class="ep-rq-spec__act" role="cell"><span class="ep-rq-spec__label">Requests</span>' +
+        openBadge(data.requests[item.id]) + "</div></div>";
+  }
+
+  function specTable(plantId, items, data, label) {
+    return '<div class="ep-rq-specs" role="table" aria-label="' + esc(label) + '">' +
+      '<div class="ep-rq-spec ep-rq-spec--head" role="row"><span role="columnheader">Sub Part / Specification</span>' +
+      '<span role="columnheader">Make</span><span role="columnheader">No. of Items</span>' +
+      '<span role="columnheader">Requests</span></div>' +
+      items.map(function (item) { return specRow(plantId, item, data); }).join("") + "</div>";
   }
 
   function editForm(item, known) {
@@ -420,81 +436,14 @@
       "</div></form>";
   }
 
-  function hierarchy(plantId, cards) {
-    var detail = state.detail[plantId];
-    if (!detail || (detail.loading && !detail.data)) return skeleton(4);
-    if (detail.error) return problem(detail.error, "detail:" + plantId);
-    if (state.catalogueError) return problem(state.catalogueError, "catalogue");
-    var data = detail.data;
-    var expandAll = itemFiltersActive();
-    var shown = 0;
-    var cats = state.tree.map(function (cat) {
-      if (state.filters.category && cat.name !== state.filters.category) return "";
-      var catKey = "c:" + plantId + "|" + cat.name;
-      var catOpen = expandAll || !!state.open[catKey];
-      var recorded = 0, open = 0, matching = 0, eqCount = 0;
-      var eqHtml = cat.equipment.map(function (eq) {
-        var items = eq.items.filter(function (item) { return itemMatches(item, data); });
-        if (!items.length) return "";
-        matching += items.length;
-        eqCount += 1;
-        items.forEach(function (item) {
-          if (data.items[item.id]) recorded += 1;
-          var c = data.requests[item.id];
-          if (c) open += (c.pending || 0) + (c.approved || 0) + (c.in_progress || 0);
-        });
-        if (!catOpen) return "x";
-        var eqKey = "e:" + plantId + "|" + cat.name + "|" + eq.name;
-        var eqOpen = expandAll || !!state.open[eqKey];
-        var eqRecorded = items.filter(function (item) { return data.items[item.id]; }).length;
-        var eqId = "rq-eq-" + plantId + "-" + cat.name + "-" + eq.name;
-        eqId = eqId.replace(/[^a-zA-Z0-9-]/g, "-");
-        return '<div class="ep-rq-eq' + (eqOpen ? " is-open" : "") + '">' +
-          '<div class="ep-rq-eq__head">' +
-            '<button type="button" class="ep-rq-eq__toggle" data-rq-act="toggle" data-rq-key="' + esc(eqKey) +
-              '" aria-expanded="' + eqOpen + '" aria-controls="' + esc(eqId) + '">' +
-              icon('<path d="m9 6 6 6-6 6"/>', "ep-rq-chev") +
-              "<strong>" + esc(eq.name) + "</strong>" +
-              '<span class="ep-rq-eq__meta">' + esc(items.length) + " " + (items.length === 1 ? "specification" : "specifications") +
-                " · " + esc(eqRecorded) + " with quantity</span>" +
-            "</button>" +
-            (canRaise() && eq.items.length > 1 ? '<button type="button" class="ep-rq-btn ep-rq-btn--soft" data-rq-act="raise-eq" data-rq-plant="' +
-              esc(plantId) + '" data-rq-cat="' + esc(cat.name) + '" data-rq-eq="' + esc(eq.name) + '">+ Raise for equipment</button>' : "") +
-          "</div>" +
-          (eqOpen ? '<div class="ep-rq-specs" id="' + esc(eqId) + '" role="table" aria-label="' + esc(eq.name) + '">' +
-            '<div class="ep-rq-spec ep-rq-spec--head" role="row"><span role="columnheader">Sub Part / Specification</span>' +
-            '<span role="columnheader">Make</span><span role="columnheader">No. of Items</span><span role="columnheader">Action</span></div>' +
-            items.map(function (item) { return specRow(plantId, item, data); }).join("") + "</div>" : "") +
-          "</div>";
-      }).join("");
-      if (!matching) return "";
-      shown += matching;
-      var catId = ("rq-cat-" + plantId + "-" + cat.name).replace(/[^a-zA-Z0-9-]/g, "-");
-      return '<section class="ep-rq-cat ep-rq-tone--' + esc(toneOf(cat.name)) + (catOpen ? " is-open" : "") + '">' +
-        '<button type="button" class="ep-rq-cat__head" data-rq-act="toggle" data-rq-key="' + esc(catKey) +
-          '" aria-expanded="' + catOpen + '" aria-controls="' + esc(catId) + '">' +
-          '<span class="ep-rq-cat__icon">' + categoryIcon(cat.name) + "</span>" +
-          '<span class="ep-rq-cat__title"><strong>' + esc(cat.name) + "</strong>" +
-            "<small>" + esc(eqCount) + " equipment · " + esc(matching) + " sub-parts · " +
-            esc(recorded) + " with quantity</small></span>" +
-          (open ? '<span class="ep-rq-badge ep-rq-badge--amber">' + esc(open) + " open</span>" : "") +
-          icon('<path d="m6 9 6 6 6-6"/>', "ep-rq-chev ep-rq-chev--down") +
-        "</button>" +
-        (catOpen ? '<div class="ep-rq-cat__body" id="' + esc(catId) + '">' + eqHtml + "</div>" : "") +
-        "</section>";
-    }).join("");
-    if (!shown) {
-      return '<p class="ep-rq-empty">No equipment at this plant matches these filters.</p>';
-    }
-    var note = data.unusedBomLines
-      ? '<p class="ep-rq-note">' + esc(data.unusedBomLines) + " BOM " + (data.unusedBomLines === 1 ? "line" : "lines") +
-        " could not be matched to one catalogue item, so " + (data.unusedBomLines === 1 ? "it gives" : "they give") +
-        " no quantity here." + (canManage() ? " Use the pencil beside an item to enter its number." : "") + "</p>"
-      : "";
-    return '<div class="ep-rq-tree' + (cards ? " ep-rq-tree--cards" : "") + '">' + note + cats + "</div>";
+  function unmatchedNote(data) {
+    if (!data.unusedBomLines) return "";
+    return '<p class="ep-rq-note">' + esc(data.unusedBomLines) + " BOM " + (data.unusedBomLines === 1 ? "line" : "lines") +
+      " at this plant could not be matched to one catalogue item, so " + (data.unusedBomLines === 1 ? "it gives" : "they give") +
+      " no quantity here." + (canManage() ? " Use the pencil beside an item to enter its number." : "") + "</p>";
   }
 
-  // ── Rendering: portfolio dashboard ───────────────────────────────────────────────────────
+  // ── Rendering: header ────────────────────────────────────────────────────────────────────
 
   function hero() {
     var tabs = '<div class="ep-rq-tabs" role="tablist" aria-label="Requirements view">' +
@@ -502,11 +451,14 @@
         return '<button type="button" role="tab" aria-selected="' + (state.mode === t[0]) + '" data-rq-act="mode" data-rq-mode="' +
           t[0] + '"' + (state.mode === t[0] ? ' class="is-active"' : "") + ">" + t[1] + "</button>";
       }).join("") + "</div>";
+    // The one place a requirement is raised from.
+    var raise = canRaise() ? '<button type="button" class="ep-rq-btn ep-rq-btn--primary ep-rq-raise" data-rq-act="raise">' +
+      icon(ICON_PLUS) + "Raise Requirement</button>" : "";
     return '<header class="ep-rq-hero">' +
       '<span class="ep-rq-hero__icon">' + icon('<path d="M9 4h6M9 4a1 1 0 0 0-1 1v1h8V5a1 1 0 0 0-1-1M8 6H6v14h12V6h-2"/><path d="m9 13 2 2 4-4"/>') + "</span>" +
       '<div class="ep-rq-hero__text"><p class="ep-rq-kicker">Inventory Management</p><h1>Requirements</h1>' +
         "<p>Plant-wise equipment and sub-part catalogue.</p></div>" +
-      tabs + "</header>";
+      '<div class="ep-rq-hero__actions">' + tabs + raise + "</div></header>";
   }
 
   function kpis() {
@@ -529,9 +481,7 @@
     }).join("") + "</div>";
   }
 
-  function option(value, label, selected) {
-    return '<option value="' + esc(value) + '"' + (String(selected) === String(value) ? " selected" : "") + ">" + esc(label) + "</option>";
-  }
+  // ── Rendering: all-plants matrix ─────────────────────────────────────────────────────────
 
   function toolbar() {
     var f = state.filters;
@@ -556,8 +506,7 @@
         select("plantId", "Plant", "All Plants", state.plantsList.map(function (p) {
           return [p.id, plantCode(p) + " · " + plantName(p)];
         })) +
-        select("category", "Category", "All categories", state.tree.map(function (c) { return c.name; })) +
-        select("equipment", "Equipment", "All equipment", equipmentNames()) +
+        select("equipment", "Equipment", "All equipment", equipmentNames(state.matrixCategory)) +
         select("make", "Make", "All makes", allMakes()) +
         select("status", "Request Status", "Any status", GROUPS) +
         (anyFilter ? '<button type="button" class="ep-rq-btn ep-rq-btn--ghost ep-rq-clear" data-rq-act="clear-filters">Clear filters</button>' : "") +
@@ -567,39 +516,97 @@
       "</div>";
   }
 
-  function plantTable() {
+  function categoryChips(includeAll) {
+    var current = state.matrixCategory;
+    return '<div class="ep-rq-catchips" role="group" aria-label="Category">' +
+      (includeAll ? '<button type="button" data-rq-act="category" data-rq-cat="" aria-pressed="' + (current === "") + '">All categories</button>' : "") +
+      state.tree.map(function (cat) {
+        return '<button type="button" class="ep-rq-tone--' + esc(toneOf(cat.name)) + '" data-rq-act="category" data-rq-cat="' +
+          esc(cat.name) + '" aria-pressed="' + (current === cat.name) + '"><i class="ep-rq-dot"></i>' + esc(cat.name) + "</button>";
+      }).join("") + "</div>";
+  }
+
+  /** The equipment columns: the chosen category's, narrowed by any search. */
+  function matrixColumns() {
+    var groups = [];
+    state.tree.forEach(function (cat) {
+      if (state.matrixCategory && cat.name !== state.matrixCategory) return;
+      var equipment = cat.equipment.filter(function (eq) {
+        return !searchActive() || eq.items.some(function (item) { return specMatches(item, null) ||
+          state.plants.some(function (p) { return specMatches(item, plantData(p.id)); }); });
+      });
+      if (equipment.length) groups.push({ category: cat, equipment: equipment });
+    });
+    return groups;
+  }
+
+  /**
+   * One plant's figure for one equipment: its sub-parts' numbers added up, and only when they are
+   * counted in the same unit. 100 m of cable and 4 gates are never one figure.
+   */
+  function cellFigure(eq, data) {
+    var items = searchActive() ? eq.items.filter(function (item) { return specMatches(item, data); }) : eq.items;
+    var recorded = items.filter(function (item) { return data && data.items[item.id]; });
+    var units = {}, total = 0, open = 0;
+    recorded.forEach(function (item) {
+      units[item.unit || ""] = 1;
+      total += Number(data.items[item.id].quantity) || 0;
+    });
+    items.forEach(function (item) { open += openCount(data && data.requests[item.id]); });
+    var unitList = Object.keys(units);
+    return { items: items, recorded: recorded.length, open: open,
+             total: unitList.length === 1 ? total : null, unit: unitList.length === 1 ? unitList[0] : "" };
+  }
+
+  function matrixCell(plant, eq) {
+    var data = plantData(plant.id);
+    var fig = cellFigure(eq, data);
+    var body, label;
+    if (!fig.recorded) {
+      body = '<span class="ep-rq-mx__none">—</span><small>Not recorded</small>';
+      label = "not recorded";
+    } else if (fig.total === null) {
+      body = '<b>' + esc(fig.recorded) + " of " + esc(fig.items.length) + '</b><small>sub-parts recorded</small>';
+      label = fig.recorded + " of " + fig.items.length + " sub-parts recorded";
+    } else {
+      body = '<b>' + esc(number(fig.total)) + "</b> <span class=\"ep-rq-mx__unit\">" + esc(fig.unit || "Items") + "</span>" +
+        (fig.recorded < fig.items.length ? "<small>" + esc(fig.recorded) + " of " + esc(fig.items.length) + " sub-parts</small>" : "");
+      label = number(fig.total) + " " + (fig.unit || "items");
+    }
+    if (fig.open) body += '<span class="ep-rq-mx__open" title="Open requests">' + esc(fig.open) + " open</span>";
+    return '<td class="ep-rq-mx__cell"><button type="button" data-rq-act="cell" data-rq-plant="' + esc(plant.id) +
+      '" data-rq-cat="' + esc(eq.category) + '" data-rq-eq="' + esc(eq.name) + '" aria-label="' +
+      esc(plant.name + ", " + eq.name + ": " + label + ". Show sub-parts") + '">' + body + "</button></td>";
+  }
+
+  function matrix() {
+    if (state.catalogueError) return problem(state.catalogueError, "catalogue");
     if (state.plantsError) return problem(state.plantsError, "plants");
-    if (state.plantsLoading && !state.plants.length) return skeleton(5);
+    if ((state.plantsLoading && !state.plants.length) || !state.catalogue) return skeleton(6);
     if (!state.plants.length) return '<p class="ep-rq-empty">No plants match these filters.</p>';
-    var subParts = state.catalogue ? state.catalogue.length : 0;
+    var groups = matrixColumns();
+    if (!groups.length) return '<p class="ep-rq-empty">No equipment matches these searches.</p>';
+    var head1 = '<th rowspan="2" scope="col" class="ep-rq-mx__plant">Plant</th>' + groups.map(function (g) {
+      return '<th colspan="' + g.equipment.length + '" scope="colgroup" class="ep-rq-mx__cat ep-rq-tone--' + esc(toneOf(g.category.name)) + '">' +
+        '<span>' + categoryIcon(g.category.name) + esc(g.category.name) + "</span></th>";
+    }).join("") + '<th rowspan="2" scope="col" class="ep-rq-mx__pending">Pending</th>';
+    var head2 = groups.map(function (g) {
+      return g.equipment.map(function (eq) {
+        return '<th scope="col" class="ep-rq-mx__eq ep-rq-tone--' + esc(toneOf(g.category.name)) + '">' + esc(eq.name) +
+          "<small>" + esc(eq.items.length) + " " + (eq.items.length === 1 ? "sub-part" : "sub-parts") + "</small></th>";
+      }).join("");
+    }).join("");
     var rows = state.plants.map(function (p) {
-      var isOpen = !!state.open["p:" + p.id];
-      var detailId = "rq-plant-" + p.id;
-      return '<tbody class="ep-rq-plant' + (isOpen ? " is-open" : "") + '">' +
-        "<tr>" +
-          '<td data-label="Plant"><button type="button" class="ep-rq-plant__toggle" data-rq-act="toggle-plant" data-rq-plant="' +
-            esc(p.id) + '" aria-expanded="' + isOpen + '" aria-controls="' + esc(detailId) + '">' +
-            icon('<path d="m9 6 6 6-6 6"/>', "ep-rq-chev") +
-            '<span><strong>' + esc(p.name) + "</strong><small>" + esc(p.siteCode) + "</small></span></button></td>" +
-          '<td data-label="Categories" class="ep-rq-num">' + esc(state.tree.length) + "</td>" +
-          '<td data-label="Equipment" class="ep-rq-num">' + esc(state.overview ? state.overview.equipment : "—") + "</td>" +
-          '<td data-label="Sub-parts" class="ep-rq-num">' + esc(subParts) +
-            '<small class="ep-rq-cell-note">' + esc(p.recorded) + " with quantity</small></td>" +
-          '<td data-label="Pending Requests" class="ep-rq-num">' +
-            (p.pending ? '<span class="ep-rq-badge ep-rq-badge--amber">' + esc(p.pending) + "</span>" : '<span class="ep-rq-badge ep-rq-badge--none">0</span>') + "</td>" +
-          '<td data-label="Actions" class="ep-rq-actions">' +
-            '<button type="button" class="ep-rq-btn ep-rq-btn--soft" data-rq-act="toggle-plant" data-rq-plant="' + esc(p.id) + '">' +
-              (isOpen ? "Hide items" : "View items") + "</button>" +
-            '<button type="button" class="ep-rq-btn ep-rq-btn--ghost" data-rq-act="plant-requests" data-rq-plant="' + esc(p.id) + '">Requests</button>' +
-          "</td>" +
-        "</tr>" +
-        (isOpen ? '<tr class="ep-rq-plant__detail"><td colspan="6" id="' + esc(detailId) + '">' + hierarchy(p.id, false) + "</td></tr>" : "") +
-        "</tbody>";
+      return '<tr><th scope="row" class="ep-rq-mx__plant"><strong>' + esc(p.name) + "</strong><small>" + esc(p.siteCode) + "</small></th>" +
+        groups.map(function (g) { return g.equipment.map(function (eq) { return matrixCell(p, eq); }).join(""); }).join("") +
+        '<td class="ep-rq-mx__pending">' + (p.pending
+          ? '<button type="button" class="ep-rq-badge ep-rq-badge--amber" data-rq-act="plant-requests" data-rq-plant="' + esc(p.id) +
+            '" aria-label="' + esc(p.pending + " pending requests at " + p.name) + '">' + esc(p.pending) + "</button>"
+          : '<span class="ep-rq-badge ep-rq-badge--none">0</span>') + "</td></tr>";
     }).join("");
     var first = state.plantOffset + 1, last = state.plantOffset + state.plants.length;
-    return '<div class="ep-rq-tablewrap"><table class="ep-rq-table">' +
-      "<thead><tr><th>Plant / Plant Code</th><th>Categories</th><th>Equipment</th><th>Sub-parts</th><th>Pending Requests</th><th>Actions</th></tr></thead>" +
-      rows + "</table></div>" +
+    return '<div class="ep-rq-mxwrap" tabindex="0" aria-label="Plants by equipment"><table class="ep-rq-mx">' +
+      "<thead><tr>" + head1 + "</tr><tr>" + head2 + "</tr></thead><tbody>" + rows + "</tbody></table></div>" +
       '<footer class="ep-rq-pager"><span>' + esc(first) + "–" + esc(last) + " of " + esc(state.plantTotal) + " plants</span>" +
         '<div><button type="button" class="ep-rq-btn ep-rq-btn--ghost" data-rq-act="plant-page" data-rq-dir="-1"' +
           (state.plantOffset === 0 || state.plantsLoading ? " disabled" : "") + ">Previous</button>" +
@@ -620,12 +627,12 @@
   function insights() {
     var o = state.overview;
     if (state.overviewError) return '<aside class="ep-rq-side">' + problem(state.overviewError, "overview") + "</aside>";
-    if (!o || !state.tree.length) return '<aside class="ep-rq-side">' + skeleton(6) + "</aside>";
+    if (!o || !state.tree.length) return '<aside class="ep-rq-side">' + skeleton(4) + "</aside>";
     var rows = state.tree.map(function (cat) { return { name: cat.name, value: cat.count, tone: toneOf(cat.name) }; });
-    var categories = '<section class="ep-rq-panel"><h2>Category Distribution</h2>' +
+    var categories = '<section class="ep-rq-panel ep-rq-panel--wide"><h2>Category Distribution</h2>' +
       '<div class="ep-rq-dist">' + donut(rows, state.catalogue.length) + "<ul>" + rows.map(function (r) {
         return '<li><button type="button" data-rq-act="category" data-rq-cat="' + esc(r.name) + '"' +
-          (state.filters.category === r.name ? ' aria-pressed="true"' : "") + ">" +
+          (state.matrixCategory === r.name ? ' aria-pressed="true"' : "") + ">" +
           '<i class="ep-rq-dot ep-rq-tone--' + esc(r.tone) + '"></i><span>' + esc(r.name) + "</span><b>" + esc(r.value) + "</b></button></li>";
       }).join("") + "</ul></div></section>";
     var c = o.coverage || {};
@@ -649,6 +656,37 @@
       '<li><button type="button" data-rq-act="coverage" data-rq-coverage="missing"><i class="ep-rq-status-dot ep-rq-status--rejected"></i><span>No quantities recorded</span><b>' +
         esc(c.plantsWithout || 0) + "</b></button></li></ul></section>";
     return '<aside class="ep-rq-side" aria-label="Overview">' + categories + pending + coverage + plants + "</aside>";
+  }
+
+  function matrixView() {
+    var searching = searchActive() && state.matrixCategory === "";
+    return toolbar() +
+      '<section class="ep-rq-card ep-rq-matrix"><header class="ep-rq-card__head"><div><h2>All Plants</h2>' +
+        "<p>" + (searching ? "Equipment matching your search, across every category." :
+          "Number of items each plant holds. Open a cell to see every sub-part, make and number.") + "</p></div>" +
+        (state.plantsLoading && state.plants.length ? '<span class="ep-rq-muted" role="status">Updating…</span>' : "") +
+      "</header>" + categoryChips(true) + matrix() + "</section>" + insights();
+  }
+
+  // ── Rendering: one equipment at one plant ────────────────────────────────────────────────
+
+  function equipmentDrawer() {
+    var v = state.view;
+    if (!v) return "";
+    var eq = findEquipment(v.category, v.equipment);
+    var plant = plantRecord(v.plantId);
+    var detail = state.detail[v.plantId];
+    var body;
+    if (!eq) body = '<p class="ep-rq-empty">This equipment is no longer in the catalogue.</p>';
+    else if (!detail || (detail.loading && !detail.data)) body = skeleton(4);
+    else if (detail.error) body = problem(detail.error, "detail:" + v.plantId);
+    else body = unmatchedNote(detail.data) + specTable(v.plantId, eq.items, detail.data, eq.name);
+    return '<div class="ep-issues__overlay ep-rq-overlay"><button type="button" class="ep-issues__backdrop" data-rq-act="close-view" aria-label="Close"></button>' +
+      '<aside class="ep-issues__drawer ep-rq-drawer ep-rq-drawer--wide ep-rq-tone--' + esc(toneOf(v.category)) + '" role="dialog" aria-modal="true" aria-labelledby="rq-view-title">' +
+      '<header class="ep-issues__drawer-head ep-rq-drawer__head"><div><p>' + esc(v.category) + '</p><h2 id="rq-view-title">' + esc(v.equipment) + "</h2>" +
+        '<span class="ep-rq-drawer__plant">' + esc(plantName(plant)) + " · " + esc(plantCode(plant)) + "</span></div>" +
+      '<button type="button" class="ep-issues__drawer-x" data-rq-act="close-view" aria-label="Close">×</button></header>' +
+      '<div class="ep-issues__drawer-content ep-rq-tree">' + body + "</div></aside></div>";
   }
 
   // ── Rendering: requests ──────────────────────────────────────────────────────────────────
@@ -747,15 +785,73 @@
       (last >= state.legacyTotal || state.legacyLoading ? " disabled" : "") + ">Next</button></div></footer></section>";
   }
 
-  // ── Rendering: a Site Engineer's own plant ───────────────────────────────────────────────
+  // ── Rendering: a Site Engineer's own plant, as cards ─────────────────────────────────────
+
+  function hierarchy(plantId) {
+    var detail = state.detail[plantId];
+    if (state.catalogueError) return problem(state.catalogueError, "catalogue");
+    if (!detail || (detail.loading && !detail.data) || !state.catalogue) return skeleton(4);
+    if (detail.error) return problem(detail.error, "detail:" + plantId);
+    var data = detail.data;
+    var expandAll = searchActive();
+    var shown = 0;
+    var cats = state.tree.map(function (cat) {
+      if (state.filters.category && cat.name !== state.filters.category) return "";
+      var catKey = "c:" + plantId + "|" + cat.name;
+      var catOpen = expandAll || !!state.open[catKey];
+      var recorded = 0, open = 0, matching = 0, eqCount = 0;
+      var eqHtml = cat.equipment.map(function (eq) {
+        var items = eq.items.filter(function (item) { return specMatches(item, data); });
+        if (!items.length) return "";
+        matching += items.length;
+        eqCount += 1;
+        items.forEach(function (item) {
+          if (data.items[item.id]) recorded += 1;
+          open += openCount(data.requests[item.id]);
+        });
+        if (!catOpen) return "";
+        var eqKey = "e:" + plantId + "|" + cat.name + "|" + eq.name;
+        var eqOpen = expandAll || !!state.open[eqKey];
+        var eqRecorded = items.filter(function (item) { return data.items[item.id]; }).length;
+        var eqId = ("rq-eq-" + plantId + "-" + cat.name + "-" + eq.name).replace(/[^a-zA-Z0-9-]/g, "-");
+        return '<div class="ep-rq-eq' + (eqOpen ? " is-open" : "") + '">' +
+          '<div class="ep-rq-eq__head">' +
+            '<button type="button" class="ep-rq-eq__toggle" data-rq-act="toggle" data-rq-key="' + esc(eqKey) +
+              '" aria-expanded="' + eqOpen + '" aria-controls="' + esc(eqId) + '">' +
+              icon('<path d="m9 6 6 6-6 6"/>', "ep-rq-chev") +
+              "<strong>" + esc(eq.name) + "</strong>" +
+              '<span class="ep-rq-eq__meta">' + esc(items.length) + " " + (items.length === 1 ? "specification" : "specifications") +
+                " · " + esc(eqRecorded) + " with quantity</span>" +
+            "</button></div>" +
+          (eqOpen ? '<div id="' + esc(eqId) + '">' + specTable(plantId, items, data, eq.name) + "</div>" : "") +
+          "</div>";
+      }).join("");
+      if (!matching) return "";
+      shown += matching;
+      var catId = ("rq-cat-" + plantId + "-" + cat.name).replace(/[^a-zA-Z0-9-]/g, "-");
+      return '<section class="ep-rq-cat ep-rq-tone--' + esc(toneOf(cat.name)) + (catOpen ? " is-open" : "") + '">' +
+        '<button type="button" class="ep-rq-cat__head" data-rq-act="toggle" data-rq-key="' + esc(catKey) +
+          '" aria-expanded="' + catOpen + '" aria-controls="' + esc(catId) + '">' +
+          '<span class="ep-rq-cat__icon">' + categoryIcon(cat.name) + "</span>" +
+          '<span class="ep-rq-cat__title"><strong>' + esc(cat.name) + "</strong>" +
+            "<small>" + esc(eqCount) + " equipment · " + esc(matching) + " sub-parts · " +
+            esc(recorded) + " with quantity</small></span>" +
+          (open ? '<span class="ep-rq-badge ep-rq-badge--amber">' + esc(open) + " open</span>" : "") +
+          icon('<path d="m6 9 6 6 6-6"/>', "ep-rq-chev ep-rq-chev--down") +
+        "</button>" +
+        (catOpen ? '<div class="ep-rq-cat__body" id="' + esc(catId) + '">' + eqHtml + "</div>" : "") +
+        "</section>";
+    }).join("");
+    if (!shown) return '<p class="ep-rq-empty">No equipment at this plant matches these filters.</p>';
+    return '<div class="ep-rq-tree ep-rq-tree--cards">' + unmatchedNote(data) + cats + "</div>";
+  }
 
   function singleView() {
     var plant = plantRecord(state.singlePlantId);
-    if (!state.plantsList.length && state.started) {
+    if (!state.plantsList.length && state.catalogue) {
       return '<p class="ep-rq-empty">No plant is assigned to you yet. Ask your O&amp;M Head to assign one.</p>';
     }
-    var detail = state.detail[state.singlePlantId];
-    var data = detail && detail.data;
+    var data = plantData(state.singlePlantId);
     var recorded = data ? Object.keys(data.items).length : 0;
     var picker = state.plantsList.length > 1
       ? '<label class="ep-rq-field"><span>Your plants</span><select data-rq-field="singlePlant">' +
@@ -763,10 +859,10 @@
         "</select></label>" : "";
     var f = state.filters;
     var chips = '<div class="ep-rq-catchips" role="group" aria-label="Category">' +
-      '<button type="button" data-rq-act="category" data-rq-cat=""' + (!f.category ? ' aria-pressed="true"' : ' aria-pressed="false"') + ">All</button>" +
+      '<button type="button" data-rq-act="single-category" data-rq-cat="" aria-pressed="' + (!f.category) + '">All</button>' +
       state.tree.map(function (cat) {
-        return '<button type="button" class="ep-rq-tone--' + esc(toneOf(cat.name)) + '" data-rq-act="category" data-rq-cat="' + esc(cat.name) +
-          '" aria-pressed="' + (f.category === cat.name) + '">' + esc(cat.name) + "</button>";
+        return '<button type="button" class="ep-rq-tone--' + esc(toneOf(cat.name)) + '" data-rq-act="single-category" data-rq-cat="' + esc(cat.name) +
+          '" aria-pressed="' + (f.category === cat.name) + '"><i class="ep-rq-dot"></i>' + esc(cat.name) + "</button>";
       }).join("") + "</div>";
     var open = state.overview ? state.overview.pending : null;
     return '<section class="ep-rq-mine">' +
@@ -782,57 +878,92 @@
       '<label class="ep-rq-field ep-rq-field--wide"><span>Equipment</span><input type="search" data-rq-field="equipmentQ" value="' +
         esc(f.equipmentQ) + '" placeholder="e.g. Earthing Strip" autocomplete="off"></label>' +
       chips +
-      (state.singlePlantId ? hierarchy(state.singlePlantId, true) : skeleton(4)) +
+      (state.singlePlantId ? hierarchy(state.singlePlantId) : skeleton(4)) +
       "</section>";
   }
 
-  // ── Rendering: raise form ────────────────────────────────────────────────────────────────
+  // ── Raise Requirement form ───────────────────────────────────────────────────────────────
 
   function makeOptions(item, plantId) {
-    var detail = state.detail[plantId];
-    var known = detail && detail.data && detail.data.items[item.id];
+    var data = plantData(plantId);
+    var known = data && data.items[item.id];
     var makes = (item.makes || []).slice();
     if (known && known.make && !makes.some(function (m) { return lower(m) === lower(known.make); })) makes.unshift(known.make);
     return makes;
+  }
+
+  function haveText(item, plantId) {
+    var data = plantData(plantId);
+    if (!plantId) return "";
+    if (!data) return "At this plant: loading…";
+    var known = data.items[item.id];
+    return "At this plant: " + (known ? number(known.quantity) + (item.unit ? " " + item.unit : "") : "not recorded");
+  }
+
+  function quantityInput(item, attrs, value, required) {
+    return '<input type="number" inputmode="' + (item.wholeOnly ? "numeric" : "decimal") + '" min="' +
+      (item.wholeOnly ? "1" : "0.001") + '" step="' + (item.wholeOnly ? "1" : "0.001") + '" ' + attrs +
+      ' value="' + esc(value) + '"' + (required ? " required" : "") + ">";
+  }
+
+  function makeSelect(makes, attrs, value) {
+    if (!makes.length) return '<input value="Not listed" disabled>';
+    return "<select " + attrs + ">" + (makes.length > 1 ? option("", "Select make", value) : "") +
+      makes.map(function (m) { return option(m, m, value); }).join("") + "</select>";
   }
 
   function raiseForm() {
     var r = state.raise;
     if (!r) return "";
     var plant = plantRecord(r.plantId);
-    var multi = r.lines.length > 1;
-    var lines = r.lines.map(function (line, index) {
-      var item = state.itemById[line.itemId];
+    var cat = findCategory(r.category);
+    var eq = cat && cat.byName[r.equipment];
+    var item = r.spec && r.spec !== ALL_SPECS ? state.itemById[r.spec] : null;
+    var plantField = r.plantLocked
+      ? '<div class="ep-rq-field"><span>Plant</span><p class="ep-rq-readonly" data-rq-locked-plant>' + esc(plantName(plant)) +
+        " <small>" + esc(plantCode(plant)) + "</small></p></div>"
+      : '<label class="ep-rq-field"><span>Plant</span><select data-rq-field="raisePlant" required>' + option("", "Select plant", r.plantId) +
+        state.plantsList.map(function (p) { return option(p.id, plantCode(p) + " · " + plantName(p), r.plantId); }).join("") + "</select></label>";
+    var specOptions = eq ? (eq.items.length > 1 ? [[ALL_SPECS, "Complete equipment — all sub-parts"]] : [])
+      .concat(eq.items.map(function (i) { return [i.id, i.specification]; })) : [];
+    var detailFields = "";
+    if (item) {
       var makes = makeOptions(item, r.plantId);
-      var known = state.detail[r.plantId] && state.detail[r.plantId].data && state.detail[r.plantId].data.items[item.id];
-      return '<fieldset class="ep-rq-line">' +
-        "<legend>" + (multi ? esc(item.specification) : "Sub-part / Specification") + "</legend>" +
-        (multi ? "" : '<p class="ep-rq-readonly">' + esc(item.specification) + "</p>") +
-        '<p class="ep-rq-line__have">At this plant: ' + (known ? esc(number(known.quantity)) + (item.unit ? " " + esc(item.unit) : "") : "not recorded") + "</p>" +
-        '<div class="ep-rq-line__inputs">' +
-          '<label class="ep-rq-field"><span>Make' + (makes.length ? "" : " (none listed)") + '</span>' +
-            (makes.length
-              ? '<select data-rq-line="' + index + '" data-rq-line-field="make"' + (multi ? "" : " required") + ">" +
-                (makes.length > 1 ? option("", "Select make", line.make) : "") +
-                makes.map(function (m) { return option(m, m, line.make); }).join("") + "</select>"
-              : '<input value="Not listed" disabled>') + "</label>" +
-          '<label class="ep-rq-field"><span>Number of items required' + (item.unit ? " (" + esc(item.unit) + ")" : "") + "</span>" +
-            '<input type="number" inputmode="' + (item.wholeOnly ? "numeric" : "decimal") + '" min="' + (item.wholeOnly ? "1" : "0.001") +
-            '" step="' + (item.wholeOnly ? "1" : "0.001") + '" data-rq-line="' + index + '" data-rq-line-field="quantity" value="' +
-            esc(line.quantity) + '"' + (multi ? "" : " required") + "></label>" +
-        "</div></fieldset>";
-    }).join("");
+      detailFields = '<p class="ep-rq-line__have">' + esc(haveText(item, r.plantId)) + "</p>" +
+        '<label class="ep-rq-field"><span>Make' + (makes.length ? "" : " (none listed)") + "</span>" +
+          makeSelect(makes, 'data-rq-field="raiseMake"', r.make) + "</label>" +
+        '<label class="ep-rq-field"><span>Number of Items Required' + (item.unit ? " (" + esc(item.unit) + ")" : "") + "</span>" +
+          quantityInput(item, 'data-rq-field="raiseQty"', r.quantity, true) + "</label>";
+    } else if (r.spec === ALL_SPECS && eq) {
+      detailFields = '<p class="ep-rq-note">Enter the number needed for each sub-part of the ' + esc(eq.name) +
+        ". Leave the ones you do not need empty.</p>" + eq.items.map(function (spec, index) {
+          var line = r.lines[index] || {};
+          return '<fieldset class="ep-rq-line"><legend>' + esc(spec.specification) + "</legend>" +
+            '<p class="ep-rq-line__have">' + esc(haveText(spec, r.plantId)) + "</p>" +
+            '<div class="ep-rq-line__inputs">' +
+              '<label class="ep-rq-field"><span>Make</span>' +
+                makeSelect(makeOptions(spec, r.plantId), 'data-rq-line="' + index + '" data-rq-line-field="make"', line.make) + "</label>" +
+              '<label class="ep-rq-field"><span>Number of Items Required' + (spec.unit ? " (" + esc(spec.unit) + ")" : "") + "</span>" +
+                quantityInput(spec, 'data-rq-line="' + index + '" data-rq-line-field="quantity"', line.quantity, false) + "</label>" +
+            "</div></fieldset>";
+        }).join("");
+    }
     return '<div class="ep-issues__overlay ep-rq-overlay"><button type="button" class="ep-issues__backdrop" data-rq-act="close-raise" aria-label="Close"></button>' +
       '<aside class="ep-issues__drawer ep-rq-drawer" role="dialog" aria-modal="true" aria-labelledby="rq-raise-title">' +
-      '<header class="ep-issues__drawer-head ep-rq-drawer__head"><div><p>' + esc(r.category) + '</p><h2 id="rq-raise-title">Raise Requirement</h2></div>' +
+      '<header class="ep-issues__drawer-head ep-rq-drawer__head"><div><p>Inventory Management</p><h2 id="rq-raise-title">Raise Requirement</h2></div>' +
       '<button type="button" class="ep-issues__drawer-x" data-rq-act="close-raise" aria-label="Close">×</button></header>' +
       '<div class="ep-issues__drawer-content"><form class="ep-rq-form" data-rq-form="raise" novalidate>' +
-        '<dl class="ep-rq-fixed"><div><dt>Plant</dt><dd>' + esc(plantName(plant) || r.plantName) + " <small>" + esc(plantCode(plant) || r.siteCode) + "</small></dd></div>" +
-        "<div><dt>Category</dt><dd>" + esc(r.category) + "</dd></div>" +
-        "<div><dt>Equipment</dt><dd>" + esc(r.equipment) + "</dd></div></dl>" +
-        (multi ? '<p class="ep-rq-note">Enter a number for each sub-part you need. Leave the others empty.</p>' : "") +
-        lines +
-        '<label class="ep-rq-field ep-rq-field--wide"><span>Remark (optional)</span><textarea rows="3" maxlength="4000" data-rq-field="raiseRemark" placeholder="Why it is needed, location, urgency">' +
+        plantField +
+        '<label class="ep-rq-field"><span>Category</span><select data-rq-field="raiseCategory" required>' + option("", "Select category", r.category) +
+          state.tree.map(function (c) { return option(c.name, c.name, r.category); }).join("") + "</select></label>" +
+        '<label class="ep-rq-field"><span>Equipment</span><select data-rq-field="raiseEquipment" required' + (cat ? "" : " disabled") + ">" +
+          option("", cat ? "Select equipment" : "Select a category first", r.equipment) +
+          (cat ? cat.equipment.map(function (e) { return option(e.name, e.name, r.equipment); }).join("") : "") + "</select></label>" +
+        '<label class="ep-rq-field"><span>Sub-part / Specification</span><select data-rq-field="raiseSpec" required' + (eq ? "" : " disabled") + ">" +
+          (eq && eq.items.length === 1 ? "" : option("", eq ? "Select sub-part" : "Select equipment first", r.spec)) +
+          specOptions.map(function (o) { return option(o[0], o[1], r.spec); }).join("") + "</select></label>" +
+        detailFields +
+        '<label class="ep-rq-field"><span>Remark (optional)</span><textarea rows="3" maxlength="4000" data-rq-field="raiseRemark" placeholder="Why it is needed, location, urgency">' +
           esc(r.remark) + "</textarea></label>" +
         (r.error ? '<p class="ep-rq-form-error" role="alert">' + esc(r.error) + "</p>" : "") +
         '<div class="ep-issues__wizard-actions">' +
@@ -842,81 +973,96 @@
         "</div></form></div></aside></div>";
   }
 
-  // ── Page ─────────────────────────────────────────────────────────────────────────────────
+  /** The make to start with: the only one offered, else none until the reader chooses. */
+  function defaultMake(item, plantId) {
+    var makes = makeOptions(item, plantId);
+    return makes.length === 1 ? makes[0] : "";
+  }
 
-  function render() {
-    if (!host) return;
-    var active = document.activeElement;
-    var focusField = active && host.contains(active) && (active.getAttribute("data-rq-field") || active.getAttribute("data-rq-line") &&
-      "line:" + active.getAttribute("data-rq-line") + ":" + active.getAttribute("data-rq-line-field"));
-    var caret = focusField && typeof active.selectionStart === "number" ? active.selectionStart : null;
-    var notice = state.notice ? '<p class="ep-rq-notice ep-rq-notice--' + state.noticeTone + '" role="status">' + esc(state.notice) +
-      ' <button type="button" data-rq-act="dismiss" aria-label="Dismiss">×</button></p>' : "";
-    var body;
-    if (singleMode()) {
-      body = singleView() + requestList("My plant's requests");
-    } else if (state.mode === "requests") {
-      body = requestList("Requests and history");
-    } else {
-      body = '<div class="ep-rq-layout"><div class="ep-rq-main">' + toolbar() +
-        '<section class="ep-rq-card"><header class="ep-rq-card__head"><h2>All Plants</h2>' +
-        (state.plantsLoading && state.plants.length ? '<span class="ep-rq-muted" role="status">Updating…</span>' : "") +
-        "</header>" + plantTable() + "</section></div>" + insights() + "</div>";
-    }
-    host.innerHTML = '<section class="ep-rq' + (singleMode() ? " ep-rq--single" : "") + '">' + hero() + notice +
-      (singleMode() ? "" : kpis()) + body + legacyTable() + raiseForm() + "</section>";
-    if (singleMode()) {
-      var tabs = host.querySelector(".ep-rq-tabs");
-      if (tabs) tabs.remove();
-    }
-    if (focusField) {
-      var target = focusField.indexOf("line:") === 0
-        ? host.querySelector('[data-rq-line="' + focusField.split(":")[1] + '"][data-rq-line-field="' + focusField.split(":")[2] + '"]')
-        : host.querySelector('[data-rq-field="' + focusField + '"]');
-      if (target) {
-        target.focus();
-        if (caret !== null && typeof target.setSelectionRange === "function" && target.type !== "number") {
-          try { target.setSelectionRange(caret, caret); } catch (e) { /* not a text field */ }
-        }
-      }
+  function setRaiseSpec(spec) {
+    var r = state.raise;
+    var eq = findEquipment(r.category, r.equipment);
+    r.spec = spec;
+    r.make = "";
+    r.lines = [];
+    if (spec === ALL_SPECS && eq) {
+      r.lines = eq.items.map(function (item) { return { itemId: item.id, quantity: "", make: defaultMake(item, r.plantId) }; });
+    } else if (spec && state.itemById[spec]) {
+      r.make = defaultMake(state.itemById[spec], r.plantId);
     }
   }
 
-  // ── Actions ──────────────────────────────────────────────────────────────────────────────
+  function setRaiseEquipment(name) {
+    var r = state.raise;
+    r.equipment = name;
+    var eq = findEquipment(r.category, name);
+    setRaiseSpec(eq && eq.items.length === 1 ? eq.items[0].id : "");
+  }
 
-  function openRaise(plantId, items) {
-    var first = items[0];
-    var plant = plantRecord(plantId) || {};
+  function setRaisePlant(plantId) {
+    var r = state.raise;
+    r.plantId = plantId;
+    // A make offered only because the last plant had it installed is not this plant's.
+    if (r.spec) {
+      var keepMake = r.make, keepLines = r.lines;
+      setRaiseSpec(r.spec);
+      if (r.spec !== ALL_SPECS && state.itemById[r.spec] &&
+          makeOptions(state.itemById[r.spec], plantId).indexOf(keepMake) !== -1) r.make = keepMake;
+      if (r.spec === ALL_SPECS) r.lines.forEach(function (line, i) {
+        if (keepLines[i]) line.quantity = keepLines[i].quantity;
+      });
+    }
+    loadDetail(plantId, false);
+  }
+
+  function openRaise() {
+    var locked = singleMode();
+    var plantId = locked ? state.singlePlantId
+      : state.filters.plantId || (state.plantsList.length === 1 ? state.plantsList[0].id : "");
+    state.view = null;
     state.raise = {
-      plantId: plantId, plantName: plantName(plant), siteCode: plantCode(plant),
-      category: first.category, equipment: first.equipment, remark: "", error: "",
-      submitting: false, submissionId: uuid(),
-      lines: items.map(function (item) {
-        var makes = makeOptions(item, plantId);
-        return { itemId: item.id, quantity: "", make: makes.length === 1 ? makes[0] : "" };
-      })
+      plantId: plantId, plantLocked: locked && !!plantId, category: "", equipment: "", spec: "",
+      make: "", quantity: "", lines: [], remark: "", error: "", submitting: false, submissionId: uuid()
     };
+    // Start from the category the reader is already looking at.
+    var start = singleMode() ? state.filters.category : state.matrixCategory;
+    if (start && findCategory(start)) state.raise.category = start;
+    if (plantId) loadDetail(plantId, false);
     render();
-    var first_input = host.querySelector(".ep-rq-drawer select, .ep-rq-drawer input:not([disabled])");
-    if (first_input) first_input.focus();
+    var first = host.querySelector('.ep-rq-drawer select:not([disabled])');
+    if (first) first.focus();
   }
 
   function submitRaise() {
     var r = state.raise;
     if (!r || r.submitting) return;
     var lines = [], problemText = "";
-    r.lines.forEach(function (line) {
-      var item = state.itemById[line.itemId];
-      var text = String(line.quantity || "").trim();
-      if (!text) return;
+    if (!r.plantId) problemText = "Select the plant.";
+    else if (!r.category) problemText = "Select the category.";
+    else if (!r.equipment) problemText = "Select the equipment.";
+    else if (!r.spec) problemText = "Select the sub-part or specification.";
+    var check = function (item, text, make) {
       var qty = Number(text);
       var makes = makeOptions(item, r.plantId);
-      if (!(qty > 0)) problemText = problemText || item.specification + ": enter a number greater than zero.";
-      else if (item.wholeOnly && qty % 1) problemText = problemText || item.specification + ": enter a whole number of items.";
-      else if (makes.length && !line.make) problemText = problemText || item.specification + ": select a make.";
-      lines.push({ item_id: item.id, quantity: text, make: line.make || null });
-    });
-    if (!lines.length && !problemText) problemText = "Enter the number of items required.";
+      if (!(qty > 0)) return item.specification + ": enter a number greater than zero.";
+      if (item.wholeOnly && qty % 1) return item.specification + ": enter a whole number of items.";
+      if (makes.length && !make) return item.specification + ": select a make.";
+      return "";
+    };
+    if (!problemText && r.spec === ALL_SPECS) {
+      r.lines.forEach(function (line) {
+        var text = String(line.quantity || "").trim();
+        if (!text) return;
+        problemText = problemText || check(state.itemById[line.itemId], text, line.make);
+        lines.push({ item_id: line.itemId, quantity: text, make: line.make || null });
+      });
+      if (!lines.length && !problemText) problemText = "Enter the number of items required for at least one sub-part.";
+    } else if (!problemText) {
+      var item = state.itemById[r.spec];
+      var text = String(r.quantity || "").trim();
+      problemText = text ? check(item, text, r.make) : "Enter the number of items required.";
+      lines.push({ item_id: item.id, quantity: text, make: r.make || null });
+    }
     if (problemText) { r.error = problemText; render(); return; }
     r.submitting = true;
     r.error = "";
@@ -938,10 +1084,44 @@
     });
   }
 
+  // ── Page ─────────────────────────────────────────────────────────────────────────────────
+
+  function render() {
+    if (!host) return;
+    var active = document.activeElement;
+    var focusField = active && host.contains(active) && (active.getAttribute("data-rq-field") || active.getAttribute("data-rq-line") &&
+      "line:" + active.getAttribute("data-rq-line") + ":" + active.getAttribute("data-rq-line-field"));
+    var caret = focusField && typeof active.selectionStart === "number" ? active.selectionStart : null;
+    var scroller = host.querySelector(".ep-rq-mxwrap");
+    var scroll = scroller ? [scroller.scrollLeft, scroller.scrollTop] : null;
+    var notice = state.notice ? '<p class="ep-rq-notice ep-rq-notice--' + state.noticeTone + '" role="status">' + esc(state.notice) +
+      ' <button type="button" data-rq-act="dismiss" aria-label="Dismiss">×</button></p>' : "";
+    var body;
+    if (state.mode === "requests") body = requestList(singleMode() ? "My plant's requests" : "Requests and history");
+    else body = singleMode() ? singleView() : matrixView();
+    host.innerHTML = '<section class="ep-rq' + (singleMode() ? " ep-rq--single" : "") + '">' + hero() + notice +
+      (singleMode() ? "" : kpis()) + body + legacyTable() + equipmentDrawer() + raiseForm() + "</section>";
+    var nextScroller = host.querySelector(".ep-rq-mxwrap");
+    if (scroll && nextScroller) { nextScroller.scrollLeft = scroll[0]; nextScroller.scrollTop = scroll[1]; }
+    if (focusField) {
+      var target = focusField.indexOf("line:") === 0
+        ? host.querySelector('[data-rq-line="' + focusField.split(":")[1] + '"][data-rq-line-field="' + focusField.split(":")[2] + '"]')
+        : host.querySelector('[data-rq-field="' + focusField + '"]');
+      if (target) {
+        target.focus();
+        if (caret !== null && typeof target.setSelectionRange === "function" && target.type !== "number") {
+          try { target.setSelectionRange(caret, caret); } catch (e) { /* not a text field */ }
+        }
+      }
+    }
+  }
+
+  // ── Actions ──────────────────────────────────────────────────────────────────────────────
+
   function saveQuantity(form, clear) {
     var e = state.edit;
     if (!e || e.saving) return;
-    var data = state.detail[e.plantId] && state.detail[e.plantId].data;
+    var data = plantData(e.plantId);
     var known = data && data.items[e.itemId];
     var item = state.itemById[e.itemId];
     var body = { version: known && known.source === "manual" ? known.version : 0, quantity: null, make: null };
@@ -986,7 +1166,7 @@
       state.notice = action === "approve" ? "Request approved." : "Request rejected.";
       state.noticeTone = "ok";
       var row = state.req.rows.filter(function (r) { return r.id === id; })[0];
-      refreshAfterChange(row && state.detail[row.plantId] ? row.plantId : null);
+      refreshAfterChange(row ? row.plantId : null);
     }).catch(function (error) {
       state.notice = message(error, "The request could not be reviewed.");
       state.noticeTone = "error";
@@ -1013,7 +1193,10 @@
   function setFilter(field, value) {
     var f = state.filters;
     f[field] = value;
-    if (field === "category" && f.equipment && equipmentNames().indexOf(f.equipment) === -1) f.equipment = "";
+    // A search shows its matches from every category, not only the one on screen.
+    if (value && (field === "equipmentQ" || field === "specQ" || field === "makeQ" || field === "make")) {
+      if (!singleMode()) state.matrixCategory = "";
+    }
     // Plant, status and coverage narrow the plant list itself, which the server pages.
     if (!singleMode() && (field === "plantQ" || field === "plantId" || field === "status" || field === "coverage")) {
       state.plantOffset = 0;
@@ -1023,10 +1206,36 @@
     render();
   }
 
+  function setRaiseField(field, value, rerender) {
+    var r = state.raise;
+    if (!r) return;
+    r.error = "";
+    if (field === "raisePlant") setRaisePlant(value);
+    else if (field === "raiseCategory") {
+      r.category = value;
+      setRaiseEquipment("");
+    } else if (field === "raiseEquipment") setRaiseEquipment(value);
+    else if (field === "raiseSpec") setRaiseSpec(value);
+    else if (field === "raiseMake") r.make = value;
+    else if (field === "raiseQty") r.quantity = value;
+    else if (field === "raiseRemark") r.remark = value;
+    if (rerender) render();
+  }
+
   var timers = {};
   function debounce(key, fn, ms) {
     clearTimeout(timers[key]);
     timers[key] = setTimeout(fn, ms);
+  }
+
+  function closeOverlays() {
+    if (state.raise && state.raise.submitting) return false;
+    if (!state.raise && !state.view) return false;
+    state.raise = null;
+    state.view = null;
+    state.edit = null;
+    render();
+    return true;
   }
 
   function wire(element) {
@@ -1046,24 +1255,26 @@
       var plantId = button.getAttribute("data-rq-plant");
       if (act === "mode") {
         state.mode = button.getAttribute("data-rq-mode");
-        if (state.mode === "requests" && !state.req.rows.length) loadRequests(false);
+        if (state.mode === "requests" && !state.req.loaded) loadRequests(false);
         render();
-      } else if (act === "toggle-plant") {
-        if (state.open["p:" + plantId]) delete state.open["p:" + plantId];
-        else openPlant(plantId, true);
+      } else if (act === "raise") {
+        openRaise();
+      } else if (act === "cell") {
+        state.view = { plantId: plantId, category: button.getAttribute("data-rq-cat"), equipment: button.getAttribute("data-rq-eq") };
+        state.edit = null;
+        loadDetail(plantId, false);
+        render();
+        var close = host.querySelector(".ep-rq-drawer .ep-issues__drawer-x");
+        if (close) close.focus();
+      } else if (act === "close-view") {
+        state.view = null;
+        state.edit = null;
         render();
       } else if (act === "toggle") {
         var key = button.getAttribute("data-rq-key");
-        if (itemFiltersActive()) return;
+        if (searchActive()) return;
         if (state.open[key]) delete state.open[key]; else state.open[key] = true;
         render();
-      } else if (act === "raise-item") {
-        openRaise(plantId, [state.itemById[button.getAttribute("data-rq-item")]]);
-      } else if (act === "raise-eq") {
-        var cat = button.getAttribute("data-rq-cat"), eqName = button.getAttribute("data-rq-eq");
-        var group = state.tree.filter(function (c) { return c.name === cat; })[0];
-        var eq = group && group.byName[eqName];
-        if (eq) openRaise(plantId, eq.items);
       } else if (act === "close-raise") {
         if (state.raise && state.raise.submitting) return;
         state.raise = null;
@@ -1110,7 +1321,11 @@
       } else if (act === "category") {
         var name = button.getAttribute("data-rq-cat") || "";
         state.mode = "catalogue";
-        setFilter("category", state.filters.category === name ? "" : name);
+        state.matrixCategory = name;
+        if (state.filters.equipment && equipmentNames(name).indexOf(state.filters.equipment) === -1) state.filters.equipment = "";
+        render();
+      } else if (act === "single-category") {
+        setFilter("category", button.getAttribute("data-rq-cat") || "");
       } else if (act === "coverage") {
         state.mode = "catalogue";
         setFilter("coverage", button.getAttribute("data-rq-coverage") || "");
@@ -1134,8 +1349,8 @@
         return;
       }
       var field = target.getAttribute("data-rq-field");
-      if (field === "raiseRemark" && state.raise) { state.raise.remark = target.value; return; }
       if (!field || target.tagName === "SELECT") return;
+      if (field.indexOf("raise") === 0) { setRaiseField(field, target.value, false); return; }
       var value = target.value;
       debounce(field, function () { setFilter(field, value.trim()); }, field === "plantQ" ? 300 : 180);
     });
@@ -1154,11 +1369,12 @@
       }
       var field = target.getAttribute("data-rq-field");
       if (!field || target.tagName !== "SELECT") return;
+      if (field.indexOf("raise") === 0) { setRaiseField(field, target.value, true); return; }
       if (field === "singlePlant") {
         state.singlePlantId = target.value;
         state.edit = null;
         loadDetail(target.value, false);
-        loadRequests(false);
+        if (state.req.loaded) loadRequests(false);
         render();
         return;
       }
@@ -1172,10 +1388,7 @@
       if (form === "qty") saveQuantity(event.target, false);
     });
     element.addEventListener("keydown", function (event) {
-      if (event.key === "Escape" && state.raise && !state.raise.submitting) {
-        state.raise = null;
-        render();
-      }
+      if (event.key === "Escape" && closeOverlays()) event.preventDefault();
     });
   }
 
@@ -1194,14 +1407,10 @@
     loadOverview();
     if (singleMode()) {
       if (state.singlePlantId) loadDetail(state.singlePlantId, true);
-      loadRequests(false);
     } else {
       loadPlants();
-      Object.keys(state.open).forEach(function (key) {
-        if (key.indexOf("p:") === 0) loadDetail(key.slice(2), true);
-      });
-      if (state.mode === "requests") loadRequests(false);
     }
+    if (state.req.loaded) loadRequests(false);
   }
 
   global.Solar91PortalRequirements = { show: show };

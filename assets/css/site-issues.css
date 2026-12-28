@@ -670,9 +670,12 @@
   border: 2.5px solid #2b2b2b;
   border-radius: 50%;
 }
-.ep-issues__type--critical i { background: #ec1c24; }   /* red */
-.ep-issues__type--medium i   { background: #ffe566; }   /* light yellow */
-.ep-issues__type--low i      { background: #d3d6d9; }   /* light grey */
+/* Each lamp is a soft gradient rather than a flat fill: a pale highlight toward the top left
+   easing into the level's own colour, so all three still read as red / light yellow / light grey. */
+.ep-issues__type i { background-position: center; background-repeat: no-repeat; }
+.ep-issues__type--critical i { background: radial-gradient(circle at 34% 30%, #ff9a9e 0%, #f45a60 42%, #ec1c24 82%); background-color: #ec1c24; }   /* red */
+.ep-issues__type--medium i   { background: radial-gradient(circle at 34% 30%, #fffbe0 0%, #fff09a 42%, #ffe566 82%); background-color: #ffe566; }   /* light yellow */
+.ep-issues__type--low i      { background: radial-gradient(circle at 34% 30%, #fbfcfc 0%, #e6e8ea 42%, #d3d6d9 82%); background-color: #d3d6d9; }   /* light grey */
 
 .ep-issues__table-wrap {
   width: 100%;

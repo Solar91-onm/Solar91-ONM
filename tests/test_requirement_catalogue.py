@@ -365,6 +365,32 @@ def test_the_plant_list_pages_searches_and_filters(client, db):
     assert pending["plants"][0]["statusItems"] == [str(_item(db, "MC4 Connector").id)]
 
 
+def test_the_matrix_page_carries_each_plants_own_items_in_one_request(client, db):
+    seed_requirement_catalogue(db)
+    one, two = _plant(db, "MX01"), _plant(db, "MX02")
+    _bom(db, one, "Solar PV Module 545 Wp", 1200, maker="Renew")
+    _bom(db, two, "Solar PV Module 545 Wp", 300)
+    login_user(client, db, role="O&M Head")
+    connector = _item(db, "MC4 Connector")
+    _raise(client, two, (connector, 4, "Elmax"))
+    body = client.get("/api/requirements/plants?detail=1&limit=50").json()
+    rows = {p["siteCode"]: p for p in body["plants"]}
+    module = str(_item(db, "Solar PV Module", "545 Wp").id)
+    assert rows["MX01"]["items"][module]["quantity"] == 1200
+    assert rows["MX02"]["items"][module]["quantity"] == 300
+    assert rows["MX02"]["requests"] == {str(connector.id): {"pending": 1}} and rows["MX01"]["requests"] == {}
+    # The same answer as opening the plant on its own.
+    single = client.get(f"/api/requirements/plants/{two.id}/items").json()
+    assert {k: single[k] for k in ("items", "requests", "unusedBomLines")} == \
+        {k: rows["MX02"][k] for k in ("items", "requests", "unusedBomLines")}
+    # Without the flag the list stays as light as before.
+    assert "items" not in client.get("/api/requirements/plants").json()["plants"][0]
+    # A Site Engineer's matrix page holds their own plant only.
+    _become(_engineer(db, one))
+    mine = client.get("/api/requirements/plants?detail=1").json()
+    assert [p["siteCode"] for p in mine["plants"]] == ["MX01"]
+
+
 def test_request_numbers_never_repeat_after_a_plant_is_deleted(client, db):
     seed_requirement_catalogue(db)
     keep, drop = _plant(db, "RQ40"), _plant(db, "RQ41")

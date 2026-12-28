@@ -160,8 +160,14 @@ def read_overview(db: DB, user: Viewer):
 def read_plants(db: DB, user: Viewer, q: str | None = Query(None, max_length=80),
                 plant_id: UUID | None = None, status_group: StatusGroup | None = None,
                 coverage: Literal["recorded", "missing"] | None = None,
+                detail: bool = False,
                 offset: int = Query(0, ge=0), limit: int = Query(10, ge=1, le=50)):
-    """One page of plants, each with its own counts. Its items are read only when it is opened."""
+    """One page of plants, each with its own counts.
+
+    With ``detail`` each plant also carries its own quantities and open requests by catalogue
+    item, the same fields as /plants/{id}/items, so the all-plants matrix fills one page of plants
+    in one request. A page is at most 50 plants, so the answer stays small.
+    """
     scope = user_scoped_plant_ids(db, user)
     filters = _in_scope(Plant.id, scope)
     if q and q.strip():
@@ -187,18 +193,33 @@ def read_plants(db: DB, user: Viewer, q: str | None = Query(None, max_length=80)
         known = quantities.for_plants(db, items, [p.id for p in page])
     ids = [p.id for p in page]
     pending, matching = defaultdict(int), defaultdict(set)
+    by_item: dict = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
     if ids:
         for row in _requests_by_item(db, [MaterialRequest.plant_id.in_(ids)]):
             if row.status in UNFINISHED:
                 pending[row.plant_id] += row.count
+            if detail and row.item_id and row.status in _GROUP_OF:
+                by_item[row.plant_id][str(row.item_id)][_GROUP_OF[row.status]] += row.count
             if status_group and _GROUP_OF.get(row.status) == status_group and row.item_id:
                 matching[row.plant_id].add(str(row.item_id))
         for pid, count in _open_tickets(db, set(ids)).items():
             pending[pid] += count
-    return json_response({"total": total, "offset": offset, "limit": limit, "plants": [
-        {"id": str(p.id), "siteCode": p.site_code, "name": p.plant_name,
-         "recorded": len(known[p.id]["items"]), "pending": pending[p.id],
-         "statusItems": sorted(matching[p.id]) if status_group else None} for p in page]})
+    rows = []
+    for p in page:
+        row = {"id": str(p.id), "siteCode": p.site_code, "name": p.plant_name,
+               "recorded": len(known[p.id]["items"]), "pending": pending[p.id],
+               "statusItems": sorted(matching[p.id]) if status_group else None}
+        if detail:
+            row["items"] = _items_payload(known[p.id]["items"])
+            row["requests"] = {item: dict(counts) for item, counts in by_item[p.id].items()}
+            row["unusedBomLines"] = known[p.id]["unusedBomLines"]
+        rows.append(row)
+    return json_response({"total": total, "offset": offset, "limit": limit, "plants": rows})
+
+
+def _items_payload(items: dict) -> dict:
+    return {str(i): {"quantity": _number(v["quantity"]), "make": v["make"],
+                     "source": v["source"], "version": v["version"]} for i, v in items.items()}
 
 
 @router.get("/plants/{plant_id}/items")
@@ -215,9 +236,7 @@ def read_plant_items(plant_id: UUID, db: DB, user: Viewer):
             requests[str(row.item_id)][_GROUP_OF[row.status]] += row.count
     return json_response({
         "plantId": str(plant.id), "siteCode": plant.site_code, "name": plant.plant_name,
-        "items": {str(i): {"quantity": _number(v["quantity"]), "make": v["make"],
-                           "source": v["source"], "version": v["version"]}
-                  for i, v in known["items"].items()},
+        "items": _items_payload(known["items"]),
         "requests": {item: dict(counts) for item, counts in requests.items()},
         "unusedBomLines": known["unusedBomLines"],
     })

@@ -249,7 +249,7 @@ def test_every_register_column_has_a_width_and_the_widths_fill_the_table():
     assert f".ep-issues__table td:nth-child({expected}) {{ text-align: center; }}" in ISSUES_CSS
 
 
-def test_type_lamps_are_red_light_yellow_and_light_grey_with_black_text():
+def test_type_lamps_are_soft_red_light_yellow_and_light_grey_gradients_with_black_text():
     """Requested look: a round lamp with a dark rim on a tinted tile, the level in black capitals
     beneath. Low is light grey (not amber), and the word is black for every level."""
     block = ISSUES_CSS[ISSUES_CSS.index(".ep-issues__type {"):]
@@ -257,13 +257,16 @@ def test_type_lamps_are_red_light_yellow_and_light_grey_with_black_text():
     assert "flex-direction: column;" in block and "text-transform: uppercase;" in block
     assert "color: #111;" in block
     assert "border: 2.5px solid #2b2b2b;" in block and "border-radius: 50%;" in block
-    assert ".ep-issues__type--critical i { background: #ec1c24; }" in block
-    assert ".ep-issues__type--medium i   { background: #ffe566; }" in block
-    assert ".ep-issues__type--low i      { background: #d3d6d9; }" in block
+    # Each lamp is a soft radial gradient that settles on the level's colour, which is also
+    # its fallback fill.
+    for level, colour in (("critical", "#ec1c24"), ("medium", "#ffe566"), ("low", "#d3d6d9")):
+        rule = block[block.index(f".ep-issues__type--{level} i"):].split("}")[0]
+        assert "radial-gradient(circle at 34% 30%" in rule, rule
+        assert f"{colour} 82%)" in rule and f"background-color: {colour};" in rule, rule
     # No level overrides the black label colour.
     for level in ("critical", "medium", "low"):
         rule = block[block.index(f".ep-issues__type--{level} "):].split("}")[0]
-        assert "color:" not in rule.replace("background", "")
+        assert "color:" not in rule.replace("background-color", "").replace("background", "")
 
 
 def test_type_heading_and_lamps_are_centred_on_the_same_line():

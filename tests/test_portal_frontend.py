@@ -703,16 +703,29 @@ def test_requirements_page_is_the_plant_wise_catalogue_with_role_layouts(client)
     for route in ("/api/requirements/catalogue", "/api/requirements/overview", "/api/requirements/plants?",
                   "/api/requirements/requests", "/items"):
         assert route in requirements
-    # The plant table, its columns, and the four toolbar searches.
-    for heading in ("Plant / Plant Code", "Categories", "Equipment", "Sub-parts", "Pending Requests", "Actions"):
-        assert "<th>" + heading + "</th>" in requirements
+    # The all-plants matrix: plants down, equipment across under their categories, and the whole
+    # page of plants with its quantities in one request.
+    assert 'scope="col" class="ep-rq-mx__plant">Plant</th>' in requirements
+    assert 'scope="colgroup" class="ep-rq-mx__cat' in requirements
+    assert 'params.set("detail", "1");' in requirements
+    assert "All categories" in requirements
     for label in ("Search Plant", "Search Equipment", "Search Sub-part / Specification", "Search Make",
                   "All Plants", "Request Status"):
         assert label in requirements
-    # The hierarchy ends in Make, No. of Items and the raise action, per specification.
-    for label in ("Sub Part / Specification", "Make", "No. of Items", "+ Raise Requirement", "+ Raise for equipment"):
+    # Opening a cell lists every sub-part with its make and number.
+    for label in ("Sub Part / Specification", "Make", "No. of Items", "Not recorded"):
         assert label in requirements
-    assert "Not recorded" in requirements
+    # One way to raise a requirement: the header button beside Catalogue / Requests. Nothing in
+    # the matrix, the cards or a specification row raises one.
+    assert requirements.count('data-rq-act="raise"') == 1
+    for retired in ("raise-item", "raise-eq", "+ Raise Requirement", "+ Raise for equipment"):
+        assert retired not in requirements
+    # Its form walks plant > category > equipment > sub-part > make, with complete equipment too.
+    # (The order on screen is checked in a browser: tests/test_requirements_page_ui.py.)
+    for field in ("raisePlant", "raiseCategory", "raiseEquipment", "raiseSpec", "raiseMake", "raiseQty", "raiseRemark"):
+        assert 'data-rq-field="' + field + '"' in requirements
+    assert "Complete equipment — all sub-parts" in requirements
+    assert "Number of Items Required" in requirements and "Submit Requirement" in requirements
     # Layout follows permission, never a role name: the server decides scope.
     assert 'function singleMode() { return !canManage(); }' in requirements
     code = re.sub(r"/\*.*?\*/", "", requirements, flags=re.S)
@@ -737,6 +750,9 @@ def test_requirements_page_is_the_plant_wise_catalogue_with_role_layouts(client)
     for status in ("pending", "approved", "rejected", "in_progress", "completed"):
         assert ".ep-rq-status--" + status in styles
     assert "var(--ep-accent-soft)" in styles and "var(--ep-accent-strong)" in styles
+    # The matrix keeps its plant column and headings in view, and scrolls inside its own box.
+    assert ".ep-rq-mx .ep-rq-mx__plant {" in styles and "position: sticky;" in styles
+    assert ".ep-rq-mxwrap {" in styles and "overflow: auto;" in styles
     # Narrow layouts stack rather than scroll sideways.
     assert "@container (max-width: 620px)" in styles
     assert "@media (max-width: 760px)" in styles
