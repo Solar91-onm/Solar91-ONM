@@ -249,7 +249,7 @@ def test_every_register_column_has_a_width_and_the_widths_fill_the_table():
     assert f".ep-issues__table td:nth-child({expected}) {{ text-align: center; }}" in ISSUES_CSS
 
 
-def test_type_lamps_are_red_dark_amber_and_light_grey_with_black_text():
+def test_type_lamps_are_red_light_yellow_and_light_grey_with_black_text():
     """Requested look: a round lamp with a dark rim on a tinted tile, the level in black capitals
     beneath. Low is light grey (not amber), and the word is black for every level."""
     block = ISSUES_CSS[ISSUES_CSS.index(".ep-issues__type {"):]
@@ -258,12 +258,26 @@ def test_type_lamps_are_red_dark_amber_and_light_grey_with_black_text():
     assert "color: #111;" in block
     assert "border: 2.5px solid #2b2b2b;" in block and "border-radius: 50%;" in block
     assert ".ep-issues__type--critical i { background: #ec1c24; }" in block
-    assert ".ep-issues__type--medium i   { background: #c47a0a; }" in block
+    assert ".ep-issues__type--medium i   { background: #ffe566; }" in block
     assert ".ep-issues__type--low i      { background: #d3d6d9; }" in block
     # No level overrides the black label colour.
     for level in ("critical", "medium", "low"):
         rule = block[block.index(f".ep-issues__type--{level} "):].split("}")[0]
         assert "color:" not in rule.replace("background", "")
+
+
+def test_type_heading_and_lamps_are_centred_on_the_same_line():
+    """The heading used to start at the column's left edge while the lamps sat further right."""
+    import re
+    assert ".ep-issues__table td:nth-child(10) { text-align: center; }" in ISSUES_CSS
+    assert ".ep-issues__table th:nth-child(10) .ep-sort { justify-content: center; }" in ISSUES_CSS
+    # Out of the flow, so the arrows and filter button cannot push the word off centre.
+    assert ".ep-issues__table th:nth-child(10) .ep-issues__filter-toggle { position: absolute; right: 0; }" in ISSUES_CSS
+    assert ".ep-issues__table th:nth-child(10) .ep-sort__arrows { position: absolute; right: 15px; }" in ISSUES_CSS
+    # Those rules are positional, so Type has to stay the tenth column.
+    block = ISSUES_JS[ISSUES_JS.index("var COLUMNS = ["):]
+    keys = re.findall(r'\{ key: "([a-zA-Z]+)"', block[:block.index("];")])
+    assert keys[9] == "type", keys
 
 
 # ── Raising a ticket ───────────────────────────────────────────────────────────────────────

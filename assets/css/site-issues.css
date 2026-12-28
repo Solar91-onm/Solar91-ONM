@@ -641,7 +641,7 @@
    black capitals beneath it, on the plain cell (no tinted tile, by request). The lamp carries the
    colour and the word carries the meaning, so the column still reads correctly for anyone who
    cannot tell the colours apart.
-   Critical is red, Medium dark amber, Low light grey. The text stays "Critical" etc. in the DOM
+   Critical is red, Medium light yellow, Low light grey. The text stays "Critical" etc. in the DOM
    (capitals are CSS only), so the column filter, sort and search match it unchanged. */
 .ep-issues__type {
   display: inline-flex;
@@ -671,7 +671,7 @@
   border-radius: 50%;
 }
 .ep-issues__type--critical i { background: #ec1c24; }   /* red */
-.ep-issues__type--medium i   { background: #c47a0a; }   /* dark amber */
+.ep-issues__type--medium i   { background: #ffe566; }   /* light yellow */
 .ep-issues__type--low i      { background: #d3d6d9; }   /* light grey */
 
 .ep-issues__table-wrap {
@@ -889,6 +889,23 @@
 .ep-issues__table th .ep-sort__arrows svg {
   width: 6px;
   height: 4px;
+}
+
+/* Type: the heading sits centred over the lamps. The lamps are centred in the column, so the word
+   is too, with its sort arrows and filter button placed around it instead of pushing it left.
+   Below 1500px the arrows go on the word's left, because both controls do not fit on its right. */
+@media (min-width: 761px) {
+  .ep-issues__table td:nth-child(10) { text-align: center; }
+}
+@media (min-width: 1200px) {
+  .ep-issues__table th:nth-child(10) .ep-issues__th-content { position: relative; }
+  .ep-issues__table th:nth-child(10) .ep-sort { justify-content: center; }
+  .ep-issues__table th:nth-child(10) .ep-sort__label { flex: 0 0 auto; }
+  .ep-issues__table th:nth-child(10) .ep-issues__filter-toggle { position: absolute; right: 0; }
+  .ep-issues__table th:nth-child(10) .ep-sort__arrows { position: absolute; right: 15px; }
+}
+@media (min-width: 1200px) and (max-width: 1499px) {
+  .ep-issues__table th:nth-child(10) .ep-sort__arrows { right: calc(50% + 17px); }
 }
 
 .ep-issues__table td {
