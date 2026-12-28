@@ -1393,3 +1393,38 @@ class MaterialRequestDetail(Base):
         UniqueConstraint("submission_id", "item_id", name="uq_material_request_details_submission"),
         Index("ix_material_request_details_item", "item_id"),
     )
+
+
+class RequirementQuantityChange(Base, TimestampMixin):
+    """A change to a plant's number of items (or make) that waits for approval. Migration 075.
+
+    A Site Engineer cannot edit ``plant_requirement_quantities`` directly: they propose the new
+    figure here, and it reaches the table only when an O&M Head or Assignee approves it. The figure
+    shown at the time of the proposal is kept beside it, so the reviewer sees what would change and
+    the row stays a record of who asked for what. At most one change per plant item waits at a time.
+    """
+    __tablename__ = "requirement_quantity_changes"
+    id: Mapped[uuid.UUID] = uuid_pk()
+    plant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("plants.id", ondelete="CASCADE"), nullable=False)
+    item_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("requirement_catalogue.id", ondelete="CASCADE"), nullable=False)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False)
+    make: Mapped[str | None] = mapped_column(String(160))
+    note: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="Pending")
+    previous_quantity: Mapped[Decimal | None] = mapped_column(Numeric(14, 3))
+    previous_make: Mapped[str | None] = mapped_column(String(160))
+    previous_source: Mapped[str | None] = mapped_column(String(16))
+    requested_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_note: Mapped[str | None] = mapped_column(Text)
+    __table_args__ = (
+        CheckConstraint("quantity >= 0", name="ck_requirement_quantity_changes_quantity"),
+        CheckConstraint("status IN ('Pending', 'Approved', 'Rejected', 'Withdrawn')",
+                        name="ck_requirement_quantity_changes_status"),
+        # One waiting change per plant item: a second proposal is refused until it is reviewed.
+        Index("uq_requirement_quantity_changes_pending", "plant_id", "item_id", unique=True,
+              postgresql_where=text("status = 'Pending'"), sqlite_where=text("status = 'Pending'")),
+        Index("ix_requirement_quantity_changes_status", "status", "created_at"),
+    )

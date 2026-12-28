@@ -401,6 +401,17 @@ def sidebar_counts(db: DB, user: CurrentUser):
             requirements_open += int(db.scalar(req_stmt) or 0)
         except SQLAlchemyError:
             db.rollback()
+        # Site Engineer changes to a plant's number of items, waiting for an O&M Head or Assignee
+        # (migration 075). The Requirements page counts them in the same figure.
+        try:
+            from app.core.models import RequirementQuantityChange
+            change_stmt = select(func.count()).select_from(RequirementQuantityChange).where(
+                RequirementQuantityChange.status == "Pending")
+            if scope is not None:
+                change_stmt = change_stmt.where(RequirementQuantityChange.plant_id.in_(scope))
+            requirements_open += int(db.scalar(change_stmt) or 0)
+        except SQLAlchemyError:
+            db.rollback()
 
     # Spare Parts: items at or below their minimum level, within the inventory this user may
     # read. A Site Engineer's own plant only; a portfolio role also sees the Central Warehouse.

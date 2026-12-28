@@ -40,9 +40,12 @@ STUB = """([manage, submit, plants]) => {
     {id: 'p1', siteCode: 'LKT01', name: 'Lakhoti Plant', recorded: 4, pending: 1, statusItems: null},
     {id: 'p2', siteCode: 'CRI01', name: 'Chhapri Plant', recorded: 1, pending: 0, statusItems: null},
   ];
-  const detail = id => ({items: items[id], requests: requests[id], unusedBomLines: id === 'p2' ? 3 : 0});
+  const detail = id => ({items: items[id], requests: requests[id], unusedBomLines: id === 'p2' ? 3 : 0,
+                          changes: (window.pendingChanges || {})[id] || {}});
   window.calls = [];
   window.posts = [];
+  window.changePosts = [];
+  window.reviews = [];
   window.releasePost = null;
   window.Solar91PortalFormat = {escape(v) {
     return String(v == null ? '' : v).replaceAll('&', '&amp;').replaceAll('<', '&lt;')
@@ -81,6 +84,20 @@ STUB = """([manage, submit, plants]) => {
         });
       }
       if (url.startsWith('/api/requirements?')) return Promise.resolve({items: [], total: 0});
+      const propose = url.match(/^\/api\/requirements\/plants\/(p[12])\/items\/(i\d)\/changes$/);
+      if (propose && options && options.method === 'POST') {
+        window.changePosts.push({plant: propose[1], item: propose[2], body: options.body});
+        return Promise.resolve({change: {id: 'c-new', status: 'Pending'}});
+      }
+      if (url.startsWith('/api/requirements/changes?')) {
+        const rows = window.changeRows || [];
+        return Promise.resolve({changes: rows, total: rows.length});
+      }
+      const review = url.match(/^\/api\/requirements\/changes\/([\w-]+)\/(review|withdraw)$/);
+      if (review && options && options.method === 'PATCH') {
+        window.reviews.push({id: review[1], action: review[2], body: options.body});
+        return Promise.resolve({change: {id: review[1]}});
+      }
       return Promise.reject(new Error('Unexpected request: ' + url));
     }
   };
@@ -90,13 +107,15 @@ MANAGER_PLANTS = [{"id": "p1", "siteCode": "LKT01", "name": "Lakhoti Plant"},
                   {"id": "p2", "siteCode": "CRI01", "name": "Chhapri Plant"}]
 
 
-def open_page(browser, width, manage, plants, submit=True):
+def open_page(browser, width, manage, plants, submit=True, setup=None):
     page = browser.new_page(viewport={"width": width, "height": 900})
     page.set_default_timeout(5000)
     page.set_content('<main id="host" style="padding:16px"></main>')
     for css in ("tokens.css", "components.css", "site-issues.css", "requirements.css"):
         page.add_style_tag(path=str(ROOT / "assets" / "css" / css))
     page.evaluate(STUB, [manage, submit, plants])
+    if setup:
+        page.evaluate(setup)
     page.add_script_tag(path=str(ROOT / "assets" / "js" / "requirements.js"))
     page.evaluate("Solar91PortalRequirements.show(document.getElementById('host'))")
     return page
@@ -378,5 +397,136 @@ def test_manager_page_never_scrolls_sideways_and_keeps_text_readable(chromium, w
         page.locator('[data-rq-act="raise"]').click()
         page.get_by_role("dialog", name="Raise Requirement").wait_for()
         assert no_sideways_scroll(page)
+    finally:
+        page.close()
+
+
+# ── Layout, changes that wait for approval, and the BOM link ─────────────────────────────────
+
+PENDING = """window.pendingChanges = {p1: {i1: {id: 'c1', quantity: 1196, make: 'Renew',
+  note: '4 broken', requestedBy: 'Site Engineer A', isMine: false}}};
+window.changeRows = [{id: 'c1', status: 'Pending', plantId: 'p1', siteCode: 'LKT01', plantName: 'Lakhoti Plant',
+  itemId: 'i1', category: 'PV & Monitoring', equipment: 'Solar PV Module', specification: '545 Wp', unit: 'Nos',
+  quantity: 1196, make: 'Renew', note: '4 broken', previous: {quantity: 1200, make: 'Renew', source: 'bom'},
+  current: {quantity: 1200, make: 'Renew', source: 'bom'}, requestedBy: 'Site Engineer A',
+  createdAt: '2026-12-28T10:00:00Z', reviewedBy: null, isMine: false}];"""
+
+
+def test_the_overview_sits_in_a_column_beside_the_matrix_on_a_wide_screen(chromium):
+    page = open_page(chromium, 1440, True, MANAGER_PLANTS)
+    try:
+        ready(page)
+        page.locator(".ep-rq-side h2", has_text="Category Distribution").wait_for()
+        matrix = page.locator(".ep-rq-matrix").bounding_box()
+        side = page.locator(".ep-rq-side").bounding_box()
+        assert side["x"] >= matrix["x"] + matrix["width"], (matrix, side)
+        assert abs(side["y"] - matrix["y"]) < 4
+        panels = page.locator(".ep-rq-side > .ep-rq-panel")
+        assert panels.count() == 4
+        boxes = [panels.nth(i).bounding_box() for i in range(4)]
+        assert all(b["x"] == boxes[0]["x"] for b in boxes)                       # one above another
+        assert all(boxes[i + 1]["y"] > boxes[i]["y"] for i in range(3))
+        assert no_sideways_scroll(page)
+    finally:
+        page.close()
+
+
+def test_below_1200px_the_overview_goes_back_under_the_matrix(chromium):
+    page = open_page(chromium, 1024, True, MANAGER_PLANTS)
+    try:
+        ready(page)
+        page.locator(".ep-rq-side h2", has_text="Category Distribution").wait_for()
+        matrix = page.locator(".ep-rq-matrix").bounding_box()
+        side = page.locator(".ep-rq-side").bounding_box()
+        assert side["y"] >= matrix["y"] + matrix["height"]
+        assert no_sideways_scroll(page)
+    finally:
+        page.close()
+
+
+def test_a_site_engineer_proposes_a_change_that_waits_for_approval(chromium):
+    page = open_page(chromium, 390, False, MANAGER_PLANTS[:1])
+    try:
+        page.get_by_role("heading", name="Lakhoti Plant").wait_for()
+        page.locator(".ep-rq-cat__head", has_text="PV & Monitoring").click()
+        page.locator(".ep-rq-eq__toggle", has_text="Solar PV Module").click()
+        assert page.locator('[data-rq-act="edit-qty"]').count() == 0
+        page.locator('[data-rq-act="propose-qty"][data-rq-item="i1"]').click()
+        form = page.locator('[data-rq-form="qty"]')
+        assert "approve" in form.inner_text()
+        assert form.locator('input[name="quantity"]').input_value() == "1200"
+        form.locator('input[name="quantity"]').fill("2.5")
+        form.get_by_role("button", name="Send for approval").click()
+        # Counted in Nos: the browser refuses a half item before anything is sent.
+        assert form.locator('input[name="quantity"]').evaluate("el => el.validity.stepMismatch")
+        assert page.evaluate("window.changePosts") == []
+        form.locator('input[name="quantity"]').fill("1196")
+        form.locator('input[name="note"]').fill("4 broken")
+        form.get_by_role("button", name="Send for approval").click()
+        page.locator(".ep-rq-notice", has_text="sent for approval").wait_for()
+        posts = page.evaluate("window.changePosts")
+        assert posts == [{"plant": "p1", "item": "i1", "body": {"quantity": "1196", "make": "Renew", "note": "4 broken"}}]
+        # The figure itself is never written by a Site Engineer.
+        assert not [c for c in page.evaluate("window.calls") if c.endswith("/items/i1")]
+        assert no_sideways_scroll(page)
+    finally:
+        page.close()
+
+
+def test_a_waiting_change_shows_beside_the_number_and_its_proposer_can_withdraw_it(chromium):
+    setup = PENDING.replace("isMine: false}}}", "isMine: true}}}")
+    page = open_page(chromium, 390, False, MANAGER_PLANTS[:1], setup=setup)
+    try:
+        page.get_by_role("heading", name="Lakhoti Plant").wait_for()
+        page.locator(".ep-rq-cat__head", has_text="PV & Monitoring").click()
+        page.locator(".ep-rq-eq__toggle", has_text="Solar PV Module").click()
+        note = page.locator(".ep-rq-change")
+        assert "1,196" in note.inner_text() and "awaiting approval" in note.inner_text()
+        assert note.get_by_role("button", name="Approve").count() == 0
+        assert page.locator('[data-rq-act="propose-qty"][data-rq-item="i1"]').count() == 0
+        page.once("dialog", lambda dialog: dialog.accept())
+        note.get_by_role("button", name="Withdraw").click()
+        page.locator(".ep-rq-notice", has_text="withdrawn").wait_for()
+        assert page.evaluate("window.reviews") == [{"id": "c1", "action": "withdraw", "body": {}}]
+    finally:
+        page.close()
+
+
+def test_an_approver_approves_a_change_from_the_cell_and_from_the_requests_view(chromium):
+    page = open_page(chromium, 1440, True, MANAGER_PLANTS, setup=PENDING)
+    try:
+        ready(page)
+        cell(page, "p1", "Solar PV Module").click()
+        drawer = page.get_by_role("dialog", name="Solar PV Module")
+        note = drawer.locator(".ep-rq-change")
+        assert "1,196" in note.inner_text() and "Site Engineer A" in note.inner_text()
+        note.get_by_role("button", name="Approve").click()
+        page.locator(".ep-rq-notice", has_text="approved").wait_for()
+        assert page.evaluate("window.reviews")[0] == {"id": "c1", "action": "review",
+                                                       "body": {"decision": "approve", "note": None}}
+        drawer.locator(".ep-issues__drawer-x").click()
+        page.locator('[data-rq-act="show-changes"]').click()
+        card = page.locator(".ep-rq-chg").first
+        card.wait_for()
+        text = card.inner_text()
+        assert "1,200 Nos" in text and "1,196 Nos" in text and "Awaiting approval" in text
+        page.once("dialog", lambda dialog: dialog.accept("Count again"))
+        card.get_by_role("button", name="Reject").click()
+        page.locator(".ep-rq-notice", has_text="rejected").wait_for()
+        assert page.evaluate("window.reviews")[1]["body"] == {"decision": "reject", "note": "Count again"}
+    finally:
+        page.close()
+
+
+def test_the_cell_links_to_that_plants_bom(chromium):
+    setup = """window.Solar91PortalNav = {opened: [], openPlantDetail(code, section) {
+      this.opened.push([code, section]); return true; }};"""
+    page = open_page(chromium, 1440, True, MANAGER_PLANTS, setup=setup)
+    try:
+        ready(page)
+        cell(page, "p1", "Solar PV Module").click()
+        page.get_by_role("button", name="Open this plant's BOM").click()
+        assert page.evaluate("window.Solar91PortalNav.opened") == [["LKT01", "bom"]]
+        assert page.get_by_role("dialog").count() == 0
     finally:
         page.close()

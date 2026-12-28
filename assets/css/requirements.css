@@ -376,9 +376,9 @@ button.ep-rq-badge--amber:hover { background: #fbe7c4; }
 .ep-rq-mx__cat .ep-rq-ico { width: 15px; height: 15px; }
 .ep-rq-mx thead tr + tr th { top: 36px; }
 .ep-rq-mx__eq {
-  min-width: 118px;
-  max-width: 150px;
-  padding: 8px 10px;
+  min-width: 96px;
+  max-width: 128px;
+  padding: 8px;
   background: var(--t-light);
   color: var(--rq-text);
   font-size: var(--ep-fs-xs);
@@ -392,9 +392,9 @@ button.ep-rq-badge--amber:hover { background: #fbe7c4; }
   position: sticky;
   left: 0;
   z-index: 2;
-  min-width: 190px;
-  max-width: 220px;
-  padding: 8px 12px;
+  min-width: 160px;
+  max-width: 180px;
+  padding: 8px 10px;
   background: #fff;
   box-shadow: 1px 0 0 var(--rq-line);
   text-align: left;
@@ -410,14 +410,14 @@ button.ep-rq-badge--amber:hover { background: #fbe7c4; }
 }
 .ep-rq-mx tbody .ep-rq-mx__plant strong { display: block; color: var(--rq-forest); font-size: var(--ep-fs-sm); font-weight: 650; overflow-wrap: anywhere; }
 .ep-rq-mx tbody .ep-rq-mx__plant small { display: block; color: var(--rq-muted); font-family: var(--ep-font-mono); font-size: var(--ep-fs-xs); }
-.ep-rq-mx .ep-rq-mx__pending { min-width: 84px; padding: 6px 10px; background: #fbfdfb; text-align: center; }
+.ep-rq-mx .ep-rq-mx__pending { min-width: 64px; padding: 6px 8px; background: #fbfdfb; text-align: center; }
 .ep-rq-mx thead .ep-rq-mx__pending { background: #f2f9f3; color: #3d5a46; font-size: var(--ep-fs-xs); font-weight: 700; vertical-align: bottom; }
-.ep-rq-mx__cell { min-width: 118px; padding: 0; }
+.ep-rq-mx__cell { min-width: 96px; padding: 0; }
 .ep-rq-mx__cell button {
   display: block;
   width: 100%;
-  min-height: 58px;
-  padding: 8px 10px;
+  min-height: 52px;
+  padding: 7px 8px;
   border: 0;
   background: transparent;
   color: inherit;
@@ -565,7 +565,8 @@ button.ep-rq-badge--amber:hover { background: #fbe7c4; }
 .ep-rq-edit label { display: grid; gap: 3px; min-width: 0; }
 .ep-rq-edit label span { color: var(--rq-muted); font-size: var(--ep-fs-xs); font-weight: 600; }
 .ep-rq-edit__actions { display: flex; flex-wrap: wrap; gap: 6px; grid-column: 1 / -1; }
-.ep-rq-edit .ep-rq-form-error { grid-column: 1 / -1; }
+.ep-rq-edit .ep-rq-form-error, .ep-rq-edit > .ep-rq-note, .ep-rq-edit__wide { grid-column: 1 / -1; }
+.ep-rq-edit { align-items: start; }
 
 /* A narrow plant panel (or a phone) stacks each specification into a small card. */
 @container (max-width: 620px) {
@@ -599,15 +600,25 @@ button.ep-rq-badge--amber:hover { background: #fbe7c4; }
   .ep-rq-edit { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* ── Analytics side panel ───────────────────────────────────────────────── */
+/* ── Analytics side panel: a column on the right of the matrix ───────────── */
 
+.ep-rq-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(260px, 21vw, 310px);
+  gap: 14px;
+  align-items: start;
+  min-width: 0;
+}
+.ep-rq-split > .ep-rq-matrix { min-width: 0; }
 .ep-rq-side {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   align-items: start;
   min-width: 0;
 }
+.ep-rq-side .ep-rq-donut { width: 120px; height: 120px; }
+.ep-rq-side .ep-rq-donut span { inset: 20px; }
 .ep-rq-panel--wide { container-type: inline-size; }
 .ep-rq-panel--wide .ep-rq-dist { grid-template-columns: 132px minmax(0, 1fr); align-items: start; }
 /* Two legend columns only where each still fits a category name on one line. */
@@ -858,6 +869,7 @@ button.ep-rq-badge--amber:hover { background: #fbe7c4; }
 /* ── Narrower screens ───────────────────────────────────────────────────── */
 
 @media (max-width: 1199px) {
+  .ep-rq-split { grid-template-columns: minmax(0, 1fr); }
   .ep-rq-side { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ep-rq-panel--wide { grid-column: 1 / -1; }
   .ep-rq-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -907,4 +919,62 @@ button.ep-rq-badge--amber:hover { background: #fbe7c4; }
   .ep-rq .ep-issues__wizard-actions .ep-rq-btn { flex: 1 1 0; }
   .ep-rq-pager { padding: 10px 12px; }
   .ep-rq-pager > div { width: 100%; justify-content: space-between; }
+}
+
+/* ── Changes waiting for approval, and the link to a plant's BOM ────────── */
+
+.ep-rq-change {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: var(--ep-radius-sm);
+  background: #fdf7e7;
+  box-shadow: inset 0 0 0 1px #f0e1b5;
+  color: #6b5a1c;
+  font-size: var(--ep-fs-xs);
+}
+.ep-rq-change b { color: #5a4a12; font-variant-numeric: tabular-nums; }
+.ep-rq-change__actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.ep-rq-change__actions .ep-rq-btn { min-height: 30px; padding: 3px 10px; font-size: var(--ep-fs-xs); }
+.ep-rq-bomlink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 3px 10px;
+  border: 1px solid var(--rq-line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--rq-forest);
+  font-size: var(--ep-fs-xs);
+  font-weight: 650;
+  cursor: pointer;
+}
+.ep-rq-bomlink:hover { background: var(--rq-mint); }
+.ep-rq-bomlink:focus-visible { outline: 2px solid var(--ep-accent-ring); outline-offset: 2px; }
+.ep-rq-sourcenote { margin: 4px 16px 0; color: var(--rq-muted); font-size: var(--ep-fs-xs); }
+.ep-rq-changes { display: grid; gap: 8px; }
+.ep-rq-chg {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  padding: 10px 12px;
+  border: 1px solid var(--rq-line);
+  border-left: 3px solid var(--t-edge, #e3c766);
+  border-radius: var(--ep-radius-md);
+  background: #fff;
+}
+.ep-rq-chg h3 { margin: 2px 0; color: var(--rq-forest); font-size: var(--ep-fs-sm); }
+.ep-rq-chg p { margin: 0; color: var(--rq-text); font-size: var(--ep-fs-xs); }
+.ep-rq-chg__fig { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; font-size: var(--ep-fs-sm); }
+.ep-rq-chg__fig s { color: var(--rq-muted); }
+.ep-rq-chg__fig b { color: var(--rq-forest); font-variant-numeric: tabular-nums; }
+.ep-rq-chg__side { display: grid; justify-items: end; gap: 4px; text-align: right; }
+.ep-rq-chg__side small { color: var(--rq-muted); font-size: var(--ep-fs-xs); }
+@media (max-width: 760px) {
+  .ep-rq-chg { grid-template-columns: minmax(0, 1fr); }
+  .ep-rq-chg__side { justify-items: start; text-align: left; }
+  .ep-rq-change__actions .ep-rq-btn { min-height: 40px; }
 }

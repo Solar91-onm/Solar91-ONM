@@ -442,3 +442,59 @@ one item are counted and shown on the plant, so a manager can enter those number
 - Site Engineers and Supervisors now see **Requirements** in the sidebar (their own plants only,
   enforced on the server). Spare Parts stays hidden for them.
 - No new runtime dependency, no Redis and no queue.
+
+---
+
+# Site Engineer number changes wait for approval (migration 075)
+
+> Added 2026-12-28. Covers `075_requirement_quantity_changes.sql` only. Run it **after 074**.
+
+## 1. What changes
+
+On the Requirements page a Site Engineer can no longer change a plant's "No. of Items" directly.
+They propose a new number (and make) with a reason, and it waits until an **O&M Head or Assignee**
+approves it. Only then is it written to `plant_requirement_quantities`, with an audit entry.
+A rejection needs a reason and changes nothing. The proposer can withdraw a waiting change.
+Nobody can approve their own change, and each plant item can have only one waiting change at a time.
+
+Waiting changes count in the page's **Pending** figure and in the sidebar's Requirements badge.
+
+`075` is **additive**. It creates one table, `requirement_quantity_changes`, plus a partial unique
+index (one `Pending` row per plant item) and a status index. RLS is enabled and `anon` /
+`authenticated` are revoked, as on every other table. Nothing existing is altered, dropped or
+back-filled, and the file uses `IF NOT EXISTS`, so it is safe to re-run.
+
+## 2. What to run, in order
+
+1. Take a backup (**Database → Backups**), or run it on staging first.
+2. Make sure `074` has been run (`select count(*) from requirement_catalogue;` returns 181).
+3. Paste `database/migrations/075_requirement_quantity_changes.sql` into **Supabase → SQL Editor**
+   and run it.
+4. Check: `select count(*) from requirement_quantity_changes;` returns **0**.
+5. Deploy.
+
+If the deploy goes out before 075, the Requirements page still loads and managers can still set
+numbers. Only the approval list reports that the change table is missing, and Site Engineers'
+proposals fail with a visible error until 075 is run.
+
+## 3. Roles
+
+- New permission `requirements.approve`, defined in `app/core/security.py` for **O&M Head** and
+  **Assignee**. Permissions are read from code, so there is nothing to add to `role_permissions`.
+- **Administration** keeps `requirements.manage` (it can still set numbers directly) but cannot
+  approve Site Engineer changes.
+- Supervisors stay view-only.
+
+## 4. Numbers now follow each plant's BOM
+
+There is no schema change for this. "No. of Items" is still taken in the order given in the 074
+section: manual number, then BOM, then PM units. BOM matching now recognises far more of the
+wording real BOQ sheets use: spelling variants, cores/sq.mm forms, and names such as "XLPO cable",
+"HT cable", "rafter" or "purlin". Lines for other sizes, ratings or materials are still left
+unmatched. Editing a plant's BOM under **Plants › plant › Info › BOM** updates the Requirements
+page on its next load. Managers get an "Open this plant's BOM" link in each cell's drawer.
+
+## 5. Nothing else changes
+
+- No change to auth, existing RLS, Storage or `render.yaml`.
+- No new runtime dependency, no Redis and no queue.

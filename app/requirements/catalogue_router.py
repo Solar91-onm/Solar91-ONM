@@ -7,25 +7,30 @@ make were asked for.
 
 Scope follows the inventory module: a plant outside the caller's scope is a 404, so the API never
 confirms that it exists.
+
+A plant's number of items is changed directly only by those who manage requirements. A Site
+Engineer proposes a change instead (migration 075); it is written only when an O&M Head or Assignee
+approves it, and nobody approves their own.
 """
 from __future__ import annotations
 
 from collections import defaultdict
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func, or_, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import func, or_, select, update
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.fastjson import json_response
 from app.core.models import (AuditLog, InventoryCatalogue, MaterialRequest, MaterialRequestDetail,
                              Plant, PlantRequirementQuantity, RequirementCatalogueItem,
-                             RequirementTicket, User)
+                             RequirementQuantityChange, RequirementTicket, User)
 from app.core.security import require_csrf, require_permission, user_scoped_plant_ids
 from app.inventory import service as inventory
 from app.requirements import quantities
@@ -36,6 +41,9 @@ DB = Annotated[Session, Depends(get_db)]
 Viewer = Annotated[User, Depends(require_permission("requirements.view"))]
 Submitter = Annotated[User, Depends(require_permission("inventory.submit"))]
 Manager = Annotated[User, Depends(require_permission("requirements.manage"))]
+Proposer = Annotated[User, Depends(require_permission("requirements.create"))]
+# O&M Head and Assignee only: Administration manages requirements but does not approve changes.
+Approver = Annotated[User, Depends(require_permission("requirements.approve"))]
 
 StatusGroup = Literal["pending", "approved", "in_progress", "completed", "rejected"]
 STATUS_GROUPS: dict[str, tuple[str, ...]] = {
@@ -100,6 +108,39 @@ def _open_tickets(db: Session, scope: set | None) -> dict[UUID | None, int]:
         .group_by(RequirementTicket.plant_id)).all())
 
 
+def _pending_changes(db: Session, user: User, plant_ids: list) -> dict:
+    """Per plant: {item id: the change waiting for approval}. Empty until migration 075 is run,
+    so the rest of the page keeps working without it."""
+    if not plant_ids:
+        return {}
+    try:
+        rows = db.execute(
+            select(RequirementQuantityChange, User.display_name)
+            .outerjoin(User, User.id == RequirementQuantityChange.requested_by)
+            .where(RequirementQuantityChange.status == "Pending",
+                   RequirementQuantityChange.plant_id.in_(plant_ids))).all()
+    except SQLAlchemyError:
+        db.rollback()
+        return {}
+    out: dict = defaultdict(dict)
+    for change, name in rows:
+        out[change.plant_id][str(change.item_id)] = {
+            "id": str(change.id), "quantity": _number(change.quantity), "make": change.make,
+            "note": change.note, "requestedBy": name, "createdAt": change.created_at,
+            "isMine": change.requested_by == user.id}
+    return out
+
+
+def _pending_change_count(db: Session, scope: set | None) -> int:
+    try:
+        return int(db.scalar(select(func.count(RequirementQuantityChange.id)).where(
+            RequirementQuantityChange.status == "Pending",
+            *_in_scope(RequirementQuantityChange.plant_id, scope))) or 0)
+    except SQLAlchemyError:
+        db.rollback()
+        return 0
+
+
 # ── Reading ─────────────────────────────────────────────────────────────────────────────────
 
 @router.get("/catalogue")
@@ -138,12 +179,15 @@ def read_overview(db: DB, user: Viewer):
             if row.item_id in category_of:
                 open_by_category[category_of[row.item_id]] += row.count
     older = sum(_open_tickets(db, scope).values())
+    changes = _pending_change_count(db, scope)
     return json_response({
         "plants": len(plant_ids),
         "equipment": len({(i.category, i.equipment) for i in items}),
         "subParts": len(items),
-        "pending": unfinished + older,
+        # The sidebar badge counts the same three things (app/notifications/router.py).
+        "pending": unfinished + older + changes,
         "olderTickets": older,
+        "pendingChanges": changes,
         "requests": groups,
         "openByCategory": dict(open_by_category),
         "recordedByCategory": dict(recorded_by_category),
@@ -204,6 +248,7 @@ def read_plants(db: DB, user: Viewer, q: str | None = Query(None, max_length=80)
                 matching[row.plant_id].add(str(row.item_id))
         for pid, count in _open_tickets(db, set(ids)).items():
             pending[pid] += count
+    changes = _pending_changes(db, user, ids) if detail else {}
     rows = []
     for p in page:
         row = {"id": str(p.id), "siteCode": p.site_code, "name": p.plant_name,
@@ -213,6 +258,7 @@ def read_plants(db: DB, user: Viewer, q: str | None = Query(None, max_length=80)
             row["items"] = _items_payload(known[p.id]["items"])
             row["requests"] = {item: dict(counts) for item, counts in by_item[p.id].items()}
             row["unusedBomLines"] = known[p.id]["unusedBomLines"]
+            row["changes"] = changes.get(p.id, {})
         rows.append(row)
     return json_response({"total": total, "offset": offset, "limit": limit, "plants": rows})
 
@@ -239,6 +285,7 @@ def read_plant_items(plant_id: UUID, db: DB, user: Viewer):
         "items": _items_payload(known["items"]),
         "requests": {item: dict(counts) for item, counts in requests.items()},
         "unusedBomLines": known["unusedBomLines"],
+        "changes": _pending_changes(db, user, [plant.id]).get(plant.id, {}),
     })
 
 
@@ -251,44 +298,244 @@ class QuantityIn(BaseModel):
     version: int = Field(default=0, ge=0)
 
 
+def _active_item(db: Session, item_id: UUID) -> RequirementCatalogueItem:
+    item = db.get(RequirementCatalogueItem, item_id)
+    if item is None or not item.is_active:
+        raise HTTPException(404, "Catalogue item not found")
+    return item
+
+
+def _check_whole(item: RequirementCatalogueItem, quantity: Decimal | None) -> None:
+    if quantity is not None and quantities.whole_only(item.unit) and quantity % 1:
+        raise HTTPException(422, "Enter a whole number of items")
+
+
+def _write_quantity(db: Session, actor: User, plant: Plant, item: RequirementCatalogueItem,
+                    row: PlantRequirementQuantity | None, quantity: Decimal | None, make: str | None,
+                    action: str, extra: dict | None = None) -> None:
+    """Write (or with ``quantity`` None remove) a plant's own figure for one item, with its audit
+    entry. The caller commits."""
+    before = {"quantity": _number(row.quantity), "make": row.make} if row else None
+    if quantity is None:
+        if row is not None:
+            db.delete(row)
+    elif row is None:
+        db.add(PlantRequirementQuantity(plant_id=plant.id, item_id=item.id, quantity=quantity,
+                                        make=make, updated_by=actor.id))
+    else:
+        row.quantity, row.make, row.updated_by = quantity, make, actor.id
+        row.row_version += 1
+    db.add(AuditLog(user_id=actor.id, actor_name=actor.display_name, module="Requirements",
+                    action=action, entity_type="plant_requirement_quantity",
+                    entity_id=str(item.id), before_state=before,
+                    after_state=None if quantity is None
+                    else {"quantity": _number(quantity), "make": make},
+                    metadata_json={"site_code": plant.site_code, "equipment": item.equipment,
+                                   "specification": item.specification, **(extra or {})}))
+
+
+def _manual_row(db: Session, plant_id: UUID, item_id: UUID) -> PlantRequirementQuantity | None:
+    return db.scalar(select(PlantRequirementQuantity).where(
+        PlantRequirementQuantity.plant_id == plant_id,
+        PlantRequirementQuantity.item_id == item_id).with_for_update())
+
+
 @router.put("/plants/{plant_id}/items/{item_id}", dependencies=[Depends(require_csrf)])
 def set_quantity(plant_id: UUID, item_id: UUID, data: QuantityIn, db: DB, user: Manager):
     """Record how many of one item a plant has, where its BOM does not say or says it unclearly."""
     plant = _plant_or_404(db, user, plant_id)
-    item = db.get(RequirementCatalogueItem, item_id)
-    if item is None or not item.is_active:
-        raise HTTPException(404, "Catalogue item not found")
-    if data.quantity is not None and quantities.whole_only(item.unit) and data.quantity % 1:
-        raise HTTPException(422, "Enter a whole number of items")
-    row = db.scalar(select(PlantRequirementQuantity).where(
-        PlantRequirementQuantity.plant_id == plant.id,
-        PlantRequirementQuantity.item_id == item.id).with_for_update())
+    item = _active_item(db, item_id)
+    _check_whole(item, data.quantity)
+    row = _manual_row(db, plant.id, item.id)
     if (row.row_version if row else 0) != data.version:
         raise HTTPException(409, "Someone else changed this quantity. Reload the plant and try again.")
-    before = {"quantity": _number(row.quantity), "make": row.make} if row else None
     make = " ".join((data.make or "").split()) or None
-    if data.quantity is None:
-        if row is not None:
-            db.delete(row)
-    elif row is None:
-        db.add(PlantRequirementQuantity(plant_id=plant.id, item_id=item.id, quantity=data.quantity,
-                                        make=make, updated_by=user.id))
-    else:
-        row.quantity, row.make, row.updated_by = data.quantity, make, user.id
-        row.row_version += 1
-    db.add(AuditLog(user_id=user.id, actor_name=user.display_name, module="Requirements",
-                    action="Set plant item quantity", entity_type="plant_requirement_quantity",
-                    entity_id=str(item.id), before_state=before,
-                    after_state=None if data.quantity is None
-                    else {"quantity": _number(data.quantity), "make": make},
-                    metadata_json={"site_code": plant.site_code, "equipment": item.equipment,
-                                   "specification": item.specification}))
+    _write_quantity(db, user, plant, item, row, data.quantity, make, "Set plant item quantity")
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "Someone else changed this quantity. Reload the plant and try again.")
     return read_plant_items(plant_id, db, user)
+
+
+# ── Changes that wait for approval ──────────────────────────────────────────────────────────
+
+class ChangeIn(BaseModel):
+    quantity: Decimal = Field(ge=0, le=Decimal("99999999"), decimal_places=3)
+    make: str | None = Field(default=None, max_length=160)
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class ReviewIn(BaseModel):
+    decision: Literal["approve", "reject"]
+    note: str | None = Field(default=None, max_length=1000)
+
+
+def _change_out(change: RequirementQuantityChange, plant: Plant, item: RequirementCatalogueItem,
+                names: dict, current: dict | None, user: User) -> dict:
+    return {
+        "id": str(change.id), "status": change.status,
+        "plantId": str(plant.id), "siteCode": plant.site_code, "plantName": plant.plant_name,
+        "itemId": str(item.id), "category": item.category, "equipment": item.equipment,
+        "specification": item.specification, "unit": item.unit,
+        "quantity": _number(change.quantity), "make": change.make, "note": change.note,
+        "previous": {"quantity": _number(change.previous_quantity), "make": change.previous_make,
+                     "source": change.previous_source},
+        # What the plant shows now, which may have moved on since the change was proposed.
+        "current": ({"quantity": _number(current["quantity"]), "make": current["make"],
+                     "source": current["source"]} if current else None),
+        "requestedBy": names.get(change.requested_by), "createdAt": change.created_at,
+        "reviewedBy": names.get(change.reviewed_by), "reviewedAt": change.reviewed_at,
+        "reviewNote": change.review_note,
+        "isMine": change.requested_by == user.id,
+    }
+
+
+def _changes_out(db: Session, user: User, changes: list[RequirementQuantityChange]) -> list[dict]:
+    if not changes:
+        return []
+    plants = {p.id: p for p in db.scalars(select(Plant).where(Plant.id.in_({c.plant_id for c in changes})))}
+    items = {i.id: i for i in db.scalars(select(RequirementCatalogueItem).where(
+        RequirementCatalogueItem.id.in_({c.item_id for c in changes})))}
+    people = {c.requested_by for c in changes} | {c.reviewed_by for c in changes}
+    people.discard(None)
+    names = dict(db.execute(select(User.id, User.display_name).where(User.id.in_(people))).all()) if people else {}
+    known = quantities.for_plants(db, quantities.catalogue(db), list(plants))
+    return [_change_out(c, plants[c.plant_id], items[c.item_id], names,
+                        known[c.plant_id]["items"].get(c.item_id), user)
+            for c in changes if c.plant_id in plants and c.item_id in items]
+
+
+@router.post("/plants/{plant_id}/items/{item_id}/changes", status_code=201,
+             dependencies=[Depends(require_csrf)])
+def propose_change(plant_id: UUID, item_id: UUID, data: ChangeIn, db: DB, user: Proposer):
+    """Ask for a plant's number of items (and make) to be changed. Nothing changes until an
+    O&M Head or Assignee approves it."""
+    plant = _plant_or_404(db, user, plant_id)
+    item = _active_item(db, item_id)
+    _check_whole(item, data.quantity)
+    make = " ".join((data.make or "").split()) or None
+    note = (data.note or "").strip() or None
+    current = quantities.for_plants(db, quantities.catalogue(db), [plant.id])[plant.id]["items"].get(item.id)
+    if current and Decimal(str(current["quantity"])) == data.quantity and (current["make"] or None) == make:
+        raise HTTPException(422, "That is already the number recorded for this item.")
+    change = RequirementQuantityChange(
+        plant_id=plant.id, item_id=item.id, quantity=data.quantity, make=make, note=note,
+        status="Pending", requested_by=user.id,
+        previous_quantity=current["quantity"] if current else None,
+        previous_make=current["make"] if current else None,
+        previous_source=current["source"] if current else None)
+    db.add(change)
+    db.add(AuditLog(user_id=user.id, actor_name=user.display_name, module="Requirements",
+                    action="Proposed plant item quantity", entity_type="requirement_quantity_change",
+                    entity_id=str(item.id),
+                    before_state={"quantity": _number(current["quantity"]), "make": current["make"]} if current else None,
+                    after_state={"quantity": _number(data.quantity), "make": make},
+                    metadata_json={"site_code": plant.site_code, "equipment": item.equipment,
+                                   "specification": item.specification, "note": note}))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "A change to this item is already waiting for approval.")
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(503, "Changes waiting for approval are not available yet: run migration 075.")
+    db.refresh(change)
+    return json_response({"change": _changes_out(db, user, [change])[0]}, status_code=201)
+
+
+@router.get("/changes")
+def read_changes(db: DB, user: Viewer,
+                 status: Literal["Pending", "Approved", "Rejected", "Withdrawn", "all"] = "Pending",
+                 plant_id: UUID | None = None,
+                 offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=50)):
+    """Proposed changes, newest first: by default the ones waiting for approval."""
+    filters = _in_scope(RequirementQuantityChange.plant_id, user_scoped_plant_ids(db, user))
+    if status != "all":
+        filters.append(RequirementQuantityChange.status == status)
+    if plant_id:
+        filters.append(RequirementQuantityChange.plant_id == plant_id)
+    try:
+        total = int(db.scalar(select(func.count(RequirementQuantityChange.id)).where(*filters)) or 0)
+        rows = list(db.scalars(select(RequirementQuantityChange).where(*filters)
+                               .order_by(RequirementQuantityChange.created_at.desc(),
+                                         RequirementQuantityChange.id)
+                               .offset(offset).limit(limit)))
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(503, "Changes waiting for approval are not available yet: run migration 075.")
+    return json_response({"total": total, "offset": offset, "limit": limit,
+                          "changes": _changes_out(db, user, rows)})
+
+
+def _change_or_404(db: Session, user: User, change_id: UUID) -> RequirementQuantityChange:
+    change = db.get(RequirementQuantityChange, change_id)
+    scope = user_scoped_plant_ids(db, user)
+    if change is None or (scope is not None and change.plant_id not in scope):
+        raise HTTPException(404, "Change not found")
+    return change
+
+
+def _close_change(db: Session, change: RequirementQuantityChange, status: str, user: User,
+                  note: str | None) -> None:
+    """Move a waiting change on. Only one person can do it: a second answer finds it closed."""
+    done = db.execute(update(RequirementQuantityChange)
+                      .where(RequirementQuantityChange.id == change.id,
+                             RequirementQuantityChange.status == "Pending")
+                      .values(status=status, reviewed_by=user.id, review_note=note,
+                              reviewed_at=datetime.now(timezone.utc), updated_at=func.now())
+                      .execution_options(synchronize_session=False))
+    if done.rowcount != 1:
+        db.rollback()
+        raise HTTPException(409, "This change has already been dealt with. Reload to see its status.")
+
+
+@router.patch("/changes/{change_id}/review", dependencies=[Depends(require_csrf)])
+def review_change(change_id: UUID, data: ReviewIn, db: DB, user: Approver):
+    """Approve (the figure is written) or reject a proposed change."""
+    change = _change_or_404(db, user, change_id)
+    if change.status != "Pending":
+        raise HTTPException(409, "This change has already been dealt with. Reload to see its status.")
+    if change.requested_by == user.id:
+        raise HTTPException(403, "A change cannot be approved or rejected by the person who proposed it.")
+    note = (data.note or "").strip() or None
+    if data.decision == "reject" and not note:
+        raise HTTPException(422, "Give a reason for rejecting the change.")
+    plant = _plant_or_404(db, user, change.plant_id)
+    item = _active_item(db, change.item_id)
+    _close_change(db, change, "Approved" if data.decision == "approve" else "Rejected", user, note)
+    if data.decision == "approve":
+        _write_quantity(db, user, plant, item, _manual_row(db, plant.id, item.id), change.quantity,
+                        change.make, "Approved plant item quantity change",
+                        {"change_id": str(change.id), "proposed_by": str(change.requested_by)})
+    else:
+        db.add(AuditLog(user_id=user.id, actor_name=user.display_name, module="Requirements",
+                        action="Rejected plant item quantity change",
+                        entity_type="requirement_quantity_change", entity_id=str(change.id),
+                        before_state=None, after_state={"status": "Rejected", "note": note},
+                        metadata_json={"site_code": plant.site_code, "equipment": item.equipment,
+                                       "specification": item.specification}))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Someone else changed this quantity. Reload and try again.")
+    db.refresh(change)
+    return json_response({"change": _changes_out(db, user, [change])[0]})
+
+
+@router.patch("/changes/{change_id}/withdraw", dependencies=[Depends(require_csrf)])
+def withdraw_change(change_id: UUID, db: DB, user: Proposer):
+    """The person who proposed a change takes it back before it is reviewed."""
+    change = _change_or_404(db, user, change_id)
+    if change.requested_by != user.id:
+        raise HTTPException(403, "Only the person who proposed a change can withdraw it.")
+    _close_change(db, change, "Withdrawn", user, None)
+    db.commit()
+    db.refresh(change)
+    return json_response({"change": _changes_out(db, user, [change])[0]})
 
 
 # ── Raising and listing requirements ────────────────────────────────────────────────────────

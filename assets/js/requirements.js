@@ -17,6 +17,10 @@
  *
  * A requirement raised here is an ordinary material request: it is approved, rejected or
  * cancelled through /api/inventory/requests, the same maker-checker flow as before.
+ *
+ * A plant's number of items comes from its BOM (Plants > plant > Info > BOM), its PM units, or a
+ * figure entered here. Managers change a figure directly. A Site Engineer proposes a change
+ * instead; it applies only once an O&M Head or Assignee approves it (/api/requirements/changes).
  */
 (function (global) {
   "use strict";
@@ -73,6 +77,7 @@
     mode: "catalogue",              // catalogue | requests
     singlePlantId: "",
     req: { group: "", rows: [], total: 0, loading: false, loaded: false, error: "", token: 0, plantId: "" },
+    changes: { status: "Pending", rows: [], total: 0, loading: false, loaded: false, error: "", token: 0 },
     view: null,                     // the open equipment: {plantId, category, equipment}
     raise: null, edit: null, notice: "", noticeTone: "ok",
     legacyRows: [], legacyTotal: 0, legacyOffset: 0, legacyLimit: 50,
@@ -92,6 +97,13 @@
   function canManage() { return can("requirements.manage"); }
   function canRaise() { return can("inventory.submit"); }
   function canReview() { return can("inventory.approve"); }
+  /** O&M Head and Assignee: approve a Site Engineer's change to a number of items. */
+  function canApprove() { return can("requirements.approve"); }
+  /** Those who cannot change a figure directly may propose one. */
+  function canPropose() { return can("requirements.create") && !canManage(); }
+  function canOpenBom() {
+    return canManage() && !!(global.Solar91PortalNav && global.Solar91PortalNav.openPlantDetail);
+  }
   /** Portfolio matrix for those who manage requirements; their own plant for everyone else. */
   function singleMode() { return !canManage(); }
   function number(value) {
@@ -237,7 +249,8 @@
       state.plantsLoading = false;
       state.plants.forEach(function (p) {
         state.detail[p.id] = { loading: false, error: "", data: {
-          items: p.items || {}, requests: p.requests || {}, unusedBomLines: p.unusedBomLines || 0 } };
+          items: p.items || {}, requests: p.requests || {}, unusedBomLines: p.unusedBomLines || 0,
+          changes: p.changes || {} } };
       });
       render();
     }).catch(function (error) {
@@ -294,6 +307,37 @@
     });
   }
 
+  var CHANGE_STATUSES = [["Pending", "Awaiting approval"], ["Approved", "Approved"], ["Rejected", "Rejected"],
+    ["Withdrawn", "Withdrawn"], ["all", "All"]];
+
+  /** Changes to a plant's number of items, by default those waiting for approval. */
+  function loadChanges(append) {
+    var c = state.changes;
+    var token = ++c.token;
+    var params = new URLSearchParams();
+    params.set("status", c.status);
+    params.set("offset", String(append ? c.rows.length : 0));
+    params.set("limit", String(REQUEST_PAGE));
+    var plant = state.req.plantId || (singleMode() ? state.singlePlantId : "");
+    if (plant) params.set("plant_id", plant);
+    c.loading = true;
+    c.error = "";
+    render();
+    return api.request("/api/requirements/changes?" + params.toString()).then(function (body) {
+      if (token !== c.token) return;
+      c.rows = (append ? c.rows : []).concat(body.changes || []);
+      c.total = Number(body.total) || 0;
+      c.loading = false;
+      c.loaded = true;
+      render();
+    }).catch(function (error) {
+      if (token !== c.token) return;
+      c.loading = false;
+      c.error = message(error, "Changes could not be loaded.");
+      render();
+    });
+  }
+
   function legacyQuery() {
     var params = new URLSearchParams();
     params.set("offset", String(state.legacyOffset));
@@ -343,6 +387,7 @@
     if (!singleMode()) loadPlants();
     else if (plantId) loadDetail(plantId, true);
     if (state.req.loaded || state.mode === "requests") loadRequests(false);
+    if (state.changes.loaded || state.mode === "requests") loadChanges(false);
     refreshSidebar();
   }
 
@@ -392,15 +437,44 @@
 
   // ── Rendering: one sub-part (plant cards and the equipment drawer) ───────────────────────
 
+  var ICON_PENCIL = '<path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m14 6 4 4"/>';
+
+  /** A change to this figure that waits for approval, with what the reader may do about it. */
+  function changeNote(change, item, plantId) {
+    if (!change) return "";
+    var actions = "";
+    if (canApprove() && !change.isMine) {
+      actions = '<button type="button" class="ep-rq-btn ep-rq-btn--primary" data-rq-act="change-review" data-rq-review="approve" data-rq-id="' +
+        esc(change.id) + '" data-rq-plant="' + esc(plantId) + '">Approve</button>' +
+        '<button type="button" class="ep-rq-btn ep-rq-btn--danger" data-rq-act="change-review" data-rq-review="reject" data-rq-id="' +
+        esc(change.id) + '" data-rq-plant="' + esc(plantId) + '">Reject</button>';
+    } else if (change.isMine) {
+      actions = '<button type="button" class="ep-rq-btn ep-rq-btn--ghost" data-rq-act="change-withdraw" data-rq-id="' +
+        esc(change.id) + '" data-rq-plant="' + esc(plantId) + '">Withdraw</button>';
+    }
+    return '<div class="ep-rq-change" role="note"><span>Change awaiting approval: <b>' + esc(number(change.quantity)) +
+      (item.unit ? " " + esc(item.unit) : "") + "</b>" + (change.make ? " · " + esc(change.make) : "") +
+      (change.requestedBy ? " <small>by " + esc(change.requestedBy) + "</small>" : "") + "</span>" +
+      (change.note ? "<span>" + esc(change.note) + "</span>" : "") +
+      (actions ? '<div class="ep-rq-change__actions">' + actions + "</div>" : "") + "</div>";
+  }
+
   function specRow(plantId, item, data) {
     var known = data.items[item.id];
+    var change = data.changes && data.changes[item.id];
     var editing = state.edit && state.edit.plantId === plantId && state.edit.itemId === item.id;
     var make = makeText(item, known);
-    var qty = editing ? editForm(item, known) : quantityCell(item, known) +
-      (canManage() ? '<button type="button" class="ep-rq-icon-btn" data-rq-act="edit-qty" data-rq-plant="' +
+    var pencil = "";
+    if (canManage()) {
+      pencil = '<button type="button" class="ep-rq-icon-btn" data-rq-act="edit-qty" data-rq-plant="' +
         esc(plantId) + '" data-rq-item="' + esc(item.id) + '" aria-label="Edit number of items for ' +
-        esc(item.specification) + '" title="Edit number of items">' +
-        icon('<path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m14 6 4 4"/>') + "</button>" : "");
+        esc(item.specification) + '" title="Edit number of items">' + icon(ICON_PENCIL) + "</button>";
+    } else if (canPropose() && !change) {
+      pencil = '<button type="button" class="ep-rq-icon-btn" data-rq-act="propose-qty" data-rq-plant="' +
+        esc(plantId) + '" data-rq-item="' + esc(item.id) + '" aria-label="Propose a change to the number of items for ' +
+        esc(item.specification) + '" title="Propose a change (needs approval)">' + icon(ICON_PENCIL) + "</button>";
+    }
+    var qty = editing ? editForm(item, known) : quantityCell(item, known) + pencil + changeNote(change, item, plantId);
     return '<div class="ep-rq-spec" role="row">' +
       '<div class="ep-rq-spec__name" role="cell"><span class="ep-rq-spec__label">Sub Part / Specification</span>' +
         "<strong>" + esc(item.specification) + "</strong></div>" +
@@ -421,18 +495,21 @@
 
   function editForm(item, known) {
     var step = item.wholeOnly ? "1" : "0.001";
+    var propose = state.edit.mode === "propose";
     return '<form class="ep-rq-edit" data-rq-form="qty">' +
+      (propose ? '<p class="ep-rq-note">Your change is sent to an O&amp;M Head or Assignee. The number changes only when they approve it.</p>' : "") +
       '<label><span>Number</span><input name="quantity" type="number" min="0" step="' + step + '" inputmode="decimal" value="' +
-        esc(known && known.source === "manual" ? known.quantity : "") + '" placeholder="' +
+        esc(propose ? (known ? known.quantity : "") : (known && known.source === "manual" ? known.quantity : "")) + '" placeholder="' +
         esc(known ? known.quantity : "") + '" required></label>' +
       '<label><span>Make installed</span><input name="make" maxlength="160" value="' +
         esc(known && known.make ? known.make : "") + '"></label>' +
+      (propose ? '<label class="ep-rq-edit__wide"><span>Reason (optional)</span><input name="note" maxlength="1000" placeholder="e.g. counted on site, 4 replaced"></label>' : "") +
       (state.edit.error ? '<p class="ep-rq-form-error" role="alert">' + esc(state.edit.error) + "</p>" : "") +
       '<div class="ep-rq-edit__actions">' +
         '<button type="submit" class="ep-rq-btn ep-rq-btn--primary"' + (state.edit.saving ? " disabled" : "") + ">" +
-          (state.edit.saving ? "Saving…" : "Save") + "</button>" +
+          (state.edit.saving ? (propose ? "Sending…" : "Saving…") : (propose ? "Send for approval" : "Save")) + "</button>" +
         '<button type="button" class="ep-rq-btn ep-rq-btn--ghost" data-rq-act="cancel-edit">Cancel</button>' +
-        (known && known.source === "manual" ? '<button type="button" class="ep-rq-btn ep-rq-btn--ghost" data-rq-act="clear-qty">Use BOM figure</button>' : "") +
+        (!propose && known && known.source === "manual" ? '<button type="button" class="ep-rq-btn ep-rq-btn--ghost" data-rq-act="clear-qty">Use BOM figure</button>' : "") +
       "</div></form>";
   }
 
@@ -440,7 +517,8 @@
     if (!data.unusedBomLines) return "";
     return '<p class="ep-rq-note">' + esc(data.unusedBomLines) + " BOM " + (data.unusedBomLines === 1 ? "line" : "lines") +
       " at this plant could not be matched to one catalogue item, so " + (data.unusedBomLines === 1 ? "it gives" : "they give") +
-      " no quantity here." + (canManage() ? " Use the pencil beside an item to enter its number." : "") + "</p>";
+      " no quantity here." + (canManage() ? " Use the pencil beside an item to enter its number." :
+        canPropose() ? " Use the pencil beside an item to propose its number for approval." : "") + "</p>";
   }
 
   // ── Rendering: header ────────────────────────────────────────────────────────────────────
@@ -461,6 +539,13 @@
       '<div class="ep-rq-hero__actions">' + tabs + raise + "</div></header>";
   }
 
+  function pendingNote(o) {
+    var parts = [];
+    if (o.olderTickets) parts.push(o.olderTickets + " older " + (o.olderTickets === 1 ? "ticket" : "tickets"));
+    if (o.pendingChanges) parts.push(o.pendingChanges + " number " + (o.pendingChanges === 1 ? "change" : "changes"));
+    return parts.length ? "<em>incl. " + esc(parts.join(", ")) + "</em>" : "";
+  }
+
   function kpis() {
     var o = state.overview;
     function value(v) { return o ? esc(number(v)) : '<span class="ep-rq-kpi__wait">…</span>'; }
@@ -476,7 +561,7 @@
         ' class="ep-rq-kpi ep-rq-kpi--' + c[0] + '">' +
         '<span class="ep-rq-kpi__icon">' + icon(c[3]) + "</span>" +
         '<span class="ep-rq-kpi__text"><small>' + esc(c[1]) + "</small><b>" + value(c[2] || 0) + "</b>" +
-        (c[4] && o && o.olderTickets ? "<em>incl. " + esc(o.olderTickets) + " older " + (o.olderTickets === 1 ? "ticket" : "tickets") + "</em>" : "") +
+        (c[4] && o ? pendingNote(o) : "") +
         "</span></" + tag + ">";
     }).join("") + "</div>";
   }
@@ -647,6 +732,8 @@
         return '<li><button type="button" data-rq-act="show-requests" data-rq-group="' + g[0] + '">' +
           '<i class="ep-rq-status-dot ep-rq-status--' + g[0] + '"></i><span>' + esc(g[1]) + "</span><b>" + esc(r[g[0]] || 0) + "</b></button></li>";
       }).join("") +
+      '<li><button type="button" data-rq-act="show-changes"><i class="ep-rq-status-dot ep-rq-status--pending"></i>' +
+        "<span>Number changes awaiting approval</span><b>" + esc(o.pendingChanges || 0) + "</b></button></li>" +
       (o.olderTickets ? '<li class="ep-rq-stats__note"><span>Older requirement tickets, open</span><b>' + esc(o.olderTickets) + "</b></li>" : "") +
       "</ul></section>";
     var plants = '<section class="ep-rq-panel"><h2>Plant Coverage</h2><ul class="ep-rq-stats">' +
@@ -660,12 +747,15 @@
 
   function matrixView() {
     var searching = searchActive() && state.matrixCategory === "";
-    return toolbar() +
+    return toolbar() + '<div class="ep-rq-split">' +
       '<section class="ep-rq-card ep-rq-matrix"><header class="ep-rq-card__head"><div><h2>All Plants</h2>' +
         "<p>" + (searching ? "Equipment matching your search, across every category." :
           "Number of items each plant holds. Open a cell to see every sub-part, make and number.") + "</p></div>" +
         (state.plantsLoading && state.plants.length ? '<span class="ep-rq-muted" role="status">Updating…</span>' : "") +
-      "</header>" + categoryChips(true) + matrix() + "</section>" + insights();
+      "</header>" + categoryChips(true) + matrix() +
+      '<p class="ep-rq-sourcenote">Numbers are read from each plant\'s BOM (Plants › plant › Info › BOM) and PM units, ' +
+        "unless one was entered here. A change to a BOM shows here on the next refresh.</p>" +
+      "</section>" + insights() + "</div>";
   }
 
   // ── Rendering: one equipment at one plant ────────────────────────────────────────────────
@@ -684,7 +774,9 @@
     return '<div class="ep-issues__overlay ep-rq-overlay"><button type="button" class="ep-issues__backdrop" data-rq-act="close-view" aria-label="Close"></button>' +
       '<aside class="ep-issues__drawer ep-rq-drawer ep-rq-drawer--wide ep-rq-tone--' + esc(toneOf(v.category)) + '" role="dialog" aria-modal="true" aria-labelledby="rq-view-title">' +
       '<header class="ep-issues__drawer-head ep-rq-drawer__head"><div><p>' + esc(v.category) + '</p><h2 id="rq-view-title">' + esc(v.equipment) + "</h2>" +
-        '<span class="ep-rq-drawer__plant">' + esc(plantName(plant)) + " · " + esc(plantCode(plant)) + "</span></div>" +
+        '<span class="ep-rq-drawer__plant">' + esc(plantName(plant)) + " · " + esc(plantCode(plant)) + "</span>" +
+        (canOpenBom() ? '<button type="button" class="ep-rq-bomlink" data-rq-act="open-bom" data-rq-plant="' + esc(v.plantId) +
+          '">Open this plant\'s BOM ›</button>' : "") + "</div>" +
       '<button type="button" class="ep-issues__drawer-x" data-rq-act="close-view" aria-label="Close">×</button></header>' +
       '<div class="ep-issues__drawer-content ep-rq-tree">' + body + "</div></aside></div>";
   }
@@ -715,6 +807,59 @@
         : '<footer class="ep-rq-pager"><span>' + esc(state.req.total) + " " + (state.req.total === 1 ? "request" : "requests") + "</span></footer>");
     return '<section class="ep-rq-card ep-rq-reqsec" aria-labelledby="rq-requests-title"><header class="ep-rq-card__head"><h2 id="rq-requests-title">' +
       esc(title) + "</h2>" + chips + "</header>" + plantFilter + body + "</section>";
+  }
+
+  function changeSection() {
+    var c = state.changes;
+    var chips = '<div class="ep-rq-chips" role="group" aria-label="Change status">' + CHANGE_STATUSES.map(function (st) {
+      return '<button type="button" data-rq-act="change-status" data-rq-status="' + st[0] + '" aria-pressed="' + (c.status === st[0]) + '">' +
+        esc(st[1]) + "</button>";
+    }).join("") + "</div>";
+    var body;
+    if (c.error) body = problem(c.error, "changes");
+    else if (c.loading && !c.rows.length) body = skeleton(2);
+    else if (!c.rows.length) body = '<p class="ep-rq-empty">' + (c.status === "Pending" ? "No changes are waiting for approval." : "No changes match.") + "</p>";
+    else body = '<div class="ep-rq-changes">' + c.rows.map(changeCard).join("") + "</div>" +
+      (c.rows.length < c.total ? '<footer class="ep-rq-pager"><span>' + esc(c.rows.length) + " of " + esc(c.total) + "</span><div>" +
+        '<button type="button" class="ep-rq-btn ep-rq-btn--ghost" data-rq-act="change-more"' + (c.loading ? " disabled" : "") + ">" +
+        (c.loading ? "Loading…" : "Load more") + "</button></div></footer>" : "");
+    return '<section class="ep-rq-card ep-rq-reqsec" aria-labelledby="rq-changes-title"><header class="ep-rq-card__head"><div>' +
+      '<h2 id="rq-changes-title">Changes to number of items</h2><p>' +
+      (canApprove() ? "Site Engineers' changes wait here for an O&amp;M Head or Assignee." :
+        "Your changes apply once an O&amp;M Head or Assignee approves them.") + "</p></div>" + chips + "</header>" + body + "</section>";
+  }
+
+  function changeCard(row) {
+    var unit = row.unit ? " " + row.unit : "";
+    var before = row.previous && row.previous.quantity != null ? number(row.previous.quantity) + unit : "Not recorded";
+    var now = row.current && row.current.quantity != null ? number(row.current.quantity) + unit : "Not recorded";
+    var moved = row.status === "Pending" && now !== before;
+    var actions = "";
+    if (row.status === "Pending" && canApprove() && !row.isMine) {
+      actions = '<button type="button" class="ep-rq-btn ep-rq-btn--primary" data-rq-act="change-review" data-rq-review="approve" data-rq-id="' +
+        esc(row.id) + '" data-rq-plant="' + esc(row.plantId) + '">Approve</button>' +
+        '<button type="button" class="ep-rq-btn ep-rq-btn--danger" data-rq-act="change-review" data-rq-review="reject" data-rq-id="' +
+        esc(row.id) + '" data-rq-plant="' + esc(row.plantId) + '">Reject</button>';
+    } else if (row.status === "Pending" && row.isMine) {
+      actions = '<button type="button" class="ep-rq-btn ep-rq-btn--ghost" data-rq-act="change-withdraw" data-rq-id="' +
+        esc(row.id) + '" data-rq-plant="' + esc(row.plantId) + '">Withdraw</button>';
+    }
+    var tone = { Pending: "pending", Approved: "completed", Rejected: "rejected", Withdrawn: "neutral" }[row.status] || "neutral";
+    return '<article class="ep-rq-chg ep-rq-tone--' + esc(toneOf(row.category)) + '">' +
+      '<div><p class="ep-rq-req__no">' + esc(row.siteCode) + " · " + esc(row.category) + "</p>" +
+        "<h3>" + esc(row.equipment) + " — " + esc(row.specification) + "</h3>" +
+        '<p class="ep-rq-chg__fig"><s title="Number when the change was proposed">' + esc(before) + "</s> → <b>" +
+          esc(number(row.quantity) + unit) + "</b>" + (row.make ? " · " + esc(row.make) : "") + "</p>" +
+        (moved ? '<p class="ep-rq-muted">The plant now shows ' + esc(now) + ".</p>" : "") +
+        (row.note ? '<p class="ep-rq-req__remark">' + esc(row.note) + "</p>" : "") +
+        (row.reviewNote ? '<p class="ep-rq-req__remark">Review note: ' + esc(row.reviewNote) + "</p>" : "") +
+      "</div>" +
+      '<div class="ep-rq-chg__side"><span class="ep-rq-status ep-rq-status--' + tone + '"><i aria-hidden="true"></i>' +
+        esc(row.status === "Pending" ? "Awaiting approval" : row.status) + "</span>" +
+        "<small>Proposed by " + esc(row.requestedBy || "—") + " on " + esc(String(row.createdAt || "").slice(0, 10)) + "</small>" +
+        (row.reviewedBy && row.status !== "Pending" ? "<small>" + esc(row.status === "Withdrawn" ? "Withdrawn" : "Reviewed by " + row.reviewedBy) + "</small>" : "") +
+        (actions ? '<div class="ep-rq-req__actions">' + actions + "</div>" : "") +
+      "</div></article>";
   }
 
   function requestCard(row) {
@@ -864,14 +1009,16 @@
         return '<button type="button" class="ep-rq-tone--' + esc(toneOf(cat.name)) + '" data-rq-act="single-category" data-rq-cat="' + esc(cat.name) +
           '" aria-pressed="' + (f.category === cat.name) + '"><i class="ep-rq-dot"></i>' + esc(cat.name) + "</button>";
       }).join("") + "</div>";
-    var open = state.overview ? state.overview.pending : null;
+    var open = state.overview ? state.overview.pending - (state.overview.pendingChanges || 0) : null;
+    var changes = state.overview ? state.overview.pendingChanges || 0 : 0;
     return '<section class="ep-rq-mine">' +
       '<div class="ep-rq-plantcard"><span class="ep-rq-hero__icon">' +
         icon('<path d="M3 21h18M5 21V10l7-5 7 5v11"/><path d="M9 21v-5h6v5"/>') + "</span>" +
         '<div><p class="ep-rq-kicker">Your plant</p><h2>' + esc(plantName(plant) || "Loading…") + "</h2>" +
         '<p class="ep-rq-code">' + esc(plantCode(plant)) + "</p></div>" +
         '<dl><div><dt>Items with quantity</dt><dd>' + esc(data ? recorded : "…") + "</dd></div>" +
-        "<div><dt>Open requests</dt><dd>" + esc(open == null ? "…" : open) + "</dd></div></dl>" +
+        "<div><dt>Open requests</dt><dd>" + esc(open == null ? "…" : open) + "</dd></div>" +
+        (changes ? '<div><dt>Changes awaiting approval</dt><dd>' + esc(changes) + "</dd></div>" : "") + "</dl>" +
       "</div>" + picker +
       '<label class="ep-rq-field ep-rq-field--wide"><span>Find an item</span><input type="search" data-rq-field="specQ" value="' +
         esc(f.specQ) + '" placeholder="Specification, e.g. 545 Wp or 4 sqmm" autocomplete="off"></label>' +
@@ -1097,7 +1244,7 @@
     var notice = state.notice ? '<p class="ep-rq-notice ep-rq-notice--' + state.noticeTone + '" role="status">' + esc(state.notice) +
       ' <button type="button" data-rq-act="dismiss" aria-label="Dismiss">×</button></p>' : "";
     var body;
-    if (state.mode === "requests") body = requestList(singleMode() ? "My plant's requests" : "Requests and history");
+    if (state.mode === "requests") body = changeSection() + requestList(singleMode() ? "My plant's requests" : "Requests and history");
     else body = singleMode() ? singleView() : matrixView();
     host.innerHTML = '<section class="ep-rq' + (singleMode() ? " ep-rq--single" : "") + '">' + hero() + notice +
       (singleMode() ? "" : kpis()) + body + legacyTable() + equipmentDrawer() + raiseForm() + "</section>";
@@ -1118,9 +1265,83 @@
 
   // ── Actions ──────────────────────────────────────────────────────────────────────────────
 
+  function proposeQuantity(form) {
+    var e = state.edit;
+    var item = state.itemById[e.itemId];
+    var text = String(form.elements.quantity.value || "").trim();
+    var qty = Number(text);
+    if (text === "" || !(qty >= 0)) { e.error = "Enter a number of zero or more."; render(); return; }
+    if (item.wholeOnly && qty % 1) { e.error = "Enter a whole number of items."; render(); return; }
+    e.saving = true;
+    e.error = "";
+    render();
+    api.request("/api/requirements/plants/" + encodeURIComponent(e.plantId) + "/items/" + encodeURIComponent(e.itemId) + "/changes", {
+      method: "POST", body: { quantity: text, make: String(form.elements.make.value || "").trim() || null,
+                              note: String(form.elements.note.value || "").trim() || null }
+    }).then(function () {
+      state.edit = null;
+      state.notice = "Change sent for approval: " + item.specification + ". The number changes once an O&M Head or Assignee approves it.";
+      state.noticeTone = "ok";
+      refreshAfterChange(e.plantId);
+      render();
+    }).catch(function (error) {
+      e.saving = false;
+      e.error = message(error, "The change could not be sent.");
+      if (error && error.status === 409) loadDetail(e.plantId, true);
+      render();
+    });
+  }
+
+  function reviewChange(id, decision, plantId) {
+    var note = null;
+    if (decision === "reject") {
+      note = global.prompt("Reason for rejecting this change");
+      if (!note || !note.trim()) return;
+    }
+    api.request("/api/requirements/changes/" + encodeURIComponent(id) + "/review", {
+      method: "PATCH", body: { decision: decision, note: note }
+    }).then(function () {
+      state.notice = decision === "approve" ? "Change approved. The new number is now recorded." : "Change rejected.";
+      state.noticeTone = "ok";
+      refreshAfterChange(plantId);
+      if (plantId && state.view && state.view.plantId === plantId) loadDetail(plantId, true);
+    }).catch(function (error) {
+      state.notice = message(error, "The change could not be reviewed.");
+      state.noticeTone = "error";
+      if (error && error.status === 409) refreshAfterChange(plantId);
+      render();
+    });
+  }
+
+  function withdrawChange(id, plantId) {
+    if (!global.confirm("Withdraw this change? It will not be reviewed.")) return;
+    api.request("/api/requirements/changes/" + encodeURIComponent(id) + "/withdraw", { method: "PATCH", body: {} }).then(function () {
+      state.notice = "Change withdrawn.";
+      state.noticeTone = "ok";
+      refreshAfterChange(plantId);
+    }).catch(function (error) {
+      state.notice = message(error, "The change could not be withdrawn.");
+      state.noticeTone = "error";
+      render();
+    });
+  }
+
+  function openBom(plantId) {
+    var record = plantRecord(plantId);
+    var nav = global.Solar91PortalNav;
+    state.view = null;
+    state.edit = null;
+    if (!record || !nav || !nav.openPlantDetail || !nav.openPlantDetail(record.siteCode, "bom")) {
+      state.notice = "This plant's BOM could not be opened from here. Open it from Plants in the sidebar.";
+      state.noticeTone = "error";
+    }
+    render();
+  }
+
   function saveQuantity(form, clear) {
     var e = state.edit;
     if (!e || e.saving) return;
+    if (e.mode === "propose") { if (!clear) proposeQuantity(form); return; }
     var data = plantData(e.plantId);
     var known = data && data.items[e.itemId];
     var item = state.itemById[e.itemId];
@@ -1256,6 +1477,7 @@
       if (act === "mode") {
         state.mode = button.getAttribute("data-rq-mode");
         if (state.mode === "requests" && !state.req.loaded) loadRequests(false);
+        if (state.mode === "requests" && !state.changes.loaded) loadChanges(false);
         render();
       } else if (act === "raise") {
         openRaise();
@@ -1279,8 +1501,9 @@
         if (state.raise && state.raise.submitting) return;
         state.raise = null;
         render();
-      } else if (act === "edit-qty") {
-        state.edit = { plantId: plantId, itemId: button.getAttribute("data-rq-item"), error: "", saving: false };
+      } else if (act === "edit-qty" || act === "propose-qty") {
+        state.edit = { plantId: plantId, itemId: button.getAttribute("data-rq-item"), error: "", saving: false,
+                       mode: act === "propose-qty" ? "propose" : "set" };
         render();
         var input = host.querySelector('.ep-rq-edit input[name="quantity"]');
         if (input) input.focus();
@@ -1301,17 +1524,37 @@
         state.req.plantId = plantId;
         state.req.group = "";
         loadRequests(false);
+        loadChanges(false);
       } else if (act === "show-requests") {
         state.mode = "requests";
         state.req.group = button.getAttribute("data-rq-group") || "";
         state.req.plantId = "";
         loadRequests(false);
+        if (!state.changes.loaded) loadChanges(false);
+      } else if (act === "show-changes") {
+        state.mode = "requests";
+        state.req.plantId = "";
+        state.changes.status = "Pending";
+        loadChanges(false);
+        if (!state.req.loaded) loadRequests(false);
+      } else if (act === "change-status") {
+        state.changes.status = button.getAttribute("data-rq-status") || "Pending";
+        loadChanges(false);
+      } else if (act === "change-more") {
+        loadChanges(true);
+      } else if (act === "change-review") {
+        reviewChange(button.getAttribute("data-rq-id"), button.getAttribute("data-rq-review"), plantId);
+      } else if (act === "change-withdraw") {
+        withdrawChange(button.getAttribute("data-rq-id"), plantId);
+      } else if (act === "open-bom") {
+        openBom(plantId);
       } else if (act === "req-group") {
         state.req.group = button.getAttribute("data-rq-group") || "";
         loadRequests(false);
       } else if (act === "req-plant-clear") {
         state.req.plantId = "";
         loadRequests(false);
+        loadChanges(false);
       } else if (act === "req-more") {
         loadRequests(true);
       } else if (act === "review") {
@@ -1338,6 +1581,7 @@
         else if (what === "overview") loadOverview();
         else if (what === "plants") loadPlants();
         else if (what === "requests") loadRequests(false);
+        else if (what === "changes") loadChanges(false);
         else if (what.indexOf("detail:") === 0) loadDetail(what.slice(7), true);
       }
     });
@@ -1375,6 +1619,7 @@
         state.edit = null;
         loadDetail(target.value, false);
         if (state.req.loaded) loadRequests(false);
+        if (state.changes.loaded) loadChanges(false);
         render();
         return;
       }
@@ -1411,6 +1656,7 @@
       loadPlants();
     }
     if (state.req.loaded) loadRequests(false);
+    if (state.changes.loaded) loadChanges(false);
   }
 
   global.Solar91PortalRequirements = { show: show };

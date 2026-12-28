@@ -1414,6 +1414,26 @@
     });
   }
 
+  /** Open one plant's Info section (e.g. its BOM), as the sidebar's own link does. */
+  function openPlantDetail(siteCode, section) {
+    if (!siteCode || !DETAIL_SECTIONS.some(function (item) { return item.id === section; })) return false;
+    if (!allPlants.some(function (p) { return p.siteCode === siteCode; })) return false;
+    navState.selectedRange = null;
+    navState.selectedPlant = siteCode;
+    navState.expandedPlants[siteCode] = true;
+    navState.selectedSubPage = normalizePlantPage("details");
+    navState.selectedDetailSection = section;
+    navState.detailsOpen.plant[siteCode] = true;
+    navState.activeView = "plant-sub";
+    navState.selectedViewPage = null;
+    writeNavigationHistory(false);
+    setGroupExpanded("plants", true);
+    renderPlantList(document.querySelector("[data-plant-search]")?.value || "");
+    updateContentArea();
+    updateHighlights();
+    return true;
+  }
+
   function activate(tabId) {
     if (tabId === "overview") {
       activateOverview();
@@ -1431,6 +1451,7 @@
     selectPlant: selectPlant,
     selectView: selectView,
     selectPlantPage: selectPlantPage,
+    openPlantDetail: openPlantDetail,
     openPMCalendar: openPMCalendar,
     closePMCalendar: closePMCalendar,
     setPMPlantView: setPMPlantView,

@@ -62,6 +62,8 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "tasks.manage", "washing.manage", "services.manage", "documents.view", "users.manage", "audit.view",
         "plants.assign", "reports.view", "performance.view", "services.view", "requirements.view", "requirements.create",
         "requirements.manage", "relocation_requests.manage",
+        # Approves a Site Engineer's change to a plant's number of items (migration 075).
+        "requirements.approve",
         # Inventory: browse any location, submit operations, and approve other people's.
         "inventory.view", "inventory.submit", "inventory.approve", "inventory.catalogue.manage",
     },
@@ -70,7 +72,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "plants.view", "issues.view", "issues.create", "issues.progress", "issues.resolve",
         "tasks.view", "tasks.create", "tasks.execute", "washing.log", "handover.execute", "documents.view",
         "services.view", "requirements.view", "requirements.create", "requirements.manage",
-        "relocation_requests.manage",
+        "relocation_requests.manage", "requirements.approve",
         # Inventory: an Assignee is an authorised approver, the same as an O&M Head (spec 5A/7B).
         "inventory.view", "inventory.submit", "inventory.approve", "inventory.catalogue.manage",
     },
