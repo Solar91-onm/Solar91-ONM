@@ -637,33 +637,44 @@
 .ep-issues__status--solved { border-color: #d5e8da; background: #f0f8f2; color: #32744a; }
 .ep-issues__status--solved i { background: #2e8b59; }
 
-/* Type: the ticket's urgency, as a traffic light. Built on the same shape as the status pill so
-   the two columns read as one family. The dot carries the colour and the word carries the
-   meaning -- nobody has to tell dark amber from light amber to know what the row says, which
-   matters here because the two ambers are deliberately close. */
+/* Type: the ticket's urgency, as a traffic light -- a round lamp with a dark rim on a tinted
+   tile, the level in black capitals beneath it. The lamp carries the colour and the word carries
+   the meaning, so the column still reads correctly for anyone who cannot tell the colours apart.
+   Critical is red, Medium dark amber, Low light grey. The text stays "Critical" etc. in the DOM
+   (capitals are CSS only), so the column filter, sort and search match it unchanged. */
 .ep-issues__type {
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
-  gap: 6px;
-  width: fit-content;
-  padding: 4px 8px;
-  border: 1px solid transparent;
-  border-radius: 3px;
-  font-size: var(--ep-fs-mini);
-  font-weight: 650;
+  justify-content: center;
+  gap: 4px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 74px;   /* one width for all three, so the column reads as a row of lamps */
+  padding: 6px 4px 5px;
+  border-radius: 7px;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: .03em;
+  line-height: 1;
+  text-transform: uppercase;
   white-space: nowrap;
+  color: #111;   /* the word is always black; the lamp carries the colour */
 }
 .ep-issues__type i {
-  width: 6px;
-  height: 6px;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  box-sizing: border-box;
+  border: 2.5px solid #2b2b2b;
   border-radius: 50%;
 }
-.ep-issues__type--critical { border-color: #f4d8d5; background: #fff3f1; color: #a63c34; }
-.ep-issues__type--critical i { background: #c83d36; }
-.ep-issues__type--medium   { border-color: #e8d2a8; background: #fdf6e8; color: #7a4d0a; }
-.ep-issues__type--medium i { background: #b06f0c; }   /* dark amber */
-.ep-issues__type--low      { border-color: #f2e6c8; background: #fffbf0; color: #94701f; }
-.ep-issues__type--low i    { background: #e0a93c; }   /* light amber */
+.ep-issues__type--critical   { background: #ffe4e4; }
+.ep-issues__type--critical i { background: #ec1c24; }   /* red */
+.ep-issues__type--medium     { background: #fdedd3; }
+.ep-issues__type--medium i   { background: #c47a0a; }   /* dark amber */
+.ep-issues__type--low        { background: #f1f2f3; }
+.ep-issues__type--low i      { background: #d3d6d9; }   /* light grey */
 
 .ep-issues__table-wrap {
   width: 100%;

@@ -241,3 +241,20 @@ def test_every_register_column_has_a_width_and_the_widths_fill_the_table():
     assert sorted(widths) == list(range(1, expected + 1)), widths
     assert sum(widths.values()) == 100
     assert f".ep-issues__table td:nth-child({expected}) {{ text-align: center; }}" in ISSUES_CSS
+
+
+def test_type_lamps_are_red_dark_amber_and_light_grey_with_black_text():
+    """Requested look: a round lamp with a dark rim on a tinted tile, the level in black capitals
+    beneath. Low is light grey (not amber), and the word is black for every level."""
+    block = ISSUES_CSS[ISSUES_CSS.index(".ep-issues__type {"):]
+    block = block[:block.index(".ep-issues__table-wrap {")]
+    assert "flex-direction: column;" in block and "text-transform: uppercase;" in block
+    assert "color: #111;" in block
+    assert "border: 2.5px solid #2b2b2b;" in block and "border-radius: 50%;" in block
+    assert ".ep-issues__type--critical i { background: #ec1c24; }" in block
+    assert ".ep-issues__type--medium i   { background: #c47a0a; }" in block
+    assert ".ep-issues__type--low i      { background: #d3d6d9; }" in block
+    # No level overrides the black label colour.
+    for level in ("critical", "medium", "low"):
+        rule = block[block.index(f".ep-issues__type--{level} "):].split("}")[0]
+        assert "color:" not in rule.replace("background", "")
