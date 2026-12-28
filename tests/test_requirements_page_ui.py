@@ -184,7 +184,7 @@ def test_category_chips_switch_columns_and_mixed_units_are_never_added_up(chromi
         fencing = cell(page, "p1", "Switchyard Fencing").inner_text()
         assert "142" not in fencing and "2 of 2" in fencing
         page.locator('.ep-rq-matrix [data-rq-act="category"][data-rq-cat=""]').click()
-        heads = [t.split("\n")[0] for t in page.locator(".ep-rq-mx__cat").all_inner_texts()]
+        heads = [t.split("\n")[0].replace("\u00ad", "") for t in page.locator(".ep-rq-mx__cat").all_inner_texts()]
         assert heads == ["PV & Monitoring", "Structure & Civil", "Cables"]
         assert columns(page) == []
     finally:
@@ -192,7 +192,8 @@ def test_category_chips_switch_columns_and_mixed_units_are_never_added_up(chromi
 
 
 def shut(page):
-    return [t.split("\n")[0] for t in page.locator(".ep-rq-mx__cat--shut").all_inner_texts()]
+    # Long names carry soft hyphens so they break cleanly in a narrow column.
+    return [t.split("\n")[0].replace("\u00ad", "") for t in page.locator(".ep-rq-mx__cat--shut").all_inner_texts()]
 
 
 def test_all_categories_shows_one_column_per_category_and_opens_one_at_a_time(chromium):
@@ -201,7 +202,7 @@ def test_all_categories_shows_one_column_per_category_and_opens_one_at_a_time(ch
         ready(page)
         page.locator('.ep-rq-matrix [data-rq-act="category"][data-rq-cat=""]').click()
         assert shut(page) == ["PV & Monitoring", "Structure & Civil", "Cables"] and columns(page) == []
-        p1 = page.locator("tbody tr", has_text="Lakhoti Plant")
+        p1 = page.locator("tbody tr", has_text="LKT01")
         pv = p1.locator('.ep-rq-mx__cell--cat [data-rq-cat="PV & Monitoring"]')
         # Units differ inside a category, so the cell counts equipment, never adds numbers up.
         assert pv.inner_text().split() == ["2/2", "1"]
@@ -209,8 +210,15 @@ def test_all_categories_shows_one_column_per_category_and_opens_one_at_a_time(ch
                                                   "1 open request. Show its equipment")
         cables = p1.locator('.ep-rq-mx__cell--cat [data-rq-cat="Cables"]')
         assert cables.inner_text().strip() == "—" and "nothing recorded" in cables.get_attribute("aria-label")
-        # The names stand upright so every category fits beside the overview column.
-        assert page.locator(".ep-rq-mx__cat--shut button").first.evaluate("el => getComputedStyle(el).writingMode") == "vertical-rl"
+        # Names are written across; rows carry only the site code, the name stays in the tooltip.
+        assert page.locator(".ep-rq-mx__cat--shut button").first.evaluate("el => getComputedStyle(el).writingMode") == "horizontal-tb"
+        row_head = p1.locator(".ep-rq-mx__plant")
+        assert row_head.locator("strong").inner_text() == "LKT01" and row_head.locator("small").count() == 0
+        assert "Lakhoti Plant" in row_head.get_attribute("title")
+        assert row_head.locator(".ep-rq-sr").evaluate("el => el.getBoundingClientRect().width") <= 1
+        widths = page.evaluate("""(() => ['.ep-rq-mx thead .ep-rq-mx__plant', '.ep-rq-mx thead .ep-rq-mx__pending',
+            '.ep-rq-mx__cat--shut'].map(s => Math.round(document.querySelector(s).getBoundingClientRect().width)))()""")
+        assert widths[0] <= 90 and widths[1] <= 72 and widths[2] > widths[1], widths
         assert page.evaluate("(() => { const w = document.querySelector('.ep-rq-mxwrap');"
                              " return w.scrollWidth <= w.clientWidth; })()")
         page.locator('.ep-rq-mx thead [data-rq-act="expand-cat"][data-rq-cat="PV & Monitoring"]').click()

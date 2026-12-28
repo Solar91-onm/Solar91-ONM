@@ -650,6 +650,31 @@
              total: unitList.length === 1 ? total : null, unit: unitList.length === 1 ? unitList[0] : "" };
   }
 
+  /**
+   * Soft hyphens at syllable-like points of long words, so a narrow column breaks "Monitoring" as
+   * "Mo-ni-to-ring" rather than cutting it anywhere: before a lone consonant between vowels, and
+   * before the last consonant of a cluster (keeping th, ch, sh, ph, wh, gh and ck together).
+   */
+  function softHyphens(text) {
+    return String(text).replace(/[A-Za-z]{7,}/g, function (word) {
+      var vowel = function (i) { return /[aeiou]/i.test(word[i]) || (i > 0 && /y/i.test(word[i])); };
+      var cuts = [], i = 0;
+      while (i < word.length && !vowel(i)) i += 1;
+      while (i < word.length) {
+        while (i < word.length && vowel(i)) i += 1;
+        var start = i;
+        while (i < word.length && !vowel(i)) i += 1;
+        if (i >= word.length) break;
+        var at = i - 1;
+        if (i - start >= 2 && /^(th|ch|sh|ph|wh|gh|ck)$/i.test(word.slice(i - 2, i))) at = i - 2;
+        if (at >= 2 && word.length - at >= 3) cuts.push(at);
+      }
+      var out = "", last = 0;
+      cuts.forEach(function (c) { out += word.slice(last, c) + "\u00AD"; last = c; });
+      return out + word.slice(last);
+    });
+  }
+
   /** Under "All categories", a category is one column until it is opened. */
   function categoryOpen(groups, g) {
     if (state.matrixCategory) return true;
@@ -721,8 +746,8 @@
       if (!categoryOpen(groups, g)) {
         return '<th rowspan="' + span + '" scope="col" class="ep-rq-mx__cat ep-rq-mx__cat--shut ep-rq-tone--' + tone + '">' +
           '<button type="button" data-rq-act="expand-cat" data-rq-cat="' + esc(g.category.name) + '" aria-expanded="false" ' +
-          'title="' + esc(g.category.name + ": " + g.equipment.length + " equipment. Show them") + '"><span>' + esc(g.category.name) +
-          "</span><small>" + esc(g.equipment.length) + "</small></button></th>";
+          'title="' + esc(g.category.name + ": " + g.equipment.length + " equipment. Show them") + '"><span>' + softHyphens(esc(g.category.name)) +
+          '</span><small aria-label="' + esc(g.equipment.length + " equipment") + '">' + esc(g.equipment.length) + "</small></button></th>";
       }
       return '<th colspan="' + g.equipment.length + '" scope="colgroup" class="ep-rq-mx__cat ep-rq-tone--' + tone + '">' +
         (collapsible ? '<button type="button" data-rq-act="expand-cat" data-rq-cat="' + esc(g.category.name) +
@@ -735,8 +760,14 @@
           "<small>" + esc(eq.items.length) + " " + (eq.items.length === 1 ? "sub-part" : "sub-parts") + "</small></th>";
       }).join("");
     }).join("");
+    // Folded, the rows carry only the site code; the name stays in the tooltip and for screen readers.
+    var flat = collapsible && !opened.length;
     var rows = state.plants.map(function (p) {
-      return '<tr><th scope="row" class="ep-rq-mx__plant"><strong>' + esc(p.name) + "</strong><small>" + esc(p.siteCode) + "</small></th>" +
+      var name = collapsible
+        ? '<th scope="row" class="ep-rq-mx__plant" title="' + esc(p.name + " · " + p.siteCode) + '"><strong>' + esc(p.siteCode) +
+          '</strong><span class="ep-rq-sr">' + esc(p.name) + "</span></th>"
+        : '<th scope="row" class="ep-rq-mx__plant"><strong>' + esc(p.name) + "</strong><small>" + esc(p.siteCode) + "</small></th>";
+      return "<tr>" + name +
         groups.map(function (g) {
           return categoryOpen(groups, g) ? g.equipment.map(function (eq) { return matrixCell(p, eq); }).join("") : categoryCell(p, g);
         }).join("") +
@@ -746,8 +777,8 @@
           : '<span class="ep-rq-badge ep-rq-badge--none">0</span>') + "</td></tr>";
     }).join("");
     var first = state.plantOffset + 1, last = state.plantOffset + state.plants.length;
-    return '<div class="ep-rq-mxwrap" tabindex="0" aria-label="Plants by equipment"><table class="ep-rq-mx' +
-      (collapsible ? " ep-rq-mx--fold" : "") + '">' +
+    return '<div class="ep-rq-mxwrap" tabindex="0" aria-label="Plants by equipment"><table lang="en" class="ep-rq-mx' +
+      (collapsible ? " ep-rq-mx--fold" : "") + (flat ? ' ep-rq-mx--flat" style="min-width:' + (150 + groups.length * 44) + 'px' : "") + '">' +
       "<thead><tr>" + head1 + "</tr>" + (head2 ? "<tr>" + head2 + "</tr>" : "") + "</thead><tbody>" + rows + "</tbody></table></div>" +
       '<footer class="ep-rq-pager"><span>' + esc(first) + "–" + esc(last) + " of " + esc(state.plantTotal) + " plants</span>" +
         '<div><button type="button" class="ep-rq-btn ep-rq-btn--ghost" data-rq-act="plant-page" data-rq-dir="-1"' +
