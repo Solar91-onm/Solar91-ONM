@@ -21,6 +21,7 @@ import pytest
 
 from app.core.models import Issue, IssueHistory, Plant
 from tests.conftest import login_user
+from tests.test_site_issue_responsibility_dialog import chromium  # noqa: F401  (pytest fixture)
 
 
 def _tile(client, day):
@@ -317,7 +318,7 @@ def test_the_status_chips_count_the_same_rows_the_day_filter_lists():
 
 def test_a_day_filter_shows_as_a_removable_chip_and_clears_with_the_rest():
     assert 'add("day", state.dayFilter.kind === "solved" ? "Closed on" : "Raised on"' in ISSUES_JS
-    assert 'if (key === "day") { state.dayFilter = null; load(); return; }' in ISSUES_JS
+    assert 'if (key === "day") { clearDayFilter(); load(); return; }' in ISSUES_JS
     assert "state.dayFilter = null;  // \"Clear all filters\" means all of them" in ISSUES_JS
 
 
@@ -329,3 +330,44 @@ def test_changing_the_day_filter_refetches():
 def test_a_day_link_shows_every_status():
     """A ticket raised today may already be closed; one closed today is not open."""
     assert 'state.statusFilter = "All";' in ISSUES_JS
+
+
+# ── The link itself, in a browser ──────────────────────────────────────────────────────────
+# The checks above read source text and call the API directly, and all of them passed while
+# "Closed Today" opened an EMPTY list: a later line in render() put the status back to Active, so
+# the register asked for tickets closed today that are still open. Only following the link and
+# looking at what is requested catches that.
+
+@pytest.mark.parametrize("role", ["O&M Head", "Assignee"])
+@pytest.mark.parametrize("kind,prefix", [("solved", "solved"), ("raised", "created")])
+def test_following_a_day_link_asks_for_every_status_and_every_owner(chromium, role, kind, prefix):
+    from tests.test_issue_status_counts import ASSETS, REGISTER_STUB
+    page = chromium.new_page(viewport={"width": 1600, "height": 900})
+    try:
+        page.set_content('<main id="host"></main>')
+        page.evaluate(REGISTER_STUB)
+        page.evaluate("(role) => { const user={id:'test-user',name:role,role}; "
+                      "Solar91PortalAPI.currentUser=()=>user; "
+                      "Solar91PortalAPI.session=()=>Promise.resolve({user}); }", role)
+        for js in ("table-sort.js", "table-column-filter.js", "photo-evidence.js", "site-issues.js"):
+            page.add_script_tag(path=str(ASSETS / "js" / js))
+        page.evaluate("(kind) => { window.Solar91IssuesPrefill = {filtered: true, plant: null, "
+                      "dayFilter: {kind, date: '2026-12-28'}}; "
+                      "Solar91PortalIssues.render(document.getElementById('host'), "
+                      "{startDate: '2026-12-01', endDate: '2026-12-28'}); }", kind)
+        page.wait_for_function("calls.some(u => u.startsWith('/api/issues?'))")
+        page.wait_for_selector('[data-issue-remove-filter="day"]')
+        urls = [u for u in page.evaluate("calls") if u.startswith("/api/issues?")]
+        assert len(urls) == 1, urls
+        assert f"{prefix}_from=2026-12-28T00%3A00%3A00%2B05%3A30" in urls[0]
+        assert "status=" not in urls[0], "a ticket closed today is not open"
+        assert "mine=true" not in urls[0], "the figure counts everyone's tickets"
+
+        # Removing the chip goes back to the ordinary open list.
+        page.evaluate("calls.length = 0")
+        page.locator('[data-issue-remove-filter="day"]').click()
+        page.wait_for_function("calls.some(u => u.startsWith('/api/issues?'))")
+        url = [u for u in page.evaluate("calls") if u.startswith("/api/issues?")][0]
+        assert "status=open" in url and "_from=" not in url
+    finally:
+        page.close()

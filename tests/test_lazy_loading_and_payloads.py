@@ -1167,14 +1167,19 @@ def test_the_equipment_drill_down_reuses_the_tiles_figures_rather_than_refetchin
 
     loader = inverter_health[inverter_health.index("function loadHealth()"):]
     loader = loader[:loader.index("\n    function ", 1)]
-    assert "equipmentCache.loaded && (equipmentCache.units.length || equipmentCache.unitsRestricted)" in loader
-    assert "equipmentCache.loaded && equipmentCache.issues.length" in loader
+    # Each half of the cache has its own "loaded" flag. A single flag, set only by the unit
+    # config and only trusted when the lists were non-empty, made a plant with no tickets (or no
+    # units) refetch on every open -- the "slow and not consistent" Health panel.
+    assert "const unitRequest = equipmentCache.unitsLoaded" in loader
+    assert "const summaryRequest = equipmentCache.issuesLoaded" in loader
+    assert "equipmentCache.issues.length" not in loader and "equipmentCache.units.length ||" not in loader
     assert "panelState.summary = { plants: equipmentCache.issues };" in loader
     # The ticket list is the one genuinely new read.
     assert "api.request(healthUrl())" in loader
     # A cold open still works: the fetch is the fallback, and it fills the tile's cache too.
     assert 'api.request("/api/pm-plan/unit-config")' in loader
     assert "equipmentCache.loaded = true;" in loader
+    assert "equipmentCache.unitsLoaded = true;" in loader and "equipmentCache.issuesLoaded = true;" in loader
 
 
 def test_the_portfolio_is_fetched_once_and_shared_through_the_data_adapter():

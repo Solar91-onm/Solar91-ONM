@@ -807,16 +807,25 @@ def resolve_range_period(period: str, today: date | None = None) -> tuple[date, 
 
 
 def portfolio_for_range(db: Session, user: User, start: date, end: date,
-                        plant_id: UUID | None = None) -> dict[str, Any]:
-    """Portfolio metrics for records due/reported in an inclusive business-date range."""
-    plants = overview_plants(db, user)
+                        plant_id: UUID | None = None, *, plants: list[Plant] | None = None,
+                        version: str | None = None) -> dict[str, Any]:
+    """Portfolio metrics for records due/reported in an inclusive business-date range.
+
+    `plants` and `version` are this reader's `overview_plants` and whole-scope `overview_version`
+    when the caller has already read them; omitted, they are read here.
+    """
+    if plants is None:
+        plants = overview_plants(db, user)
     if plant_id is not None:
         plants = [plant for plant in plants if plant.id == plant_id]
+        version = None  # the caller's token covers every plant; this payload's covers just one
     plant_ids = _plant_ids(plants)
+    if version is None:
+        version = overview_version(db, user, plant_ids)
     if not plant_ids:
         return {"rows": [], "totals": aggregate([]), "startDate": start.isoformat(), "endDate": end.isoformat(),
                 "businessDate": business_today().isoformat(),
-                "dataVersion": overview_version(db, user, plant_ids),
+                "dataVersion": version,
                 "scope": "assigned" if user.role in {"Site Engineer", "Supervisor"} else "portfolio"}
 
     start_at = datetime.combine(start, time.min, tzinfo=BUSINESS_TZ)
@@ -1154,7 +1163,7 @@ def portfolio_for_range(db: Session, user: User, start: date, end: date,
         # the Overview open on one request instead of reading the whole portfolio first just to
         # learn today's date.
         "businessDate": business_today().isoformat(),
-        "dataVersion": overview_version(db, user, plant_ids),
+        "dataVersion": version,
         "scope": "assigned" if user.role in {"Site Engineer", "Supervisor"} else "portfolio",
         "warnings": ["washing_unavailable"] if washing_monthly is None else [],
     }

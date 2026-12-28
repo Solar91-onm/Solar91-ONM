@@ -98,13 +98,18 @@ def overview_range(
     if (end_date - start_date).days > 3660:
         raise HTTPException(422, "Overview date ranges cannot exceed 10 years.")
     plant_id = _plant_or_404(db, user, site_code).id if site_code else None
+    # Read once and handed to the rebuild below, which needs the same plants and token: each read
+    # repeated here is a full round trip on every Dashboard open.
+    plants = service.overview_plants(db, user)
+    version = service.overview_version(db, user, [plant.id for plant in plants])
     validator = read_validator(request, scope=scope_fingerprint(user, user_scoped_plant_ids(db, user)),
-                               version=service.overview_version(db, user))
+                               version=version)
     unchanged = not_modified(request, validator)
     if unchanged is not None:
         return unchanged
     return validated(
-        json_response(service.portfolio_for_range(db, user, start_date, end_date, plant_id=plant_id)),
+        json_response(service.portfolio_for_range(db, user, start_date, end_date, plant_id=plant_id,
+                                                  plants=plants, version=version)),
         validator)
 
 

@@ -1640,7 +1640,7 @@ def test_health_issue_register_uses_column_menus_without_duplicate_filter_dropdo
     assert 'data-issue-column-filter-toggle' in issues
     assert 'global.Solar91PortalColumnFilter.headerHTML' in issues
     # The Tracking column was removed from the register; Action Log, Issue ID and Action remain.
-    assert '"current", "id", "action"' in issues
+    assert '"current", "type", "id", "action"' in issues
     assert '{ key: "tracking"' not in issues
     columns = issues[issues.index("var COLUMNS = ["):issues.index("  function issueColumnValue")]
     assert "Est. completion" not in columns
@@ -2068,7 +2068,7 @@ def test_site_issue_register_places_id_before_action_and_labels_description():
     order = re.findall(r'\{ key: "([a-zA-Z]+)"', columns)
     assert order == [
         "plant", "equipment", "subpart", "problem", "maker", "occurred",
-        "assignee", "status", "current", "id", "action"
+        "assignee", "status", "current", "type", "id", "action"
     ], order
     assert '{ key: "problem", label: "Issue Description"' in columns
     assert '{ key: "occurred", label: "Occurred on"' in columns

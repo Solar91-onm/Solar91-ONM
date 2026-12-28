@@ -196,8 +196,12 @@ def test_high_is_shown_as_critical_rather_than_as_an_unknown_level():
 
 # ── Ordering ───────────────────────────────────────────────────────────────────────────────
 
-def test_critical_floats_above_equipment_rank_in_the_default_order():
-    assert "var severityOrder = state.sort === \"priority\" ? severityRank(a) - severityRank(b) : 0;" in ISSUES_JS
+def test_only_critical_floats_above_equipment_rank_in_the_default_order():
+    """Critical goes to the top; Medium and Low are not ranked against each other and keep the
+    equipment/category priority order. Among Critical tickets, that same priority applies."""
+    assert "var severityOrder = state.sort === \"priority\" ? isCritical(b) - isCritical(a) : 0;" in ISSUES_JS
+    assert 'return severityOf(issue) === "Critical" ? 1 : 0;' in ISSUES_JS
+    assert "severityRank(a) - severityRank(b)" not in ISSUES_JS
     # Severity is the FIRST term, ahead of equipmentRank.
     comparator = ISSUES_JS.split("var severityOrder")[1].split(";")[1]
     assert "severityOrder ||" in comparator
@@ -208,7 +212,9 @@ def test_a_sort_the_user_chose_still_wins():
     """The severity term is inside the `state.sort === "priority"` default branch only, and the
     column sort is applied after it."""
     assert "global.Solar91PortalSort.apply(rows, state.columnSort, COLUMNS)" in ISSUES_JS
-    assert 'state.sort === "priority" ? severityRank(a) - severityRank(b) : 0' in ISSUES_JS
+    assert 'state.sort === "priority" ? isCritical(b) - isCritical(a) : 0' in ISSUES_JS
+    # The Type column's own arrows still order all three levels.
+    assert '{ key: "type", label: "Type", sort: severityRank }' in ISSUES_JS
 
 
 # ── The editor ─────────────────────────────────────────────────────────────────────────────
@@ -258,3 +264,68 @@ def test_type_lamps_are_red_dark_amber_and_light_grey_with_black_text():
     for level in ("critical", "medium", "low"):
         rule = block[block.index(f".ep-issues__type--{level} "):].split("}")[0]
         assert "color:" not in rule.replace("background", "")
+
+
+# ── Raising a ticket ───────────────────────────────────────────────────────────────────────
+
+def test_raising_a_ticket_asks_for_type_and_requires_it():
+    """Whoever raises a ticket (a Site Engineer included) chooses its Type; nothing defaults it."""
+    assert 'severity: "",' in ISSUES_JS                       # the draft starts with no Type
+    assert '<select name="severity" required data-wizard-severity>' in ISSUES_JS
+    assert ">Select type</option>" in ISSUES_JS
+    assert '"problem", "severity", "assignee"].forEach' in ISSUES_JS   # kept across Back / Next
+    assert 'validationMessage = "Choose the Type: Critical, Medium or Low."' in ISSUES_JS
+    assert "severity: draft.severity," in ISSUES_JS
+    assert 'severity: "Medium",\n      assigned_to' not in ISSUES_JS
+
+
+def test_a_site_engineer_can_raise_a_ticket_with_the_type_they_chose(client, db):
+    plant = _plant(db, "TYPRAISE")
+    engineer = login_user(client, db, role="Site Engineer", name="Raise Engineer", email="raise-eng@example.com")
+    db.add(UserPlantAssignment(user_id=engineer.id, plant_id=plant.id, assignment_role="Site Engineer"))
+    db.commit()
+    seed_work_categories(db)
+    for level in ("Critical", "Medium", "Low"):
+        response = client.post("/api/issues", json={
+            "plant_id": str(plant.id), "description": f"{level} raised by engineer", "severity": level,
+        })
+        assert response.status_code in (200, 201), response.text
+        assert response.json()["severity"] == level
+
+
+# ── Critical first, across pages ───────────────────────────────────────────────────────────
+
+def test_a_critical_ticket_leads_the_first_page_however_many_tickets_there_are(client, db):
+    """The register loads 200 rows at a time. Ordering only the loaded rows left a Critical ticket
+    on low-priority equipment on page two, so the server has to put it first before paging."""
+    from datetime import datetime, timedelta, timezone
+    login_user(client, db)
+    plant = _plant(db, "TYPPAGE")
+    now = datetime.now(timezone.utc)
+    def add(ticket, severity, vertical, hours_ago):
+        db.add(Issue(ticket_no=ticket, plant_id=plant.id, description="x", severity=severity, status="Open",
+                     vertical=vertical, occurred_at=now, created_at=now - timedelta(hours=hours_ago)))
+    for n in range(210):
+        add(f"PG-{n:03}", "Medium", "Inverter", 500 - n)
+    add("PG-LOW-INV", "Low", "Inverter", 600)       # older than every Medium Inverter ticket
+    add("PG-MED-CCTV", "Medium", "CCTV", 700)
+    add("PG-CRIT-CCTV", "Critical", "CCTV", 2)
+    add("PG-HIGH-CCTV", "High", "CCTV", 1)          # legacy spelling of Critical
+    add("PG-CRIT-INV", "Critical", "Inverter", 0)
+    db.commit()
+
+    first = [r["ticket_no"] for r in client.get("/api/issues?limit=200&offset=0&status=open").json()]
+    second = [r["ticket_no"] for r in client.get("/api/issues?limit=200&offset=200&status=open").json()]
+    # Critical first, by equipment priority among themselves, then age.
+    assert first[:3] == ["PG-CRIT-INV", "PG-CRIT-CCTV", "PG-HIGH-CCTV"]
+    # Low is not pushed below Medium: same equipment, older ticket, so it comes first.
+    assert first[3] == "PG-LOW-INV"
+    assert second[-1] == "PG-MED-CCTV"
+    assert len(first) == 200 and len(set(first + second)) == 215
+
+
+def test_the_health_panel_uses_the_same_three_levels():
+    panel = (ROOT / "assets/js/inverter-health.js").read_text(encoding="utf-8")
+    assert 'const SEVERITY_RANK = ["Critical", "Medium", "Low"];' in panel
+    assert "rows.map(foldSeverity)" in panel
+    assert "High: 0" not in panel and '"High"' not in panel.replace('"High" is an old spelling', "")

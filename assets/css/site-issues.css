@@ -637,9 +637,10 @@
 .ep-issues__status--solved { border-color: #d5e8da; background: #f0f8f2; color: #32744a; }
 .ep-issues__status--solved i { background: #2e8b59; }
 
-/* Type: the ticket's urgency, as a traffic light -- a round lamp with a dark rim on a tinted
-   tile, the level in black capitals beneath it. The lamp carries the colour and the word carries
-   the meaning, so the column still reads correctly for anyone who cannot tell the colours apart.
+/* Type: the ticket's urgency, as a traffic light -- a round lamp with a dark rim, the level in
+   black capitals beneath it, on the plain cell (no tinted tile, by request). The lamp carries the
+   colour and the word carries the meaning, so the column still reads correctly for anyone who
+   cannot tell the colours apart.
    Critical is red, Medium dark amber, Low light grey. The text stays "Critical" etc. in the DOM
    (capitals are CSS only), so the column filter, sort and search match it unchanged. */
 .ep-issues__type {
@@ -651,9 +652,9 @@
   box-sizing: border-box;
   width: 100%;
   max-width: 74px;   /* one width for all three, so the column reads as a row of lamps */
-  padding: 6px 4px 5px;
-  border-radius: 7px;
-  font-size: 10px;
+  padding: 4px 4px 3px;
+  background: none;
+  font-size: 11px;
   font-weight: 750;
   letter-spacing: .03em;
   line-height: 1;
@@ -669,11 +670,8 @@
   border: 2.5px solid #2b2b2b;
   border-radius: 50%;
 }
-.ep-issues__type--critical   { background: #ffe4e4; }
 .ep-issues__type--critical i { background: #ec1c24; }   /* red */
-.ep-issues__type--medium     { background: #fdedd3; }
 .ep-issues__type--medium i   { background: #c47a0a; }   /* dark amber */
-.ep-issues__type--low        { background: #f1f2f3; }
 .ep-issues__type--low i      { background: #d3d6d9; }   /* light grey */
 
 .ep-issues__table-wrap {

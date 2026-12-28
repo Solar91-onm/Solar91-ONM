@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import hashlib
+import time
 import os
 from pathlib import Path
 import re
@@ -89,8 +90,27 @@ def version_static_urls(html: str) -> str:
     return _ASSET_URL.sub(stamp, html)
 
 
+# Every open portal now asks /health/version every few minutes (the "new version" popup in
+# frontend/static/js/pwa.js), and every page load renders the build id. Walking and stat-ing every
+# asset costs ~18 ms each time, so the answer is reused for a short while. Deployed files never
+# change while the process runs; thirty seconds still lets a local edit show up promptly.
+_BUNDLE_TTL_SECONDS = 30.0
+_bundle_cached: tuple[float, str] | None = None
+
+
 def bundle_version() -> str:
     """One hash over every frontend JS and CSS file: equal values mean the same code is being served."""
+    global _bundle_cached
+    now = time.monotonic()
+    cached = _bundle_cached
+    if cached and now - cached[0] < _BUNDLE_TTL_SECONDS:
+        return cached[1]
+    value = _compute_bundle_version()
+    _bundle_cached = (now, value)
+    return value
+
+
+def _compute_bundle_version() -> str:
     combined = hashlib.sha256()
     for root in (PORTAL_ROOT, STATIC_ROOT):
         if not root.is_dir():

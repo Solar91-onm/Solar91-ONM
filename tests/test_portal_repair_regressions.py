@@ -248,6 +248,12 @@ def test_portal_page_uses_content_hashed_asset_urls(client):
     assert len(urls) > 10
     for url in urls:
         path, _, query = url.partition("?")
+        if path.endswith(".woff2"):
+            # A font preload must name EXACTLY the URL fonts.css asks for, or the browser fetches
+            # the font twice; CSS url()s are not rewritten, so neither is the preload.
+            assert query == "", url
+            assert path in (ROOT / "assets/css/fonts.css").read_text(encoding="utf-8"), url
+            continue
         assert query == f"v={asset_hash_for_url(path)}", url
     assert re.search(r'<meta name="s91-build" content="[^"]+\.[0-9a-f]{12}"', html)
 

@@ -64,6 +64,12 @@ def equipment_priority_rank():
     return case(*((equipment.in_(names), rank) for rank, names in EQUIPMENT_PRIORITY.items()), else_=4)
 
 
+def critical_first_rank():
+    """0 for Critical (and its legacy spelling High), 1 for everything else. Medium and Low are
+    deliberately not ranked against each other: they keep the equipment priority order."""
+    return case((Issue.severity.in_(SEVERITY_STORED_AS["Critical"]), 0), else_=1)
+
+
 class IssueRepository:
     def __init__(self, db: Session):
         self.db = db
@@ -134,7 +140,10 @@ class IssueRepository:
             like = f"%{q.lower()}%"
             stmt = stmt.where(or_(func.lower(Issue.ticket_no).like(like), func.lower(Issue.description).like(like), func.lower(func.coalesce(Issue.vertical, " ")).like(like)))
         # id breaks ties so offset paging ("Load more") never repeats or skips issues created in the same instant.
-        ordering = [equipment_priority_rank()] if equipment_priority_order else []
+        # Critical first has to be decided here, before paging: the register loads 200 rows at a
+        # time, so ordering only the loaded rows in the browser would leave a Critical ticket on
+        # low-priority equipment stranded on a later page, nowhere near the top.
+        ordering = [critical_first_rank(), equipment_priority_rank()] if equipment_priority_order else []
         return list(self.db.scalars(stmt.order_by(*ordering, Issue.created_at.asc() if equipment_priority_order else Issue.created_at.desc(), Issue.id.asc() if equipment_priority_order else Issue.id.desc()).offset(offset).limit(limit)))
 
     def status_counts(

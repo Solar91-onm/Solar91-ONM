@@ -52,7 +52,14 @@
       ticketFilters: {}
     };
 
-    const SEVERITY_RANK = ["Critical", "High", "Medium", "Low"];
+    // The same three levels as the issue register. "High" is an old spelling of Critical that can
+    // still be stored on older tickets; it is folded in as tickets load, so counting, filtering,
+    // sorting and exporting all agree with the register.
+    const SEVERITY_RANK = ["Critical", "Medium", "Low"];
+    function foldSeverity(ticket) {
+      return String(ticket.severity || "").toLowerCase() === "high"
+        ? Object.assign({}, ticket, { severity: "Critical" }) : ticket;
+    }
 
     const PLANT_COLUMNS = [
       { key: "plant", label: "Plant", sort: (row) => row.plant.siteCode },
@@ -67,7 +74,7 @@
     // Every column also carries a `sort` reader now: the headings only drew a filter funnel
     // before, with no click-to-sort at all, so a click never did anything no matter which way
     // the operator expected the arrows to go. Severity sorts by its Critical..Low rank, not
-    // alphabetically (which would read Critical, High, Low, Medium -- Low out of place).
+    // alphabetically (which would read Critical, Low, Medium -- Low out of place).
     const TICKET_COLUMNS = [
       { key: "plant", label: "Plant", value: (t) => { const p = detailsPlant(t); return p ? (p.displayName || p.plantName) : "Plant unavailable"; },
         sort: (t) => { const p = detailsPlant(t); return p ? (p.displayName || p.plantName) : ""; } },
@@ -340,7 +347,7 @@
             ((error && error.message) || "showing the tickets returned below.");
         });
       const ticketRequest = api.request(healthUrl()).then((rows) => {
-        panelState.tickets = Array.isArray(rows) ? rows : [];
+        panelState.tickets = Array.isArray(rows) ? rows.map(foldSeverity) : [];
       }).catch((error) => {
         panelState.tickets = [];
         panelState.ticketsError = "Open " + typeConfig.label.toLowerCase() + " tickets could not be loaded: " +
@@ -359,8 +366,7 @@
     function severityChip(severity) {
       const value = String(severity || "Low");
       const cls = value.toLowerCase() === "critical" ? "ep-chip--critical"
-        : value.toLowerCase() === "high" ? "ep-chip--attention"
-          : value.toLowerCase() === "medium" ? "ep-chip--grey" : "ep-chip--healthy";
+        : value.toLowerCase() === "medium" ? "ep-chip--grey" : "ep-chip--healthy";
       return `<span class="ep-chip ${cls}">${fmt.escape(value)}</span>`;
     }
 
@@ -528,7 +534,7 @@
       const plants = plantRows(totals);
       const filtered = sortedTickets();
       const hasCounts = !panelState.unitsRestricted && !panelState.unitsError;
-      const severityCounts = { Critical: 0, High: 0, Medium: 0, Low: 0 };
+      const severityCounts = { Critical: 0, Medium: 0, Low: 0 };
       scopedTickets().forEach((ticket) => {
         const severity = Object.keys(severityCounts).find((key) => key.toLowerCase() === String(ticket.severity || "").toLowerCase());
         if (severity) severityCounts[severity] += 1;
@@ -659,7 +665,7 @@
               ? `Every open ${labelLower} ticket is a ${labelLower} that is not working.`
               : `Showing only tickets where a ${labelLower} is not running.`}</p>
             <div class="ep-ih__toolbar"><input type="search" placeholder="Search tickets" aria-label="Search ${labelLower} tickets" data-ih-search value="${fmt.escape(panelState.search)}">
-              <select aria-label="Filter by severity" data-ih-severity><option value="">All severities</option>${["Critical","High","Medium","Low"].map((item) => `<option${panelState.severity === item ? " selected" : ""}>${item}</option>`).join("")}</select>
+              <select aria-label="Filter by severity" data-ih-severity><option value="">All severities</option>${SEVERITY_RANK.map((item) => `<option${panelState.severity === item ? " selected" : ""}>${item}</option>`).join("")}</select>
               <select aria-label="Filter by status" data-ih-status><option value="">All statuses</option>${OPEN_STATUSES.map((item) => `<option${panelState.status === item ? " selected" : ""}>${item}</option>`).join("")}</select>
             </div>
             <div class="ep-table-wrap"><table class="ep-table ep-ih__tickets"><thead><tr>${TICKET_COLUMNS.map((column) => columnHeader(column, "ticket", "data-ih-ticket-sort", panelState.ticketSort)).join("")}${panelState.canEdit ? "<th>Edit</th>" : ""}</tr></thead>

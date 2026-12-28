@@ -39,14 +39,16 @@ def test_priority_order_and_action_summary_are_scoped(client, db):
     response=client.get(url+'&limit=2')
     assert response.status_code==200,response.text
     items=response.json()
-    assert [r['equipment_rank'] for r in items]==[1,1]
-    assert [r['ticket_no'] for r in items]==['TR-0','TR-1']
+    # The Critical ticket leads the first page even though CCTV ranks low; the rest keep the
+    # equipment priority order.
+    assert [r['equipment_rank'] for r in items]==[4,1]
+    assert [r['ticket_no'] for r in items]==['TR-4','TR-0']
     action=next(r for r in client.get(url+'&limit=20').json() if r['ticket_no']=='TR-0')
     assert action['action_count']==2 and action['latest_action']['day_status']=='Waiting for parts'
     assert action['latest_action']['next_expected_on']=='2026-12-03'
     assert action['latest_action']['note']=='Private action text'
     assert action['severity']=='Medium'
     all_rows=client.get(url+'&limit=20').json()
-    assert [r['equipment_rank'] for r in all_rows]==[1,1,1,3,4,5]
+    assert [r['equipment_rank'] for r in all_rows]==[4,1,1,1,3,5]
     assert all(r['ticket_no']!='TR-OTHER' for r in all_rows)
     assert all(r['action_count']==0 for r in all_rows if r['ticket_no']!='TR-0')

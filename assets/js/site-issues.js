@@ -477,10 +477,12 @@
       var dateOrder = state.sort === "oldest" || state.sort === "priority"
         ? aReportedAt.localeCompare(bReportedAt)
         : bReportedAt.localeCompare(aReportedAt);
-      // Urgency outranks equipment in the default order: a Critical ticket belongs at the top
-      // whatever it is attached to, which is the whole point of marking one Critical. This term
-      // applies to the default order only -- a column the user sorted themselves wins below.
-      var severityOrder = state.sort === "priority" ? severityRank(a) - severityRank(b) : 0;
+      // Only Critical outranks equipment in the default order: a Critical ticket belongs at the
+      // top whatever it is attached to, which is the whole point of marking one Critical. Medium
+      // and Low are NOT ranked against each other here -- they keep the equipment/category
+      // priority order exactly as before Type existed. Default order only; a column the user
+      // sorted themselves (including Type's own arrows) wins below.
+      var severityOrder = state.sort === "priority" ? isCritical(b) - isCritical(a) : 0;
       return severityOrder || (state.sort === "priority" ? (a.equipmentRank || 4) - (b.equipmentRank || 4) : 0) || dateOrder || STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || a.id.localeCompare(b.id);
     });
     // A column heading, once clicked, orders the register instead of the date.
@@ -680,6 +682,13 @@
     state.issueDateDraftStart = ""; state.issueDateDraftEnd = ""; state.issueDateError = "";
   }
 
+  /** End a Dashboard day link and return to the ordinary open list (the link showed every status). */
+  function clearDayFilter() {
+    if (!state.dayFilter) return;
+    state.dayFilter = null;
+    state.statusFilter = "Active";
+  }
+
   function applyAssigneeRegisterDefaults(showAllIssues) {
     state.issueOwnerView = showAllIssues ? "all" : "mine";
     clearIssueDates();
@@ -720,6 +729,10 @@
     if (value.toLowerCase() === "high") return "Critical";
     return SEVERITY_LEVELS.indexOf(value) === -1 ? "Medium" : value;
   }
+  function isCritical(issue) {
+    return severityOf(issue) === "Critical" ? 1 : 0;
+  }
+
   function severityRank(issue) {
     return SEVERITY_LEVELS.indexOf(severityOf(issue));
   }
@@ -1127,10 +1140,9 @@
         field("serialNo", "Serial number", value("serialNo", issue.serialNo), 'maxlength="120"') +
         field("unitCount", "Units", value("unitCount", issue.unitCount), 'type="number" min="1" max="100000"') +
       '</div>' +
-      // Type (severity) is editable here, below Status. Raise issue still files every ticket as
-      // Medium -- the form does not ask, because the person raising one is rarely the person who
-      // can judge urgency -- so this drawer is where it gets set, by the O&M Head or the ticket's
-      // own Assignee. Both already reach this form; the server enforces the same two roles.
+      // Type (severity) is editable here, below Status. The person raising a ticket chooses its
+      // Type in the Raise issue form (required there); this drawer is where it is corrected later,
+      // by the O&M Head or the ticket's own Assignee. The server enforces the same two roles.
       // Where a ticket STANDS is its Status; how urgent it is, is its Type. They are not the same.
       // Assigning is the O&M Head's call: /assign and /reassign both require
       // issues.manage, so an Assignee sees who holds the ticket but cannot move it.
@@ -1607,6 +1619,9 @@
       occurredAt: localDate(new Date()),
       dueAt: "",
       problem: "",
+      // Type (Critical / Medium / Low). Deliberately empty: whoever raises the ticket has to
+      // choose it, rather than every ticket silently arriving as Medium.
+      severity: "",
       assignee: "",
       evidenceFiles: [],
       photoKey: "issue-create-" + Date.now() + "-" + Math.random().toString(16).slice(2)
@@ -1813,6 +1828,15 @@
         '<label class="ep-issues__wizard-field">Occurrence date<input name="occurredAt" type="date" required value="' +
           escape(draft.occurredAt) + '" /></label>' +
       '</div>' +
+      '<label class="ep-issues__wizard-field">Type (required)' +
+        '<select name="severity" required data-wizard-severity>' +
+          '<option value=""' + (draft.severity ? "" : " selected") + '>Select type</option>' +
+          SEVERITY_LEVELS.map(function (level) {
+            return '<option value="' + escape(level) + '"' + (draft.severity === level ? " selected" : "") + '>' +
+              escape(level) + '</option>';
+          }).join("") +
+        '</select>' +
+        '<small>Critical tickets go to the top of the register.</small></label>' +
       '<label class="ep-issues__wizard-field">Issue details<textarea name="problem" required rows="4" maxlength="4000" placeholder="Describe the full problem observed">' +
         escape(draft.problem) + '</textarea>' +
         '<small>Include what happened and relevant symptoms; the subpart / fault area is selected separately.</small>' +
@@ -1960,6 +1984,7 @@
         state.dashboardOpenBacklog = false;
         // Every status, because a ticket raised today may already be closed and one closed
         // today is not open. Narrowing to Active would hide most of what the figure counted.
+        // The `prefill.filtered` reset further down has to keep this, not put Active back.
         state.statusFilter = "All";
         state.issueDateStart = "";
         state.issueDateEnd = "";
@@ -2004,7 +2029,10 @@
       state.issueDateDraftEnd = state.issueDateEnd;
       state.issueDateError = "";
     }
-    if (state.isAssignee) applyAssigneeRegisterDefaults(!!state.dashboardOpenBacklog);
+    // Leaving for another plant, or an Assignee reopening their own register from the sidebar,
+    // ends a Dashboard day link; otherwise it would silently keep narrowing a normal visit.
+    if (!prefill && (context.resetOwnerView || (active && previousScope !== nextScope))) clearDayFilter();
+    if (state.isAssignee) applyAssigneeRegisterDefaults(!!state.dashboardOpenBacklog || !!state.dayFilter);
     if (active && previousScope !== nextScope) {
       clearDraftPhotoPending(state.draft);
       state.modalId = "";
@@ -2030,7 +2058,7 @@
       state.equipmentFilter = pendingEquipment;
       pendingEquipment = null;
     }
-    if (prefill && prefill.filtered) { state.columnFilters = {}; state.search = ""; state.equipmentFilter = ""; state.trackingFilter = ""; state.deadlineFilter = ""; state.selectedIssuePlantCode = ""; state.plantFilter = ""; state.statusFilter = "Active"; }
+    if (prefill && prefill.filtered) { state.columnFilters = {}; state.search = ""; state.equipmentFilter = ""; state.trackingFilter = ""; state.deadlineFilter = ""; state.selectedIssuePlantCode = ""; state.plantFilter = ""; state.statusFilter = state.dayFilter ? "All" : "Active"; }
     var remembered = registerFilterMemo.get(filterMemoKey(context));
     if (remembered && !state.isAssignee && !resetOwnerView && !prefill &&
         !context.startDate && !context.endDate && !context.openBacklog && !hadPendingEquipment) {
@@ -2466,7 +2494,8 @@
       state.currentUserId = userId;
       state.isAssignee = role === "Assignee";
       if (state.assigneeDefaultPending && state.isAssignee) {
-        applyAssigneeRegisterDefaults(!!state.dashboardOpenBacklog);
+        // The Dashboard figure counts everyone's tickets, so its link must not open on "mine".
+        applyAssigneeRegisterDefaults(!!state.dashboardOpenBacklog || !!state.dayFilter);
         state.loadedRange = serverReadKey();
       }
       state.dashboardOpenBacklog = false;
@@ -3057,7 +3086,7 @@
         if (key === "dates") { clearIssueDates(); load(); return; }
         // Answered by the server on a different column, so dropping it needs a refetch, not a
         // re-filter of rows that were never fetched.
-        if (key === "day") { state.dayFilter = null; load(); return; }
+        if (key === "day") { clearDayFilter(); load(); return; }
         if (key === "search") state.search = "";
         else if (key === "plant") state.plantFilter = "";
         else if (key === "row-plant") state.selectedIssuePlantCode = "";
@@ -3284,6 +3313,7 @@
         var validationMessage = "";
         if (!plant) validationMessage = "Select a plant in step 1.";
         else if (!categoryNames().includes(state.draft.equipment)) validationMessage = "Select a category in step 2.";
+        else if (SEVERITY_LEVELS.indexOf(state.draft.severity) === -1) validationMessage = "Choose the Type: Critical, Medium or Low.";
         else if (!problem) validationMessage = "Add issue details before submitting.";
         else if (hasUnconfirmedEvidence) {
           validationMessage = "Confirm and upload the pending photos, or remove them before creating the ticket.";
@@ -3332,7 +3362,7 @@
     if (!state.draft || !form) return;
     var values = new FormData(form);
     ["plantCode", "plantSearch", "equipment", "subpart", "serialNo", "supplierMaker", "unitCount",
-      "occurredAt", "dueAt", "problem", "assignee"].forEach(function (name) {
+      "occurredAt", "dueAt", "problem", "severity", "assignee"].forEach(function (name) {
       if (values.has(name)) state.draft[name] = String(values.get(name) || "");
     });
     // Inverter-specific fields.
@@ -4030,9 +4060,9 @@
       supplier_maker: (draft.supplierMaker || "").trim() || null,
       unit_count: equipmentDetails.unit_count,
       description: draft.problem.trim(),
-      // Tickets raised here all carry the same priority, so the form no longer asks for one.
-      // Medium is what the deadline defaults and notifications are keyed to.
-      severity: "Medium",
+      // Type: chosen in step 3 and required there; never defaulted here, so a ticket cannot be raised
+      // as Medium by accident.
+      severity: draft.severity,
       assigned_to: draft.assignee || null,
       occurred_at: toUtcTimestamp(draft.occurredAt, "09:00"),
       etc_at: draft.dueAt ? toUtcTimestamp(draft.dueAt) : null,
