@@ -6,11 +6,19 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-ISSUE_SEVERITIES = {"Critical", "Medium"}
-# Issues have two levels. Older rows, files and clients may still say High or Low: High reads as Critical and
-# Low as Medium, so nothing stored needs rewriting.
-_SEVERITY_ALIASES = {"critical": "Critical", "high": "Critical", "medium": "Medium", "low": "Medium"}
-SEVERITY_STORED_AS = {"Critical": ("Critical", "High"), "Medium": ("Medium", "Low")}
+ISSUE_SEVERITIES = {"Critical", "Medium", "Low"}
+# Issues have three levels, shown in the register as the "Type" column. Until 2026-12-28 there were
+# two: "Low" was an alias for Medium, so rows stored as Low were read, filtered and counted as
+# Medium. Low is now a level of its own, which means a stored "Low" row stops reading as Medium --
+# that is the intended effect of the change and nothing needs rewriting for it.
+#
+# "High" is still an alias for Critical and deliberately stays one. It was never offered in the UI,
+# only imported from older files, and folding it up keeps an urgent ticket urgent.
+_SEVERITY_ALIASES = {"critical": "Critical", "high": "Critical", "medium": "Medium", "low": "Low"}
+SEVERITY_STORED_AS = {"Critical": ("Critical", "High"), "Medium": ("Medium",), "Low": ("Low",)}
+# Most urgent first. The register's default order floats Critical to the top, and the Type column
+# sorts by this rank rather than alphabetically (which would read Critical, Low, Medium).
+SEVERITY_RANK = ("Critical", "Medium", "Low")
 
 
 def normalize_issue_severity(value: Any) -> Any:
@@ -22,7 +30,7 @@ def normalize_issue_severity(value: Any) -> Any:
 def validate_issue_severity(value: Any) -> Any:
     normalized = normalize_issue_severity(value)
     if normalized not in ISSUE_SEVERITIES:
-        raise ValueError("severity must be Critical or Medium")
+        raise ValueError("severity must be Critical, Medium or Low")
     return normalized
 
 
@@ -192,6 +200,9 @@ class IssueDeadlinesUpdate(BaseModel):
     """Default deadline (hours after a ticket is raised) for new Critical and Medium tickets. O&M Head only."""
     critical_hours: int = Field(ge=1, le=24 * 90)
     medium_hours: int = Field(ge=1, le=24 * 90)
+    # Optional: a client that predates Low being its own level leaves Low's deadline alone
+    # rather than resetting it.
+    low_hours: int | None = Field(default=None, ge=1, le=24 * 90)
     apply_to_open: bool = False   # also move open tickets that still carry the old default
     dry_run: bool = False         # report what would change; save nothing
 

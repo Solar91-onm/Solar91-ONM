@@ -637,6 +637,34 @@
 .ep-issues__status--solved { border-color: #d5e8da; background: #f0f8f2; color: #32744a; }
 .ep-issues__status--solved i { background: #2e8b59; }
 
+/* Type: the ticket's urgency, as a traffic light. Built on the same shape as the status pill so
+   the two columns read as one family. The dot carries the colour and the word carries the
+   meaning -- nobody has to tell dark amber from light amber to know what the row says, which
+   matters here because the two ambers are deliberately close. */
+.ep-issues__type {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  font-size: var(--ep-fs-mini);
+  font-weight: 650;
+  white-space: nowrap;
+}
+.ep-issues__type i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.ep-issues__type--critical { border-color: #f4d8d5; background: #fff3f1; color: #a63c34; }
+.ep-issues__type--critical i { background: #c83d36; }
+.ep-issues__type--medium   { border-color: #e8d2a8; background: #fdf6e8; color: #7a4d0a; }
+.ep-issues__type--medium i { background: #b06f0c; }   /* dark amber */
+.ep-issues__type--low      { border-color: #f2e6c8; background: #fffbf0; color: #94701f; }
+.ep-issues__type--low i    { background: #e0a93c; }   /* light amber */
+
 .ep-issues__table-wrap {
   width: 100%;
   min-width: 0;

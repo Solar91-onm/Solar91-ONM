@@ -72,6 +72,12 @@ BLOCKING_STYLESHEETS = {
     "mobile-polish.css", "dashboard-refresh.css", "welcome-splash.css",
     "site-issues.css",      # styles .ep-issues__button, which is on the Dashboard
     "plant-details.css",    # styles .ep-badge-live, which is on the Dashboard
+    # Self-hosted @font-face declarations. Render-blocking, but it REPLACED a render-blocking
+    # stylesheet on a third-party origin (fonts.googleapis.com) that also cost a DNS lookup, a
+    # TLS handshake and a second connection before the first byte of CSS. Same-origin and a few
+    # hundred bytes is strictly cheaper, and font-display:swap means text paints in a fallback
+    # immediately rather than waiting for the woff2.
+    "fonts.css",
 }
 # Stylesheets for pages reached from the sidebar. None of their rules match anything on the
 # Dashboard, so they are fetched without blocking the first paint and applied on load.

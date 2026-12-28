@@ -8,8 +8,11 @@
   let rangeKey = "";
   // Inverters: how many are installed (the saved per-plant unit configuration) and how many
   // have an open site issue against them. Both are read once; the filters narrow them here.
-  let inverters = { units: [], issues: [], loaded: false, unitsRestricted: false };
-  let strings   = { units: [], issues: [], loaded: false, unitsRestricted: false };
+  // One cache per vertical, never shared: the equipment-summary answer is vertical-specific.
+  // unitsLoaded / issuesLoaded record that a request was MADE, separately from whether it came
+  // back with rows -- an empty answer is a real answer and must not be refetched every open.
+  let inverters = { units: [], issues: [], loaded: false, unitsLoaded: false, issuesLoaded: false, unitsRestricted: false };
+  let strings   = { units: [], issues: [], loaded: false, unitsLoaded: false, issuesLoaded: false, unitsRestricted: false };
   // Daily generation, read once from /api/portal/generation. The answer carries a per-plant
   // breakdown as well as the portfolio totals, so following filters.plant costs no request.
   let generation = {
@@ -738,8 +741,13 @@
 
   // ─── Module Cleaning daily target editor ───────────────────────────────
   // A tiny dialog, not a page: only the number the Dashboard tile compares yesterday's cleaning
-  // against. Only an O&M Head holds washing.manage, so only they ever see the pencil that opens
-  // it; everyone else just reads the target the tile already shows.
+  // against. Only an O&M Head holds washing.manage, so only they ever get to open it; everyone
+  // else just reads the target the tile already shows.
+  //
+  // The pencil glyph that used to sit in the tile was removed on request -- the tile is a
+  // read-at-a-glance surface and the icon cluttered it. Everything below is intentionally kept:
+  // the dialog, the permission check and the click/keyboard handlers all still work, so the
+  // editor needs only a trigger to be reachable again. Do not delete it as dead code.
   let cleaningTarget = { open: false, value: "", saving: false, error: null };
 
   function canEditCleaningTarget() {
@@ -1492,8 +1500,10 @@
         legend: [
           { dot: issueUnsolved > 0 ? "red" : "", label: "Unsolved", value: fmt.formatNumber(issueUnsolved), bad: issueUnsolved > 0, metric: "issues_unsolved" },
           { dot: "", label: "In progress", value: fmt.formatNumber(totals.inProgressIssues), metric: "issues_in_progress" },
-          { dot: "", label: "Raised Today", value: totals.issuesRaisedToday == null ? "—" : fmt.formatNumber(totals.issuesRaisedToday || 0), metric: "issues_raised_today" },
-          { dot: "green", label: "Closed Today", value: totals.issuesSolvedToday == null ? "—" : fmt.formatNumber(totals.issuesSolvedToday || 0), metric: "issues_solved_today" }
+          // Both open the register filtered to the tickets they counted, so both are marked as
+          // links. `link` only drives the affordance; the click itself is handled by `metric`.
+          { dot: "", label: "Raised Today", value: totals.issuesRaisedToday == null ? "—" : fmt.formatNumber(totals.issuesRaisedToday || 0), metric: "issues_raised_today", link: true },
+          { dot: "green", label: "Closed Today", value: totals.issuesSolvedToday == null ? "—" : fmt.formatNumber(totals.issuesSolvedToday || 0), metric: "issues_solved_today", link: true }
         ]
       },
       {
@@ -1700,7 +1710,6 @@
                 ${panel.trends && panel.trends.length ? `<span class="ep-metric__trends">
                   ${panel.trends.map((trend) => `<span class="ep-metric__trend ep-metric__trend--${trend.tone}" title="${fmt.escape(trend.title || "")}">
                     ${trend.label ? `<span class="ep-metric__trend-label">${fmt.escape(trend.label)}</span>` : ""}
-                    ${trend.editable && canEditCleaningTarget() ? `<span role="button" tabindex="0" class="ep-metric__trend-edit" data-overview-edit-cleaning-target title="Change the daily target" aria-label="Change the daily cleaning target">&#9998;</span>` : ""}
                   </span>`).join("")}
                 </span>` : ""}
               </span>
@@ -1709,7 +1718,7 @@
           }).join("")}
         </span>` : ""}
         ${c.placeholder ? "" : `<span class="ep-metric__legend ep-metric__legend--${c.legend.length}">
-          ${c.legend.map((item) => `<span class="ep-metric__stat"${item.metric ? ` data-overview-metric="${item.metric}"` : ""}>
+          ${c.legend.map((item) => `<span class="ep-metric__stat${item.link ? " ep-metric__stat--link" : ""}"${item.metric ? ` data-overview-metric="${item.metric}"` : ""}${item.link ? ` role="button" tabindex="0" title="Show these issues" aria-label="${fmt.escape(item.label)}: ${fmt.escape(String(item.value))} — show these issues"` : ""}>
             <span class="ep-hint-light${item.dot ? " ep-hint-light--" + item.dot : ""}"></span>
             <span class="ep-metric__stat-label">${fmt.escape(item.label)}</span>
             <b class="ep-metric__stat-value${item.bad ? " is-bad" : ""}">${item.value}</b>
@@ -1867,6 +1876,27 @@
             ev.stopPropagation();
             return;
           }
+          if (key === "issues_raised_today" || key === "issues_solved_today") {
+            // Both figures are anchored to the reporting date, which is the range end -- not to
+            // "now". Opening "This month" and clicking Raised Today must show the day the tile
+            // counted, which is the same date the tile's own number was computed for.
+            global.Solar91IssuesPrefill = {
+              filtered: true,
+              plant: filters.plant === "__all" ? null : filters.plant,
+              dayFilter: {
+                kind: key === "issues_solved_today" ? "solved" : "raised",
+                date: state.rangeEnd
+              }
+            };
+            global.Solar91PortalNav.selectView(
+              "health",
+              dateRange,
+              null,
+              filters.plant === "__all" ? null : filters.plant
+            );
+            ev.stopPropagation();
+            return;
+          }
           if (key.indexOf("issues_") === 0) {
             global.Solar91IssuesPrefill = {
               filtered: true,
@@ -1893,6 +1923,16 @@
           ev.preventDefault();
           ev.stopPropagation();
           openCleaningTargetEditor();
+          return;
+        }
+        // Raised Today / Closed Today are spans with role="button" for the same reason the
+        // pencil was: they sit inside the tile's own <button> and cannot be nested buttons.
+        // Replay the key as a click so one handler decides what every metric does.
+        const linkStat = ev.target.closest(".ep-metric__stat--link[data-overview-metric]");
+        if (linkStat) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          linkStat.click();
           return;
         }
         const card = ev.target.closest("[data-overview-destination]");
@@ -2196,15 +2236,20 @@
     init,
     rerender: render,
     get isRendered() { return rendered; },
-    // Called by site-issues.js after an issue changes, so both health tiles and panels stay current.
+    // Called by site-issues.js after an issue changes, so both health tiles and panels stay
+    // current. An issue edit moves the ticket totals but not the unit configuration, so only the
+    // issues half is dropped -- clearing unitsLoaded as well would refetch /api/pm-plan/unit-config
+    // after every ticket edit for an answer that cannot have changed.
     refreshInverterHealth() {
       inverters.loaded = false;
+      inverters.issuesLoaded = false;
       return loadInverters(true).then(() => {
         if (inverterPanel && inverterPanel.isOpen()) inverterPanel.reload();
       });
     },
     refreshStringHealth() {
       strings.loaded = false;
+      strings.issuesLoaded = false;
       return loadStrings(true).then(() => {
         if (stringPanel && stringPanel.isOpen()) stringPanel.reload();
       });

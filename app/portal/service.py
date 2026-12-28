@@ -46,6 +46,8 @@ from app.core.models import (
 )
 from app.core.security import can_view_security_contacts, user_scoped_plant_ids, visible_custom_fields
 from app.core.timeutil import BUSINESS_TZ, business_today
+# One definition of "closed", shared with the list endpoint the tile's figure links to.
+from app.issues.repository import SOLVED_TRANSITION_STATUSES
 from app.pmplan.cycle import chained_window, effective_start_day, resolve_cycle
 
 # ── Business rules (mirrored from the owning modules) ────────────────────────
@@ -876,7 +878,7 @@ def portfolio_for_range(db: Session, user: User, start: date, end: date,
             Issue.deleted_at.is_(None),
             IssueHistory.created_at >= selected_start_at,
             IssueHistory.created_at < selected_end_at,
-            IssueHistory.status_to.in_(("Resolved", "Solved", "Closed")),
+            IssueHistory.status_to.in_(SOLVED_TRANSITION_STATUSES),
         )
         .distinct()
     ).all()

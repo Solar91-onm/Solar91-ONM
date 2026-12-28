@@ -188,9 +188,17 @@ def test_register_refetches_when_the_date_range_changes():
     """`occurred_from`/`occurred_to` are server-side filters, so a widened range is a different
     read, not a wider view of the rows already loaded."""
     issues = (PORTAL_ASSETS / "site-issues.js").read_text(encoding="utf-8")
-    assert 'var wantedRange = state.issueDateStart + ":" + state.issueDateEnd;' in issues
+    assert "var wantedRange = serverReadKey();" in issues
     assert "state.scope !== nextScope || state.loadedRange !== wantedRange" in issues
-    assert 'state.loadedRange = state.issueDateStart + ":" + state.issueDateEnd;' in issues
+    # A Dashboard day link is also a server-side filter, on a different column again, so it has
+    # to take part in the same key or switching between the two reuses the wrong rows.
+    assert 'state.dayFilter.kind + ":" + state.dayFilter.date' in issues
+    # One definition, used by the comparison and by both places that record it. Three hand-kept
+    # copies meant every render saw a mismatch and the register fetched /api/issues twice.
+    assert issues.count("state.loadedRange = serverReadKey();") == 2
+    assert issues.count("function serverReadKey()") == 1
+    # The key is built inside serverReadKey now, so the dates must not be re-inlined anywhere.
+    assert 'state.loadedRange = state.issueDateStart + ":" + state.issueDateEnd;' not in issues
 
 
 def test_status_counts_are_database_backed_not_page_limited():

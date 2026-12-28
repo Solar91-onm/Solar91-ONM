@@ -207,15 +207,21 @@ def test_site_issues_priority_column_reuses_severity(db, plants):
     assert by_ticket["RPT-TODAY"]["severity"] == "Medium"
 
 
-def test_site_issues_severity_breakdowns_have_exactly_two_real_tiers(db, plants):
+def test_site_issues_severity_breakdowns_have_exactly_the_three_real_tiers(db, plants):
+    """One bucket per level, always present, including the levels nothing landed in.
+
+    A breakdown that omits an empty tier reads as "no Low tickets exist" rather than "none
+    today", and the row silently changes shape from day to day. Low became a tier of its own on
+    2026-12-28; before that it was an alias for Medium and there were two.
+    """
     plant_a, _ = plants
     today = _seed_issues(db, plant_a)
     from app.issues.importer import issues_report_data
     data = issues_report_data(db, login_user_stub("O&M Head"), plant_ids={plant_a.id}, today=today)
     # RPT-TODAY (Open, Medium), RPT-OLD (Assigned, Medium), RPT-CRIT (Open, Critical) are open.
-    assert data["current_open_by_severity"] == {"Critical": 1, "Medium": 2}
-    assert data["raised_today_by_severity"] == {"Critical": 0, "Medium": 1}
-    assert data["solved_today_by_severity"] == {"Critical": 0, "Medium": 1}
+    assert data["current_open_by_severity"] == {"Critical": 1, "Medium": 2, "Low": 0}
+    assert data["raised_today_by_severity"] == {"Critical": 0, "Medium": 1, "Low": 0}
+    assert data["solved_today_by_severity"] == {"Critical": 0, "Medium": 1, "Low": 0}
 
 
 def test_mttr_and_sla_met_are_derived_from_created_etc_and_resolution_timestamps(db, plants):

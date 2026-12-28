@@ -543,6 +543,27 @@
 }
 .ep-metric__stat-value.is-bad { color: var(--ep-red); }
 
+/* Raised Today / Closed Today open the tickets behind the number, so they have to look like
+   they do something. The whole tile is already a button, so these cannot be anchors or nested
+   buttons; the underline and the pointer are what say "clickable" without breaking the markup. */
+.ep-metric__stat--link { cursor: pointer; border-radius: 6px; }
+.ep-metric__stat--link .ep-metric__stat-label {
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 2px;
+}
+.ep-metric__stat--link:hover,
+.ep-metric__stat--link:focus-visible { background: var(--ep-surface-muted, rgba(0, 0, 0, 0.04)); }
+.ep-metric__stat--link:hover .ep-metric__stat-label,
+.ep-metric__stat--link:focus-visible .ep-metric__stat-label {
+  color: var(--ep-text-strong);
+  text-decoration-style: solid;
+}
+@media (hover: none) {
+  /* No hover on a phone, so the affordance has to be visible at rest. */
+  .ep-metric__stat--link .ep-metric__stat-label { text-decoration-style: solid; }
+}
+
 
 
 

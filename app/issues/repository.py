@@ -3,7 +3,7 @@ from __future__ import annotations
 from sqlalchemy import String, case, cast, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.core.models import Issue, Plant, User
+from app.core.models import Issue, IssueHistory, Plant, User
 from app.issues.schemas import SEVERITY_STORED_AS
 from app.plants.codes import normalize_site_code
 
@@ -11,6 +11,11 @@ OPEN_ISSUE_STATUSES = (
     "Open", "Assigned", "Acknowledged", "In Progress", "Pending Vendor",
     "Pending Parts/Vendor", "Pending Closure",
 )
+
+# What the Dashboard's "Closed Today" figure treats as a closing transition. Kept identical to
+# app/portal/service.py :: solved_issue_ids on purpose -- the tile's number and the list its link
+# opens are the same question asked twice, and they must not drift apart.
+SOLVED_TRANSITION_STATUSES = ("Resolved", "Solved", "Closed")
 
 
 # Internal ordering only: these ranks are not ticket severity, status or labels.
@@ -52,6 +57,7 @@ class IssueRepository:
     def list(
         self, *, plant_id=None, status=None, severity=None, assignee=None, vertical=None,
         site_code=None, project_number=None, occurred_from=None, occurred_to=None,
+        created_from=None, created_to=None, solved_from=None, solved_to=None,
         q=None, allowed_plant_ids=None, assigned_user: User | None = None, owner_id=None, offset=0, limit=50, include_deleted=False, deleted_only=False, equipment_priority_order=False,
     ):
         stmt = select(Issue)
@@ -91,6 +97,25 @@ class IssueRepository:
             stmt = stmt.where(or_(cast(Issue.legacy_payload, String).ilike(needle), cast(Plant.custom_fields, String).ilike(needle), cast(Plant.legacy_payload, String).ilike(needle)))
         if occurred_from: stmt = stmt.where(Issue.occurred_at >= occurred_from)
         if occurred_to: stmt = stmt.where(Issue.occurred_at <= occurred_to)
+        # created_* is NOT occurred_*. When an issue happened and when it was entered are
+        # different days often enough to matter: the Dashboard's "Raised Today" counts
+        # Issue.created_at (app/portal/service.py :: raised_today), so a link from that figure
+        # has to filter on the same column or the list contradicts the number clicked.
+        if created_from: stmt = stmt.where(Issue.created_at >= created_from)
+        if created_to: stmt = stmt.where(Issue.created_at < created_to)
+        # "Closed Today" is a status *transition*, not a column. An issue resolved today may have
+        # been reopened since, so Issue.status and Issue.closed_on both fail to find it; the
+        # Dashboard counts distinct IssueHistory rows whose status_to became a closed state
+        # inside the window, and this matches that exactly, EXISTS rather than a join so a
+        # ticket closed twice in one day is still one row.
+        if solved_from or solved_to:
+            history = select(IssueHistory.id).where(
+                IssueHistory.issue_id == Issue.id,
+                IssueHistory.status_to.in_(SOLVED_TRANSITION_STATUSES),
+            )
+            if solved_from: history = history.where(IssueHistory.created_at >= solved_from)
+            if solved_to: history = history.where(IssueHistory.created_at < solved_to)
+            stmt = stmt.where(history.exists())
         if q:
             like = f"%{q.lower()}%"
             stmt = stmt.where(or_(func.lower(Issue.ticket_no).like(like), func.lower(Issue.description).like(like), func.lower(func.coalesce(Issue.vertical, " ")).like(like)))
@@ -100,6 +125,7 @@ class IssueRepository:
 
     def status_counts(
         self, *, plant_id=None, site_code=None, occurred_from=None, occurred_to=None,
+        created_from=None, created_to=None, solved_from=None, solved_to=None,
         allowed_plant_ids=None, owner_id=None,
     ) -> dict[str, int]:
         """Live tickets per status for one scope, as a single grouped query.
@@ -128,6 +154,22 @@ class IssueRepository:
             stmt = stmt.where(Issue.occurred_at >= occurred_from)
         if occurred_to:
             stmt = stmt.where(Issue.occurred_at <= occurred_to)
+        # Kept in step with ``list`` above: the register's status chips must count the same rows
+        # the table lists, or a "Raised Today" link shows four tickets above a chip reading 300.
+        if created_from:
+            stmt = stmt.where(Issue.created_at >= created_from)
+        if created_to:
+            stmt = stmt.where(Issue.created_at < created_to)
+        if solved_from or solved_to:
+            history = select(IssueHistory.id).where(
+                IssueHistory.issue_id == Issue.id,
+                IssueHistory.status_to.in_(SOLVED_TRANSITION_STATUSES),
+            )
+            if solved_from:
+                history = history.where(IssueHistory.created_at >= solved_from)
+            if solved_to:
+                history = history.where(IssueHistory.created_at < solved_to)
+            stmt = stmt.where(history.exists())
         return {
             str(status): int(count or 0)
             for status, count in self.db.execute(stmt.group_by(Issue.status)).all()

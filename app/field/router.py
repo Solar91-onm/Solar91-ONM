@@ -17,7 +17,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.issues.schemas import SEVERITY_STORED_AS
+from app.issues.schemas import ISSUE_SEVERITIES, SEVERITY_STORED_AS, normalize_issue_severity
 from app.core.models import AuditLog, Issue, IssueHistory, OMTask, Plant, User, WashingTable, WashingConfig, WashingDailyReport
 from app.core.security import (
     ensure_plant_scope, get_current_user,
@@ -276,11 +276,19 @@ def parse_search_query(text: str, plants: list[Plant]) -> dict:
 
 
 def _normal_severity(value: str | None) -> str:
-    """Two issue levels (old High = Critical, old Low = Medium); "Solved" is the level search shows for resolved tickets."""
+    """Three issue levels (old High = Critical); "Solved" is the level search shows for resolved tickets.
+
+    Delegates to the shared vocabulary in app.issues.schemas rather than keeping its own copy --
+    the two drifted apart once already, when Low stopped being an alias for Medium everywhere
+    except here, and search quietly went on reporting Low tickets as Medium.
+    """
     text = str(value or "").strip().casefold()
     if text == "solved":
         return "Solved"
-    return "Critical" if text in {"critical", "high"} else "Medium" if text else ""
+    if not text:
+        return ""
+    normalized = normalize_issue_severity(text)
+    return normalized if normalized in ISSUE_SEVERITIES else "Medium"
 
 
 def _status_matches(entry: dict, key: str) -> bool:

@@ -209,6 +209,13 @@
     columnSort: { key: "", dir: "asc" },
     issueDateStart: "",
     issueDateEnd: "",
+    // Set when the register was opened from a Dashboard "Raised Today" / "Closed Today" figure.
+    // { kind: "raised" | "solved", date: "YYYY-MM-DD" }. These are a different question from the
+    // occurred-date range above -- "raised" means when the ticket was ENTERED (Issue.created_at)
+    // and "solved" means a closing status transition happened that day -- so the server filters
+    // them with created_from/created_to and solved_from/solved_to instead, and the local
+    // occurred-date filter below is skipped while one is active.
+    dayFilter: null,
     issueDatePeriod: "all",
     issueMonth: "",
     issueDateRangeMode: false,
@@ -429,7 +436,10 @@
     var rows = state.rows.filter(function (issue) {
       if (!matchesOwnerView(issue)) return false;
       if (context.plantCode && issue.plantCode !== context.plantCode) return false;
-      if ((state.issueDateStart || state.issueDateEnd) &&
+      // A day filter is answered by the server on a different column, so filtering the result
+      // again by occurred-date here would throw away exactly the rows it was asked for: a ticket
+      // raised today about something that happened last week has occurredAt outside the range.
+      if (!state.dayFilter && (state.issueDateStart || state.issueDateEnd) &&
           (!issue.occurredAt ||
             (state.issueDateStart && issue.occurredAt < state.issueDateStart) ||
             (state.issueDateEnd && issue.occurredAt > state.issueDateEnd))) return false;
@@ -467,7 +477,11 @@
       var dateOrder = state.sort === "oldest" || state.sort === "priority"
         ? aReportedAt.localeCompare(bReportedAt)
         : bReportedAt.localeCompare(aReportedAt);
-      return (state.sort === "priority" ? (a.equipmentRank || 4) - (b.equipmentRank || 4) : 0) || dateOrder || STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || a.id.localeCompare(b.id);
+      // Urgency outranks equipment in the default order: a Critical ticket belongs at the top
+      // whatever it is attached to, which is the whole point of marking one Critical. This term
+      // applies to the default order only -- a column the user sorted themselves wins below.
+      var severityOrder = state.sort === "priority" ? severityRank(a) - severityRank(b) : 0;
+      return severityOrder || (state.sort === "priority" ? (a.equipmentRank || 4) - (b.equipmentRank || 4) : 0) || dateOrder || STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || a.id.localeCompare(b.id);
     });
     // A column heading, once clicked, orders the register instead of the date.
     rows = state.columnSort.key
@@ -632,6 +646,9 @@
     add("category", "Category", state.categoryGroupFilter);
     add("deadline", "Deadline", state.deadlineFilter);
     add("tracking", "Work tracking", state.trackingFilter);
+    if (state.dayFilter) {
+      add("day", state.dayFilter.kind === "solved" ? "Closed on" : "Raised on", state.dayFilter.date);
+    }
     if (state.issueDateStart || state.issueDateEnd) add("dates", "Occurred", (state.issueDateStart || "Any date") + " – " + (state.issueDateEnd || "Any date"));
     Object.keys(state.columnFilters).forEach(function (key) {
       var column = COLUMNS.find(function (c) { return c.key === key; });
@@ -691,6 +708,22 @@
 
   // Keep the issue ID beside the row action so plant and issue details lead the register.
   // Status orders by how urgent the group is, not alphabetically.
+  // The three issue levels, most urgent first. Mirrors SEVERITY_RANK in app/issues/schemas.py:
+  // the server validates what it is sent, so a level missing here is simply one the register
+  // cannot offer, not a way to store something the backend would reject.
+  //
+  // "High" is not offered. It is still accepted and folded into Critical on the way in, because
+  // older imported sheets carry it; a stored High therefore shows here as Critical.
+  var SEVERITY_LEVELS = ["Critical", "Medium", "Low"];
+  function severityOf(issue) {
+    var value = String((issue && issue.severity) || "").trim();
+    if (value.toLowerCase() === "high") return "Critical";
+    return SEVERITY_LEVELS.indexOf(value) === -1 ? "Medium" : value;
+  }
+  function severityRank(issue) {
+    return SEVERITY_LEVELS.indexOf(severityOf(issue));
+  }
+
   var COLUMNS = [
     { key: "plant", label: "Plant", sort: function (i) { return i.plantCode; } },
     { key: "equipment", label: "Equipment", sort: function (i) { return i.equipment; } },
@@ -702,6 +735,8 @@
     { key: "status", label: "Status",
       sort: function (i) { return ["Unhealthy", "In Progress", "Solved"].indexOf(statusGroup(i.status)); } },
     { key: "current", label: "Action Log", sort: function (i) { return i.actionCount; } },
+    // Sorts by urgency rank, not alphabetically -- A..Z would read Critical, Low, Medium.
+    { key: "type", label: "Type", sort: severityRank },
     { key: "id", label: "Issue ID", sort: function (i) { return i.id; } },
     { key: "action", label: "Action", sort: function (i) { return canEditIssue(i) ? "Editable" : "Update only"; } }
   ];
@@ -717,13 +752,20 @@
       maker: issue.supplierMaker,
       problem: issue.problem,
       assignee: issue.assignee || "Unassigned",
-      status: issue.status
+      status: issue.status,
+      type: severityOf(issue)
     };
     return String(values[key] || "").trim();
   }
 
   function issueColumnOptions(key) {
     var values = {};
+    if (key === "type") {
+      // Offered in urgency order and always complete. Deriving them from the loaded rows alone
+      // would hide "Critical" on a page that happens to have none, which reads as "there are no
+      // critical tickets" rather than "none on this page".
+      return SEVERITY_LEVELS.slice();
+    }
     if (key === "status" && state.statusCounts) {
       Object.keys(state.statusCounts).forEach(function (value) {
         if (value) values[value] = true;
@@ -738,7 +780,7 @@
 
   var FILTERABLE_ISSUE_COLUMNS = [
     "plant", "equipment", "subpart", "problem", "maker", "occurred",
-    "assignee", "status", "tracking", "current", "id", "action"
+    "assignee", "status", "tracking", "current", "type", "id", "action"
   ];
 
   function issueColumnHeader(column) {
@@ -901,6 +943,15 @@
     return issue.sourceTask ? '<span class="ep-issues__pm-source" title="Raised from Preventive Maintenance">Preventive Maintenance</span>' : '';
   }
 
+  // A traffic light, not a word alone: the level has to be readable at a glance down the column.
+  // The dot carries the colour and the text carries the meaning, so the two never rely on colour
+  // alone -- which matters for the red/amber pair in particular.
+  function severityPill(issue) {
+    var level = severityOf(issue);
+    return '<span class="ep-issues__type ep-issues__type--' + level.toLowerCase() + '">' +
+      '<i aria-hidden="true"></i>' + escape(level) + '</span>';
+  }
+
   function renderIssueRow(issue, labels) {
     var selectedPlant = state.selectedIssuePlantCode === issue.plantCode;
     return '<tr class="ep-issues__row">' +
@@ -931,9 +982,10 @@
           '<td data-label="' + labels[7] + '"><span class="ep-issues__status ep-issues__status--' +
             statusTone(issue.status) + '"><i></i>' + escape(issue.status) + '</span></td>' +
           '<td data-label="' + labels[8] + '" class="ep-issues__action-cell">' + actionCell(issue) + '</td>' +
-          '<td data-label="' + labels[9] + '"><button type="button" class="ep-issues__ticket-link" data-issue-open="' +
+          '<td data-label="' + labels[9] + '">' + severityPill(issue) + '</td>' +
+          '<td data-label="' + labels[10] + '"><button type="button" class="ep-issues__ticket-link" data-issue-open="' +
             escape(issue.id) + '">' + escape(issue.id) + '</button></td>' +
-          '<td data-label="' + labels[10] + '">' + (!canEditIssue(issue)
+          '<td data-label="' + labels[11] + '">' + (!canEditIssue(issue)
             // Not editable by this role, but they can still report on it: the column opens the
             // ticket on its updates rather than saying "Saved" and offering nothing.
             ? '<button type="button" class="ep-issues__ticket-link" data-issue-update-open="' +
@@ -1047,6 +1099,8 @@
     var equipment = value("equipment", issue.equipment);
     var subpart = value("subpart", issue.subpart);
     var status = value("status", issue.status);
+    // Draft-aware like every other field here, so a half-finished edit survives a re-render.
+    var severityLevel = value("severity", severityOf(issue));
     var protectedOwner = ["Closed", "Resolved", "Pending Closure"].indexOf(issue.status) !== -1;
     var routing = value("assignmentMode", protectedOwner ? "retain" : "on_change");
     // Compact layout: short fields share rows, help text only where it changes what the user
@@ -1073,9 +1127,11 @@
         field("serialNo", "Serial number", value("serialNo", issue.serialNo), 'maxlength="120"') +
         field("unitCount", "Units", value("unitCount", issue.unitCount), 'type="number" min="1" max="100000"') +
       '</div>' +
-      // No severity field. Raise issue does not ask for one either (every ticket is
-      // filed as Medium), so the register does not offer a way to diverge from that.
-      // Where a ticket stands is its Status, not its severity.
+      // Type (severity) is editable here, below Status. Raise issue still files every ticket as
+      // Medium -- the form does not ask, because the person raising one is rarely the person who
+      // can judge urgency -- so this drawer is where it gets set, by the O&M Head or the ticket's
+      // own Assignee. Both already reach this form; the server enforces the same two roles.
+      // Where a ticket STANDS is its Status; how urgent it is, is its Type. They are not the same.
       // Assigning is the O&M Head's call: /assign and /reassign both require
       // issues.manage, so an Assignee sees who holds the ticket but cannot move it.
       '<div class="ep-issues__wizard-fields ep-issues__wizard-fields--two">' +
@@ -1100,6 +1156,16 @@
               (choice === "__request_deletion__" ? "Request deletion (O&amp;M Head approval)" :
                 choice === "__request_closure__" ? "Request closure without resolving (O&amp;M Head approval)" :
                 escape(choice) + (choice === issue.status ? " (no change)" : "")) + "</option>";
+          }).join("") +
+        '</select></label>' +
+      '</div>' +
+      '<div class="ep-issues__wizard-fields ep-issues__wizard-fields--two">' +
+      '<label class="ep-issues__wizard-field">Type' +
+        '<select name="severity" title="How urgent this ticket is. Critical sorts to the top of the register.">' +
+          SEVERITY_LEVELS.map(function (level) {
+            return '<option value="' + escape(level) + '"' +
+              (severityLevel === level ? " selected" : "") + ">" + escape(level) +
+              (level === severityOf(issue) ? " (no change)" : "") + "</option>";
           }).join("") +
         '</select></label>' +
       '</div>' +
@@ -1858,7 +1924,7 @@
     var u = global.Solar91PortalAPI?.currentUser?.();
     return String(u?.id || u?.email || "session") + ":" + String(context.plantCode || "portfolio");
   }
-  var registerFilterKeys = ["plantFilter", "selectedIssuePlantCode", "search", "equipmentFilter", "categoryGroupFilter", "deadlineFilter", "trackingFilter", "columnFilters", "columnSort", "sort", "statusFilter", "issueDateStart", "issueDateEnd", "issueDatePeriod", "issueMonth", "issueDateRangeMode", "issueDateDraftStart", "issueDateDraftEnd"];
+  var registerFilterKeys = ["plantFilter", "selectedIssuePlantCode", "search", "equipmentFilter", "categoryGroupFilter", "deadlineFilter", "trackingFilter", "columnFilters", "columnSort", "sort", "statusFilter", "dayFilter", "issueDateStart", "issueDateEnd", "issueDatePeriod", "issueMonth", "issueDateRangeMode", "issueDateDraftStart", "issueDateDraftEnd"];
   function saveRegisterFilters(context) {
     registerFilterMemo.set(filterMemoKey(context), JSON.parse(JSON.stringify(Object.fromEntries(registerFilterKeys.map(k=>[k,state[k]])))));
   }
@@ -1887,7 +1953,20 @@
     if (prefill) {
       global.Solar91IssuesPrefill = null;
       state.dashboardOpenBacklog = allDates;
-      if (allDates) {
+      // A day link overrides the backlog widening: it is a question about one specific day.
+      state.dayFilter = prefill.dayFilter || null;
+      if (state.dayFilter) {
+        allDates = false;
+        state.dashboardOpenBacklog = false;
+        // Every status, because a ticket raised today may already be closed and one closed
+        // today is not open. Narrowing to Active would hide most of what the figure counted.
+        state.statusFilter = "All";
+        state.issueDateStart = "";
+        state.issueDateEnd = "";
+        state.issueDatePeriod = "all";
+        state.issueMonth = "";
+        if (prefill.plant) state.plantFilter = prefill.plant;
+      } else if (allDates) {
         var widened = {};
         Object.keys(context).forEach(function (key) { widened[key] = context[key]; });
         widened.startDate = "";
@@ -1970,7 +2049,7 @@
     // A changed range is a different set of rows on the server, not a narrower view of the
     // ones already held: the register asks the API for `occurred_from`/`occurred_to`, so
     // widening the range has to refetch or the count stays stuck at the narrower read.
-    var wantedRange = state.issueDateStart + ":" + state.issueDateEnd;
+    var wantedRange = serverReadKey();
     if (resetOwnerView || refreshPersonal || refreshCatalogue ||
         ((state.loaded || state.loading) && (state.scope !== nextScope || state.loadedRange !== wantedRange))) {
       load();
@@ -2172,7 +2251,7 @@
     state.loading = true;
     state.error = "";
     state.scope = active ? (active.context.plantCode || "") : "";
-    state.loadedRange = state.issueDateStart + ":" + state.issueDateEnd;
+    state.loadedRange = serverReadKey();
     state.statusCounts = null;
     state.hasMore = false;
     state.nextOffset = 0;
@@ -2267,6 +2346,30 @@
     });
   }
 
+  // A Dashboard day link asks the server a question the occurred-date range cannot express.
+  // Returns the query fragment for one, or "" when no day filter is active.
+  // The server-side read key for the current filters. A change here is a different set of rows
+  // on the server, not a narrower view of the ones already held, so it has to force a refetch.
+  // Defined once: when the comparison and the two places that record it drifted apart, every
+  // render saw a mismatch and the register fetched /api/issues twice on open.
+  function serverReadKey() {
+    return state.issueDateStart + ":" + state.issueDateEnd +
+      ":" + (state.dayFilter ? state.dayFilter.kind + ":" + state.dayFilter.date : "");
+  }
+
+  function dayFilterParams() {
+    var day = state.dayFilter;
+    if (!day || !day.date) return "";
+    var next = new Date(day.date + "T00:00:00Z");
+    next.setUTCDate(next.getUTCDate() + 1);
+    var endExclusive = next.toISOString().slice(0, 10);
+    var prefix = day.kind === "solved" ? "solved" : "created";
+    // The "to" bound is exclusive on the server, so midnight belongs to one day only and a
+    // ticket entered at 00:00:00 is never counted on both sides of a date boundary.
+    return "&" + prefix + "_from=" + encodeURIComponent(day.date + "T00:00:00Z") +
+           "&" + prefix + "_to=" + encodeURIComponent(endExclusive + "T00:00:00Z");
+  }
+
   function issuesUrl(offset) {
     var url = "/api/issues?limit=" + state.pageSize + "&offset=" + offset + "&action_summary=true" +
       (state.scope ? "&site_code=" + encodeURIComponent(state.scope) : "");
@@ -2275,11 +2378,15 @@
     if (selectedStatus) url += "&status=" + encodeURIComponent(selectedStatus);
     else if (state.statusFilter === "Active") url += "&status=open";
     else if (state.statusFilter === "Closed") url += "&status=closed";
-    if (state.issueDateStart) {
-      url += "&occurred_from=" + encodeURIComponent(state.issueDateStart + "T00:00:00Z");
-    }
-    if (state.issueDateEnd) {
-      url += "&occurred_to=" + encodeURIComponent(state.issueDateEnd + "T23:59:59.999999Z");
+    if (state.dayFilter) {
+      url += dayFilterParams();
+    } else {
+      if (state.issueDateStart) {
+        url += "&occurred_from=" + encodeURIComponent(state.issueDateStart + "T00:00:00Z");
+      }
+      if (state.issueDateEnd) {
+        url += "&occurred_to=" + encodeURIComponent(state.issueDateEnd + "T23:59:59.999999Z");
+      }
     }
     return url;
   }
@@ -2290,11 +2397,16 @@
     var params = [];
     if (state.scope) params.push("site_code=" + encodeURIComponent(state.scope));
     if (state.isAssignee && state.issueOwnerView === "mine") params.push("mine=true");
-    if (state.issueDateStart) {
-      params.push("occurred_from=" + encodeURIComponent(state.issueDateStart + "T00:00:00Z"));
-    }
-    if (state.issueDateEnd) {
-      params.push("occurred_to=" + encodeURIComponent(state.issueDateEnd + "T23:59:59.999999Z"));
+    if (state.dayFilter) {
+      // Leading "&" from the shared builder; the chips must count the same rows the table lists.
+      params.push(dayFilterParams().slice(1));
+    } else {
+      if (state.issueDateStart) {
+        params.push("occurred_from=" + encodeURIComponent(state.issueDateStart + "T00:00:00Z"));
+      }
+      if (state.issueDateEnd) {
+        params.push("occurred_to=" + encodeURIComponent(state.issueDateEnd + "T23:59:59.999999Z"));
+      }
     }
     return "/api/issues/status-counts" + (params.length ? "?" + params.join("&") : "");
   }
@@ -2353,7 +2465,7 @@
       state.isAssignee = role === "Assignee";
       if (state.assigneeDefaultPending && state.isAssignee) {
         applyAssigneeRegisterDefaults(!!state.dashboardOpenBacklog);
-        state.loadedRange = state.issueDateStart + ":" + state.issueDateEnd;
+        state.loadedRange = serverReadKey();
       }
       state.dashboardOpenBacklog = false;
       state.assigneeDefaultPending = false;
@@ -2941,6 +3053,9 @@
       if (removeFilter) {
         var key = removeFilter.dataset.issueRemoveFilter;
         if (key === "dates") { clearIssueDates(); load(); return; }
+        // Answered by the server on a different column, so dropping it needs a refetch, not a
+        // re-filter of rows that were never fetched.
+        if (key === "day") { state.dayFilter = null; load(); return; }
         if (key === "search") state.search = "";
         else if (key === "plant") state.plantFilter = "";
         else if (key === "row-plant") state.selectedIssuePlantCode = "";
@@ -3061,6 +3176,7 @@
         state.deadlineFilter = ""; state.trackingFilter = "";
         state.columnFilters = {}; state.statusFilter = "Active";
         state.sort = "priority"; state.columnSort = {key:"", dir:"asc"};
+        state.dayFilter = null;  // "Clear all filters" means all of them, this one included.
         clearIssueDates();
         load();
         return;
@@ -3659,7 +3775,9 @@
       supplier_maker: read("supplierMaker") || null,
       serial_no: read("serialNo") || null,
       unit_count: isNaN(units) ? null : units,
-      description: state.isHead ? read("problem") : issue.problem
+      description: state.isHead ? read("problem") : issue.problem,
+      // Both roles that reach this form may set it; the server enforces the same two.
+      severity: read("severity") || severityOf(issue)
     };
     var before = {
       vertical: issue.equipment,
@@ -3667,7 +3785,10 @@
       supplier_maker: issue.supplierMaker || null,
       serial_no: issue.serialNo || null,
       unit_count: issue.unitCount === "" ? null : parseInt(issue.unitCount, 10),
-      description: issue.problem
+      description: issue.problem,
+      // Compared against the NORMALISED level, so a ticket stored as "High" is not reported as a
+      // change to "Critical" every time the drawer is saved without touching Type.
+      severity: severityOf(issue)
     };
     if (next.vertical !== before.vertical && !categoryNames().includes(next.vertical)) {
       return fail("Choose a configured category before changing the ticket category.");

@@ -28,7 +28,7 @@ from app.core.models import AuditLog, Issue, IssueHistory, Plant, User
 from app.core.security import has_portfolio_scope, user_scoped_plant_ids, work_categories
 from app.core.spreadsheet import cell_text, map_columns, neutralise_formulas, parse_sheet_date, read_upload_rows
 from app.issues.deadlines import deadline_hours
-from app.issues.schemas import ISSUE_SEVERITIES, normalize_issue_severity
+from app.issues.schemas import ISSUE_SEVERITIES, SEVERITY_RANK, normalize_issue_severity
 from app.issues.service import PLANT_TIMEZONE, IssueService, _lock_issue_ticket_numbers, issue_local_today, next_issue_ticket_no
 from app.plants.codes import normalize_site_code, plant_code_index
 
@@ -134,7 +134,7 @@ def template_bytes(db: Session, user: User) -> bytes:
     # Each range is the column its list belongs to: C category, I severity, L assignee email, A site code.
     validations = [
         (DataValidation(type="list", formula1=f"'Lists'!$A$2:$A${max(2, len(category_list) + 1)}", allow_blank=True), f"C2:C{last}"),
-        (DataValidation(type="list", formula1='"Critical,Medium"', allow_blank=True), f"I2:I{last}"),
+        (DataValidation(type="list", formula1='"Critical,Medium,Low"', allow_blank=True), f"I2:I{last}"),
         (DataValidation(type="list", formula1=f"'Lists'!$C$2:$C${max(2, len(assignees) + 1)}", allow_blank=True), f"L2:L{last}"),
         (DataValidation(type="list", formula1=f"'Lists'!$D$2:$D${max(2, len(plants) + 1)}", allow_blank=True), f"A2:A{last}"),
     ]
@@ -537,8 +537,9 @@ def issues_report_data(db: Session, user: User, plant_ids: set[UUID] | None = No
     asked for the day it was generated, not whatever period the dashboard happened to be showing.
     ``plant_ids``, given, narrows the register (still inside the caller's own scope).
 
-    Severity has exactly two real levels (Critical, Medium -- see ``app.issues.schemas``), so every
-    breakdown here has exactly two buckets. MTTR and "SLA met" are both derived from timestamps the
+    Severity has three levels (Critical, Medium, Low -- see ``app.issues.schemas``), so every
+    breakdown here has three buckets. It had two until 2026-12-28, when Low stopped being an
+    alias for Medium. MTTR and "SLA met" are both derived from timestamps the
     ticket already carries: ``created_at`` to the history row that first moved it into a resolved
     state today, against its own ``etc_at`` target (set from the configured deadline when the ticket
     was raised, see ``app.issues.deadlines``) -- not a new, separately invented figure.
@@ -564,7 +565,9 @@ def issues_report_data(db: Session, user: User, plant_ids: set[UUID] | None = No
     rows = list(db.scalars(statement.order_by(Issue.created_at.desc()).limit(MAX_EXPORT_ROWS)))
 
     def _severity_tally(severities) -> dict[str, int]:
-        tally = {"Critical": 0, "Medium": 0}
+        # Built from the shared vocabulary rather than a literal, so a level added in
+        # app.issues.schemas cannot silently KeyError a report that nobody reads until month end.
+        tally = {level: 0 for level in SEVERITY_RANK}
         for severity in severities:
             tally[normalize_issue_severity(severity)] += 1
         return tally

@@ -18,7 +18,10 @@ from app.core.models import AppSetting, AuditLog, Issue, IssueETCChange, User
 from app.issues.schemas import SEVERITY_STORED_AS, normalize_issue_severity
 
 DEADLINE_SETTING = "issue_deadline_hours"
-DEFAULT_DEADLINE_HOURS = {"Critical": 48, "Medium": 96}
+# Low joined these on 2026-12-28, when Low stopped being an alias for Medium. A week is a
+# starting point, not a policy: the value is configurable per level in Settings, and a
+# stored override for Low takes precedence from the moment one is saved.
+DEFAULT_DEADLINE_HOURS = {"Critical": 48, "Medium": 96, "Low": 168}
 MIN_DEADLINE_HOURS = 1
 MAX_DEADLINE_HOURS = 24 * 90
 # A ticket "still has the default" when its deadline is the default duration after it was raised. Tickets raised from
@@ -99,12 +102,19 @@ def _plan_summary(plan: dict | None) -> dict | None:
 
 
 def save_deadline_hours(db: Session, user: User, critical_hours: int, medium_hours: int,
+                        low_hours: int | None = None,
                         apply_to_open: bool = False, dry_run: bool = False) -> dict:
-    """O&M Head only: change the default deadline of new Critical and Medium tickets, and optionally move open
-    tickets that still carry the old default. ``dry_run`` saves nothing and reports what would happen."""
+    """O&M Head only: change the default deadline of new tickets per level, and optionally move open
+    tickets that still carry the old default. ``dry_run`` saves nothing and reports what would happen.
+
+    ``low_hours`` is optional so a client written before Low became a level of its own (2026-12-28)
+    keeps working: omitted, Low holds whatever is configured now rather than being dropped from the
+    stored settings, which would silently reset it to the default.
+    """
     if user.role != "O&M Head":
         raise HTTPException(403, "Only the O&M Head can change the default ticket deadlines")
-    wanted = {"Critical": int(critical_hours), "Medium": int(medium_hours)}
+    wanted = {"Critical": int(critical_hours), "Medium": int(medium_hours),
+              "Low": int(low_hours) if low_hours is not None else deadline_hours(db)["Low"]}
     for severity, value in wanted.items():
         if not MIN_DEADLINE_HOURS <= value <= MAX_DEADLINE_HOURS:
             raise HTTPException(422, f"The {severity} deadline must be between {MIN_DEADLINE_HOURS} hour and {MAX_DEADLINE_HOURS // 24} days")

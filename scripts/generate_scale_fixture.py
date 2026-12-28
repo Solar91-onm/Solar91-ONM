@@ -32,7 +32,7 @@ def seed_synthetic_data(db, scale: int, prefix: str = "LT") -> dict[str, int]:
         raise ValueError("scale must be 1, 5, or 10")
 
     from app.core.models import (
-        Handover, HandoverItem, Issue, OMTask, Plant, User,
+        Handover, HandoverItem, Issue, OMTask, Plant, PMUnitConfig, User,
         WashingConfig, WashingDailyReport, WashingHistory, WashingTable,
     )
     # The real cycle count, so the fixture cannot invent a cycle the portal has no concept of.
@@ -66,8 +66,20 @@ def seed_synthetic_data(db, scale: int, prefix: str = "LT") -> dict[str, int]:
         db.flush()
         counts["plants"] += 1
         db.add(WashingConfig(plant_id=plant.id, team=[user.display_name], assigned_user_id=user.id))
+        # /api/pm-plan/unit-config feeds the Health panel's "x of y running" denominators. Without
+        # a row per equipment type the panel has nothing to divide by and renders blank.
+        for equipment_type, total, per_day, maker in (
+            ("Inverter", 40, 4, "Sungrow"), ("String", 600, 60, "Trina"), ("Transformer", 4, 1, "ABB"),
+        ):
+            db.add(PMUnitConfig(plant_id=plant.id, equipment_type=equipment_type, total_units=total,
+                                units_per_day=per_day, maker=maker, updated_by=user.id))
         issues = []
         for n in range(BASE_PROFILE["issues_per_plant"] * scale):
+            # vertical / serial_no / equipment_running were missing, so every issue came out with
+            # vertical=None. The Inverter and String Health panels filter on exactly that, so a
+            # "10x" fixture answered their reads with an empty list and made them look instant.
+            # A measurement taken against that fixture is a measurement of nothing.
+            vertical = ("Inverter", "String", "Transformer")[n % 3]
             issues.append(Issue(
                 ticket_no=f"{prefix}-{plant_no:05d}-ISS-{n:06d}",
                 plant_id=plant.id,
@@ -78,6 +90,13 @@ def seed_synthetic_data(db, scale: int, prefix: str = "LT") -> dict[str, int]:
                 assigned_to=user.id,
                 assignee_text=user.display_name,
                 created_by=user.id,
+                vertical=vertical,
+                subcategory=("Overheating", "No output", "Communication", "Physical damage")[n % 4],
+                serial_no=f"{vertical[:3].upper()}-{plant_no:05d}-{n % 40:03d}",
+                supplier_maker=("Sungrow", "SMA", "Huawei", "Delta")[n % 4],
+                unit_count=1 + (n % 3),
+                # An inverter can run with a fault; the Health table's "down" split depends on it.
+                equipment_running=(n % 5 != 0),
             ))
         db.add_all(issues)
         counts["issues"] += len(issues)

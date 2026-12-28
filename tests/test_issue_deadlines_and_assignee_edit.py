@@ -27,20 +27,24 @@ def _setup(client, db, code="DL01"):
 def test_default_deadlines_are_served_and_only_the_head_can_change_them(client, db):
     head, assignee, _ = _setup(client, db)
     body = client.get("/api/issues/deadlines").json()
-    assert body["hours"] == {"Critical": 48, "Medium": 96} and body["defaults"] == {"Critical": 48, "Medium": 96}
+    # Low joined these when it became a level of its own; a week is its starting default.
+    assert body["hours"] == {"Critical": 48, "Medium": 96, "Low": 168}
+    assert body["defaults"] == {"Critical": 48, "Medium": 96, "Low": 168}
 
     saved = client.put("/api/issues/deadlines", json={"critical_hours": 24, "medium_hours": 120})
     assert saved.status_code == 200, saved.text
-    assert saved.json()["hours"] == {"Critical": 24, "Medium": 120}
-    assert db.get(AppSetting, DEADLINE_SETTING).setting_value == {"Critical": 24, "Medium": 120}
+    # low_hours was not sent, so Low keeps its configured value instead of being dropped.
+    assert saved.json()["hours"] == {"Critical": 24, "Medium": 120, "Low": 168}
+    assert db.get(AppSetting, DEADLINE_SETTING).setting_value == {"Critical": 24, "Medium": 120, "Low": 168}
     log = db.query(AuditLog).filter_by(entity_id=DEADLINE_SETTING).one()
-    assert log.metadata_json == {"from": {"Critical": 48, "Medium": 96}, "to": {"Critical": 24, "Medium": 120}, "open_tickets": None}
+    assert log.metadata_json == {"from": {"Critical": 48, "Medium": 96, "Low": 168},
+                                 "to": {"Critical": 24, "Medium": 120, "Low": 168}, "open_tickets": None}
 
     assert client.put("/api/issues/deadlines", json={"critical_hours": 0, "medium_hours": 96}).status_code == 422
     assert client.put("/api/issues/deadlines", json={"critical_hours": 24, "medium_hours": 24 * 91}).status_code == 422
 
     conftest._CURRENT_USER = db.get(User, assignee.id)
-    assert client.get("/api/issues/deadlines").json()["hours"] == {"Critical": 24, "Medium": 120}
+    assert client.get("/api/issues/deadlines").json()["hours"] == {"Critical": 24, "Medium": 120, "Low": 168}
     assert client.put("/api/issues/deadlines", json={"critical_hours": 1, "medium_hours": 1}).status_code == 403
 
 
@@ -153,7 +157,7 @@ def test_open_tickets_on_the_old_default_move_only_when_asked_and_hand_set_deadl
     preview = client.put("/api/issues/deadlines", json={"critical_hours": 24, "medium_hours": 96, "dry_run": True, "apply_to_open": True})
     assert preview.status_code == 200, preview.text
     assert preview.json()["preview"]["open_tickets"] == {"moved": 2, "by_severity": {"Critical": 2, "Medium": 0}, "kept_changed_by_hand": 1, "kept_own_target": 1}
-    assert preview.json()["hours"] == {"Critical": 48, "Medium": 96}          # nothing saved by a dry run
+    assert preview.json()["hours"] == {"Critical": 48, "Medium": 96, "Low": 168}  # nothing saved by a dry run
     assert db.query(IssueETCChange).count() == 1
 
     # without apply_to_open nothing existing moves

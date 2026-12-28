@@ -303,7 +303,12 @@
       panelState.ticketsError = "";
       renderHealth();
       const scopeCodes = new Set(plantScope().map((plant) => plant.siteCode));
-      const unitRequest = equipmentCache.loaded && (equipmentCache.units.length || equipmentCache.unitsRestricted)
+      // Each cached answer tracks whether it was FETCHED, not whether it came back non-empty.
+      // Both used to hang off one `loaded` flag that only the unit-config request ever set, so
+      // an empty result -- a vertical with no configured units, or a portfolio with no open
+      // tickets -- counted as a cache miss and refetched on every single open. That is why the
+      // panel felt quick sometimes and slow other times for no visible reason.
+      const unitRequest = equipmentCache.unitsLoaded
         ? Promise.resolve().then(() => {
           panelState.units = equipmentCache.units.filter((row) =>
             isEquipmentType(row.equipment_type) && scopeCodes.has(row.site_code));
@@ -311,20 +316,23 @@
         })
         : api.request("/api/pm-plan/unit-config").then((body) => {
           equipmentCache.units = (body && body.configs) || [];
+          equipmentCache.unitsLoaded = true;
           equipmentCache.loaded = true;
           panelState.units = equipmentCache.units.filter((row) =>
             isEquipmentType(row.equipment_type) && scopeCodes.has(row.site_code));
           panelState.unitsRestricted = false;
         }).catch((error) => {
+          // Not marked loaded: a failure must be retried on the next open, not cached.
           panelState.units = [];
           panelState.unitsRestricted = error && error.status === 403;
           panelState.unitsError = panelState.unitsRestricted
             ? "" : typeConfig.label + " unit counts could not be loaded: " + ((error && error.message) || "please retry.");
         });
-      const summaryRequest = equipmentCache.loaded && equipmentCache.issues.length
+      const summaryRequest = equipmentCache.issuesLoaded
         ? Promise.resolve().then(() => { panelState.summary = { plants: equipmentCache.issues }; })
         : api.request("/api/issues/equipment-summary?vertical=" + typeConfig.vertical).then((body) => {
           equipmentCache.issues = (body && body.plants) || [];
+          equipmentCache.issuesLoaded = true;
           panelState.summary = body || { plants: [] };
         }).catch((error) => {
           panelState.summary = null;
@@ -818,6 +826,8 @@
         panelState.saveMessage = "Configuration saved.";
         panelState.saveError = false;
         equipmentCache.loaded = false;
+        equipmentCache.unitsLoaded = false;
+        equipmentCache.issuesLoaded = false;
         reloadTile();
         loadHealth();
       }).catch((error) => {

@@ -56,7 +56,7 @@ def get_issue_deadlines(db:Annotated[Session,Depends(get_db)],user:Annotated[Use
 
 @router.put("/deadlines",dependencies=[Depends(require_csrf)])
 def put_issue_deadlines(data:IssueDeadlinesUpdate,db:Annotated[Session,Depends(get_db)],user:Annotated[User,Depends(require_permission("issues.manage"))]):
-    return save_deadline_hours(db,user,data.critical_hours,data.medium_hours,apply_to_open=data.apply_to_open,dry_run=data.dry_run)
+    return save_deadline_hours(db,user,data.critical_hours,data.medium_hours,data.low_hours,apply_to_open=data.apply_to_open,dry_run=data.dry_run)
 
 @router.get("/import/template")
 def issue_upload_template(db:Annotated[Session,Depends(get_db)],user:Annotated[User,Depends(require_permission("issues.create"))]):
@@ -216,11 +216,11 @@ def issue_equipment_units(
     }
 
 @router.get("",response_model=list[IssueOut])
-def list_issues(db:Annotated[Session,Depends(get_db)],user:Annotated[User,Depends(get_current_user)],plant_id:UUID|None=None,status:str|None=None,severity:str|None=None,assignee:str|None=None,vertical:str|None=None,site_code:str|None=None,project_number:str|None=None,occurred_from:datetime|None=None,occurred_to:datetime|None=None,q:str|None=None, mine:bool=False,offset:int=0,limit:int=Query(50,le=200),action_summary:bool=False):
+def list_issues(db:Annotated[Session,Depends(get_db)],user:Annotated[User,Depends(get_current_user)],plant_id:UUID|None=None,status:str|None=None,severity:str|None=None,assignee:str|None=None,vertical:str|None=None,site_code:str|None=None,project_number:str|None=None,occurred_from:datetime|None=None,occurred_to:datetime|None=None,created_from:datetime|None=None,created_to:datetime|None=None,solved_from:datetime|None=None,solved_to:datetime|None=None,q:str|None=None, mine:bool=False,offset:int=0,limit:int=Query(50,le=200),action_summary:bool=False):
     _require_portfolio_issue_role(user, site_code=site_code, plant_id=plant_id)
     plant_scope=user_scoped_plant_ids(db,user)
     severity = normalize_issue_severity(severity)
-    rows = IssueRepository(db).list(plant_id=plant_id,status=status,severity=severity,assignee=assignee,vertical=vertical,site_code=site_code,project_number=project_number,occurred_from=occurred_from,occurred_to=occurred_to,q=q,allowed_plant_ids=plant_scope,owner_id=user.id if mine else None,offset=offset,limit=limit,equipment_priority_order=True)
+    rows = IssueRepository(db).list(plant_id=plant_id,status=status,severity=severity,assignee=assignee,vertical=vertical,site_code=site_code,project_number=project_number,occurred_from=occurred_from,occurred_to=occurred_to,created_from=created_from,created_to=created_to,solved_from=solved_from,solved_to=solved_to,q=q,allowed_plant_ids=plant_scope,owner_id=user.id if mine else None,offset=offset,limit=limit,equipment_priority_order=True)
     if not rows:
         return rows
     assigned_ids = {row.assigned_to for row in rows if row.assigned_to}
@@ -265,7 +265,7 @@ def list_issues(db:Annotated[Session,Depends(get_db)],user:Annotated[User,Depend
 
 
 @router.get("/status-counts")
-def issue_status_counts(db:Annotated[Session,Depends(get_db)],user:Annotated[User,Depends(get_current_user)],plant_id:UUID|None=None,site_code:str|None=None,occurred_from:datetime|None=None,occurred_to:datetime|None=None,mine:bool=False):
+def issue_status_counts(db:Annotated[Session,Depends(get_db)],user:Annotated[User,Depends(get_current_user)],plant_id:UUID|None=None,site_code:str|None=None,occurred_from:datetime|None=None,occurred_to:datetime|None=None,created_from:datetime|None=None,created_to:datetime|None=None,solved_from:datetime|None=None,solved_to:datetime|None=None,mine:bool=False):
     """Live ticket counts per status for the register's scope (one grouped query, no row data).
 
     The register's status chips used to count the rows the browser had loaded, which is one
@@ -275,7 +275,7 @@ def issue_status_counts(db:Annotated[Session,Depends(get_db)],user:Annotated[Use
     """
     _require_portfolio_issue_role(user, site_code=site_code, plant_id=plant_id)
     plant_scope=user_scoped_plant_ids(db,user)
-    by_status=IssueRepository(db).status_counts(plant_id=plant_id,site_code=site_code,occurred_from=occurred_from,occurred_to=occurred_to,allowed_plant_ids=plant_scope,owner_id=user.id if mine else None)
+    by_status=IssueRepository(db).status_counts(plant_id=plant_id,site_code=site_code,occurred_from=occurred_from,occurred_to=occurred_to,created_from=created_from,created_to=created_to,solved_from=solved_from,solved_to=solved_to,allowed_plant_ids=plant_scope,owner_id=user.id if mine else None)
     return {"total":sum(by_status.values()),
             "open":sum(count for status,count in by_status.items() if status in OPEN_ISSUE_STATUSES),
             "byStatus":by_status}
