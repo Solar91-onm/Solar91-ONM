@@ -254,15 +254,21 @@
   }
 
   /**
-   * "Account linked" for one register row.
+   * Whether one register row is tied to a login account -- shown only while that row is open.
    *
    * A linked row is kept in step automatically: every path that changes a Site Engineer's plants
-   * reconciles it. An unlinked row is free text -- valid, because the register holds people with
-   * no portal login at all, but nothing keeps it current. Saying which is which is the difference
-   * between a register someone trusts and one they re-check by hand.
+   * reconciles it. An unlinked row is free text -- valid, and the normal state for the guards and
+   * contractors the register also holds, who have no portal login at all.
+   *
+   * This used to be shown on every row at all times, which put a "Not linked" chip beside fifty
+   * names that were never going to have an account and buried the handful that mattered. The state
+   * is only ever actionable while a row is being edited -- that is the only place the "Link to
+   * account" control can appear -- so that is the only place it is now shown. Nothing about
+   * linking itself changed, and a reader with no edit rights sees an uncluttered register.
    */
   function linkIndicator(contact, kind, index, siteCode, editingRow) {
     if (kind !== "engineer") return "";
+    if (!editingRow || !canEdit() || isLinking(siteCode, index)) return "";
     var account = accountFor(contact.userId);
     if (contact.userId) {
       var who = account ? (account.name || account.email || "an account") : "an account";
@@ -271,14 +277,12 @@
         "automatically when that person's plants change.") + '">' +
         '<span aria-hidden="true">\u2713</span> Account linked</span>';
     }
-    var control = editingRow && canEdit() && !isLinking(siteCode, index)
-      ? '<button type="button" class="ep-security__link-open" data-security-link-start="' + index +
-        '" data-security-site="' + fmt.escape(siteCode) + '" aria-label="Link ' +
-        (fmt.escape(contact.name) || "this site engineer") + ' to a portal account">Link to account</button>'
-      : "";
     return '<span class="ep-security__link is-unlinked" title="' + fmt.escape(
       "Not linked to a portal account. This row is free text: it is not kept in step " +
-      "automatically when someone's plants change.") + '">Not linked</span>' + control;
+      "automatically when someone's plants change.") + '">Not linked</span>' +
+      '<button type="button" class="ep-security__link-open" data-security-link-start="' + index +
+      '" data-security-site="' + fmt.escape(siteCode) + '" aria-label="Link ' +
+      (fmt.escape(contact.name) || "this site engineer") + ' to a portal account">Link to account</button>';
   }
 
   /** The searchable account picker, shown in place under the row being linked. */

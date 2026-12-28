@@ -394,6 +394,15 @@ class PlantService:
         # is not a reason to refuse to tidy the other plants.
         wanted = {plant_id for plant_id in wanted if plant_id in locked}
 
+        # Work through plants in SITE CODE order, not id order. A plant id is a random UUID, so
+        # ordering by it decides arbitrarily which of two newly covered plants receives the entry
+        # carrying the engineer's mobile number -- the same change applied to the same plants would
+        # land differently depending on values nobody chose. Site code is stable, meaningful and
+        # what the operator sees. The lock SELECT above keeps ordering by Plant.id: that is the
+        # single lock order two concurrent syncs rely on, and it is independent of this.
+        def in_site_code_order(plant_ids):
+            return sorted(plant_ids, key=lambda pid: (locked[pid].site_code or "", str(pid)))
+
         # Re-derive positions from the LOCKED rows: the unlocked scan above may be a moment stale.
         positions = {
             plant_id: index
@@ -403,7 +412,7 @@ class PlantService:
 
         # 1. Give up the plants they no longer cover, keeping the entries to carry across.
         carried: list[dict[str, Any]] = []
-        for plant_id in sorted(set(positions) - wanted, key=lambda pid: str(pid)):
+        for plant_id in in_site_code_order(set(positions) - wanted):
             plant = locked[plant_id]
             people = [dict(person) if isinstance(person, dict) else person
                       for person in site_engineer_rows(plant.custom_fields)]
@@ -420,13 +429,13 @@ class PlantService:
         template: dict[str, Any] = {}
         for candidate in ([record["entry"] for record in carried]
                           + [site_engineer_rows(locked[pid].custom_fields)[positions[pid]]
-                             for pid in sorted(set(positions) & wanted, key=lambda pid: str(pid))]):
+                             for pid in in_site_code_order(set(positions) & wanted)]):
             if _entry_has_details(candidate):
                 template = candidate
                 break
 
         # 3. Take up the plants they now cover.
-        for plant_id in sorted(wanted - set(positions), key=lambda pid: str(pid)):
+        for plant_id in in_site_code_order(wanted - set(positions)):
             plant = locked[plant_id]
             people = [dict(person) if isinstance(person, dict) else person
                       for person in site_engineer_rows(plant.custom_fields)]
@@ -459,7 +468,7 @@ class PlantService:
 
         # 4. Adopt the plants they already cover but are not yet linked on, so the next sync
         #    matches on the link instead of falling back to the name.
-        for plant_id in sorted(set(positions) & wanted, key=lambda pid: str(pid)):
+        for plant_id in in_site_code_order(set(positions) & wanted):
             plant = locked[plant_id]
             people = [dict(person) if isinstance(person, dict) else person
                       for person in site_engineer_rows(plant.custom_fields)]

@@ -242,7 +242,12 @@
         showPlantTabs(plants, user.role, user.plant_count);
       });
     }).catch(function () { /* the dashboard is a fine place to land if the list failed */ });
-    global.Solar91PortalOverview.init();
+    // The Dashboard is a page like any other: fetched when it is opened, not shipped in the
+    // shell. It is the largest single file the portal has, and a Site Engineer who lands on their
+    // own plant never runs it. A failure to fetch it leaves the rest of the portal working.
+    global.Solar91Modules.load("overview").then(function () {
+      global.Solar91PortalOverview.init();
+    }).catch(function () { /* navigation still works; opening the Dashboard retries the fetch */ });
 
     // "Open →" in the portfolio comparison table jumps to that plant in the sidebar.
     document.addEventListener("click", function (ev) {

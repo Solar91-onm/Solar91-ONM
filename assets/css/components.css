@@ -276,10 +276,6 @@
   color: var(--ep-text-muted);
   cursor: default;
 }
-.ep-metric__trend-arrow { font-size: 9px; line-height: 1; }
-.ep-metric__trend--green .ep-metric__trend-arrow { color: #16a34a; }
-.ep-metric__trend--red .ep-metric__trend-arrow { color: var(--ep-red); }
-.ep-metric__trend--neutral .ep-metric__trend-arrow { color: var(--ep-text-faint); }
 .ep-metric__trend-edit {
   border: 0;
   background: none;
@@ -293,7 +289,6 @@
 .ep-metric__trend-edit:hover { color: var(--ep-accent-strong); }
 @media (max-width: 760px) {
   /* 9px is below the 11px floor a phone screen can actually resolve. */
-  .ep-metric__trend-arrow { font-size: 11px; }
   /* The pencil stays its small self visually -- it sits inside a dense metric line -- but its
      TAP area is grown to a thumb's size with an absolutely positioned ::after carrying negative
      insets, so the hit target is 40px+ without the glyph growing to match. */

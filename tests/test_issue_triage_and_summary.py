@@ -32,7 +32,10 @@ def test_priority_order_and_action_summary_are_scoped(client, db):
     db.commit()
     engineer = login_user(client, db, role='Site Engineer', name='Triage Engineer')
     grant_assignee_plants(db, engineer.id, mine.id)
-    url='/api/issues?action_summary=true'
+    # A Site Engineer may not read the register portfolio-wide (app/issues/router.py), so the read
+    # names the plant. The last assertion below still proves the other plant stays out of it.
+    assert client.get('/api/issues?action_summary=true&limit=2').status_code == 403
+    url='/api/issues?action_summary=true&site_code='+mine.site_code
     response=client.get(url+'&limit=2')
     assert response.status_code==200,response.text
     items=response.json()

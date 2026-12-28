@@ -26,45 +26,6 @@ def _metric(header: str, name: str) -> float | None:
     return float(match.group(1)) if match else None
 
 
-def seed_daily_washing(db, days: int = 90) -> int:
-    """Realistic washing history: one report per plant per day for `days` days (synthetic, isolated SQLite only).
-
-    The base fixture spreads a handful of reports over a year, which hides the cost of the washing overview's
-    90-day window. Real plants report daily, each report naming the tables cleaned and carrying photo metadata.
-    """
-    from datetime import timedelta
-    from uuid import uuid4
-    from sqlalchemy import select
-    from app.core.models import Plant, WashingDailyReport, WashingTable
-    from app.core.timeutil import business_today
-
-    today = business_today()
-    added = 0
-    for plant in db.scalars(select(Plant)):
-        codes = [c for (c,) in db.execute(select(WashingTable.table_code).where(WashingTable.plant_id == plant.id))]
-        if not codes:
-            continue
-        per_day = max(1, len(codes) // 10)
-        for offset in range(days):
-            day = today - timedelta(days=offset)
-            cycle_no = 1 if day.day <= 10 else 2 if day.day <= 20 else 3
-            start = (offset * per_day) % len(codes)
-            db.add(WashingDailyReport(
-                plant_id=plant.id, cycle_month=day.strftime("%Y-%m"), cycle_no=cycle_no, report_date=day,
-                job_status="Done", tables_cleaned=per_day,
-                cleaned_table_codes=(codes[start:] + codes[:start])[:per_day],
-                remarks="Synthetic daily washing", evidence=[
-                    {"id": str(uuid4()), "kind": kind, "file_name": f"{kind}.jpg", "content_type": "image/jpeg",
-                     "storage_path": f"synthetic/{plant.site_code}/{day.isoformat()}-{kind}.jpg", "size": 182_000}
-                    for kind in ("before", "after")],
-                reported_by="Synthetic Washer", review_status="Pending" if offset < 2 else "Confirmed",
-                cycle_completed=day.day in (10, 20, 28),
-            ))
-            added += 1
-    db.commit()
-    return added
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description="Benchmark representative read APIs with isolated synthetic data.")
     parser.add_argument("--scale", type=int, choices=(1, 5, 10), required=True)
@@ -96,7 +57,7 @@ def main() -> int:
         from app.core.models import Issue, OMTask, Plant, User, UserPlantAssignment
         from app.core.security import get_current_user
         from app.main import app as fastapi_app
-        from generate_scale_fixture import seed_synthetic_data
+        from generate_scale_fixture import seed_daily_washing, seed_synthetic_data
         import app.core.models as _models  # noqa: F401
 
         logging.getLogger("httpx").setLevel(logging.WARNING)

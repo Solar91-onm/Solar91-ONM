@@ -31,9 +31,13 @@ PORTAL_ASSETS = ROOT / "assets"
 
 # The shell: what every signed-in user needs before choosing a page.
 SHELL_SCRIPTS = ["format.js", "portal-api.js", "data-adapter.js", "modules.js",
-                 "navigation.js", "responsive-tables.js", "overview.js", "app.js"]
+                 "navigation.js", "responsive-tables.js", "app.js"]
 # Pages, fetched when first opened. The calendar alone is a quarter of the old payload.
-LAZY_MODULES = ["table-sort", "table-column-filter", "register-io", "plant-details", "plants-table", "site-issues",
+LAZY_MODULES = [
+                # The Dashboard. The largest single file in the portal, and not every role lands
+                # on it, so it is fetched when it is opened like any other page.
+                "overview",
+                "table-sort", "table-column-filter", "register-io", "plant-details", "plants-table", "site-issues",
                 "movable-assets", "bom", "design", "liasoning", "operations-calendar",
                 "washing-board", "categories", "security", "requirements",
                 # Spare Parts: the second page under Inventory Management, beside Requirements.

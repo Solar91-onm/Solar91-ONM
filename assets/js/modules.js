@@ -92,7 +92,7 @@
     var connection = global.navigator && global.navigator.connection;
     if (connection && (connection.saveData || /(^|-)[23]g$/.test(String(connection.effectiveType || "")))) return;
     // Warm only common field pages; do not compete with live dashboard reads.
-    ["pm-tracking", "operations-calendar", "site-issues", "washing-board"].forEach(function (name) {
+    ["overview", "pm-tracking", "operations-calendar", "site-issues", "washing-board"].forEach(function (name) {
       if (!urls[name]) return;
       if (pending[name]) return;
       var link = document.createElement("link");

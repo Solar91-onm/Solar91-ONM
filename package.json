@@ -1,0 +1,11 @@
+{
+  "name": "solar91-onm-assets",
+  "private": true,
+  "description": "Build-time only. esbuild minifies assets/ and frontend/static/ inside the Docker build stage; the runtime image contains no Node and no node_modules.",
+  "scripts": {
+    "build:assets": "node scripts/build_assets.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.10"
+  }
+}

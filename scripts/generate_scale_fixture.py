@@ -35,6 +35,8 @@ def seed_synthetic_data(db, scale: int, prefix: str = "LT") -> dict[str, int]:
         Handover, HandoverItem, Issue, OMTask, Plant, User,
         WashingConfig, WashingDailyReport, WashingHistory, WashingTable,
     )
+    # The real cycle count, so the fixture cannot invent a cycle the portal has no concept of.
+    from app.scheduled.washing_cycles import MONTHLY_CYCLE_TARGET
 
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     today = date.today()
@@ -130,7 +132,9 @@ def seed_synthetic_data(db, scale: int, prefix: str = "LT") -> dict[str, int]:
             db.add(WashingDailyReport(
                 plant_id=plant.id,
                 cycle_month=(today - timedelta(days=30 * (n % 12))).strftime("%Y-%m"),
-                cycle_no=(n // 12) + 1,
+                # 1..MONTHLY_CYCLE_TARGET, the same range the washing writer produces; the
+                # old (n // 12) + 1 climbed past it and generated months no plant can have.
+                cycle_no=(n % MONTHLY_CYCLE_TARGET) + 1,
                 report_date=today - timedelta(days=n % 365),
                 job_status=("Completed", "Partial", "Exception")[n % 3],
                 tables_cleaned=n % (len(tables) + 1),
@@ -185,11 +189,52 @@ def seed_synthetic_data(db, scale: int, prefix: str = "LT") -> dict[str, int]:
     return counts
 
 
+def seed_daily_washing(db, days: int = 90) -> int:
+    """Realistic washing history: one report per plant per day for `days` days (synthetic, isolated SQLite only).
+
+    The base fixture spreads a handful of reports over a year, which hides the cost of the washing overview's
+    90-day window. Real plants report daily, each report naming the tables cleaned and carrying photo metadata.
+    """
+    from datetime import timedelta
+    from uuid import uuid4
+    from sqlalchemy import select
+    from app.core.models import Plant, WashingDailyReport, WashingTable
+    from app.core.timeutil import business_today
+
+    today = business_today()
+    added = 0
+    for plant in db.scalars(select(Plant)):
+        codes = [c for (c,) in db.execute(select(WashingTable.table_code).where(WashingTable.plant_id == plant.id))]
+        if not codes:
+            continue
+        per_day = max(1, len(codes) // 10)
+        for offset in range(days):
+            day = today - timedelta(days=offset)
+            cycle_no = 1 if day.day <= 10 else 2 if day.day <= 20 else 3
+            start = (offset * per_day) % len(codes)
+            db.add(WashingDailyReport(
+                plant_id=plant.id, cycle_month=day.strftime("%Y-%m"), cycle_no=cycle_no, report_date=day,
+                job_status="Done", tables_cleaned=per_day,
+                cleaned_table_codes=(codes[start:] + codes[:start])[:per_day],
+                remarks="Synthetic daily washing", evidence=[
+                    {"id": str(uuid4()), "kind": kind, "file_name": f"{kind}.jpg", "content_type": "image/jpeg",
+                     "storage_path": f"synthetic/{plant.site_code}/{day.isoformat()}-{kind}.jpg", "size": 182_000}
+                    for kind in ("before", "after")],
+                reported_by="Synthetic Washer", review_status="Pending" if offset < 2 else "Confirmed",
+                cycle_completed=day.day in (10, 20, 28),
+            ))
+            added += 1
+    db.commit()
+    return added
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build an isolated synthetic SQLite scale fixture.")
     parser.add_argument("--scale", type=int, choices=(1, 5, 10), required=True)
     parser.add_argument("--output", type=Path, help="New .sqlite3 file under the OS temp directory")
     parser.add_argument("--prefix", default="LT", help="Short synthetic ID prefix (letters/digits/hyphens)")
+    parser.add_argument("--daily-washing", action="store_true",
+                        help="Also seed 90 days of daily washing reports per plant")
     args = parser.parse_args()
     if not args.prefix.replace("-", "").isalnum() or len(args.prefix) > 16:
         parser.error("--prefix must contain at most 16 letters, digits, or hyphens")
@@ -208,12 +253,18 @@ def main() -> int:
     os.environ["DATABASE_URL"] = f"sqlite:///{output.as_posix()}"
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from app.core.database import Base, SessionLocal, engine
-    import app.core.models  # Register the full ORM metadata before creating tables.
+    import app.core.models  # noqa: F401  Register the ORM metadata before creating tables.
+    # PM tracking is the one mapped table defined outside app/core/models.py. Without it the
+    # fixture is missing pm_tracking_activities and every endpoint that reads PM tracking --
+    # the Dashboard's own /api/portal/overview among them -- fails against the fixture.
+    import app.pmplan.tracking  # noqa: F401
 
     Base.metadata.create_all(engine)
     try:
         with SessionLocal() as db:
             counts = seed_synthetic_data(db, args.scale, args.prefix)
+            if args.daily_washing:
+                counts["daily_washing_reports"] = seed_daily_washing(db)
         summary = {
             "database": str(output),
             "scale": f"{args.scale}x",

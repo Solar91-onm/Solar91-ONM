@@ -9,11 +9,12 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.fastjson import json_response
+from app.core.httpcache import not_modified, read_validator, scope_fingerprint, validated
 from app.core.models import Plant, User
 from app.core.security import get_current_user, has_portfolio_scope, require_permission, user_scoped_plant_ids
 from app.generation import service as generation_service
@@ -51,15 +52,26 @@ def list_plants(db: DB, user: CurrentUser):
 
 
 @router.get("/overview")
-def overview(db: DB, user: OverviewUser, version_only: bool = Query(default=False)):
-    """Portfolio rows, except plant-scoped roles receive only their assigned plants."""
+def overview(request: Request, db: DB, user: OverviewUser, version_only: bool = Query(default=False)):
+    """Portfolio rows, except plant-scoped roles receive only their assigned plants.
+
+    Answered conditionally: the reader's scope and the change token are read first, and a browser
+    that already holds this exact version gets a 304 instead of the rebuilt payload. Both reads are
+    ones the full build makes anyway, so nothing is added to the path that does rebuild.
+    """
     if version_only:
         return {"dataVersion": service.overview_version(db, user)}
-    return json_response(service.portfolio(db, user))
+    scope = service.overview_scope(db, user)
+    validator = read_validator(request, scope=scope_fingerprint(user, set(scope[1])), version=scope[2])
+    unchanged = not_modified(request, validator)
+    if unchanged is not None:
+        return unchanged
+    return validated(json_response(service.portfolio(db, user, scope=scope)), validator)
 
 
 @router.get("/overview/range")
 def overview_range(
+    request: Request,
     db: DB,
     user: OverviewUser,
     start_date: date | None = Query(default=None),
@@ -86,11 +98,19 @@ def overview_range(
     if (end_date - start_date).days > 3660:
         raise HTTPException(422, "Overview date ranges cannot exceed 10 years.")
     plant_id = _plant_or_404(db, user, site_code).id if site_code else None
-    return json_response(service.portfolio_for_range(db, user, start_date, end_date, plant_id=plant_id))
+    validator = read_validator(request, scope=scope_fingerprint(user, user_scoped_plant_ids(db, user)),
+                               version=service.overview_version(db, user))
+    unchanged = not_modified(request, validator)
+    if unchanged is not None:
+        return unchanged
+    return validated(
+        json_response(service.portfolio_for_range(db, user, start_date, end_date, plant_id=plant_id)),
+        validator)
 
 
 @router.get("/overview/trend")
 def overview_trend(
+    request: Request,
     db: DB,
     user: OverviewUser,
     start_date: date = Query(...),
@@ -114,7 +134,12 @@ def overview_trend(
         plant_ids = [plant.id for plant in selected]
     else:
         plant_ids = [plant.id for plant in plants]
-    return json_response(service.portfolio_trend(db, plant_ids, start_date, end_date))
+    validator = read_validator(request, scope=scope_fingerprint(user, set(plant_ids)),
+                               version=service.overview_version(db, user, plant_ids))
+    unchanged = not_modified(request, validator)
+    if unchanged is not None:
+        return unchanged
+    return validated(json_response(service.portfolio_trend(db, plant_ids, start_date, end_date)), validator)
 
 
 @router.get("/daily-report")

@@ -418,8 +418,18 @@ function esc(q){return String(q==null?"":q).replace(/&/g,"&amp;").replace(/</g,"
 /* A readable message for a failed API response. FastAPI validation errors arrive as a list ("detail":[{loc,msg}]),
    and a proxy error page (Render 502/503 while the service wakes up) has no JSON at all; neither should reach the
    person as a bare "HTTP 422" / "HTTP 502". */
+/* The portal is up and working, just full. Say that, and say what it means for the thing the person
+   was doing -- which differs: the admission guard turns a request away before the handler runs, so a
+   rejected write changed nothing at all, while a rejected read simply has nothing to show yet. Do not
+   promise a retry the client is not actually going to make. */
+const S91_OVERLOADED_READ_MESSAGE="The portal is busy right now. Nothing was lost \u2014 retry in a few seconds.";
+const S91_OVERLOADED_WRITE_MESSAGE="The portal is busy right now, so this was not saved. Nothing was changed \u2014 retry in a few seconds.";
 const S91_HTTP_MESSAGES={400:"The request could not be processed. Check the entered values.",403:"You do not have permission to do this.",404:"This record was not found. It may have been removed — refresh the page.",408:"The request timed out. Please retry.",409:"This record was changed by someone else. Refresh and try again.",413:"The file is too large to upload.",415:"This file type is not supported.",422:"Some of the entered values are not valid.",429:"Too many requests at once. Wait a moment and retry.",500:"The server hit an unexpected error. Please retry; if it keeps happening, tell the O&M Head.",502:"The server is starting up or briefly unavailable. Please retry in a minute.",503:"The service is temporarily unavailable (it may be waking up). Please retry in a minute.",504:"The server took too long to respond. Please retry."};
-function s91ApiErrorMessage(status,data){
+function s91ApiErrorMessage(status,data,overloaded,isRead){
+  // Checked before data.detail, not after: the guard's own 503 body carries a fixed generic phrase
+  // ("The server is busy..."), so deferring to it would mean this branch never ran and the person
+  // never learned whether their save went through.
+  if(status===503&&overloaded)return isRead?S91_OVERLOADED_READ_MESSAGE:S91_OVERLOADED_WRITE_MESSAGE;
   const raw=data&&data.detail;
   if(typeof raw==="string"&&raw.trim())return raw;
   if(Array.isArray(raw)&&raw.length){
@@ -544,6 +554,12 @@ async function apiFetch(url,opts,latency){
       try{res=await attempt();}catch(retryError){if(externalSignal&&externalSignal.aborted)throw retryError;if(managed)s91Connection('slow');throw new Error('The server is unreachable or timed out. Retry once connectivity returns.');}
     }
     if([429,502,503,504].includes(res.status)){
+      // Two different 503s reach here. Render returns one while the service wakes up, which takes
+      // about a minute. The portal's own admission guard returns one with X-Solar91-Overload when
+      // every request slot is taken, and asks for a retry in about three seconds. Telling someone
+      // to "retry in a minute" when the server meant three seconds reads as an outage; saying so
+      // calmly and accurately is the difference between waiting and reloading in frustration.
+      if(res.status===503&&res.headers.get('X-Solar91-Overload')==='1')res.s91Overloaded=true;
       const header=res.headers.get('Retry-After');
       const seconds=header&&/^\d+$/.test(header)?Number(header)*1000:header?Math.max(0,Date.parse(header)-Date.now()):0;
       const delay=Math.max(Number.isFinite(seconds)?seconds:0,1000)+Math.random()*700;
@@ -577,7 +593,10 @@ async function apiFetch(url,opts,latency){
         :"Your session expired, so this was not saved. Sign in again and your entry will still be here.");
     }
     return {status:res.status,ok:res.ok,text:res.body,serverTiming:res.headers.get("Server-Timing")||"",
-            transferBytes:Number(res.headers.get("Content-Length"))||null};
+            transferBytes:Number(res.headers.get("Content-Length"))||null,
+            // Carried out of the retry block deliberately: the caller builds the user-facing message
+            // and cannot see the headers. A successful retry replaces res, so the flag clears itself.
+            s91Overloaded:!!res.s91Overloaded};
   }
   let pending=inflight?inflight.get(url):null;
   const shared=!!pending;
@@ -605,7 +624,7 @@ async function apiFetch(url,opts,latency){
   if(perf)perf.recordRequest(method,url,{status:result.status,clientMs:now()-started,networkMs:parseStarted-started,
     parseMs:now()-parseStarted,bytes:result.text.length,transferBytes:result.transferBytes,serverTiming:result.serverTiming,shared});
   if(!result.ok){
-    const err=new Error(s91ApiErrorMessage(result.status,data));err.status=result.status;err.data=data;throw err;
+    const err=new Error(s91ApiErrorMessage(result.status,data,result.s91Overloaded,isRead));err.status=result.status;err.data=data;err.overloaded=!!result.s91Overloaded;throw err;
   }
   if(managed){s91Connection('online');if(!isRead)s91WriteCommitted();}
   return data;

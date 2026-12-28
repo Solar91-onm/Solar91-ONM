@@ -18,6 +18,11 @@ from typing import Any
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, Response
 
+try:  # a C dump of the same JSON; the portal still works without the wheel
+    import orjson
+except ImportError:  # pragma: no cover - exercised only where the wheel is absent
+    orjson = None
+
 
 def _default(value: Any) -> Any:
     if isinstance(value, (datetime, date, time)):
@@ -33,9 +38,26 @@ def _default(value: Any) -> Any:
     raise TypeError(f"not JSON serializable: {type(value).__name__}")
 
 
+def _dump(content: Any) -> bytes:
+    """The same JSON these payloads already produced, written by orjson where it is installed.
+
+    orjson handles datetime, date, time, UUID and Enum itself, in C, and in exactly the formats
+    ``_default`` produced; ``Decimal`` and ``set`` it does not, so they still come back through
+    ``_default`` and keep FastAPI's decimal rule. Compact separators and unescaped UTF-8 are orjson's
+    only behaviour, which is what ``separators`` and ``ensure_ascii=False`` asked for.
+
+    `tests/test_json_response_shape.py` pins the bytes for every type the portal emits, so this is a
+    substitution and not a change of output.
+    """
+    if orjson is not None:
+        return orjson.dumps(content, default=_default)
+    return json.dumps(content, default=_default, ensure_ascii=False, allow_nan=False,
+                      separators=(",", ":")).encode("utf-8")
+
+
 def json_response(content: Any, *, status_code: int = 200, headers: dict[str, str] | None = None) -> Response:
     try:
-        body = json.dumps(content, default=_default, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+        body = _dump(content)
     except (TypeError, ValueError):
         return JSONResponse(jsonable_encoder(content), status_code=status_code, headers=headers)
     return Response(content=body, status_code=status_code, media_type="application/json", headers=headers)

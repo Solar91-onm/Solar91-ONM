@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from calendar import monthrange
 from datetime import date, datetime, timedelta, timezone
+from functools import lru_cache
 import json
 import re
 from typing import NamedTuple
@@ -1839,7 +1840,13 @@ def _closed_incomplete(reports, total_tables: int) -> set[int]:
     if total_tables <= 0 or highest < 2:
         return set()
     ledger = _cycle_ledger(active, total_tables)
-    return {n for n in range(1, highest) if ledger[n]["confirmed"] + ledger[n]["pending"] < total_tables}
+    # `highest` comes from the stored rows, while the ledger only holds cycles 1..
+    # MONTHLY_CYCLE_TARGET. The writer caps cycle_no at that target, but the column carries no
+    # CHECK constraint, so one row from an import or a hand fix with cycle_no 4 used to raise
+    # KeyError and return 500 for the whole plant. Clamping leaves valid months (highest <= the
+    # target) reading exactly as before.
+    last = min(highest, MONTHLY_CYCLE_TARGET + 1)
+    return {n for n in range(1, last) if ledger[n]["confirmed"] + ledger[n]["pending"] < total_tables}
 
 
 def _completed_cycles(db: Session, plant_id: UUID, month: str) -> set[int]:
@@ -2279,9 +2286,24 @@ def _load_report_for_change(db: Session, user: User, report_id: UUID):
     return report, plant, config, manager
 
 
-def _code_number(code: object) -> int | None:
-    match = re.search(r"(\d+)$", str(code or ""))
+_CODE_TAIL = re.compile(r"(\d+)$")
+
+
+@lru_cache(maxsize=8192)
+def _code_number_text(text: str) -> int | None:
+    match = _CODE_TAIL.search(text)
     return int(match.group(1)) if match else None
+
+
+def _code_number(code: object) -> int | None:
+    """Trailing number of a table code ("T-12" -> 12).
+
+    Memoised because the profile puts it at ~6,750 calls per washing-overview rebuild, each one a
+    fresh regex over a string drawn from a small fixed vocabulary: a plant has a few hundred table
+    codes and every report cites them again. Keyed on the already-normalised text so an unhashable
+    object can never reach the cache, and bounded so a long-lived worker's RSS stays flat.
+    """
+    return _code_number_text(str(code or ""))
 
 
 def format_table_codes(codes, *, preserve_order: bool = False) -> str:

@@ -18,9 +18,12 @@ def test_equipment_order_before_pagination_and_scope(client, db):
     db.commit()
     engineer = login_user(client, db, role='Site Engineer', name='Rank Engineer')
     grant_assignee_plants(db, engineer.id, plant.id)
+    # A Site Engineer may not read the register portfolio-wide (app/issues/router.py), so the read
+    # names the plant. The point of the test is the ordering across pages, which is unaffected.
+    assert client.get('/api/issues?limit=2').status_code == 403
     rows = []
     for offset in (0, 2, 4, 6):
-        response = client.get(f'/api/issues?limit=2&offset={offset}')
+        response = client.get(f'/api/issues?limit=2&offset={offset}&site_code={plant.site_code}')
         assert response.status_code == 200, response.text
         rows.extend(response.json())
     # Equipment priority first, then the oldest ticket inside each rank, so the longest

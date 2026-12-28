@@ -352,3 +352,64 @@ def test_an_unknown_sync_reason_is_refused(client, db):
         assert "reason" in str(exc)
     else:
         raise AssertionError("an unknown reason should be refused, not silently accepted")
+
+
+def test_fix_register_repairs_a_plant_whose_access_and_register_already_disagree(client, db):
+    """The reported defect: "access says IMS01, IMS02, the register lists IMS01" and the button did nothing.
+
+    The engineer's access is already right -- it is the register that is behind, which is the whole
+    reason the panel offers "Fix register". The control re-saves the plant's team unchanged, so the
+    set of engineers whose access changed is empty. `update_plant_team` reconciled only that set, so
+    the one call whose entire purpose was to repair the register skipped the repair.
+    """
+    from tests.conftest import login_user
+
+    listed = _plant(db, "IMS01", [{"name": "Bhairuram Sharma", "mobile_no": "9876543210",
+                                   "shift": "day", "reporting_manager": "Vikash Buhadiya"}])
+    missing = _plant(db, "IMS02")           # access will say this plant; the register does not list it
+    engineer = _engineer(db, "Bhairuram Sharma", email="bhairuram@example.com")
+    _assign(db, engineer, listed, missing)
+
+    assert [person["name"] for person in _listed(db, missing)] == [], "precondition: register is behind"
+
+    login_user(client, db, role="O&M Head", name="Head", email="head-fixreg@example.com")
+    # Exactly what the panel's "Fix register" sends: this plant's team, unchanged.
+    response = client.put(f"/api/users/plant-teams/{missing.id}",
+                          json={"site_engineer_ids": [str(engineer.id)], "supervisor_user_id": None})
+    assert response.status_code == 200, response.text[:400]
+
+    db.expire_all()
+    repaired = _listed(db, missing)
+    assert [person["name"] for person in repaired] == ["Bhairuram Sharma"], repaired
+    # The details the portal already knew are carried across rather than left blank.
+    assert repaired[0]["mobile_no"] == "9876543210"
+    assert repaired[0]["reporting_manager"] == "Vikash Buhadiya"
+    # The plant that was already correct is untouched, and the guards survive.
+    assert [person["name"] for person in _listed(db, listed)] == ["Bhairuram Sharma"]
+    db.refresh(listed)
+    assert listed.custom_fields["security_contacts"]["guards"][0]["name"] == "Guard IMS01"
+    assert listed.custom_fields["design_link"] == "https://example.test/IMS01"
+    # The caller is told what it repaired, so the panel can say so.
+    assert response.json().get("register_changes"), response.json()
+
+
+def test_a_plant_team_save_that_changes_nothing_and_needs_nothing_writes_nothing(client, db):
+    """The union must not turn every save into a write: an engineer already in step stays untouched."""
+    from tests.conftest import login_user
+
+    plant = _plant(db, "IMS03", [{"name": "Asha Rao", "mobile_no": "9000000001",
+                                  "shift": "day", "reporting_manager": "R. Mehta"}])
+    engineer = _engineer(db, "Asha Rao", email="asha-noop@example.com")
+    _assign(db, engineer, plant)
+    PlantService(db).sync_engineer_register(engineer.id, engineer.display_name,
+                                            target_plant_ids={plant.id}, reason="access_edit")
+    db.commit()
+    before = _listed(db, plant)
+
+    login_user(client, db, role="O&M Head", name="Head", email="head-noop@example.com")
+    response = client.put(f"/api/users/plant-teams/{plant.id}",
+                          json={"site_engineer_ids": [str(engineer.id)], "supervisor_user_id": None})
+    assert response.status_code == 200, response.text[:400]
+    db.expire_all()
+    assert _listed(db, plant) == before
+    assert not response.json().get("register_changes")

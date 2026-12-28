@@ -1408,10 +1408,10 @@
             // (pvTablesCleanedPercentPrevious) for anything else that wants it.
             trends: totals.pvTablesCleanedPercent == null ? [] : [
               Object.assign({
-                // No label beside the arrow: the word "Target" was taken out of the tile on
-                // request. The arrow, its colour and the tooltip below still say how yesterday
-                // measured against the daily target, and the pencil is still the only way in to
-                // set that target, so the chip itself stays.
+                // No label and no arrow glyph: the word "Target" and then the triangle were
+                // each taken out of the tile on request. The chip's COLOUR and the tooltip below
+                // still say how yesterday measured against the daily target, and the pencil is
+                // still the only way in to set that target, so the chip itself stays.
                 title: totals.pvTablesCleanedPercentTarget == null ? "No target set yet" :
                   Number(totals.pvTablesCleanedPercent).toFixed(1) + "% cleaned vs a " +
                   Number(totals.pvTablesCleanedPercentTarget).toFixed(2) + "% daily target",
@@ -1699,7 +1699,6 @@
                 </span>
                 ${panel.trends && panel.trends.length ? `<span class="ep-metric__trends">
                   ${panel.trends.map((trend) => `<span class="ep-metric__trend ep-metric__trend--${trend.tone}" title="${fmt.escape(trend.title || "")}">
-                    <span class="ep-metric__trend-arrow">${trend.arrow === "up" ? "&#9650;" : trend.arrow === "down" ? "&#9660;" : trend.arrow === "flat" ? "&#8211;" : "&#183;"}</span>
                     ${trend.label ? `<span class="ep-metric__trend-label">${fmt.escape(trend.label)}</span>` : ""}
                     ${trend.editable && canEditCleaningTarget() ? `<span role="button" tabindex="0" class="ep-metric__trend-edit" data-overview-edit-cleaning-target title="Change the daily target" aria-label="Change the daily cleaning target">&#9998;</span>` : ""}
                   </span>`).join("")}

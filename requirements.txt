@@ -9,5 +9,8 @@ httpx==0.28.1
 PyJWT[crypto]==2.10.1
 python-multipart==0.0.20
 openpyxl==3.1.5
+# JSON dump for the portal's large read payloads (app/core/fastjson.py). Optional at
+# import time: without the wheel the stdlib path produces the same JSON, more slowly.
+orjson==3.11.3
 
 Pillow==12.3.0

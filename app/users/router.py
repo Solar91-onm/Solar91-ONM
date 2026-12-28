@@ -432,15 +432,19 @@ def update_plant_team(
     plant.supervisor_user_id = data.supervisor_user_id
     after_engineer_ids = set(wanted_engineers)
 
-    # Every engineer this call adds to or removes from THIS plant has their register entries
-    # reconciled against their whole post-change plant set. Until now this endpoint wrote the
-    # assignment rows and never touched the register at all -- the widest of the three gaps, and
-    # the reason the O&M team maintained the register by hand. The assignment rows above are
+    # Every engineer this call leaves on, adds to, or removes from THIS plant has their register
+    # entries reconciled against their whole post-change plant set. Until now this endpoint wrote
+    # the assignment rows and never touched the register at all -- the widest of the three gaps,
+    # and the reason the O&M team maintained the register by hand. The assignment rows above are
     # flushed first so sync_engineer_register reads the post-change access, and this all stays
     # inside the SINGLE existing transaction with the audit log below: no second commit.
-    touched_engineer_ids = (set(before_engineer_ids) | after_engineer_ids) - (
-        set(before_engineer_ids) & after_engineer_ids
-    )
+    #
+    # This is the UNION, not the symmetric difference. Reconciling only the engineers whose access
+    # changed looks like the economical choice and is wrong: the "Fix register" control re-saves a
+    # plant's team UNCHANGED precisely because access and the register disagree, so the set that
+    # changed is empty and the sync it exists to trigger never ran. An engineer who already agrees
+    # costs one no-op pass -- steps 1-4 of the reconciler all find nothing to do.
+    touched_engineer_ids = set(before_engineer_ids) | after_engineer_ids
     register_changes: dict[str, dict] = {}
     if touched_engineer_ids:
         db.flush()

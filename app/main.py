@@ -8,14 +8,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 import sys
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.httpsredirect import HTTPSRedirectMiddleware
 from sqlalchemy import inspect as sa_inspect, text
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
-from fastapi.staticfiles import StaticFiles
+from app.core.staticfiles import PrecompressedStaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.exc import SQLAlchemyError, TimeoutError as DBPoolTimeout
 
@@ -24,10 +24,14 @@ from app.calendar.router import router as calendar_router
 from app.categories.router import router as categories_router
 from app.field.router import router as field_router
 from app.auth.router import router as auth_router
+from typing import Annotated
+
 from app.core.assets import asset_hash_for_url, build_info, version_static_urls
 from app.core.compression import TextGZipMiddleware
 from app.core.config import get_settings
-from app.core.traffic import TrafficGuard
+from app.core.models import User
+from app.core.security import get_current_user, is_head
+from app.core.traffic import TrafficGuard, current_guard
 from app.imports.router import router as imports_router
 from app.issues.router import router as issues_router
 from app.notifications.router import router as notifications_router
@@ -174,10 +178,18 @@ async def security_headers(request: Request, call_next):
         # (a changed file gets a new URL); anything else is revalidated.
         version = request.query_params.get("v")
         current = asset_hash_for_url(request.url.path) if version else None
-        response.headers.setdefault(
-            "Cache-Control",
-            "public, max-age=31536000, immutable" if version and version == current else "public, max-age=0, must-revalidate",
-        )
+        if request.url.path.startswith("/assets/fonts/"):
+            # Fonts cannot carry ?v=: the <link rel="preload"> in the page and the src: inside
+            # assets/css/fonts.css must be the SAME URL or the browser downloads the file twice.
+            # They are immutable by convention instead -- a new or updated face gets a NEW
+            # FILENAME, never a replacement of these bytes. Without this they would revalidate on
+            # every load, which on a slow link costs more than the font is worth.
+            response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
+        else:
+            response.headers.setdefault(
+                "Cache-Control",
+                "public, max-age=31536000, immutable" if version and version == current else "public, max-age=0, must-revalidate",
+            )
     if settings.app_env == "production":
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     if request.url.path == "/":
@@ -454,12 +466,14 @@ async def _start_generation_daily_job():
         await asyncio.sleep(3600)
 
 STATIC=BASE/"frontend"/"static"; TEMPLATES=BASE/"frontend"/"templates"
+# PrecompressedStaticFiles serves a .br/.gz sibling where the Docker build stage produced one, and
+# behaves exactly like StaticFiles where it did not (local development, a plain checkout).
 if STATIC.is_dir():
-    app.mount("/static",StaticFiles(directory=STATIC),name="static")
+    app.mount("/static",PrecompressedStaticFiles(directory=STATIC),name="static")
 # The portal design system (CSS/JS/images) is the application frontend; it is served from /assets.
 PORTAL_ASSETS=BASE/"assets"
 if PORTAL_ASSETS.is_dir():
-    app.mount("/assets",StaticFiles(directory=PORTAL_ASSETS),name="portal-assets")
+    app.mount("/assets",PrecompressedStaticFiles(directory=PORTAL_ASSETS),name="portal-assets")
 templates=Jinja2Templates(directory=TEMPLATES)
 
 app.include_router(auth_router)
@@ -529,6 +543,41 @@ def health(): return {"status":"ok","app":settings.app_name,"environment":settin
 def version():
     """Which code is running: compare ``commit`` with GitHub and ``frontend_bundle`` with scripts/asset_version.py."""
     return build_info(app.version, settings.app_env)
+
+@app.get("/api/ops/runtime",tags=["System"])
+def ops_runtime(user: Annotated[User, Depends(get_current_user)]):
+    """How close this worker is to its limits. **O&M Head only, never unauthenticated.**
+
+    `/health` and `/health/ready` have to be reachable without a session so Render can call them,
+    which is exactly why this is a separate route rather than more fields on those: queue depth and
+    pool occupancy tell an outsider when the portal is under strain and how hard to push it.
+
+    Counters only. No paths, no query strings, no user ids, no plant identifiers -- nothing here
+    names a person or a record, so it cannot leak operational data even to the one role that can
+    read it.
+    """
+    if not is_head(user):
+        raise HTTPException(status_code=403, detail="Permission required: O&M Head")
+    from app.core.database import engine as runtime_engine
+    from app.core.observability import pool_status, runtime_counters
+
+    guard = current_guard()
+    snapshot = guard.snapshot() if guard is not None else None
+    threads = None
+    try:
+        from anyio import to_thread
+        limiter = to_thread.current_default_thread_limiter()
+        threads = {"total": limiter.total_tokens, "borrowed": limiter.borrowed_tokens,
+                   "statistics_available": True}
+    except Exception:  # a different async backend, or no running loop
+        threads = {"statistics_available": False}
+    return {
+        "admission": snapshot,
+        "threadpool": threads,
+        "db_pool": pool_status(runtime_engine),
+        "counters": runtime_counters(),
+        "slow_request_ms": settings.slow_request_ms,
+    }
 
 @app.get("/manifest.webmanifest",include_in_schema=False)
 def manifest():

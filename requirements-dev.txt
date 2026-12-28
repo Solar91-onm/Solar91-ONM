@@ -2,3 +2,5 @@
 pytest==8.4.2
 pytest-cov==6.2.1
 playwright==1.54.0
+# scripts/loadtest_loopback.py samples the worker RSS; dev only, never in the runtime image.
+psutil==7.2.2

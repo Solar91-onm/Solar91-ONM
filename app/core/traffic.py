@@ -13,6 +13,8 @@ from time import monotonic
 
 from starlette.responses import JSONResponse
 
+from app.core.observability import request_stats
+
 
 class TokenBuckets:
     def __init__(self, max_keys: int = 4096, clock=monotonic):
@@ -32,6 +34,16 @@ class TokenBuckets:
             while len(self.buckets) > self.max_keys:
                 self.buckets.popitem(last=False)
             return wait
+
+
+# The guard the running worker is using. `add_middleware` constructs the instance lazily while
+# building the stack, so nothing else holds a reference to it; the authenticated operations
+# endpoint needs one to read queue depth. One worker builds one guard.
+_current: "TrafficGuard | None" = None
+
+
+def current_guard() -> "TrafficGuard | None":
+    return _current
 
 
 class TrafficGuard:
@@ -55,6 +67,8 @@ class TrafficGuard:
         self.queue_seconds = queue_seconds
         self.waiting_reads: deque[asyncio.Future] = deque()
         self.waiting_writes: deque[asyncio.Future] = deque()
+        global _current
+        _current = self
 
     def _has_room(self, read: bool) -> bool:
         return self.active < self.max_active and not (read and self.active_reads >= self.read_limit)
@@ -101,6 +115,19 @@ class TrafficGuard:
         waiting.remove(turn)
         return False
 
+    def snapshot(self) -> dict:
+        """What this worker is doing right now. Counters only: no paths, users or plants."""
+        return {
+            'active': self.active,
+            'active_reads': self.active_reads,
+            'max_active': self.max_active,
+            'read_limit': self.read_limit,
+            'queued_reads': len(self.waiting_reads),
+            'queued_writes': len(self.waiting_writes),
+            'max_queue': self.max_queue,
+            'queue_seconds': self.queue_seconds,
+        }
+
     async def __call__(self, scope, receive, send):
         if (scope['type'] != 'http' or not scope.get('path', '').startswith('/api/')
                 or scope.get('method') == 'OPTIONS'):
@@ -116,7 +143,17 @@ class TrafficGuard:
             return await response(scope, receive, send)
         # Do not cancel an in-progress write to make room for another request.
         read = scope.get('method') in {'GET', 'HEAD'}
-        if not await self._admit(read):
+        admit_started = monotonic()
+        admitted = await self._admit(read)
+        # Time spent queued is reported separately from time spent working: a slow request that
+        # waited 4 s for a slot and then took 200 ms is a capacity problem, not a slow query, and
+        # the two used to be indistinguishable in the log line.
+        waited_ms = (monotonic() - admit_started) * 1000.0
+        if waited_ms >= 1.0:
+            stats = request_stats()
+            if stats is not None:
+                stats['queue_wait_ms'] = stats.get('queue_wait_ms', 0.0) + waited_ms
+        if not admitted:
             response = JSONResponse({'detail': 'The server is busy. Please try again shortly.'},
                                     status_code=503, headers={'Retry-After': '3', 'Cache-Control': 'no-store', 'X-Solar91-Overload': '1'})
             return await response(scope, receive, send)

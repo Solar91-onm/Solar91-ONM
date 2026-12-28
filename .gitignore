@@ -73,3 +73,11 @@ loadtests/results/
 # ==========================================
 .DS_Store
 Thumbs.db
+
+# ==========================================
+# BUILD-TIME ASSET OUTPUT
+# ==========================================
+# scripts/build_assets.mjs writes minified + precompressed copies here. The Docker build stage
+# produces them and the runtime image copies them over assets/ and frontend/static/; they are
+# never committed, and a checkout without them serves the unminified sources.
+/build/

@@ -434,6 +434,19 @@ class PortalUser(HttpUser):
                 response.failure(f"Anonymous evidence access should return 401, got {response.status_code}")
             else:
                 response.success()
+    def _timed_read(self, path: str, name: str) -> None:
+        """One GET, with a saturation 503 recorded as saturation rather than as a defect.
+
+        The admission guard answering 503 with X-Solar91-Overload is the portal behaving as
+        designed under more load than it has slots for. Counting that as a failure alongside a
+        500 hides the thing the ramp exists to find: the point at which shedding starts.
+        """
+        with self.client.get(path, name=name, catch_response=True) as response:
+            if response.status_code == 503 and response.headers.get("X-Solar91-Overload") == "1":
+                response.failure("saturated: admission guard shed this read (X-Solar91-Overload)")
+            elif response.status_code != 200:
+                response.failure(f"{name} returned HTTP {response.status_code}")
+
     @task(6)
     def dashboard(self) -> None:
         self._dashboard()
@@ -463,6 +476,23 @@ class PortalUser(HttpUser):
         ) as response:
             if response.status_code != 200:
                 response.failure(f"Washing overview returned HTTP {response.status_code}")
+
+    @task(3)
+    def washing_board(self) -> None:
+        """The portfolio Module Cleaning board, not one plant's page.
+
+        Measured separately from the plant tab because they are not the same cost: warm from the
+        module cache the board is ~11 ms and cold it is ~250 ms on the 10x fixture, and every
+        washing write drops that cache. A mix without it under-reports what a working day costs.
+        """
+        self._timed_read(
+            f"/api/scheduled/washing/overview?month={date.today():%Y-%m}&include_reports=false&summary=true",
+            "/api/scheduled/washing/overview [portfolio board]",
+        )
+
+    @task(2)
+    def overview_range(self) -> None:
+        self._timed_read("/api/portal/overview/range?period=month", "/api/portal/overview/range [month]")
 
     @task(2)
     def calendars(self) -> None:

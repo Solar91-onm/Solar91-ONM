@@ -19,3 +19,8 @@ requirements-dev.txt
 pytest.out
 pytest-output.txt
 backups
+# Node exists only in the asset build stage. Without these, `COPY . .` would put a developer's
+# node_modules and local build output into the runtime image.
+node_modules
+build
+loadtests

@@ -1091,3 +1091,30 @@ def test_mid_cycle_extra_entry_saves_repeats_tables_and_moves_no_cycle(client, d
     # The cycle has NOT advanced and has NOT been completed by the extra entry.
     assert all(not r.cycle_completed for r in rows), "extra cleaning cannot complete a cycle"
     assert {r.cycle_no for r in rows} == {1}
+
+
+def test_a_stored_cycle_number_past_the_monthly_target_does_not_break_the_overview():
+    """`washing_daily_reports.cycle_no` carries no CHECK constraint.
+
+    The writer caps it at MONTHLY_CYCLE_TARGET, but an import or a hand fix can store 4. The
+    cycle ledger only holds cycles 1..target, and `_closed_incomplete` used to index it with the
+    stored maximum -- raising KeyError and returning 500 for that plant's whole washing overview.
+    """
+    from types import SimpleNamespace
+
+    from app.scheduled.washing_cycles import MONTHLY_CYCLE_TARGET, _closed_incomplete
+
+    def report(cycle_no, day, codes):
+        return SimpleNamespace(cycle_no=cycle_no, review_status="Confirmed",
+                               report_date=date(2026, 12, day), created_at=None,
+                               cleaned_table_codes=codes, tables_cleaned=len(codes))
+
+    rows = [report(1, 2, ["T1"]), report(2, 12, ["T1", "T2"]),
+            report(MONTHLY_CYCLE_TARGET + 1, 25, ["T1", "T2"])]
+    # The call is what matters: before the fix this raised KeyError.
+    incomplete = _closed_incomplete(rows, 2)
+    # Cycle 1 cleaned one of two tables; cycle 2 cleaned both; cycle 3 recorded nothing yet has
+    # work filed after it, so it is owed too. The out-of-range row contributes no cycle of its own.
+    assert incomplete == {1, 3}
+    # Nothing beyond the real cycle count is ever reported as a cycle.
+    assert all(n <= MONTHLY_CYCLE_TARGET for n in incomplete)

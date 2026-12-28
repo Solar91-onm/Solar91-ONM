@@ -36,9 +36,11 @@
 <meta name="twitter:title" content="Solar91 — O&amp;M Intelligence Centre"/>
 <meta name="twitter:description" content="Sign in to the Solar91 operations portal."/>
 <meta name="twitter:image" content="{{ public_url }}/static/pwa/icon-512.png"/>
-<link rel="preconnect" href="https://fonts.googleapis.com"/>
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap"/>
+<!-- Inter and JetBrains Mono are served from /assets/, not fonts.googleapis.com: two fewer
+     origins to resolve, connect and negotiate TLS with before the first paint. The woff2 files are
+     preloaded because the stylesheet that names them is itself a file the browser must read first. -->
+<link rel="preload" href="/assets/fonts/Inter-latin.woff2" as="font" type="font/woff2" crossorigin/>
+<link rel="stylesheet" href="/assets/css/fonts.css"/>
 
 <!-- The sign-in panel keeps its own stylesheet, unchanged. -->
 <link rel="stylesheet" href="/static/css/login.css"/>
@@ -620,7 +622,6 @@ window.S91_CONFIG = JSON.parse(document.getElementById("s91-config").textContent
 <script defer src="/assets/js/modules.js"></script>
 <script defer src="/assets/js/navigation.js"></script>
 <script defer src="/assets/js/responsive-tables.js"></script>
-<script defer src="/assets/js/overview.js"></script>
 <script defer src="/assets/js/app.js"></script>
 <script defer src="/static/js/pwa.js"></script>
 
@@ -628,6 +629,7 @@ window.S91_CONFIG = JSON.parse(document.getElementById("s91-config").textContent
      content-hashed when the page is served, exactly like the tags above, so each
      one is cached immutably until its file changes. -->
 <script id="s91-modules" type="application/json">{
+  "overview": "/assets/js/overview.js",
   "table-sort": "/assets/js/table-sort.js",
   "table-column-filter": "/assets/js/table-column-filter.js",
   "register-io": "/assets/js/register-io.js",

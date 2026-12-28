@@ -186,12 +186,49 @@ def _request_id(request) -> tuple[str, str | None]:
     return (incoming if _SAFE_ID.match(incoming) else uuid.uuid4().hex[:16], render_id or None)
 
 
+# A small rolling picture of saturation, for the authenticated operations endpoint. Counters
+# only -- no paths, no user ids, nothing that could identify a person or a plant.
+_runtime = {"slow_requests": 0, "queued_requests": 0, "queue_wait_ms_total": 0.0,
+            "queue_wait_ms_max": 0.0}
+
+
+def _record_queue_wait(waited_ms: float) -> None:
+    _runtime["queued_requests"] += 1
+    _runtime["queue_wait_ms_total"] += waited_ms
+    if waited_ms > _runtime["queue_wait_ms_max"]:
+        _runtime["queue_wait_ms_max"] = waited_ms
+
+
+def request_stats() -> dict | None:
+    """The stats dict for the request being served, or None outside one.
+
+    TrafficGuard runs inside the timing middleware, so it can add to the same dict; mutating it
+    (rather than rebinding the ContextVar) is what makes the value visible to the middleware that
+    set it, across the task boundary `call_next` introduces.
+    """
+    return _stats.get()
+
+
+def runtime_counters() -> dict:
+    """Saturation counters since this worker started. Read by the operations endpoint."""
+    queued = _runtime["queued_requests"]
+    return {
+        "slow_requests": _runtime["slow_requests"],
+        "queued_requests": queued,
+        "queue_wait_ms_mean": round(_runtime["queue_wait_ms_total"] / queued, 1) if queued else 0.0,
+        "queue_wait_ms_max": round(_runtime["queue_wait_ms_max"], 1),
+    }
+
+
 def make_timing_middleware(slow_ms: int):
     async def request_timing(request, call_next):
         path = request.url.path
         quiet = path in _QUIET_PATHS or path.startswith(_QUIET_PREFIXES)
         stats = {"queries": 0, "db_ms": 0.0, "connects": 0, "connect_ms": 0.0, "pings": 0, "ping_ms": 0.0,
-                 "pool_wait_ms": 0.0, "pool_checkouts": 0, "pool_in_use_max": 0, "pool_capacity": 0}
+                 "pool_wait_ms": 0.0, "pool_checkouts": 0, "pool_in_use_max": 0, "pool_capacity": 0,
+                 # Time spent in the admission queue before the request was allowed to start.
+                 # Written by TrafficGuard, which runs inside this middleware.
+                 "queue_wait_ms": 0.0}
         token = _stats.set(stats)
         rid, render_id = _request_id(request)
         started = time.perf_counter()
@@ -205,11 +242,15 @@ def make_timing_middleware(slow_ms: int):
                 if render_id:
                     response.headers.setdefault("Rndr-Id", render_id)
                 pool_ms = stats["connect_ms"] + stats["ping_ms"]
+                if stats["queue_wait_ms"]:
+                    _record_queue_wait(stats["queue_wait_ms"])
                 timing = (
-                    f'app;dur={max(0.0, total_ms - stats["db_ms"] - pool_ms - stats["pool_wait_ms"]):.0f}, '
+                    f'app;dur={max(0.0, total_ms - stats["db_ms"] - pool_ms - stats["pool_wait_ms"] - stats["queue_wait_ms"]):.0f}, '
                     f'db;dur={stats["db_ms"]:.0f};desc="{stats["queries"]} queries", '
                     f'conn;dur={pool_ms:.0f};desc="{stats["connects"]} new, {stats["pings"]} checked", '
                 )
+                if stats["queue_wait_ms"]:  # time spent queued for an admission slot, before any work
+                    timing += f'queue;dur={stats["queue_wait_ms"]:.0f}, '
                 if stats["pool_capacity"]:  # PostgreSQL pool only: time spent waiting for a free connection
                     timing += (f'pool;dur={stats["pool_wait_ms"]:.0f};'
                                f'desc="{stats["pool_in_use_max"]}/{stats["pool_capacity"]} in use", ')
@@ -233,17 +274,20 @@ def make_timing_middleware(slow_ms: int):
             _stats.reset(token)
             total_ms = (time.perf_counter() - started) * 1000.0
             if not quiet and (total_ms >= slow_ms or status >= 500):
+                _runtime["slow_requests"] += 1
                 route = request.scope.get("route")
                 template = getattr(route, "path", None) or path
                 level = logging.WARNING if total_ms >= slow_ms or status >= 500 else logging.INFO
                 logger.log(
                     level,
-                    "slow_or_failed_request id=%s rndr_id=%s method=%s route=%s status=%s total_ms=%.0f app_ms=%.0f db_ms=%.0f db_queries=%d new_connections=%d connect_ms=%.0f health_checks=%d health_check_ms=%.0f pool_wait_ms=%.0f pool_in_use_max=%d pool_capacity=%d render_instance=%s render_commit=%s",
+                    "slow_or_failed_request id=%s rndr_id=%s method=%s route=%s status=%s total_ms=%.0f app_ms=%.0f db_ms=%.0f db_queries=%d new_connections=%d connect_ms=%.0f health_checks=%d health_check_ms=%.0f pool_wait_ms=%.0f pool_in_use_max=%d pool_capacity=%d queue_wait_ms=%.0f render_instance=%s render_commit=%s",
                     rid, render_id or "-", request.method, template, status, total_ms,
-                    max(0.0, total_ms - stats["db_ms"] - stats["connect_ms"] - stats["ping_ms"] - stats["pool_wait_ms"]),
+                    max(0.0, total_ms - stats["db_ms"] - stats["connect_ms"] - stats["ping_ms"]
+                        - stats["pool_wait_ms"] - stats["queue_wait_ms"]),
                     stats["db_ms"], stats["queries"],
                     stats["connects"], stats["connect_ms"], stats["pings"], stats["ping_ms"],
                     stats["pool_wait_ms"], stats["pool_in_use_max"], stats["pool_capacity"],
+                    stats["queue_wait_ms"],
                     os.getenv("RENDER_INSTANCE_ID", "-"), os.getenv("RENDER_GIT_COMMIT", "-"),
                 )
 

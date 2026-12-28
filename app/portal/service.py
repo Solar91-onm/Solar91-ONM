@@ -383,6 +383,11 @@ def overview_version(db: Session, user: User, plant_ids: list[UUID] | None = Non
         return business_today().isoformat()
     from app.pmplan.tracking import PMTrackingActivity as Activity
     checklist_ids = _checklist_scope(db, user, ids)
+    # Latest change AND row count per source, in one statement. The counts are not redundant:
+    # a deleted issue or PM task leaves MAX(updated_at) exactly where it was, so a token built from
+    # timestamps alone cannot see a deletion. They also cover a database whose clock is coarser than
+    # one write -- SQLite's CURRENT_TIMESTAMP ticks once a second, so two writes in the same second
+    # share a timestamp.
     latest = db.execute(select(
         select(func.max(Activity.updated_at)).where(Activity.plant_id.in_(checklist_ids)).scalar_subquery(),
         select(func.max(Plant.updated_at)).where(Plant.id.in_(ids)).scalar_subquery(),
@@ -391,9 +396,21 @@ def overview_version(db: Session, user: User, plant_ids: list[UUID] | None = Non
         select(func.max(WashingConfig.updated_at)).where(WashingConfig.plant_id.in_(ids)).scalar_subquery(),
         select(func.max(WashingDailyReport.created_at)).where(WashingDailyReport.plant_id.in_(ids)).scalar_subquery(),
         select(func.max(WashingDailyReport.reviewed_at)).where(WashingDailyReport.plant_id.in_(ids)).scalar_subquery(),
+        select(func.count()).select_from(Activity).where(Activity.plant_id.in_(checklist_ids)).scalar_subquery(),
+        select(func.count()).select_from(Issue).where(Issue.plant_id.in_(ids)).scalar_subquery(),
+        select(func.count()).select_from(OMTask).where(OMTask.plant_id.in_(ids)).scalar_subquery(),
+        select(func.count()).select_from(WashingDailyReport).where(WashingDailyReport.plant_id.in_(ids)).scalar_subquery(),
+        # Each row names its Site Engineers, washing assignee and PM/Health assignees by display
+        # name, so a rename, a deactivation or a reassignment changes the payload. None of the
+        # sources above moves when that happens, so without these two the Dashboard could keep
+        # showing a person who has left the plant until something unrelated changed.
+        select(func.max(User.updated_at)).scalar_subquery(),
+        select(func.count()).select_from(UserPlantAssignment)
+        .where(UserPlantAssignment.plant_id.in_(ids)).scalar_subquery(),
     )).one()
-    stamps = [value.isoformat() if value is not None else "" for value in latest]
-    return business_today().isoformat() + "|" + "|".join(stamps)
+    parts = [value.isoformat() if hasattr(value, "isoformat") else ("" if value is None else str(value))
+             for value in latest]
+    return business_today().isoformat() + "|" + "|".join(parts)
 
 
 def _percent(part: int, whole: int) -> int | None:
@@ -703,14 +720,29 @@ def washing_assignees_by_plant(db: Session, plant_ids: list[UUID]) -> dict[UUID,
 
 # ── Portfolio ───────────────────────────────────────────────────────────────
 
-def portfolio(db: Session, user: User) -> dict[str, Any]:
+def overview_scope(db: Session, user: User) -> tuple[list, list[UUID], str]:
+    """The plants this reader may see, their ids, and the change token for them.
+
+    A conditional read needs the token before it can decide whether to rebuild the payload, and
+    `portfolio` needs the same two reads to build it. Returning all three from one place lets the
+    route hoist them out and hand them back, so answering `304 Not Modified` costs exactly what the
+    version check already cost and a rebuild costs no more than it did before.
+    """
+    people = overview_plants_with_people(db, user)
+    ids = _plant_ids([plant for plant, *_rest in people])
+    return people, ids, overview_version(db, user, ids)
+
+
+def portfolio(db: Session, user: User, *, scope: tuple[list, list[UUID], str] | None = None) -> dict[str, Any]:
     """Every visible plant with its profile, plus portfolio totals.
 
     Bounded cost: four grouped queries plus the washing overview, regardless of
     how many plants the user can see.
+
+    `scope` is an `overview_scope` result the caller has already paid for; omitted, it is read here,
+    which is what every existing caller does.
     """
-    people = overview_plants_with_people(db, user)
-    ids = _plant_ids([plant for plant, *_rest in people])
+    people, ids, version = scope if scope is not None else overview_scope(db, user)
     today = business_today()
 
     issues = _issue_counts(db, ids)
@@ -739,7 +771,7 @@ def portfolio(db: Session, user: User) -> dict[str, Any]:
         "rows": rows,
         "totals": aggregate(rows),
         "asOf": datetime.now(timezone.utc).isoformat(),
-        "dataVersion": overview_version(db, user, ids),
+        "dataVersion": version,
         "businessDate": today.isoformat(),
         "scope": "assigned" if user.role in {"Site Engineer", "Supervisor"} else "portfolio",
         # A section that could not be read is named here; its figures are absent (shown as "Not available").
