@@ -1761,12 +1761,28 @@
       (savedByDate[sameDayRoundDate] || []).filter(function (report) {
         return !isExtraReport(report);
       }).length >= 2;
+    // A rejected entry gives up its table count -- the date reopens for a corrected entry -- but
+    // not its photographs. They are still stored on the rejected report (a rejection never deletes
+    // evidence) and stay on the sheet, read-only, under the first row of their date, whether the
+    // date is still open or already holds the corrected entry. Without this the sheet skipped the
+    // rejected report entirely and the day's photos looked deleted.
+    var rejectedByDate = {};
+    (state.washingReports || []).forEach(function (report) {
+      if (report.review_status !== "Rejected") return;
+      (rejectedByDate[report.report_date] = rejectedByDate[report.report_date] || []).push(report);
+    });
+    var rejectedPlaced = {};
+    function takeRejected(date) {
+      if (rejectedPlaced[date]) return [];
+      rejectedPlaced[date] = true;
+      return rejectedByDate[date] || [];
+    }
     var rows = [];
     dates.forEach(function (date) {
       var saved = savedByDate[date] || [];
       if (saved.length) {
         saved.forEach(function (report) {
-          rows.push({ date: date, report: report, numbers: tableNumbersOf(report) });
+          rows.push({ date: date, report: report, numbers: tableNumbersOf(report), rejected: takeRejected(date) });
         });
         if (date !== sameDayRoundDate || sameDayRoundTaken) return;
       } else if (regularReportByDate[date]) {
@@ -1777,7 +1793,7 @@
       if (plan.afterCycles) markRound(plan.numbers);
       else plan.numbers.forEach(function (number) { used[number] = true; });
       rows.push({
-        date: date, report: null, draft: draft, numbers: plan.numbers,
+        date: date, report: null, draft: draft, numbers: plan.numbers, rejected: takeRejected(date),
         nextNumbers: plan.nextNumbers || [],
         error: plan.error, full: plan.full, zero: plan.zero,
         afterCycles: !!plan.afterCycles,
@@ -2401,6 +2417,20 @@
       }).join(" · ");
   }
 
+  /** A date's rejected entries: what was rejected and why, and the photographs it still holds.
+   *  The count is gone on purpose (a rejected day is not cycle progress); the photos are not. They
+   *  are read-only here because the server allows no photo changes on a Rejected report. */
+  function renderRejectedEntries(state, row) {
+    return (row.rejected || []).map(function (report) {
+      var who = report.reviewed_by ? " by " + escape(report.reviewed_by) : "";
+      var why = report.review_note ? ": " + escape(report.review_note) : "";
+      return '<div class="ep-calendar__record-rejected" data-record-rejected="' + escape(report.id) + '">' +
+        '<p><strong>Rejected entry</strong>' + who + why +
+        ' <span>Its table count was removed; its photos are kept here.</span></p>' +
+        renderRecordPhotos(state, report) + '</div>';
+    }).join("");
+  }
+
   function renderRecordPhotos(state, report) {
     var opened = state.recordPhotoOpenId === report.id;
     return '<details class="ep-calendar__record-photos" data-record-photos="' + escape(report.id) + '"' +
@@ -2723,7 +2753,7 @@
           (row.report.review_status === "Pending"
             ? '<span class="ep-calendar__detail-note">Awaiting review</span>' : "") +
           extras().reviewHTML(row.report, state, { attr: "data-calendar-action" }) +
-          renderRecordPhotos(state, row.report) + '</div>';
+          renderRecordPhotos(state, row.report) + '</div>' + renderRejectedEntries(state, row);
       }
       var reason = row.draft.reason || "";
       var zero = row.zero;
@@ -2752,7 +2782,7 @@
           escape(row.error) + '</span>' +
         '<span class="ep-calendar__record-note" data-record-note' + (row.note ? "" : " hidden") + '>' +
           escape(row.note || "") + '</span>' +
-        '</div>' + (!row.full ? renderDraftRecordPhotos(state, row) : "");
+        '</div>' + (!row.full ? renderDraftRecordPhotos(state, row) : "") + renderRejectedEntries(state, row);
     }).join("");
 
     return '<div class="ep-calendar__modal ep-calendar__record-modal" data-calendar-record-modal>' +

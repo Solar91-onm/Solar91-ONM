@@ -2340,6 +2340,11 @@
 
 .ep-calendar__record-photos { grid-column: 1 / -1; margin: 4px 0 8px; padding: 8px 10px; border: 1px solid var(--ep-border-soft); border-radius: var(--ep-radius-sm); }
 .ep-calendar__record-photos summary { cursor: pointer; color: var(--ep-text-muted); font-size: var(--ep-fs-xs); font-weight: 650; }
+/* A rejected entry's photos stay on its date; the count does not (see renderRejectedEntries). */
+.ep-calendar__record-rejected { margin: 2px 0 8px; padding: 6px 10px 2px; border-left: 3px solid #c83d36; border-radius: var(--ep-radius-sm); background: #fdf4f3; }
+.ep-calendar__record-rejected > p { margin: 0 0 4px; color: #8a2a24; font-size: var(--ep-fs-xs); }
+.ep-calendar__record-rejected > p span { color: var(--ep-text-muted); }
+.ep-calendar__record-rejected .ep-calendar__record-photos { margin: 4px 0 6px; background: #fff; }
 /* The photo evidence panel: Site Photos (2 Before, 3 After) beside Cleaning Staff Photos
    (1 Entry, 1 Exit), inside one card. Two columns while there is room for them; one column,
    stacked in the same order, when there is not. The slots themselves are unchanged. */

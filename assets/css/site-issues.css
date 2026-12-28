@@ -694,7 +694,10 @@
   white-space: nowrap;
 }
 
-/* 11 columns, 100% exactly, so the register never scrolls sideways. */
+
+/* Twelve columns, summing to 100%. table-layout is fixed and the wrapper clips overflow, so a
+   column without a width here gets none at all: adding Type without this block pushed the
+   Edit column off the right edge. Add a column -> add a line and rebalance to 100%. */
 .ep-issues__table th:nth-child(1),
 .ep-issues__table td:nth-child(1) { width: 8%; }  /* Plant */
 .ep-issues__table th:nth-child(2),
@@ -702,23 +705,25 @@
 .ep-issues__table th:nth-child(3),
 .ep-issues__table td:nth-child(3) { width: 8%; }  /* Sub-problem */
 .ep-issues__table th:nth-child(4),
-.ep-issues__table td:nth-child(4) { width: 16%; }  /* Issue Description */
+.ep-issues__table td:nth-child(4) { width: 14%; }  /* Issue Description */
 .ep-issues__table th:nth-child(5),
-.ep-issues__table td:nth-child(5) { width: 9%; }  /* Maker / Supplier */
+.ep-issues__table td:nth-child(5) { width: 8%; }  /* Maker / Supplier */
 .ep-issues__table th:nth-child(6),
 .ep-issues__table td:nth-child(6) { width: 7%; }  /* Occurred on */
 .ep-issues__table th:nth-child(7),
-.ep-issues__table td:nth-child(7) { width: 12%; }  /* Assigned to */
+.ep-issues__table td:nth-child(7) { width: 10%; }  /* Assigned to */
 .ep-issues__table th:nth-child(8),
-.ep-issues__table td:nth-child(8) { width: 10%; }  /* Status */
+.ep-issues__table td:nth-child(8) { width: 9%; }  /* Status */
 .ep-issues__table th:nth-child(9),
-.ep-issues__table td:nth-child(9) { width: 12%; }  /* Action Log */
+.ep-issues__table td:nth-child(9) { width: 11%; }  /* Action Log */
 .ep-issues__table th:nth-child(10),
-.ep-issues__table td:nth-child(10) { width: 7%; }  /* Issue ID */
+.ep-issues__table td:nth-child(10) { width: 7%; }  /* Type */
 .ep-issues__table th:nth-child(11),
-.ep-issues__table td:nth-child(11) { width: 4%; }  /* Action */
-.ep-issues__table th:nth-child(11),
-.ep-issues__table td:nth-child(11) { text-align: center; }
+.ep-issues__table td:nth-child(11) { width: 7%; }  /* Issue ID */
+.ep-issues__table th:nth-child(12),
+.ep-issues__table td:nth-child(12) { width: 4%; }  /* Edit */
+.ep-issues__table th:nth-child(12),
+.ep-issues__table td:nth-child(12) { text-align: center; }
 .ep-issues__current-action { max-width: 100%; padding-inline: 5px; white-space: normal; line-height: 1.15; }
 .ep-issues__edit-icon {
   display: inline-flex;

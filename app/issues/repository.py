@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import timezone
+
 from sqlalchemy import String, case, cast, func, or_, select
 from sqlalchemy.orm import Session
 
@@ -16,6 +18,18 @@ OPEN_ISSUE_STATUSES = (
 # app/portal/service.py :: solved_issue_ids on purpose -- the tile's number and the list its link
 # opens are the same question asked twice, and they must not drift apart.
 SOLVED_TRANSITION_STATUSES = ("Resolved", "Solved", "Closed")
+
+
+def _as_utc(value):
+    """An aware datetime as UTC; naive values and None pass through unchanged.
+
+    The Dashboard's day links send business-day (IST) bounds. Postgres compares instants, but
+    SQLite drops the offset and compares wall-clock text, so the same query would answer for a
+    window 5h30 away. Normalising here makes both engines answer the same question.
+    """
+    if value is None or getattr(value, "tzinfo", None) is None:
+        return value
+    return value.astimezone(timezone.utc)
 
 
 # Internal ordering only: these ranks are not ticket severity, status or labels.
@@ -101,8 +115,8 @@ class IssueRepository:
         # different days often enough to matter: the Dashboard's "Raised Today" counts
         # Issue.created_at (app/portal/service.py :: raised_today), so a link from that figure
         # has to filter on the same column or the list contradicts the number clicked.
-        if created_from: stmt = stmt.where(Issue.created_at >= created_from)
-        if created_to: stmt = stmt.where(Issue.created_at < created_to)
+        if created_from: stmt = stmt.where(Issue.created_at >= _as_utc(created_from))
+        if created_to: stmt = stmt.where(Issue.created_at < _as_utc(created_to))
         # "Closed Today" is a status *transition*, not a column. An issue resolved today may have
         # been reopened since, so Issue.status and Issue.closed_on both fail to find it; the
         # Dashboard counts distinct IssueHistory rows whose status_to became a closed state
@@ -113,8 +127,8 @@ class IssueRepository:
                 IssueHistory.issue_id == Issue.id,
                 IssueHistory.status_to.in_(SOLVED_TRANSITION_STATUSES),
             )
-            if solved_from: history = history.where(IssueHistory.created_at >= solved_from)
-            if solved_to: history = history.where(IssueHistory.created_at < solved_to)
+            if solved_from: history = history.where(IssueHistory.created_at >= _as_utc(solved_from))
+            if solved_to: history = history.where(IssueHistory.created_at < _as_utc(solved_to))
             stmt = stmt.where(history.exists())
         if q:
             like = f"%{q.lower()}%"
@@ -157,18 +171,18 @@ class IssueRepository:
         # Kept in step with ``list`` above: the register's status chips must count the same rows
         # the table lists, or a "Raised Today" link shows four tickets above a chip reading 300.
         if created_from:
-            stmt = stmt.where(Issue.created_at >= created_from)
+            stmt = stmt.where(Issue.created_at >= _as_utc(created_from))
         if created_to:
-            stmt = stmt.where(Issue.created_at < created_to)
+            stmt = stmt.where(Issue.created_at < _as_utc(created_to))
         if solved_from or solved_to:
             history = select(IssueHistory.id).where(
                 IssueHistory.issue_id == Issue.id,
                 IssueHistory.status_to.in_(SOLVED_TRANSITION_STATUSES),
             )
             if solved_from:
-                history = history.where(IssueHistory.created_at >= solved_from)
+                history = history.where(IssueHistory.created_at >= _as_utc(solved_from))
             if solved_to:
-                history = history.where(IssueHistory.created_at < solved_to)
+                history = history.where(IssueHistory.created_at < _as_utc(solved_to))
             stmt = stmt.where(history.exists())
         return {
             str(status): int(count or 0)

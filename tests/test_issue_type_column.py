@@ -224,3 +224,20 @@ def test_the_drawer_compares_against_the_normalised_level():
     """Otherwise a stored "High" is reported as a change to Critical on every save."""
     assert "severity: severityOf(issue)" in ISSUES_JS
     assert 'severity: read("severity") || severityOf(issue)' in ISSUES_JS
+
+
+def test_every_register_column_has_a_width_and_the_widths_fill_the_table():
+    """The register is table-layout: fixed inside a wrapper that clips overflow. A column with no
+    width rule gets no room at all: adding Type without rebalancing hid the Edit column, the
+    twelfth, off the right edge. Every column in COLUMNS (the last, "action", is the Edit pencil)
+    must have a width, and together they must come to exactly 100%."""
+    import re
+    block = ISSUES_JS[ISSUES_JS.index("var COLUMNS = ["):]
+    block = block[:block.index("];")]
+    expected = len(re.findall(r"\{\s*key:", block))
+    assert expected == 12 and '{ key: "action"' in block
+    widths = {int(n): int(w) for n, w in re.findall(
+        r"\.ep-issues__table td:nth-child\((\d+)\) \{ width: (\d+)%; \}", ISSUES_CSS)}
+    assert sorted(widths) == list(range(1, expected + 1)), widths
+    assert sum(widths.values()) == 100
+    assert f".ep-issues__table td:nth-child({expected}) {{ text-align: center; }}" in ISSUES_CSS

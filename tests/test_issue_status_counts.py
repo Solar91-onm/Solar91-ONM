@@ -468,17 +468,22 @@ def test_health_register_has_no_duplicate_filter_row_and_column_menus_cover_all_
     page = open_register(chromium, prefill_all_dates=True)
     try:
         assert page.locator(".ep-issues__toolbar-grid").count() == 0
-        assert page.locator(".ep-issues__table th").count() == 11
+        # 12 since the Type column (Critical / Medium / Low) sits between Action Log and Issue ID.
+        assert page.locator(".ep-issues__table th").count() == 12
         assert page.locator(".ep-issues__table th").filter(has_text="Est. completion").count() == 0
-        assert page.locator(".ep-issues__row").first.locator("td").count() == 11
+        assert page.locator(".ep-issues__row").first.locator("td").count() == 12
         assert page.locator('.ep-issues__row td[data-label="Est. completion"]').count() == 0
         # Every remaining filterable table column exposes its own header menu.
-        assert page.locator("[data-issue-column-filter-toggle]").count() == 11
+        assert page.locator("[data-issue-column-filter-toggle]").count() == 12
         assert page.locator('[data-issue-column-filter-toggle="etc"]').count() == 0
         # Tracking is not a displayed register column, so it has no column menu either.
         assert page.locator('[data-issue-column-filter-toggle="tracking"]').count() == 0
         assert page.locator('[data-issue-column-filter-toggle="current"]').count() == 1
+        assert page.locator('[data-issue-column-filter-toggle="type"]').count() == 1
         assert page.locator('[data-issue-column-filter-toggle="id"]').count() == 1
+        toggles = page.locator("[data-issue-column-filter-toggle]").evaluate_all(
+            "els => els.map(e => e.dataset.issueColumnFilterToggle)")
+        assert toggles.index("type") == toggles.index("current") + 1 == toggles.index("id") - 1
         assert page.locator('[data-issue-column-filter-toggle="action"]').count() == 1
         assert page.locator(".ep-issues__row").count() == 2
     finally:

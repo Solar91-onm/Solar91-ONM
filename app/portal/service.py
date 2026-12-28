@@ -821,8 +821,12 @@ def portfolio_for_range(db: Session, user: User, start: date, end: date,
 
     start_at = datetime.combine(start, time.min, tzinfo=BUSINESS_TZ)
     end_at = datetime.combine(end + timedelta(days=1), time.min, tzinfo=BUSINESS_TZ)
-    selected_start_at = datetime.combine(end, time.min, tzinfo=BUSINESS_TZ)
-    selected_end_at = datetime.combine(end + timedelta(days=1), time.min, tzinfo=BUSINESS_TZ)
+    # The business day (IST), expressed in UTC. Postgres compares instants either way; SQLite
+    # drops the offset and compares wall-clock text, so handing it IST bounds silently shifted
+    # the window by 5h30. The register's day link (app/issues/repository.py :: _as_utc) does
+    # the same, so the tile and the list it opens agree on both engines.
+    selected_start_at = datetime.combine(end, time.min, tzinfo=BUSINESS_TZ).astimezone(timezone.utc)
+    selected_end_at = datetime.combine(end + timedelta(days=1), time.min, tzinfo=BUSINESS_TZ).astimezone(timezone.utc)
     is_open_issue = Issue.status.in_(ISSUE_OPEN_STATES)
     is_closed_in_range = (
         Issue.status.in_(ISSUE_CLOSED_STATES)

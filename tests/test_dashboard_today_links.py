@@ -74,10 +74,18 @@ def _closed(db, issue, when, status_to="Resolved"):
     return entry
 
 
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
 @pytest.fixture()
 def today_window():
-    now = datetime.now(timezone.utc)
-    start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    """Today's business day in plant time (IST), the window the tile counts in.
+
+    This used to be UTC midnight to midnight, which is the assumption that hid a real bug: the
+    link sent UTC bounds while the tile counted the IST day, so a ticket raised between 00:00
+    and 05:30 IST was on the tile and missing from the list.
+    """
+    start = datetime.now(IST).replace(hour=0, minute=0, second=0, microsecond=0)
     return start, start + timedelta(days=1)
 
 
@@ -174,6 +182,36 @@ def test_the_closed_today_link_returns_exactly_the_number_the_tile_shows(client,
     assert len(rows) == counted
 
 
+def test_a_ticket_raised_just_after_ist_midnight_is_on_the_tile_and_in_the_list(client, db, today_window):
+    """00:30 IST is 19:00 UTC the day before. The tile counts it as today; so must the link."""
+    login_user(client, db)
+    plant = _plant(db)
+    start, end = today_window
+    _issue(db, plant, ticket="LNK-EARLY", created_at=(start + timedelta(minutes=30)).astimezone(timezone.utc))
+    _issue(db, plant, ticket="LNK-NOON", created_at=(start + timedelta(hours=12)).astimezone(timezone.utc))
+    _issue(db, plant, ticket="LNK-EVE", created_at=(start - timedelta(minutes=30)).astimezone(timezone.utc))
+
+    counted = _tile(client, start)["issuesRaisedToday"]
+    rows = _get(client, created_from=start, created_to=end, site_code=plant.site_code)
+    assert counted == 2
+    assert {r["ticket_no"] for r in rows} == {"LNK-EARLY", "LNK-NOON"}
+
+
+def test_a_ticket_closed_just_after_ist_midnight_is_on_the_tile_and_in_the_list(client, db, today_window):
+    login_user(client, db)
+    plant = _plant(db)
+    start, end = today_window
+    early = _issue(db, plant, ticket="LNK-CEARLY", created_at=start - timedelta(days=3))
+    _closed(db, early, (start + timedelta(minutes=20)).astimezone(timezone.utc))
+    late = _issue(db, plant, ticket="LNK-CPREV", created_at=start - timedelta(days=3))
+    _closed(db, late, (start - timedelta(minutes=20)).astimezone(timezone.utc))
+
+    counted = _tile(client, start)["issuesSolvedToday"]
+    rows = _get(client, solved_from=start, solved_to=end, site_code=plant.site_code)
+    assert counted == 1
+    assert [r["ticket_no"] for r in rows] == ["LNK-CEARLY"]
+
+
 def test_a_non_closing_transition_is_not_counted_as_closed(client, db, today_window):
     """Moving a ticket to In Progress today is not closing it today."""
     login_user(client, db)
@@ -259,6 +297,13 @@ def test_the_register_sends_the_day_filter_to_the_server():
     assert "function dayFilterParams()" in ISSUES_JS
     assert '"&" + prefix + "_from="' in ISSUES_JS
     assert 'day.kind === "solved" ? "solved" : "created"' in ISSUES_JS
+
+
+def test_the_day_link_asks_for_the_business_day_not_the_utc_day():
+    """The tile counts the IST day; UTC bounds would drop tickets raised 00:00-05:30 IST."""
+    assert 'day.date + "T00:00:00+05:30"' in ISSUES_JS
+    assert 'endExclusive + "T00:00:00+05:30"' in ISSUES_JS
+    assert 'encodeURIComponent(day.date + "T00:00:00Z")' not in ISSUES_JS
 
 
 def test_the_local_occurred_filter_steps_aside_for_a_day_filter():

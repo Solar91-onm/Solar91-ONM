@@ -2346,8 +2346,6 @@
     });
   }
 
-  // A Dashboard day link asks the server a question the occurred-date range cannot express.
-  // Returns the query fragment for one, or "" when no day filter is active.
   // The server-side read key for the current filters. A change here is a different set of rows
   // on the server, not a narrower view of the ones already held, so it has to force a refetch.
   // Defined once: when the comparison and the two places that record it drifted apart, every
@@ -2357,6 +2355,8 @@
       ":" + (state.dayFilter ? state.dayFilter.kind + ":" + state.dayFilter.date : "");
   }
 
+  // A Dashboard day link asks the server a question the occurred-date range cannot express.
+  // Returns the query fragment for one, or "" when no day filter is active.
   function dayFilterParams() {
     var day = state.dayFilter;
     if (!day || !day.date) return "";
@@ -2364,10 +2364,12 @@
     next.setUTCDate(next.getUTCDate() + 1);
     var endExclusive = next.toISOString().slice(0, 10);
     var prefix = day.kind === "solved" ? "solved" : "created";
-    // The "to" bound is exclusive on the server, so midnight belongs to one day only and a
-    // ticket entered at 00:00:00 is never counted on both sides of a date boundary.
-    return "&" + prefix + "_from=" + encodeURIComponent(day.date + "T00:00:00Z") +
-           "&" + prefix + "_to=" + encodeURIComponent(endExclusive + "T00:00:00Z");
+    // The Dashboard counts "today" as the business day in plant time (IST, +05:30), not UTC
+    // (app/portal/service.py :: overview_range). UTC bounds would drop a ticket raised between
+    // 00:00 and 05:30 IST from the list while the tile still counted it. The "to" bound is
+    // exclusive on the server, so midnight belongs to one day only.
+    return "&" + prefix + "_from=" + encodeURIComponent(day.date + "T00:00:00+05:30") +
+           "&" + prefix + "_to=" + encodeURIComponent(endExclusive + "T00:00:00+05:30");
   }
 
   function issuesUrl(offset) {
