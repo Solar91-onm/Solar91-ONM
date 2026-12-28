@@ -28,10 +28,13 @@ def test_requirements_page_shows_legacy_tickets_with_pagination_and_status_filte
             can: () => false,
             plants: () => Promise.resolve([]),
             request: async url => {
-              if (url.startsWith('/api/inventory/requests?'))
-                return {items: [], summary: {}};
-              if (url.startsWith('/api/inventory/catalogue?'))
+              if (url === '/api/requirements/catalogue')
                 return {items: []};
+              if (url === '/api/requirements/overview')
+                return {plants: 0, equipment: 0, subParts: 0, pending: 0, olderTickets: 50,
+                        requests: {}, coverage: {}};
+              if (url.startsWith('/api/requirements/requests?'))
+                return {requests: [], total: 0};
               if (url.startsWith('/api/requirements?')) {
                 const params = new URLSearchParams(url.split('?')[1]);
                 const filtered = params.get('status')

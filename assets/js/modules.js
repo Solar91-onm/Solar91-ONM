@@ -9,7 +9,8 @@
     liasoning: ["table-sort"],
     bom: ["table-sort"],
     "site-issues": ["table-sort", "table-column-filter", "register-io", "photo-evidence", "drafts"],
-    requirements: ["table-sort", "table-column-filter"],
+    // The catalogue is a tree of expandable cards, not a sortable register.
+    requirements: [],
     // The stock register is sortable and column-filterable like every other portal table.
     "spare-parts": ["table-sort", "table-column-filter"],
     "inverter-health": ["table-sort", "table-column-filter"],

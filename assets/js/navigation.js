@@ -1163,9 +1163,12 @@
     var requirements = document.querySelector('[data-nav="requirements"]');
     if (requirements) requirements.hidden = !canOpenRequirements(role);
     var spareParts = document.querySelector('[data-nav="spare-parts"]');
-    if (spareParts) spareParts.hidden = !canOpenSpareParts(role);
+    // A Site Engineer or Supervisor raises and follows requirements for their own plants, so the
+    // group shows for them with Requirements alone. Spare Parts stays a manager's page.
+    if (spareParts) spareParts.hidden = restricted || !canOpenSpareParts(role);
     var inventoryGroup = document.querySelector('[data-nav-group="inventory"]');
-    if (inventoryGroup) inventoryGroup.hidden = restricted || !canOpenInventory(role);
+    if (inventoryGroup) inventoryGroup.hidden = !canOpenInventory(role) ||
+      (restricted && !canOpenRequirements(role));
     if (navState.activeView === "security" && security && security.hidden) {
       setOverviewState();
     }

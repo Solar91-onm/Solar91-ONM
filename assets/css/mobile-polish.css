@@ -265,10 +265,10 @@
      beside them. The hit area grows instead and nothing moves on screen. */
   .ep-ma__remove,
   .ep-issues__edit-icon,
-  .ep-requirements__edit-button { position: relative; }
+  .ep-rq-icon-btn { position: relative; }
   .ep-ma__remove::after,
   .ep-issues__edit-icon::after,
-  .ep-requirements__edit-button::after {
+  .ep-rq-icon-btn::after {
     content: '';
     position: absolute;
     inset: -8px;
@@ -291,11 +291,11 @@
   /* Two controls that a module re-states at higher specificity, so the rules above cannot
      reach them. Matched here at the same specificity; only the height changes. */
   .ep-wb__filters .ep-calendar__extra-open,
-  .ep-requirements__pagination .ep-issues__button { min-height: 44px; }
+  .ep-rq-pager .ep-rq-btn { min-height: 44px; }
 
-  /* The Requirements status tabs (Active / Completed) and the Module Cleaning photo-policy
+  /* The Requirements view tabs (Catalogue / Requests) and the Module Cleaning photo-policy
      toggle button, both measured in the low 30s and low 20s. */
-  .ep-requirements__tabs button,
+  .ep-rq-tabs button,
   [data-wb-photo-policy-toggle] { min-height: 44px; display: inline-flex; align-items: center; }
 }
 

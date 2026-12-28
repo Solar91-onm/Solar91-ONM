@@ -350,8 +350,13 @@ def next_request_no(db: Session) -> str:
     """REQ-YYYY-NNNN, sequential within the business year."""
     year = utc_now().year
     prefix = f"REQ-{year}-"
-    used = db.scalar(select(func.count()).select_from(MaterialRequest)
-                     .where(MaterialRequest.request_no.like(prefix + "%"))) or 0
+    # From the highest number, not a count: deleting a plant deletes its requests, and a count would
+    # then hand out a number that is still in use, every time. Longest first, so 10000 follows 9999.
+    last = db.scalar(select(MaterialRequest.request_no)
+                     .where(MaterialRequest.request_no.like(prefix + "%"))
+                     .order_by(func.length(MaterialRequest.request_no).desc(),
+                               MaterialRequest.request_no.desc()).limit(1))
+    used = int(last[len(prefix):]) if last and last[len(prefix):].isdigit() else 0
     # A UNIQUE constraint backs this up: if two requests race to the same number, the second
     # fails its insert rather than quietly sharing an id.
     return f"{prefix}{used + 1:04d}"

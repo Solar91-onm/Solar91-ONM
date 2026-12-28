@@ -387,3 +387,58 @@ where it matters.
 - **`render.yaml` and all Render settings are untouched.**
 - Every `custom_fields` write stays **merged server-side**, so a stale client
   still cannot drop `design_link`, `liasoning` or anything else.
+
+---
+
+# Requirements catalogue (migration 074)
+
+> Added 2026-12-28. Covers `074_requirement_catalogue.sql` only.
+
+## 1. What changes
+
+The Requirements page now shows a fixed equipment catalogue, **Category > Equipment >
+Sub part / Specification**, taken from `Portal_Equipment_Wise_List.xlsx` (both sheets merged:
+181 rows, 11 categories, 86 equipment). Each specification shows its make and the number
+installed at a plant, and has a Raise Requirement button. A raised requirement is an ordinary
+`material_requests` row: it is reviewed, approved, rejected or cancelled exactly as before.
+
+`074` is **additive**. It creates three tables and fills only the first:
+
+| Table | What it holds |
+|---|---|
+| `requirement_catalogue` | The 181 catalogue rows (code, category, equipment, specification, makes, unit, order) |
+| `plant_requirement_quantities` | Numbers a manager enters per plant and item. **Starts empty.** |
+| `material_request_details` | Which catalogue item, make and submission each catalogue-raised request came from |
+
+RLS is enabled and `anon` / `authenticated` are revoked on all three, as on every other table.
+Nothing existing is altered, dropped or back-filled. The insert uses `ON CONFLICT DO NOTHING`,
+so the file is safe to re-run.
+
+## 2. What to run, in order
+
+1. Take a backup (**Database → Backups**), or run it on staging first.
+2. Paste `database/migrations/074_requirement_catalogue.sql` into **Supabase → SQL Editor** and run it.
+3. Check: `select count(*) from requirement_catalogue;` returns **181**.
+4. Deploy. **Run 074 before the deploy that carries it.** Without these tables the Requirements
+   page shows a load error. No other page reads them.
+
+## 3. Where "No. of Items" comes from
+
+The workbook has no quantities, so nothing is invented. For each plant and item the page shows,
+in this order:
+
+1. a number a manager entered on the page (`plant_requirement_quantities`);
+2. the plant's **BOM** (`bom_items`), only where one BOM line clearly names that one
+   specification, with matching ratings and unit;
+3. the plant's **PM unit counts** (`pm_unit_config`), for String Inverter, ACCB Box, Inverter Duty
+   Transformer, Auxiliary Transformer and VCB Panel.
+
+Anything else shows **Not recorded**, never zero. BOM lines that could not be matched to exactly
+one item are counted and shown on the plant, so a manager can enter those numbers by hand.
+
+## 4. Nothing else changes
+
+- No change to auth, roles, `role_permissions`, RLS on existing tables, Storage or `render.yaml`.
+- Site Engineers and Supervisors now see **Requirements** in the sidebar (their own plants only,
+  enforced on the server). Spare Parts stays hidden for them.
+- No new runtime dependency, no Redis and no queue.

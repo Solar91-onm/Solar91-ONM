@@ -681,7 +681,7 @@ def test_security_tab_label_and_header_count_people():
     assert 'currentRole !== "Administration"' not in navigation
 
 
-def test_requirements_register_uses_portal_navigation_and_shared_table_controls(client):
+def test_requirements_page_is_the_plant_wise_catalogue_with_role_layouts(client):
     page = _page(client)
     navigation = (PORTAL_ASSETS / "js" / "navigation.js").read_text(encoding="utf-8")
     modules = (PORTAL_ASSETS / "js" / "modules.js").read_text(encoding="utf-8")
@@ -693,21 +693,61 @@ def test_requirements_register_uses_portal_navigation_and_shared_table_controls(
     assert 'data-tab-view="requirements"' in page
     assert '"requirements": "/assets/js/requirements.js?v=' in page
     assert 'if (navState.activeView === "requirements") return ["requirements"];' in navigation
-    assert 'requirements: ["table-sort", "table-column-filter"]' in modules
-    assert "Solar91PortalColumnFilter.headerHTML" in requirements
-    assert 'Solar91PortalSort.wire(host, state.sort, loadRows' in requirements
-    assert 'api.can("requirements.create")' in requirements
-    assert 'return "/api/requirements?" + params.toString();' in requirements
+    assert "requirements: []," in modules
+
+    # Header and the four counts the brief names, all read from the server.
+    assert "<h1>Requirements</h1>" in requirements
+    assert "Plant-wise equipment and sub-part catalogue." in requirements
+    for label in ("Total Plants", "Total Equipment", "Total Sub-parts / Specifications", "Pending Requirements"):
+        assert label in requirements
+    for route in ("/api/requirements/catalogue", "/api/requirements/overview", "/api/requirements/plants?",
+                  "/api/requirements/requests", "/items"):
+        assert route in requirements
+    # The plant table, its columns, and the four toolbar searches.
+    for heading in ("Plant / Plant Code", "Categories", "Equipment", "Sub-parts", "Pending Requests", "Actions"):
+        assert "<th>" + heading + "</th>" in requirements
+    for label in ("Search Plant", "Search Equipment", "Search Sub-part / Specification", "Search Make",
+                  "All Plants", "Request Status"):
+        assert label in requirements
+    # The hierarchy ends in Make, No. of Items and the raise action, per specification.
+    for label in ("Sub Part / Specification", "Make", "No. of Items", "+ Raise Requirement", "+ Raise for equipment"):
+        assert label in requirements
+    assert "Not recorded" in requirements
+    # Layout follows permission, never a role name: the server decides scope.
+    assert 'function singleMode() { return !canManage(); }' in requirements
+    code = re.sub(r"/\*.*?\*/", "", requirements, flags=re.S)
+    code = re.sub(r"^\s*//.*$", "", code, flags=re.M)
+    for role in ("Site Engineer", "O&M Head", "Assignee", "Administration", "Supervisor"):
+        assert '"' + role + '"' not in code
+    # One submission id per opened form, and the button is disabled while it is in flight.
+    assert "submissionId: uuid()" in requirements
+    assert 'if (!r || r.submitting) return;' in requirements
+    assert "Solar91SidebarNotify.refresh" in requirements
+    # Approval stays the existing maker-checker route.
+    assert '"/api/inventory/requests/" + encodeURIComponent(id) + "/review"' in requirements
+
+    # The older tickets keep their own section with paging and a status filter.
     assert "Existing Plant Requirements" in requirements
+    assert 'return "/api/requirements?" + params.toString();' in requirements
     assert 'data-legacy-page="next"' in requirements
-    assert 'data-requirement-edit="' in requirements
-    assert 'Demand ' in requirements
-    assert 'Enter one demand per line' not in requirements
-    assert 'class="ep-issues__table-wrap"' in requirements
-    assert 'class="ep-issues__table ep-requirements__table"' in requirements
-    assert ".ep-requirements__table th:nth-child(2)" in styles
-    assert ".ep-requirements__hero .ep-issues__eyebrow" in styles
-    assert "font-size: var(--ep-fs-base)" in styles
+
+    # Soft, consistent colours: one tone per category, and the five status colours.
+    for tone in ("green", "blue", "orange", "purple", "cyan", "yellow", "rose"):
+        assert ".ep-rq-tone--" + tone + " " in styles
+    for status in ("pending", "approved", "rejected", "in_progress", "completed"):
+        assert ".ep-rq-status--" + status in styles
+    assert "var(--ep-accent-soft)" in styles and "var(--ep-accent-strong)" in styles
+    # Narrow layouts stack rather than scroll sideways.
+    assert "@container (max-width: 620px)" in styles
+    assert "@media (max-width: 760px)" in styles
+
+
+def test_site_engineers_see_requirements_but_not_spare_parts_in_the_sidebar(client):
+    navigation = (PORTAL_ASSETS / "js" / "navigation.js").read_text(encoding="utf-8")
+    assert "if (spareParts) spareParts.hidden = restricted || !canOpenSpareParts(role);" in navigation
+    assert "inventoryGroup.hidden = !canOpenInventory(role) ||" in navigation
+    assert "(restricted && !canOpenRequirements(role));" in navigation
+    assert 'var REQUIREMENTS_PAGE_ROLES = ["O&M Head", "Assignee", "Administration", "Site Engineer", "Supervisor"];' in navigation
 
 
 def test_inventory_management_group_holds_requirements_and_spare_parts(client):

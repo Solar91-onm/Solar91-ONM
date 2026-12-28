@@ -1335,3 +1335,61 @@ class InventoryTransaction(Base, TimestampMixin):
         Index("ix_inventory_transactions_location_status", "location_id", "status"),
         Index("ix_inventory_transactions_catalogue", "catalogue_id"),
     )
+
+
+class RequirementCatalogueItem(Base, TimestampMixin):
+    """One sub part / specification a plant can require (the Requirements page). Migration 074.
+
+    Category > equipment > specification, from Portal_Equipment_Wise_List.xlsx. ``makes`` holds the
+    makes offered for it, already split. ``unit`` is what a quantity counts, and is NULL where the
+    workbook gives none.
+    """
+    __tablename__ = "requirement_catalogue"
+    id: Mapped[uuid.UUID] = uuid_pk()
+    item_code: Mapped[str] = mapped_column(String(40), unique=True, nullable=False)
+    category: Mapped[str] = mapped_column(String(80), nullable=False)
+    category_order: Mapped[int] = mapped_column(Integer, nullable=False)
+    equipment: Mapped[str] = mapped_column(String(160), nullable=False)
+    equipment_order: Mapped[int] = mapped_column(Integer, nullable=False)
+    specification: Mapped[str] = mapped_column(Text, nullable=False)
+    makes: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    unit: Mapped[str | None] = mapped_column(String(24))
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    inventory_catalogue_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("inventory_catalogue.id", ondelete="SET NULL"), unique=True)
+    __table_args__ = (UniqueConstraint("category", "equipment", "specification",
+                                       name="uq_requirement_catalogue_item"),)
+
+
+class PlantRequirementQuantity(Base, TimestampMixin):
+    """A plant's own number of items for one catalogue row, entered by a manager. Migration 074.
+
+    Wins over the figure read from the plant's BOM. ``row_version`` stops two people editing the
+    same figure from silently overwriting each other.
+    """
+    __tablename__ = "plant_requirement_quantities"
+    plant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("plants.id", ondelete="CASCADE"), primary_key=True)
+    item_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("requirement_catalogue.id", ondelete="CASCADE"), primary_key=True)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False)
+    make: Mapped[str | None] = mapped_column(String(160))
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    __table_args__ = (CheckConstraint("quantity >= 0", name="ck_plant_requirement_quantities_quantity"),)
+
+
+class MaterialRequestDetail(Base):
+    """The catalogue row and make a ``MaterialRequest`` was raised for. Migration 074."""
+    __tablename__ = "material_request_details"
+    request_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("material_requests.id", ondelete="CASCADE"), primary_key=True)
+    item_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("requirement_catalogue.id", ondelete="RESTRICT"), nullable=False)
+    make: Mapped[str | None] = mapped_column(String(160))
+    submission_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (
+        UniqueConstraint("submission_id", "item_id", name="uq_material_request_details_submission"),
+        Index("ix_material_request_details_item", "item_id"),
+    )
