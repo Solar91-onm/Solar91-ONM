@@ -626,26 +626,12 @@ def read_requests(db: DB, user: Viewer, status_group: StatusGroup | None = None,
 
 
 def _inventory_item(db: Session, item: RequirementCatalogueItem) -> InventoryCatalogue:
-    """The shared inventory item this catalogue row stands for, created on its first request."""
-    if item.inventory_catalogue_id:
-        found = db.get(InventoryCatalogue, item.inventory_catalogue_id)
-        if found is not None and found.is_active:
-            return found
-    name = f"{item.equipment} - {item.specification}"[:255]
-    found = db.scalar(select(InventoryCatalogue).where(InventoryCatalogue.item_code == item.item_code))
-    if found is None:
-        found = db.scalar(select(InventoryCatalogue).where(
-            func.lower(func.trim(InventoryCatalogue.item_name)) == name.lower(),
-            func.coalesce(InventoryCatalogue.part_number, "") == ""))
-    if found is None:
-        found = InventoryCatalogue(
-            item_code=item.item_code, item_name=name, category=item.category,
-            brand=(" / ".join(item.makes or [])[:160] or None), specification=item.specification,
-            equipment_compatibility=item.equipment, unit=item.unit or "Nos")
-        db.add(found)
-        db.flush()
-    item.inventory_catalogue_id = found.id
-    return found
+    """The shared inventory item this catalogue row stands for, created on its first use.
+
+    Stock operations raised from Spare Parts resolve the same way, so one sub-part is one item
+    however it was reached: see ``inventory.inventory_item_for_requirement``.
+    """
+    return inventory.inventory_item_for_requirement(db, item)
 
 
 @router.post("/requests", status_code=201, dependencies=[Depends(require_csrf)])

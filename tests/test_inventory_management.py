@@ -14,9 +14,11 @@ The rules these tests exist to hold down, all of them server-side:
 """
 from __future__ import annotations
 
+import uuid
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import select
 
 from app.core.models import (InventoryCatalogue, InventoryItem, InventoryLocation,
                              InventoryMovement, InventoryTransaction, MaterialRequest,
@@ -589,3 +591,137 @@ def test_a_supervisor_can_read_inventory_but_cannot_submit_or_approve(client, db
         "operation": "Stock Receipt", "location_id": str(__import__("uuid").uuid4()),
         "catalogue_id": str(__import__("uuid").uuid4()), "quantity": "1",
         "reason": "x"}).status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# Picking an item the way the rest of the portal names one
+# ---------------------------------------------------------------------------
+# A stock operation is raised against the equipment catalogue (migration 074) -- category,
+# item, sub part, make -- not against a second, half-empty item list. These tests hold down
+# the two halves of that: the list a location offers, and what posting a sub part records.
+def _seeded_catalogue(db):
+    from tests.requirement_catalogue_seed import seed_requirement_catalogue
+    from app.requirements import quantities
+    quantities.clear_cache()
+    items = seed_requirement_catalogue(db)
+    return items
+
+
+def test_the_pick_list_is_the_equipment_catalogue_with_this_locations_figures(client, db):
+    login_user(client, db, role="O&M Head", email="inv-pick1@example.com")
+    items = _seeded_catalogue(db)
+    plant = _plant(db, "INVPK1")
+    location = _location(db, plant)
+    # One sub part already has stock here; it is the only one an out-operation could name.
+    stocked = items[0]
+    shared = _item(db, name=f"{stocked.equipment} - {stocked.specification}",
+                   part=f"PK-{stocked.item_code}", unit=stocked.unit or "Nos",
+                   category=stocked.category)
+    stocked.inventory_catalogue_id = shared.id
+    db.commit()
+    _stock(db, location, shared, quantity="7")
+
+    body = client.get(f"{BASE}/catalogue/for-location",
+                      params={"location_id": str(location.id)}).json()
+
+    assert body["locationName"] == plant.plant_name
+    assert len(body["items"]) == len(items)
+    rows = {row["id"]: row for row in body["items"]}
+    assert rows[str(stocked.id)]["available"] == "7"
+    assert rows[str(stocked.id)]["category"] == stocked.category
+    assert rows[str(stocked.id)]["makes"] == list(stocked.makes or [])
+    # Everything else is offered too, at zero, so a receipt can name a sub part never held here.
+    assert [r["available"] for r in body["items"]].count("0") == len(items) - 1
+
+
+def test_the_pick_list_shows_what_the_plant_is_recorded_as_holding(client, db):
+    from app.core.models import PlantRequirementQuantity
+
+    user = login_user(client, db, role="O&M Head", email="inv-pick2@example.com")
+    items = _seeded_catalogue(db)
+    plant = _plant(db, "INVPK2")
+    location = _location(db, plant)
+    item = items[0]
+    db.add(PlantRequirementQuantity(plant_id=plant.id, item_id=item.id, quantity=24,
+                                    make=(item.makes or ["Any"])[0], updated_by=user.id))
+    db.commit()
+
+    body = client.get(f"{BASE}/catalogue/for-location",
+                      params={"location_id": str(location.id)}).json()
+    row = next(r for r in body["items"] if r["id"] == str(item.id))
+    assert row["atPlant"] == "24"
+    assert row["plantMake"] == (item.makes or ["Any"])[0]
+    # A sub part with no recorded number says so, rather than reading as a zero.
+    assert any(r["atPlant"] is None for r in body["items"])
+
+
+def test_a_site_engineer_can_only_ask_for_their_own_plants_pick_list(client, db):
+    engineer = login_user(client, db, role="Site Engineer", email="inv-pick3@example.com")
+    _seeded_catalogue(db)
+    mine, theirs = _plant(db, "INVPK3"), _plant(db, "INVPK4")
+    _assign(db, engineer, mine)
+    ours, blocked, warehouse = _location(db, mine), _location(db, theirs), _location(db)
+
+    assert client.get(f"{BASE}/catalogue/for-location",
+                      params={"location_id": str(ours.id)}).status_code == 200
+    for hidden in (blocked, warehouse):
+        assert client.get(f"{BASE}/catalogue/for-location",
+                          params={"location_id": str(hidden.id)}).status_code == 404
+
+
+def test_a_sub_part_becomes_one_stock_item_and_the_make_is_recorded_on_the_movement(client, db):
+    """The sub part's stock item is created on first use, so the same row is used next time."""
+    items = _seeded_catalogue(db)
+    item = items[0]
+    make = (item.makes or ["Any"])[0]
+    login_user(client, db, role="O&M Head", email="inv-pick4@example.com")
+    plant = _plant(db, "INVPK5")
+    location = _location(db, plant)
+
+    login_user(client, db, role="Assignee", email="inv-pick4-maker@example.com")
+    created = client.post(f"{BASE}/transactions", json={
+        "operation": "Stock Receipt", "location_id": str(location.id),
+        "requirement_item_id": str(item.id), "make": make,
+        "quantity": "4", "reason": "Delivery received"})
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["make"] == make
+    linked = body["catalogue_id"]
+
+    db.expire_all()
+    assert db.get(InventoryCatalogue, uuid.UUID(linked)).item_name == \
+        f"{item.equipment} - {item.specification}"[:255]
+    # The catalogue row now points at that stock item, so the next operation reuses it.
+    assert str(db.get(type(item), item.id).inventory_catalogue_id) == linked
+
+    login_user(client, db, role="O&M Head", email="inv-pick4-checker@example.com")
+    approved = client.patch(f"{BASE}/transactions/{body['id']}/review", json={"action": "approve"})
+    assert approved.status_code == 200
+    db.expire_all()
+    balances = db.scalars(select(InventoryItem).where(InventoryItem.location_id == location.id)).all()
+    assert [Decimal(str(row.quantity)) for row in balances] == [Decimal("4")]
+    assert [str(row.catalogue_id) for row in balances] == [linked]
+
+
+def test_a_stock_operation_must_name_its_item_exactly_once(client, db):
+    items = _seeded_catalogue(db)
+    login_user(client, db, role="O&M Head", email="inv-pick5@example.com")
+    location = _location(db, _plant(db, "INVPK6"))
+    catalogue = _item(db, part="PK-BOTH")
+    base = {"operation": "Stock Receipt", "location_id": str(location.id),
+            "quantity": "1", "reason": "Delivery received"}
+
+    assert client.post(f"{BASE}/transactions", json=base).status_code == 422
+    both = dict(base, catalogue_id=str(catalogue.id), requirement_item_id=str(items[0].id))
+    assert client.post(f"{BASE}/transactions", json=both).status_code == 422
+
+
+def test_an_unknown_sub_part_is_refused_without_creating_a_stock_item(client, db):
+    login_user(client, db, role="O&M Head", email="inv-pick6@example.com")
+    location = _location(db, _plant(db, "INVPK7"))
+    before = len(db.scalars(select(InventoryCatalogue)).all())
+    refused = client.post(f"{BASE}/transactions", json={
+        "operation": "Stock Receipt", "location_id": str(location.id),
+        "requirement_item_id": str(uuid.uuid4()), "quantity": "1", "reason": "x"})
+    assert refused.status_code == 404
+    assert len(db.scalars(select(InventoryCatalogue)).all()) == before

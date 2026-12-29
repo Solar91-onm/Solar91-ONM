@@ -150,6 +150,22 @@
   font-weight: 400;
 }
 
+.ep-sp-form select:disabled { background: #f3f6f4; color: #6b7a72; }
+
+/* Why a pick cannot be made yet, and what the picked sub part is. */
+.ep-sp-pick-note,
+.ep-sp-pick-detail {
+  margin: 0;
+  font-size: var(--ep-fs-sm);
+  color: #4c5a52;
+}
+
+.ep-sp-pick-detail {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #f3f6f4;
+}
+
 @media (max-width: 760px) {
   .ep-sp-field select,
   .ep-sp-field input { min-width: 0; width: 100%; }

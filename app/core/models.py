@@ -1270,6 +1270,9 @@ class InventoryTransaction(Base, TimestampMixin):
     quantity: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False)
     counted_quantity: Mapped[Decimal | None] = mapped_column(Numeric(14, 3))
     condition: Mapped[str | None] = mapped_column(String(20))
+    # Which make moved (migration 076). One catalogue row covers every make of a sub-part, so the
+    # brand belongs to the movement, not to the item.
+    make: Mapped[str | None] = mapped_column(String(160))
     source: Mapped[str | None] = mapped_column(String(255))
     recipient: Mapped[str | None] = mapped_column(String(255))
     reason: Mapped[str] = mapped_column(Text, nullable=False)

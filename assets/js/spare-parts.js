@@ -13,6 +13,13 @@
  *
  * Warehouse and plant stock are always shown with their own location and never summed into a
  * single figure.
+ *
+ * A stock operation names its item the way the rest of the portal does -- category, then item,
+ * then sub part, then make -- read from the equipment catalogue at the chosen location
+ * (/api/inventory/catalogue/for-location). Operations that take stock off a location offer only
+ * the sub parts that location actually holds; the rest offer the whole catalogue with the plant's
+ * own items first. The server creates and links the stock item behind a sub part on first use, so
+ * a sub part is one item whether it was requested or moved.
  */
 (function (global) {
   "use strict";
@@ -32,13 +39,40 @@
     loading: false,
     error: "",
     loaded: false,
-    catalogue: [],
     pending: [],
     operationOpen: false,
-    operation: "Stock Receipt",
     submitting: false,
-    notice: ""
+    notice: "",
+    // The Stock Operation form. Every field lives here rather than in the DOM, because choosing a
+    // category or an item re-renders the page and would otherwise wipe what was already typed.
+    form: blankForm(),
+    opItems: [],        // the equipment catalogue as it stands at the chosen location
+    opItemsFor: "",     // which location opItems describes
+    opLoading: false,
+    opError: ""
   };
+
+  var OPERATIONS = ["Stock Receipt", "Material Consumption", "Stock Out",
+                    "Material Return", "Stock Adjustment", "Stock Transfer"];
+  // Operations that take stock off a location. Only what is actually there can be taken out of it.
+  var TAKES_OUT = ["Material Consumption", "Stock Out", "Stock Transfer"];
+
+  function blankForm() {
+    return {
+      operation: "Stock Receipt",
+      location_id: "",
+      category: "",
+      equipment: "",
+      item_id: "",
+      make: "",
+      quantity: "",
+      counted_quantity: "",
+      condition: "",
+      destination_location_id: "",
+      reason: "",
+      remarks: ""
+    };
+  }
 
   function api() { return global.Solar91PortalAPI; }
   function esc(value) {
@@ -140,11 +174,125 @@
       "</tbody></table></div>";
   }
 
+  function takesOut(operation) {
+    return TAKES_OUT.indexOf(operation) !== -1;
+  }
+
+  /** The catalogue rows this operation may name at the chosen location. */
+  function pickable() {
+    if (!takesOut(state.form.operation)) return state.opItems;
+    return state.opItems.filter(function (row) { return Number(row.available) > 0; });
+  }
+
+  /** Distinct values of one field, in catalogue order, with the plant's own items first. */
+  function distinct(rows, field) {
+    var seen = Object.create(null);
+    var mine = [];
+    var rest = [];
+    rows.forEach(function (row) {
+      var value = row[field];
+      if (!value || seen[value]) return;
+      seen[value] = true;
+      (row.atPlant === null || row.atPlant === undefined ? rest : mine).push(value);
+    });
+    return mine.concat(rest);
+  }
+
+  function chosenItem() {
+    var found = null;
+    if (!state.form.item_id) return null;
+    state.opItems.forEach(function (row) { if (row.id === state.form.item_id) found = row; });
+    return found;
+  }
+
+  /** Category > item > sub part > make, read from the catalogue at the chosen location. */
+  function itemPickers() {
+    var form = state.form;
+    var note = function (text, role) {
+      return '<p class="ep-sp-pick-note"' + (role ? ' role="' + role + '"' : "") + ">" + esc(text) + "</p>";
+    };
+    if (!form.location_id) return note("Choose a location to see which items can be picked.");
+    if (state.opLoading) return note("Loading the item list…", "status");
+    if (state.opError) return note(state.opError, "alert");
+    var rows = pickable();
+    if (!rows.length) {
+      return note(takesOut(form.operation)
+        ? "Nothing is in stock at this location, so nothing can be taken out of it."
+        : "No equipment items are available to pick.", "status");
+    }
+    var inCategory = rows.filter(function (r) { return r.category === form.category; });
+    var inEquipment = inCategory.filter(function (r) { return r.equipment === form.equipment; });
+    // The plant's own sub parts first, so the usual pick is at the top of a long list.
+    var parts = inEquipment.slice().sort(function (a, b) {
+      var am = a.atPlant === null || a.atPlant === undefined ? 1 : 0;
+      var bm = b.atPlant === null || b.atPlant === undefined ? 1 : 0;
+      return am - bm;
+    });
+    var picked = chosenItem();
+    var makes = picked ? (picked.makes || []) : [];
+
+    var html =
+      '<label>Category<select name="category" required><option value="">Select category</option>' +
+      distinct(rows, "category").map(function (c) { return option(c, c, form.category); }).join("") +
+      "</select></label>" +
+      '<label>Item<select name="equipment" required' + (form.category ? "" : " disabled") +
+      '><option value="">' + (form.category ? "Select item" : "Choose a category first") + "</option>" +
+      distinct(inCategory, "equipment").map(function (e) { return option(e, e, form.equipment); }).join("") +
+      "</select></label>" +
+      '<label>Sub part<select name="item_id" required' + (form.equipment ? "" : " disabled") +
+      '><option value="">' + (form.equipment ? "Select sub part" : "Choose an item first") + "</option>" +
+      parts.map(function (row) {
+        var label = row.specification +
+          (row.atPlant === null || row.atPlant === undefined ? "" : " · at this plant: " + row.atPlant);
+        return option(row.id, label, form.item_id);
+      }).join("") + "</select></label>";
+
+    if (picked) {
+      // A sub part the catalogue lists no makes for gets no Make field: there is nothing to pick.
+      if (makes.length) {
+        html += '<label>Make<select name="make"><option value="">Not recorded</option>' +
+          makes.map(function (m) { return option(m, m, form.make); }).join("") + "</select></label>";
+      }
+      html += '<p class="ep-sp-pick-detail">' +
+        "Unit: <b>" + esc(picked.unit || "Nos") + "</b> · At this location: <b>" +
+        esc(picked.available) + "</b>" +
+        (picked.atPlant === null || picked.atPlant === undefined
+          ? ""
+          : " · Recorded at this plant: <b>" + esc(picked.atPlant) + "</b>" +
+            (picked.plantMake ? " (" + esc(picked.plantMake) + ")" : "")) +
+        "</p>";
+    }
+    return html;
+  }
+
+  /** The fields one operation needs and the others must not carry. */
+  function operationFields() {
+    var form = state.form;
+    if (form.operation === "Stock Transfer") {
+      return '<label>Send to<select name="destination_location_id" required>' +
+        '<option value="">Select destination</option>' +
+        state.locations.filter(function (loc) { return loc.id !== form.location_id; })
+          .map(function (loc) { return option(loc.id, locationLabel(loc), form.destination_location_id); })
+          .join("") + "</select></label>";
+    }
+    if (form.operation === "Stock Adjustment") {
+      return '<label>Counted quantity<input name="counted_quantity" type="number" min="0" step="0.001" ' +
+        'required value="' + esc(form.counted_quantity) + '"></label>';
+    }
+    if (form.operation === "Material Return") {
+      return '<label>Condition<select name="condition" required><option value="">Select condition</option>' +
+        ["Usable", "Damaged", "Unusable"].map(function (c) { return option(c, c, form.condition); }).join("") +
+        "</select></label>";
+    }
+    return "";
+  }
+
   function operations() {
     var canSubmit = api() && api().can && api().can("inventory.submit");
     var canApprove = api() && api().can && api().can("inventory.approve");
+    var form = state.form;
     var locationOptions = state.locations.map(function (loc) {
-      return option(loc.id, locationLabel(loc), state.locationId);
+      return option(loc.id, locationLabel(loc), form.location_id);
     }).join("");
     var actionBar = canSubmit
       ? '<button type="button" class="ep-btn ep-btn--primary" data-sp-action="open-operation">New Stock Operation</button>'
@@ -154,6 +302,7 @@
         state.pending.map(function (txn) {
           return "<tr><td>" + esc(txn.txn_no) + "</td><td>" + esc(txn.location_name) +
             "</td><td>" + esc(txn.operation) + "</td><td>" + esc(txn.item_name) +
+            (txn.make ? " · " + esc(txn.make) : "") +
             "</td><td>" + esc(txn.quantity) + " " + esc(txn.unit || "") +
             "</td><td>" + esc(txn.submitted_by) + "</td><td>" + esc(txn.status) +
             '</td><td><button type="button" class="ep-btn" data-sp-review="' + esc(txn.id) + '" data-sp-action="approve">Approve</button> ' +
@@ -168,17 +317,15 @@
         '<button type="button" class="ep-issues__drawer-x" data-sp-action="close-operation" aria-label="Close">×</button></header>' +
         '<div class="ep-issues__drawer-content"><form class="ep-sp-form" data-sp-operation-form>' +
         '<label>Operation<select name="operation">' +
-        ["Stock Receipt","Material Consumption","Stock Out","Material Return","Stock Adjustment","Stock Transfer"].map(function (op) {
-          return '<option' + (state.operation === op ? " selected" : "") + ">" + esc(op) + "</option>";
-        }).join("") + "</select></label>" +
+        OPERATIONS.map(function (op) { return option(op, op, form.operation); }).join("") +
+        "</select></label>" +
         '<label>Location<select name="location_id" required><option value="">Select location</option>' + locationOptions + '</select></label>' +
-        '<label>Item<select name="catalogue_id" required><option value="">Select item</option>' +
-        state.catalogue.map(function (item) {
-          return '<option value="' + esc(item.id) + '">' + esc(item.item_name) + " · " + esc(item.part_number || "No part number") + "</option>";
-        }).join("") + "</select></label>" +
-        '<label>Quantity<input name="quantity" type="number" min="0.001" step="0.001" required></label>' +
-        '<label>Reason<textarea name="reason" maxlength="4000" rows="3" required></textarea></label>' +
-        '<label>Remarks<input name="remarks" maxlength="4000"></label>' +
+        itemPickers() +
+        operationFields() +
+        '<label>Quantity<input name="quantity" type="number" min="0.001" step="0.001" required value="' +
+        esc(form.quantity) + '"></label>' +
+        '<label>Reason<textarea name="reason" maxlength="4000" rows="3" required>' + esc(form.reason) + "</textarea></label>" +
+        '<label>Remarks<input name="remarks" maxlength="4000" value="' + esc(form.remarks) + '"></label>' +
         '<div class="ep-issues__wizard-actions"><button type="button" class="ep-issues__button" data-sp-action="close-operation">Cancel</button>' +
         '<button type="submit" class="ep-issues__button ep-issues__button--primary"' +
         (state.submitting ? " disabled" : "") + ">" + (state.submitting ? "Submitting…" : "Submit for Approval") + "</button></div>" +
@@ -265,18 +412,99 @@
     return Promise.all([
       api().request("/api/inventory/locations").catch(function () { return []; }),
       api().request("/api/inventory/catalogue/categories").catch(function () { return []; }),
-      api().request("/api/inventory/catalogue?limit=200").catch(function () { return { items: [] }; }),
       canApprove
         ? api().request("/api/inventory/transactions?pending_only=true&limit=100").catch(function () { return { items: [] }; })
         : Promise.resolve({ items: [] })
     ]).then(function (results) {
       state.locations = results[0] || [];
       state.categories = results[1] || [];
-      state.catalogue = results[2].items || [];
-      state.pending = results[3].items || [];
+      state.pending = results[2].items || [];
       // One location means no choice to make: pin it so the request is explicit.
-      if (state.locations.length === 1) state.locationId = state.locations[0].id;
+      if (state.locations.length === 1) {
+        state.locationId = state.locations[0].id;
+        state.form.location_id = state.locations[0].id;
+      }
     });
+  }
+
+  /**
+   * What one location can pick, and what it already holds. Read per location rather than once,
+   * because the available figures are the location's own and decide what may be taken out of it.
+   */
+  function loadOperationItems() {
+    var locationId = state.form.location_id;
+    if (!locationId) {
+      state.opItems = [];
+      state.opItemsFor = "";
+      state.opError = "";
+      return Promise.resolve();
+    }
+    if (state.opItemsFor === locationId || state.opLoading) return Promise.resolve();
+    state.opLoading = true;
+    state.opError = "";
+    render();
+    return api().request("/api/inventory/catalogue/for-location?location_id=" +
+      encodeURIComponent(locationId)).then(function (body) {
+        state.opItems = (body && body.items) || [];
+        state.opItemsFor = locationId;
+      }).catch(function (err) {
+        state.opItems = [];
+        state.opItemsFor = "";
+        state.opError = (err && err.message) || "The item list could not be loaded.";
+      }).then(function () {
+        state.opLoading = false;
+        render();
+      });
+  }
+
+  /** Keep the picked sub part honest after the operation or a parent choice changes. */
+  function pruneChoice() {
+    var form = state.form;
+    var still = pickable().some(function (row) {
+      return row.id === form.item_id && row.category === form.category && row.equipment === form.equipment;
+    });
+    if (!still) {
+      form.item_id = "";
+      form.make = "";
+    }
+  }
+
+  /** Read one operation-form field into state. Returns true when the form must be redrawn. */
+  function setFormField(name, value) {
+    var form = state.form;
+    if (!(name in form)) return false;
+    form[name] = value;
+    if (name === "location_id") {
+      form.category = "";
+      form.equipment = "";
+      form.item_id = "";
+      form.make = "";
+      form.destination_location_id = "";
+      state.opItemsFor = "";
+      loadOperationItems();
+      return true;
+    }
+    if (name === "operation") {
+      pruneChoice();
+      return true;
+    }
+    if (name === "category") {
+      form.equipment = "";
+      pruneChoice();
+      return true;
+    }
+    if (name === "equipment") {
+      pruneChoice();
+      return true;
+    }
+    if (name === "item_id") {
+      // Offer the make this plant is recorded as holding, when the sub part lists it.
+      var picked = chosenItem();
+      var recorded = picked && picked.plantMake;
+      form.make = recorded && (picked.makes || []).indexOf(recorded) !== -1 ? recorded : "";
+      return true;
+    }
+    return false;
   }
 
   function wire(element) {
@@ -312,10 +540,13 @@
         if (action === "open-operation") {
           state.operationOpen = true;
           render();
+          loadOperationItems();
           return;
         }
         if (action === "close-operation") {
           state.operationOpen = false;
+          state.form = blankForm();
+          if (state.locations.length === 1) state.form.location_id = state.locations[0].id;
           render();
           return;
         }
@@ -343,36 +574,78 @@
       if (state.locations.length !== 1) state.locationId = "";
       loadStock();
     });
+    // The operation form keeps its values in state, so a re-render after each choice does not
+    // throw away what has already been filled in.
     element.addEventListener("change", function (event) {
-      if (event.target && event.target.name === "operation") {
-        state.operation = event.target.value;
-      }
+      var field = event.target;
+      if (!field || !field.name || !field.closest("[data-sp-operation-form]")) return;
+      if (setFormField(field.name, field.value)) render();
+    });
+    element.addEventListener("input", function (event) {
+      var field = event.target;
+      if (!field || !field.name || !field.closest("[data-sp-operation-form]")) return;
+      if (field.tagName === "SELECT") return;
+      // Typed fields are stored without a redraw, so the caret stays where it is.
+      if (field.name in state.form) state.form[field.name] = field.value;
     });
     element.addEventListener("submit", function (event) {
       if (!event.target.matches("[data-sp-operation-form]")) return;
       event.preventDefault();
-      var data = new FormData(event.target);
-      var quantity = Number(data.get("quantity"));
+      var form = state.form;
+      var item = chosenItem();
+      var quantity = Number(form.quantity);
+      if (!item) {
+        state.notice = "Choose the category, item and sub part being moved.";
+        render();
+        return;
+      }
       if (!(quantity > 0)) {
         state.notice = "Enter a positive quantity.";
         render();
         return;
       }
+      var body = {
+        operation: form.operation,
+        location_id: form.location_id,
+        requirement_item_id: item.id,
+        make: form.make || null,
+        quantity: String(quantity),
+        reason: form.reason,
+        remarks: form.remarks || null
+      };
+      if (form.operation === "Stock Transfer") {
+        if (!form.destination_location_id) {
+          state.notice = "Choose where the stock is going.";
+          render();
+          return;
+        }
+        body.destination_location_id = form.destination_location_id;
+      }
+      if (form.operation === "Stock Adjustment") {
+        if (form.counted_quantity === "" || !(Number(form.counted_quantity) >= 0)) {
+          state.notice = "Enter the quantity that was physically counted.";
+          render();
+          return;
+        }
+        body.counted_quantity = String(Number(form.counted_quantity));
+      }
+      if (form.operation === "Material Return") {
+        if (!form.condition) {
+          state.notice = "Record the condition of the returned material.";
+          render();
+          return;
+        }
+        body.condition = form.condition;
+      }
       state.submitting = true;
       render();
-      api().request("/api/inventory/transactions", {
-        method: "POST",
-        body: {
-          operation: data.get("operation"),
-          location_id: data.get("location_id"),
-          catalogue_id: data.get("catalogue_id"),
-          quantity: String(quantity),
-          reason: data.get("reason"),
-          remarks: data.get("remarks") || null
-        }
-      }).then(function () {
+      api().request("/api/inventory/transactions", { method: "POST", body: body }).then(function () {
         state.submitting = false;
         state.operationOpen = false;
+        state.form = blankForm();
+        if (state.locations.length === 1) state.form.location_id = state.locations[0].id;
+        // The balances this form reads are now one operation out of date.
+        state.opItemsFor = "";
         state.notice = "Stock operation submitted for approval.";
         loadScope().then(function () { loadStock(); });
       }).catch(function (err) {

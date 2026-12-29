@@ -28,7 +28,8 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.models import (InventoryCatalogue, InventoryItem, InventoryLocation,
-                             InventoryMovement, MaterialRequest, Plant, User)
+                             InventoryMovement, MaterialRequest, Plant,
+                             RequirementCatalogueItem, User)
 from app.core.security import user_scoped_plant_ids
 from app.core.timeutil import utc_now
 
@@ -161,6 +162,37 @@ def usable_available(row: InventoryItem | None) -> Decimal:
     if row is None:
         return Decimal("0")
     return quantize(row.quantity) - quantize(row.reserved_quantity)
+
+
+def inventory_item_for_requirement(db: Session, item: RequirementCatalogueItem) -> InventoryCatalogue:
+    """The shared inventory item an equipment catalogue row stands for.
+
+    The two catalogues are deliberately separate: ``requirement_catalogue`` is the equipment
+    workbook (category > equipment > sub part), ``inventory_catalogue`` is what stock is counted
+    against. A row here is created the first time a sub-part is actually used -- requested, or
+    moved by a stock operation -- so the Spare Parts register is not pre-filled with items no
+    plant has ever touched. Both paths come through this one function, so a requirement and a
+    stock operation for the same sub-part always land on the same item.
+    """
+    if item.inventory_catalogue_id:
+        found = db.get(InventoryCatalogue, item.inventory_catalogue_id)
+        if found is not None and found.is_active:
+            return found
+    name = f"{item.equipment} - {item.specification}"[:255]
+    found = db.scalar(select(InventoryCatalogue).where(InventoryCatalogue.item_code == item.item_code))
+    if found is None:
+        found = db.scalar(select(InventoryCatalogue).where(
+            func.lower(func.trim(InventoryCatalogue.item_name)) == name.lower(),
+            func.coalesce(InventoryCatalogue.part_number, "") == ""))
+    if found is None:
+        found = InventoryCatalogue(
+            item_code=item.item_code, item_name=name, category=item.category,
+            brand=(" / ".join(item.makes or [])[:160] or None), specification=item.specification,
+            equipment_compatibility=item.equipment, unit=item.unit or "Nos")
+        db.add(found)
+        db.flush()
+    item.inventory_catalogue_id = found.id
+    return found
 
 
 # ---------------------------------------------------------------------------

@@ -17,16 +17,19 @@ from decimal import Decimal
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.fastjson import json_response
 from app.core.models import (InventoryCatalogue, InventoryItem, InventoryLocation,
-                             InventoryMovement, InventoryTransaction, MaterialRequest, Plant, User)
+                             InventoryMovement, InventoryTransaction, MaterialRequest, Plant,
+                             RequirementCatalogueItem, User)
 from app.core.security import require_csrf, require_permission, user_scoped_plant_ids
 from app.core.timeutil import utc_now
 from app.inventory import service as svc
+from app.requirements import quantities
 
 router = APIRouter(prefix="/api/inventory", tags=["Inventory"])
 
@@ -89,6 +92,59 @@ def list_catalogue(db: DB, user: Viewer, q: str | None = None, category: str | N
                       .order_by(InventoryCatalogue.item_name).offset(offset).limit(limit))
     return {"items": [_catalogue_dto(r) for r in rows], "total": total,
             "offset": offset, "limit": limit}
+
+
+def _tidy(value) -> str:
+    """A quantity as a person reads it in a picker: ``7`` rather than ``7.000``, ``0.5`` kept."""
+    return format(svc.quantize(value).normalize(), "f")
+
+
+@router.get("/catalogue/for-location")
+def catalogue_for_location(db: DB, user: Viewer, location_id: uuid.UUID):
+    """What can be picked for a stock operation at one location, and what is already there.
+
+    The equipment catalogue (migration 074) is what the rest of the portal names an item by --
+    category > equipment > sub part / specification -- so a stock operation is raised against the
+    same rows the All Plants view counts, not against a second, half-empty list. Each row carries:
+
+    * ``available``  what the location holds now, so taking stock out can be offered only where
+      there is stock. A sub-part never moved here has no balance row and reads 0.
+    * ``atPlant``    the number that plant is recorded as holding, for context while choosing.
+
+    Scope is the location's: ``location_or_404`` means a Site Engineer can ask this only about
+    their own plant's store, and the answer never mentions another plant.
+    """
+    location = svc.location_or_404(db, user, location_id)
+    items = quantities.catalogue(db)
+
+    # One query for every balance at this location, keyed by the inventory item it belongs to.
+    balances = {
+        row.catalogue_id: row for row in db.scalars(
+            select(InventoryItem).where(InventoryItem.location_id == location.id))
+    }
+    recorded: dict[uuid.UUID, dict] = {}
+    if location.plant_id is not None:
+        recorded = quantities.for_plants(db, items, [location.plant_id])[location.plant_id]["items"]
+
+    out = []
+    for item in items:
+        balance = balances.get(item.inventory_catalogue_id) if item.inventory_catalogue_id else None
+        known = recorded.get(item.id)
+        out.append({
+            "id": str(item.id),
+            "category": item.category,
+            "equipment": item.equipment,
+            "specification": item.specification,
+            "makes": list(item.makes or []),
+            "unit": item.unit,
+            "available": _tidy(svc.usable_available(balance)),
+            "atPlant": None if known is None else _tidy(known["quantity"]),
+            "plantMake": None if known is None else known["make"],
+        })
+    return json_response({
+        "locationId": str(location.id), "locationName": location.name,
+        "locationKind": location.kind, "items": out,
+    })
 
 
 @router.get("/catalogue/categories")
@@ -430,7 +486,11 @@ class TransactionIn(BaseModel):
     operation: Literal["Stock Receipt", "Material Consumption", "Stock Out",
                        "Material Return", "Stock Adjustment", "Stock Transfer"]
     location_id: uuid.UUID
-    catalogue_id: uuid.UUID
+    # Name the item either way: directly as a stock item, or as the equipment catalogue sub-part
+    # the portal picks everywhere else. Exactly one, so there is never a disagreement to resolve.
+    catalogue_id: uuid.UUID | None = None
+    requirement_item_id: uuid.UUID | None = None
+    make: str | None = Field(default=None, max_length=160)
     quantity: Decimal = Field(gt=0, le=Decimal("99999999"), decimal_places=3)
     reason: str = Field(min_length=1, max_length=4000)
     destination_location_id: uuid.UUID | None = None
@@ -441,6 +501,19 @@ class TransactionIn(BaseModel):
     remarks: str | None = Field(default=None, max_length=4000)
     request_id: uuid.UUID | None = None
     issue_id: uuid.UUID | None = None
+
+    @field_validator("make", mode="after")
+    @classmethod
+    def _tidy_make(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return " ".join(str(value).split()) or None
+
+    @model_validator(mode="after")
+    def _one_item(self):
+        if (self.catalogue_id is None) == (self.requirement_item_id is None):
+            raise ValueError("Name the item once: either catalogue_id or requirement_item_id")
+        return self
 
 
 class TransactionReview(BaseModel):
@@ -475,7 +548,8 @@ def _txn_dto(row: InventoryTransaction, db: Session) -> dict:
         "destination_name": dst.name if dst else None,
         "quantity": str(svc.quantize(row.quantity)),
         "counted_quantity": None if row.counted_quantity is None else str(svc.quantize(row.counted_quantity)),
-        "condition": row.condition, "source": row.source, "recipient": row.recipient,
+        "condition": row.condition, "make": row.make,
+        "source": row.source, "recipient": row.recipient,
         "reason": row.reason, "remarks": row.remarks, "status": row.status,
         "dispatched_quantity": str(svc.quantize(row.dispatched_quantity)),
         "received_quantity": str(svc.quantize(row.received_quantity)),
@@ -565,9 +639,17 @@ def read_transaction(txn_id: uuid.UUID, db: DB, user: Viewer):
 def submit_transaction(data: TransactionIn, db: DB, user: Submitter):
     """Initiate a stock operation. It is pending until approved; no balance moves here."""
     location = svc.location_or_404(db, user, data.location_id)
-    catalogue = db.get(InventoryCatalogue, data.catalogue_id)
-    if catalogue is None or not catalogue.is_active:
-        raise HTTPException(404, "Catalogue item not found")
+    if data.requirement_item_id is not None:
+        # Picked as a sub-part of the equipment catalogue. Its stock item is created and linked
+        # on first use, so the same sub-part is one item whether it was requested or moved.
+        item = db.get(RequirementCatalogueItem, data.requirement_item_id)
+        if item is None or not item.is_active:
+            raise HTTPException(404, "Catalogue item not found")
+        catalogue = svc.inventory_item_for_requirement(db, item)
+    else:
+        catalogue = db.get(InventoryCatalogue, data.catalogue_id)
+        if catalogue is None or not catalogue.is_active:
+            raise HTTPException(404, "Catalogue item not found")
 
     destination = None
     if data.operation == "Stock Transfer":
@@ -600,7 +682,8 @@ def submit_transaction(data: TransactionIn, db: DB, user: Submitter):
         location_id=location.id,
         destination_location_id=destination.id if destination else None,
         quantity=data.quantity, counted_quantity=data.counted_quantity,
-        condition=data.condition, source=data.source, recipient=data.recipient,
+        condition=data.condition, make=data.make,
+        source=data.source, recipient=data.recipient,
         reason=data.reason, remarks=data.remarks, status="Pending Approval",
         request_id=data.request_id, issue_id=data.issue_id,
         submitted_by_id=user.id, submitted_name=user.display_name)

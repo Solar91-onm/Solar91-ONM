@@ -818,6 +818,29 @@ def test_spare_parts_never_asks_the_browser_to_decide_who_may_see_warehouse_stoc
         assert role not in code, f"{role} must not be a client-side visibility rule"
 
 
+def test_a_stock_operation_picks_its_item_from_the_equipment_catalogue(client):
+    """Not from ``inventory_catalogue``, which holds a row only once a sub-part was requested.
+
+    That list is why a plant with no requirement history saw an empty "Select item" and could not
+    record a receipt. The pick list is read per location, because the available figures that decide
+    what may be taken out of a location are that location's own.
+    """
+    spare = (PORTAL_ASSETS / "js" / "spare-parts.js").read_text(encoding="utf-8")
+    assert "/api/inventory/catalogue/for-location?location_id=" in spare
+    assert "/api/inventory/catalogue?limit=" not in spare
+    # Category > item > sub part > make, and the sub-part id is what the server is told.
+    for name in ('name="category"', 'name="equipment"', 'name="item_id"', 'name="make"'):
+        assert name in spare
+    assert "requirement_item_id: item.id" in spare
+    assert "catalogue_id" not in spare
+    # Only what a location holds may be taken off it.
+    assert 'var TAKES_OUT = ["Material Consumption", "Stock Out", "Stock Transfer"];' in spare
+    assert "Number(row.available) > 0" in spare
+    # The three operations that could not be submitted at all before now ask for what they need.
+    for name in ('name="destination_location_id"', 'name="counted_quantity"', 'name="condition"'):
+        assert name in spare
+
+
 def test_inverter_issue_description_and_refresh_are_wired():
     overview = (PORTAL_ASSETS / "js" / "overview.js").read_text(encoding="utf-8")
     inverter_health = (PORTAL_ASSETS / "js" / "inverter-health.js").read_text(encoding="utf-8")

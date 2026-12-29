@@ -491,10 +491,83 @@ There is no schema change for this. "No. of Items" is still taken in the order g
 section: manual number, then BOM, then PM units. BOM matching now recognises far more of the
 wording real BOQ sheets use: spelling variants, cores/sq.mm forms, and names such as "XLPO cable",
 "HT cable", "rafter" or "purlin". Lines for other sizes, ratings or materials are still left
-unmatched. Editing a plant's BOM under **Plants › plant › Info › BOM** updates the Requirements
-page on its next load. Managers get an "Open this plant's BOM" link in each cell's drawer.
+unmatched. Editing a plant's BOM under **Plants › plant › Info › BOM** updates the catalogue view
+on its next load. (That view has since moved to **Spare Parts › All Plants** — see migration 076
+below — and the drawer's "Open this plant's BOM" link was removed; the BOM page itself stays where
+it is, under **Plants › plant › Info › BOM**.)
 
 ## 5. Nothing else changes
 
 - No change to auth, existing RLS, Storage or `render.yaml`.
 - No new runtime dependency, no Redis and no queue.
+
+---
+
+# Stock operations name a catalogue sub-part and its make (migration 076)
+
+## 1. What changes
+
+**Spare Parts** is now two tabs. **Stock** is the live register it always was; **All Plants**
+(**My Plant** for a Site Engineer) is the equipment-catalogue view that used to sit on the
+Requirements page. The Requirements page keeps only raising a requirement and its ticket table.
+That move is frontend only — no schema change, no new route, no change to who may read what.
+
+The one schema change is in the **Stock Operation** form. It used to offer a flat **Item** list
+read from `inventory_catalogue`, which is filled lazily — a row appears there the first time a
+sub-part is *requested*. A plant that had never raised a requirement therefore saw an empty
+"Select item" and could not record a receipt at all.
+
+The form now picks an item the way the rest of the portal names one: **category → item → sub part
+→ make**, read from `requirement_catalogue` (the 181 rows migration 074 loaded), for the chosen
+location:
+
+- Operations that take stock **off** a location — Stock Out, Material Consumption, Stock
+  Transfer — offer only the sub-parts that location actually holds.
+- Stock Receipt, Material Return and Stock Adjustment offer the whole catalogue, with the sub-parts
+  that plant is recorded as holding listed first and marked with that number.
+- Choosing a sub-part shows its unit, what the location holds now, and what the plant is recorded
+  as holding, so the figures are on screen while the number is typed.
+- Transfers now ask where the stock is going, adjustments for the counted quantity, and returns for
+  the condition. Those three operations could not be submitted from this form before.
+
+Because one catalogue row covers every make of a sub-part, the make belongs to the movement rather
+than to the item, so `inventory_transactions` gains one column for it.
+
+The stock item behind a sub-part is created and linked on first use (the same helper the
+requirements side already used), so a sub-part is one item whether it was requested or moved, and
+balances are never split across two rows for the same part.
+
+`076` is **additive**: one nullable column, `IF NOT EXISTS`, nothing back-filled, nothing dropped,
+and safe to re-run.
+
+## 2. What to run, in order
+
+1. Take a backup (**Database → Backups**), or run it on staging first.
+2. Make sure `071` and `074` have been run
+   (`select count(*) from inventory_locations;` and `select count(*) from requirement_catalogue;`
+   — the second returns 181).
+3. Paste `database/migrations/076_inventory_transaction_make.sql` into
+   **Supabase → SQL Editor** and run it.
+4. Check:
+   `select column_name from information_schema.columns where table_name = 'inventory_transactions' and column_name = 'make';`
+   returns one row.
+5. Deploy.
+
+**Run 076 before (or together with) the deploy.** The application maps `make` on
+`inventory_transactions`, so a deploy against a database without the column fails on every read of
+that table — the approvals list and the register included — not only on new operations.
+
+## 3. Roles
+
+No new permission and no change to `role_permissions`. Spare Parts is now reachable by the roles
+that already held `inventory.view`, which includes Site Engineers and Supervisors; the server still
+answers each of them only for the locations they are scoped to, and a Site Engineer still sees one
+plant's store and never the Central Warehouse. Submitting and approving are unchanged:
+`inventory.submit` raises an operation, `inventory.approve` decides it, and nobody approves their
+own.
+
+## 4. Nothing else changes
+
+- No change to auth, existing RLS, Storage or `render.yaml`.
+- No new runtime dependency, no Redis and no queue.
+- No existing transaction, balance or ledger row is altered.
