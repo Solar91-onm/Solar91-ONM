@@ -282,6 +282,10 @@ class RequirementTicket(Base, TimestampMixin):
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     completed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Taken off the portal by an O&M Head (migration 078). The row is kept so a removal by mistake
+    # is recoverable; every read of the register filters on deleted_at being NULL.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     __table_args__ = (
         CheckConstraint("priority IN ('Critical', 'Medium', 'Low')", name="ck_requirement_tickets_priority"),
         CheckConstraint("status IN ('Open', 'Completed')", name="ck_requirement_tickets_status"),
@@ -1399,19 +1403,26 @@ class MaterialRequestDetail(Base):
 
 
 class RequirementQuantityChange(Base, TimestampMixin):
-    """A change to a plant's number of items (or make) that waits for approval. Migration 075.
+    """Every entry made to a plant's number of items, and what became of it. Migrations 075, 077.
 
-    A Site Engineer cannot edit ``plant_requirement_quantities`` directly: they propose the new
-    figure here, and it reaches the table only when an O&M Head or Assignee approves it. The figure
-    shown at the time of the proposal is kept beside it, so the reviewer sees what would change and
-    the row stays a record of who asked for what. At most one change per plant item waits at a time.
+    A Site Engineer's *first* entry for an item is saved at once -- there is nothing yet to
+    overwrite -- and recorded here with status ``Saved``. A later change to a number somebody has
+    already entered does not reach ``plant_requirement_quantities`` until an O&M Head or Assignee
+    approves it: it waits here as ``Pending``. A manager's own save is applied at once and is
+    likewise recorded as ``Saved``, so this table is the whole history rather than only the part
+    that needed a second pair of eyes.
+
+    The figure shown at the time of the entry is kept beside it, so a reviewer sees what would
+    change and the row stays a record of who asked for what. At most one change per plant item
+    waits at a time; ``Saved`` rows are never ``Pending`` and so never take that slot.
     """
     __tablename__ = "requirement_quantity_changes"
     id: Mapped[uuid.UUID] = uuid_pk()
     plant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("plants.id", ondelete="CASCADE"), nullable=False)
     item_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("requirement_catalogue.id", ondelete="CASCADE"), nullable=False)
-    quantity: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False)
+    # NULL where the entry cleared the number back to the plant's BOM/PM figure (migration 077).
+    quantity: Mapped[Decimal | None] = mapped_column(Numeric(14, 3))
     make: Mapped[str | None] = mapped_column(String(160))
     note: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="Pending")
@@ -1424,7 +1435,7 @@ class RequirementQuantityChange(Base, TimestampMixin):
     review_note: Mapped[str | None] = mapped_column(Text)
     __table_args__ = (
         CheckConstraint("quantity >= 0", name="ck_requirement_quantity_changes_quantity"),
-        CheckConstraint("status IN ('Pending', 'Approved', 'Rejected', 'Withdrawn')",
+        CheckConstraint("status IN ('Pending', 'Approved', 'Rejected', 'Withdrawn', 'Saved')",
                         name="ck_requirement_quantity_changes_status"),
         # One waiting change per plant item: a second proposal is refused until it is reviewed.
         Index("uq_requirement_quantity_changes_pending", "plant_id", "item_id", unique=True,

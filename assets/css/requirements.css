@@ -1026,3 +1026,23 @@ button.ep-rq-badge--amber:hover { background: #fbe7c4; }
   .ep-rq-chg__side { justify-items: start; text-align: left; }
   .ep-rq-change__actions .ep-rq-btn { min-height: 40px; }
 }
+
+/* History: every entry made to a number of items, and what became of it. */
+.ep-rq-hist { display: grid; gap: 8px; }
+.ep-rq-hist__filters { margin-bottom: 10px; align-items: end; }
+.ep-rq-hist__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  padding: 10px 12px;
+  border: 1px solid var(--rq-line);
+  border-radius: var(--ep-radius-md);
+  background: #fff;
+}
+.ep-rq-hist__row h3 { margin: 2px 0; color: var(--rq-forest); font-size: var(--ep-fs-sm); }
+.ep-rq-hist__row p { margin: 0; color: var(--rq-text); font-size: var(--ep-fs-xs); }
+@media (max-width: 760px) {
+  .ep-rq-hist__row { grid-template-columns: minmax(0, 1fr); }
+  .ep-rq-hist__filters select { min-width: 0; width: 100%; }
+}

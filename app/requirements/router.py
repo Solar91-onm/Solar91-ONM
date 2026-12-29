@@ -4,13 +4,13 @@ from datetime import datetime, timezone
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, aliased
 
 from app.core.database import get_db
-from app.core.models import Plant, RequirementTicket, User
+from app.core.models import AuditLog, Plant, RequirementTicket, User
 from app.core.security import require_csrf, require_permission, user_scoped_plant_ids
 
 router = APIRouter(prefix="/api/requirements", tags=["Requirements"])
@@ -103,7 +103,9 @@ def _requirement_dict(
 
 def _scoped_ticket(db: Session, user: User, ticket_id: UUID) -> RequirementTicket:
     ticket = db.get(RequirementTicket, ticket_id)
-    if ticket is None:
+    # A ticket an O&M Head has taken off the portal (migration 078) is gone as far as every route
+    # is concerned, exactly as a ticket outside the caller's scope is: 404, not a different answer.
+    if ticket is None or ticket.deleted_at is not None:
         raise HTTPException(404, "Requirement ticket not found")
     scope = user_scoped_plant_ids(db, user)
     if scope is not None and ticket.plant_id not in scope:
@@ -127,7 +129,8 @@ def list_requirements(
     limit: int = Query(50, ge=1, le=100),
 ):
     scope = user_scoped_plant_ids(db, user)
-    filters = []
+    # Only the tickets still on the portal. A removed one is in no list, filter or count.
+    filters = [RequirementTicket.deleted_at.is_(None)]
     if scope is not None:
         if not scope:
             return {"items": [], "total": 0, "offset": offset, "limit": limit}
@@ -305,3 +308,36 @@ def update_requirement_status(
         creator.display_name if creator else None,
         completer.display_name if completer else None,
     )
+
+
+@router.delete("/{ticket_id}", status_code=204, dependencies=[Depends(require_csrf)])
+def remove_requirement(
+    ticket_id: UUID,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_permission("requirements.purge"))],
+):
+    """Take an existing requirement ticket off the portal for good (migration 078).
+
+    The O&M Head alone holds ``requirements.purge``. The ticket leaves every list, filter and
+    count at once and cannot be reopened from the portal; a second attempt finds it gone (404).
+
+    The row is kept, marked with who removed it and when, so a removal by mistake can be undone in
+    the database -- see the migration. Every removal also writes an audit entry naming the ticket,
+    its plant and its text, so what was removed is on record independently of that row.
+    """
+    ticket = _scoped_ticket(db, user, ticket_id)
+    plant = db.get(Plant, ticket.plant_id) if ticket.plant_id else None
+    ticket.deleted_at = datetime.now(timezone.utc)
+    ticket.deleted_by = user.id
+    db.add(AuditLog(
+        user_id=user.id, actor_name=user.display_name, module="Requirements",
+        action="Removed requirement ticket from the portal",
+        entity_type="requirement_ticket", entity_id=str(ticket.id),
+        before_state={"ticket_no": ticket.ticket_no, "status": ticket.status,
+                      "priority": ticket.priority, "demand_count": ticket.demand_count,
+                      "description": ticket.description},
+        after_state=None,
+        metadata_json={"site_code": ticket.site_code,
+                       "plant_name": plant.plant_name if plant else None}))
+    db.commit()
+    return Response(status_code=204)

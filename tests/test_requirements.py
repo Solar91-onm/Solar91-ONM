@@ -203,3 +203,102 @@ def test_requirement_points_sort_numerically_and_column_filters_compose(client, 
     assert [row["demandCount"] for row in sorted_rows] == [3, 1]
     assert [row["demandCount"] for row in sorted_point_rows] == [3, 1]
     assert [row["priority"] for row in critical_rows] == ["Critical"]
+
+
+# ── Taking a ticket off the portal for good (migration 078) ─────────────────────────────────
+# The register has only Open and Completed, so a ticket raised by mistake -- or one superseded by
+# the catalogue requirements that replaced this register -- stayed on the page for good. An O&M
+# Head can now remove one. It leaves every list and count at once; the row is kept so a removal by
+# mistake is recoverable in the database, and the audit log records what went.
+
+def test_only_the_om_head_can_take_a_ticket_off_the_portal():
+    from app.core.security import ROLE_PERMISSIONS
+    holders = {role for role, perms in ROLE_PERMISSIONS.items() if "requirements.purge" in perms}
+    assert holders == {"O&M Head"}, holders
+
+
+def test_an_om_head_removes_a_ticket_and_it_leaves_every_list_and_count(client, db):
+    from app.core.models import AuditLog, RequirementTicket
+    from sqlalchemy import select
+
+    plant = _plant(db, "REQ70")
+    head = login_user(client, db, role="O&M Head", email="requirements-purge-head@example.com")
+    session = client.get("/api/auth/session").json()
+    assert "requirements.purge" in session["permissions"]
+    created = _ticket(client, plant)
+    keep = _ticket(client, plant)
+    assert client.get("/api/requirements").json()["total"] == 2
+
+    removed = client.delete(f"/api/requirements/{created['id']}")
+    assert removed.status_code == 204, removed.text
+
+    listed = client.get("/api/requirements").json()
+    assert listed["total"] == 1 and [i["id"] for i in listed["items"]] == [keep["id"]]
+    # Gone from the status filters and from both open-ticket counts as well.
+    assert client.get("/api/requirements?status=Open").json()["total"] == 1
+    assert client.get("/api/notifications/sidebar").json()["overview"]["requirements_open"] == 1
+    assert client.get("/api/requirements/overview").json()["olderTickets"] == 1
+
+    # Kept in the database, marked with who removed it and when, so a mistake can be undone there.
+    db.expire_all()
+    row = db.get(RequirementTicket, __import__("uuid").UUID(created["id"]))
+    assert row is not None and row.deleted_at is not None and row.deleted_by == head.id
+    assert row.description.startswith("Replace damaged signage")
+    # And on record independently of that row.
+    entry = db.scalar(select(AuditLog).where(AuditLog.entity_id == created["id"]))
+    assert entry is not None
+    assert entry.action == "Removed requirement ticket from the portal"
+    assert entry.before_state["ticket_no"] == created["ticketNo"]
+    assert entry.metadata_json["site_code"] == "REQ70"
+
+
+def test_a_removed_ticket_cannot_be_reached_or_changed_again(client, db):
+    plant = _plant(db, "REQ71")
+    login_user(client, db, role="O&M Head", email="requirements-purge-head2@example.com")
+    created = _ticket(client, plant)
+    assert client.delete(f"/api/requirements/{created['id']}").status_code == 204
+
+    # No second removal, no reopening, no edit: it is gone as far as every route is concerned.
+    assert client.delete(f"/api/requirements/{created['id']}").status_code == 404
+    assert client.patch(f"/api/requirements/{created['id']}/status",
+                        json={"status": "Open"}).status_code == 404
+    assert client.patch(f"/api/requirements/{created['id']}/priority",
+                        json={"priority": "Low"}).status_code == 404
+    assert client.patch(f"/api/requirements/{created['id']}", json={
+        "description": "Something else", "priority": "Low", "status": "Open"}).status_code == 404
+
+
+def test_nobody_but_an_om_head_can_remove_a_ticket(client, db):
+    plant = _plant(db, "REQ72")
+    login_user(client, db, role="O&M Head", email="requirements-purge-setup@example.com")
+    created = _ticket(client, plant)
+
+    for role in ("Assignee", "Administration", "Supervisor", "Site Engineer"):
+        login_user(client, db, role=role, email=f"requirements-purge-{role[:4].lower()}@example.com")
+        refused = client.delete(f"/api/requirements/{created['id']}")
+        assert refused.status_code == 403, f"{role} got {refused.status_code}"
+    # And it is still there afterwards.
+    login_user(client, db, role="O&M Head", email="requirements-purge-check@example.com")
+    assert client.get("/api/requirements").json()["total"] == 1
+
+
+def test_an_om_head_cannot_remove_a_ticket_at_a_plant_outside_their_scope(client, db):
+    """Portfolio roles see every plant, so this is the shape of the check rather than a live gap:
+    the route resolves the ticket through the same scope helper as every other one, and 404s."""
+    import uuid as _uuid
+
+    login_user(client, db, role="O&M Head", email="requirements-purge-scope@example.com")
+    assert client.delete(f"/api/requirements/{_uuid.uuid4()}").status_code == 404
+
+
+def test_the_archive_migration_is_additive_and_reruns_safely():
+    from pathlib import Path
+    text = (Path(__file__).resolve().parents[1] / "database" / "migrations" /
+            "078_requirement_ticket_archive.sql").read_text(encoding="utf-8").lower()
+    # Only what the file runs: the header explains how to undo a removal and names an UPDATE.
+    sql = "\n".join(line for line in text.splitlines() if not line.strip().startswith("--"))
+    for word in ("drop table", "drop column", "drop constraint", "delete ", "truncate ", "update "):
+        assert word not in sql.replace("on delete", "").replace("on update", ""), word
+    assert "add column if not exists deleted_at" in sql
+    assert "add column if not exists deleted_by" in sql
+    assert "create index if not exists ix_requirement_tickets_live" in sql

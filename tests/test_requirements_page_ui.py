@@ -100,11 +100,29 @@ STUB = """([manage, submit, plants]) => {
       const propose = url.match(/^\\/api\\/requirements\\/plants\\/(p[12])\\/items\\/(i\\d)\\/changes$/);
       if (propose && options && options.method === 'POST') {
         window.changePosts.push({plant: propose[1], item: propose[2], body: options.body});
+        const known = items[propose[1]][propose[2]];
+        // As the server does (migration 077): a first entry -- nothing entered by hand yet -- is
+        // saved at once and answered with the plant's own numbers. Only a change waits.
+        if (!known || known.source !== 'manual') {
+          items[propose[1]][propose[2]] = {quantity: Number(options.body.quantity),
+                                           make: options.body.make, source: 'manual', version: 1};
+          return Promise.resolve(Object.assign({saved: true, plantId: propose[1]}, detail(propose[1])));
+        }
         return Promise.resolve({change: {id: 'c-new', status: 'Pending'}});
       }
       if (url.startsWith('/api/requirements/changes?')) {
         const rows = window.changeRows || [];
         return Promise.resolve({changes: rows, total: rows.length});
+      }
+      if (url.startsWith('/api/requirements/quantity-history')) {
+        const rows = window.historyRows || [];
+        const q = new URLSearchParams(url.split('?')[1] || '');
+        const kept = rows.filter(r =>
+          (!q.get('plant_id') || r.plantId === q.get('plant_id')) &&
+          (!q.get('status') || r.status === q.get('status')) &&
+          (!q.get('decided_by') || r.decidedById === q.get('decided_by')));
+        return Promise.resolve({total: kept.length, offset: 0, limit: 20, entries: kept,
+          approvers: window.historyApprovers || []});
       }
       const review = url.match(/^\\/api\\/requirements\\/changes\\/([\\w-]+)\\/(review|withdraw)$/);
       if (review && options && options.method === 'PATCH') {
@@ -578,7 +596,11 @@ def test_below_1200px_the_overview_goes_back_under_the_matrix(chromium):
 
 
 def test_a_site_engineer_fills_in_a_number_that_was_never_recorded(chromium):
-    """At the plant, the usual case is a blank: the engineer enters it and an approver confirms."""
+    """At the plant, the usual case is a blank: the engineer enters it and it is saved there.
+
+    Migration 077. Nothing has been entered for the item, so there is nothing to overwrite and
+    nobody to ask. No Reason field either: there is no change to give a reason for.
+    """
     page = open_catalogue(chromium, 390, False, MANAGER_PLANTS[:1])
     try:
         page.get_by_role("heading", name="Lakhoti Plant").wait_for()
@@ -589,43 +611,78 @@ def test_a_site_engineer_fills_in_a_number_that_was_never_recorded(chromium):
         blank.locator('[data-rq-act="propose-qty"][data-rq-focus="quantity"]').click()
         form = page.locator('[data-rq-form="qty"]')
         assert form.locator('input[name="quantity"]').input_value() == ""
+        assert "saved as it is" in form.inner_text()
+        assert form.locator('input[name="note"]').count() == 0
         form.locator('input[name="quantity"]').fill("40")
         form.locator('input[name="make"]').fill("Renew")
-        form.locator('input[name="note"]').fill("counted on site")
-        form.get_by_role("button", name="Send for approval").click()
-        page.locator(".ep-rq-notice", has_text="sent for approval").wait_for()
+        form.get_by_role("button", name="Save").click()
+        page.locator(".ep-rq-notice", has_text="Saved the number of items").wait_for()
         assert page.evaluate("window.changePosts") == [
-            {"plant": "p1", "item": "i2", "body": {"quantity": "40", "make": "Renew", "note": "counted on site"}}]
-        # Nothing is written to the plant's own numbers until an approver says so.
+            {"plant": "p1", "item": "i2", "body": {"quantity": "40", "make": "Renew", "note": None}}]
+        # The number is theirs to enter, so it is on the page at once.
+        assert "40" in page.locator(".ep-rq-spec", has_text="550 Wp").inner_text()
+        # Still never the manager's route: a Site Engineer cannot write the figure directly.
         assert page.evaluate("window.puts") == []
     finally:
         page.close()
 
 
-def test_a_site_engineer_proposes_a_change_that_waits_for_approval(chromium):
+def test_a_site_engineers_second_entry_is_the_one_that_waits(chromium):
+    """The first entry is saved, and changing that same number afterwards needs approval."""
     page = open_catalogue(chromium, 390, False, MANAGER_PLANTS[:1])
     try:
         page.get_by_role("heading", name="Lakhoti Plant").wait_for()
         page.locator(".ep-rq-cat__head", has_text="PV & Monitoring").click()
         page.locator(".ep-rq-eq__toggle", has_text="Solar PV Module").click()
-        assert page.locator('[data-rq-act="edit-qty"]').count() == 0
-        page.locator('[data-rq-act="propose-qty"][data-rq-focus="quantity"][data-rq-item="i1"]').click()
+        blank = page.locator(".ep-rq-spec", has_text="550 Wp")
+        blank.locator('[data-rq-act="propose-qty"][data-rq-focus="quantity"]').click()
+        form = page.locator('[data-rq-form="qty"]')
+        form.locator('input[name="quantity"]').fill("40")
+        form.get_by_role("button", name="Save").click()
+        page.locator(".ep-rq-notice", has_text="Saved the number of items").wait_for()
+
+        # Now it is an entered number, so the pencil asks for approval instead.
+        row = page.locator(".ep-rq-spec", has_text="550 Wp")
+        pencil = row.locator('[data-rq-act="propose-qty"][data-rq-focus="quantity"]')
+        assert pencil.get_attribute("title") == "Propose a change (needs approval)"
+        pencil.click()
         form = page.locator('[data-rq-form="qty"]')
         assert "approve" in form.inner_text()
-        assert form.locator('input[name="quantity"]').input_value() == "1200"
+        assert form.locator('input[name="note"]').count() == 1
+        form.locator('input[name="quantity"]').fill("38")
+        form.get_by_role("button", name="Send for approval").click()
+        page.locator(".ep-rq-notice", has_text="sent for approval").wait_for()
+        assert page.evaluate("window.changePosts")[-1]["body"]["quantity"] == "38"
+    finally:
+        page.close()
+
+
+def test_a_site_engineer_proposes_a_change_that_waits_for_approval(chromium):
+    """Item i6 already has an entered number, so changing it is the case that needs approval."""
+    page = open_catalogue(chromium, 390, False, MANAGER_PLANTS[:1])
+    try:
+        page.get_by_role("heading", name="Lakhoti Plant").wait_for()
+        page.locator(".ep-rq-cat__head", has_text="Structure & Civil").click()
+        page.locator(".ep-rq-eq__toggle", has_text="Switchyard Fencing").click()
+        assert page.locator('[data-rq-act="edit-qty"]').count() == 0
+        page.locator('[data-rq-act="propose-qty"][data-rq-focus="quantity"][data-rq-item="i6"]').click()
+        form = page.locator('[data-rq-form="qty"]')
+        assert "approve" in form.inner_text()
+        assert form.locator('input[name="quantity"]').input_value() == "2"
         form.locator('input[name="quantity"]').fill("2.5")
         form.get_by_role("button", name="Send for approval").click()
         # Counted in Nos: the browser refuses a half item before anything is sent.
         assert form.locator('input[name="quantity"]').evaluate("el => el.validity.stepMismatch")
         assert page.evaluate("window.changePosts") == []
-        form.locator('input[name="quantity"]').fill("1196")
-        form.locator('input[name="note"]').fill("4 broken")
+        form.locator('input[name="quantity"]').fill("3")
+        form.locator('input[name="note"]').fill("one more gate fitted")
         form.get_by_role("button", name="Send for approval").click()
         page.locator(".ep-rq-notice", has_text="sent for approval").wait_for()
         posts = page.evaluate("window.changePosts")
-        assert posts == [{"plant": "p1", "item": "i1", "body": {"quantity": "1196", "make": "Renew", "note": "4 broken"}}]
+        assert posts == [{"plant": "p1", "item": "i6",
+                          "body": {"quantity": "3", "make": None, "note": "one more gate fitted"}}]
         # The figure itself is never written by a Site Engineer.
-        assert not [c for c in page.evaluate("window.calls") if c.endswith("/items/i1")]
+        assert not [c for c in page.evaluate("window.calls") if c.endswith("/items/i6")]
         assert no_sideways_scroll(page)
     finally:
         page.close()
@@ -703,17 +760,45 @@ def test_a_site_engineer_proposes_a_different_make(chromium):
     page = open_catalogue(chromium, 390, False, MANAGER_PLANTS[:1])
     try:
         page.get_by_role("heading", name="Lakhoti Plant").wait_for()
-        page.locator(".ep-rq-cat__head", has_text="PV & Monitoring").click()
-        page.locator(".ep-rq-eq__toggle", has_text="Solar PV Module").click()
-        page.locator('.ep-rq-spec__make [data-rq-act="propose-qty"][data-rq-item="i1"]').click()
+        page.locator(".ep-rq-cat__head", has_text="Structure & Civil").click()
+        page.locator(".ep-rq-eq__toggle", has_text="Switchyard Fencing").click()
+        page.locator('.ep-rq-spec__make [data-rq-act="propose-qty"][data-rq-item="i6"]').click()
         form = page.locator('[data-rq-form="qty"]')
         assert form.locator('input[name="make"]').evaluate("el => el === document.activeElement")
         form.locator('input[name="make"]').fill("Waaree")
         form.get_by_role("button", name="Send for approval").click()
         page.locator(".ep-rq-notice", has_text="sent for approval").wait_for()
-        assert page.evaluate("window.changePosts")[0]["body"] == {"quantity": "1200", "make": "Waaree", "note": None}
+        assert page.evaluate("window.changePosts")[0]["body"] == {"quantity": "2", "make": "Waaree", "note": None}
         assert page.evaluate("window.puts") == []
         assert no_sideways_scroll(page)
+    finally:
+        page.close()
+
+
+def test_a_first_entry_over_a_bom_figure_is_saved_without_approval(chromium):
+    """A number read from the BOM is not an entry: nobody typed it, so there is nothing to protect.
+
+    The pencil says Save rather than Send for approval, and the BOM wording a manager sees -- about
+    "Use BOM figure" -- is not shown to someone who has no such button.
+    """
+    page = open_catalogue(chromium, 390, False, MANAGER_PLANTS[:1])
+    try:
+        page.get_by_role("heading", name="Lakhoti Plant").wait_for()
+        page.locator(".ep-rq-cat__head", has_text="PV & Monitoring").click()
+        page.locator(".ep-rq-eq__toggle", has_text="Solar PV Module").click()
+        pencil = page.locator('[data-rq-act="propose-qty"][data-rq-focus="quantity"][data-rq-item="i1"]')
+        assert pencil.get_attribute("title") == "Edit number and make"
+        pencil.click()
+        form = page.locator('[data-rq-form="qty"]')
+        assert form.locator('input[name="quantity"]').input_value() == "1200"
+        assert "saved as it is" in form.inner_text()
+        assert "Use BOM figure" not in form.inner_text()
+        assert form.get_by_role("button", name="Use BOM figure").count() == 0
+        form.locator('input[name="quantity"]').fill("1196")
+        form.get_by_role("button", name="Save").click()
+        page.locator(".ep-rq-notice", has_text="Saved the number of items").wait_for()
+        assert page.evaluate("window.changePosts")[0]["body"]["quantity"] == "1196"
+        assert page.evaluate("window.puts") == []
     finally:
         page.close()
 
@@ -754,5 +839,97 @@ def test_a_count_of_open_requests_opens_the_requirements_page_on_that_status(chr
         }""")
         page.wait_for_function(
             "window.calls.some(c => c.includes('/api/requirements/requests?') && c.includes('status_group=pending'))")
+    finally:
+        page.close()
+
+
+# ── The history of every entry (migration 077) ──────────────────────────────────────────────
+
+HISTORY = """window.historyApprovers = [{id: 'u-head', name: 'Ops Head'}, {id: 'u-asg', name: 'Plant Assignee'}];
+window.historyRows = [
+  {id: 'h1', status: 'Approved', plantId: 'p1', siteCode: 'LKT01', plantName: 'Lakhoti Plant',
+   itemId: 'i1', category: 'PV & Monitoring', equipment: 'Solar PV Module', specification: '545 Wp',
+   unit: 'Nos', quantity: 1196, make: 'Renew', note: '4 broken',
+   previous: {quantity: 1200, make: 'Renew', source: 'manual'},
+   enteredBy: 'Site Engineer A', enteredAt: '2026-12-20T05:00:00Z',
+   decidedBy: 'Ops Head', decidedById: 'u-head', decidedAt: '2026-12-21T05:00:00Z',
+   decisionNote: 'Matches the store book'},
+  {id: 'h2', status: 'Saved', plantId: 'p1', siteCode: 'LKT01', plantName: 'Lakhoti Plant',
+   itemId: 'i1', category: 'PV & Monitoring', equipment: 'Solar PV Module', specification: '545 Wp',
+   unit: 'Nos', quantity: 1200, make: 'Renew', note: null,
+   previous: {quantity: null, make: null, source: null},
+   enteredBy: 'Site Engineer A', enteredAt: '2026-12-19T05:00:00Z',
+   decidedBy: null, decidedById: null, decidedAt: null, decisionNote: null},
+  {id: 'h3', status: 'Pending', plantId: 'p2', siteCode: 'CRI01', plantName: 'Chhapri Plant',
+   itemId: 'i4', category: 'Cables', equipment: 'DC Cable', specification: '4 sqmm',
+   unit: 'Mtr', quantity: 7200, make: 'Polycab', note: null,
+   previous: {quantity: 7180.5, make: 'Polycab', source: 'manual'},
+   enteredBy: 'Site Engineer B', enteredAt: '2026-12-22T05:00:00Z',
+   decidedBy: null, decidedById: null, decidedAt: null, decisionNote: null}
+];"""
+
+
+def history(page):
+    return page.locator("section", has=page.locator("#rq-hist-title"))
+
+
+def test_a_manager_sees_the_history_of_every_entry_and_what_became_of_it(chromium):
+    page = open_catalogue(chromium, 1440, True, MANAGER_PLANTS, setup=HISTORY)
+    try:
+        ready(page)
+        rows = page.locator(".ep-rq-hist__row")
+        rows.first.wait_for()
+        assert rows.count() == 3
+        approved = rows.nth(0).inner_text()
+        assert "1,200" in approved and "1,196" in approved          # what it was, and what it became
+        assert "Approved by Ops Head" in approved
+        assert "Matches the store book" in approved
+        assert "Entered by Site Engineer A" in approved
+        # An entry nobody had to approve says so rather than leaving a gap.
+        saved = rows.nth(1).inner_text()
+        assert "Saved as entered" in saved and "No approval needed" in saved
+        assert "Not recorded" in saved
+        # And one still waiting is marked as waiting.
+        assert "Awaiting approval" in rows.nth(2).inner_text()
+        assert "Not yet decided" in rows.nth(2).inner_text()
+    finally:
+        page.close()
+
+
+def test_the_history_filters_by_plant_by_approver_and_by_status(chromium):
+    page = open_catalogue(chromium, 1440, True, MANAGER_PLANTS, setup=HISTORY)
+    try:
+        ready(page)
+        page.locator(".ep-rq-hist__row").first.wait_for()
+        box = history(page)
+
+        box.locator('[data-rq-hist="plantId"]').select_option("p2")
+        page.wait_for_function("document.querySelectorAll('.ep-rq-hist__row').length === 1")
+        assert "CRI01" in page.locator(".ep-rq-hist__row").inner_text()
+        assert any("plant_id=p2" in c for c in page.evaluate("window.calls"))
+
+        box.locator('[data-rq-act="history-clear"]').click()
+        page.wait_for_function("document.querySelectorAll('.ep-rq-hist__row').length === 3")
+
+        box.locator('[data-rq-hist="status"]').select_option("Saved")
+        page.wait_for_function("document.querySelectorAll('.ep-rq-hist__row').length === 1")
+        assert "Saved as entered" in page.locator(".ep-rq-hist__row").inner_text()
+
+        box.locator('[data-rq-act="history-clear"]').click()
+        page.wait_for_function("document.querySelectorAll('.ep-rq-hist__row').length === 3")
+        box.locator('[data-rq-hist="decidedBy"]').select_option("u-head")
+        page.wait_for_function("document.querySelectorAll('.ep-rq-hist__row').length === 1")
+        assert "Approved by Ops Head" in page.locator(".ep-rq-hist__row").inner_text()
+    finally:
+        page.close()
+
+
+def test_a_site_engineer_gets_no_history_box_and_never_asks_for_one(chromium):
+    """It is for the roles that manage these numbers; the route refuses anyone else anyway."""
+    page = open_catalogue(chromium, 390, False, MANAGER_PLANTS[:1], setup=HISTORY)
+    try:
+        page.get_by_role("heading", name="Lakhoti Plant").wait_for()
+        assert page.locator("#rq-hist-title").count() == 0
+        assert not [c for c in page.evaluate("window.calls") if "quantity-history" in c]
     finally:
         page.close()

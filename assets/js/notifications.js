@@ -292,7 +292,7 @@
 
   const CATEGORY_LABEL = {
     issue: "Site issue", pm: "Preventive Maintenance", washing: "Module Cleaning",
-    task: "Work order", access: "Access", general: "Portal"
+    task: "Work order", access: "Access", requirements: "Spare Parts", general: "Portal"
   };
 
   function badge() {
@@ -549,8 +549,8 @@
     if (!page || page === "settings") { close(); return; }
     if (!link.site_code) {
       close();
-      if (nav()) nav().selectView(page === "pm" || page === "washing" || page === "movable-assets"
-        ? page : "health");
+      if (nav()) nav().selectView(page === "pm" || page === "washing" || page === "movable-assets" ||
+        page === "spare-parts" ? page : "health");
       return;
     }
     plantRecord(link.site_code).then(plant => {

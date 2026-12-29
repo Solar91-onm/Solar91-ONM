@@ -64,6 +64,9 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "requirements.manage", "relocation_requests.manage",
         # Approves a Site Engineer's change to a plant's number of items (migration 075).
         "requirements.approve",
+        # Takes an existing requirement ticket off the portal for good (migration 078). The O&M
+        # Head alone: it removes a record from every list and count, and nobody else needs to.
+        "requirements.purge",
         # Inventory: browse any location, submit operations, and approve other people's.
         "inventory.view", "inventory.submit", "inventory.approve", "inventory.catalogue.manage",
     },

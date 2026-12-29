@@ -571,3 +571,129 @@ own.
 - No change to auth, existing RLS, Storage or `render.yaml`.
 - No new runtime dependency, no Redis and no queue.
 - No existing transaction, balance or ledger row is altered.
+
+---
+
+# A plant's first entry is saved, later changes are approved, and there is a history (migration 077)
+
+## 1. What changes
+
+Three things, on **Spare Parts → All Plants** (**My Plant** for a Site Engineer).
+
+**A Site Engineer's first entry for an item is saved at once.** Migration 075 made every entry by a
+Site Engineer wait for approval, including filling in a blank — which is what stopped the blanks
+being filled in. Now:
+
+| Who | What they are doing | What happens |
+|---|---|---|
+| O&M Head, Assignee, Administration | anything | saved at once, as before |
+| Site Engineer | first entry for that item | **saved at once** |
+| Site Engineer | changing a number already entered | waits for an O&M Head or Assignee |
+
+"First entry" means no number has been *entered by hand* for that plant item. A figure read from
+the plant's BOM or from its PM unit counts is not an entry — nobody typed it — so typing over it is
+still a first entry. The server decides this from `plant_requirement_quantities`, and the page only
+labels its button to match; a Site Engineer still cannot write that table directly.
+
+**The approvers are told.** A change that needs a decision now writes a notification to every O&M
+Head and to the Assignees responsible for that plant, naming the plant, the item, the old and new
+figures and who asked. It appears in the bell and the notification centre under **Spare Parts**, and
+opening it goes to that page. Whoever asked is then told what was decided. Nobody is notified about
+their own request, and a notification that cannot be written never undoes the entry itself.
+
+**A History box.** Below the page, for the O&M Head, Administration and Assignees — the three roles
+that hold `requirements.manage` — every number ever entered and what became of it: who entered it,
+what it was before, who decided it, when, and any note. Filter by plant, by the approver who decided
+it, or by status (Saved / Awaiting approval / Approved / Rejected / Withdrawn). Filtering by an
+approver leaves out what nobody has decided yet, which is what that filter means. A Site Engineer
+has `requirements.view` only and the route refuses them; their own waiting changes stay in
+**Changes to number of items** as before.
+
+To make the history one table and one query, a save is recorded in
+`requirement_quantity_changes` too, with status `Saved`:
+
+- `status` gains `Saved` — entered and applied at once by somebody who did not need approval for
+  it. Never `Pending`, so the "one waiting change per plant item" index from 075 is untouched, and
+  the Pending counts and the sidebar badge are unchanged.
+- `quantity` becomes nullable, so clearing a number back to the BOM figure is recorded as cleared
+  rather than as a zero.
+
+`077` is **additive**: it widens one CHECK, drops one NOT NULL and adds two indexes. No row is
+altered, back-filled or removed; nothing is dropped; safe to re-run.
+
+## 2. What to run, in order
+
+1. Take a backup (**Database → Backups**), or run it on staging first.
+2. Make sure `074` and `075` have been run.
+3. Paste `database/migrations/077_requirement_quantity_history.sql` into **SQL Editor** and run it.
+4. Check:
+   `select conname, pg_get_constraintdef(oid) from pg_constraint where conname = 'ck_requirement_quantity_changes_status';`
+   — the definition now lists `'Saved'`.
+5. Deploy.
+
+**Run 077 before (or together with) the deploy.** The application writes a `Saved` row on every
+manual save. A database still holding the old CHECK refuses it — and while the number itself is
+written first and would still be saved, every save would leave its history row behind.
+
+## 3. Roles
+
+No new permission for this part. `requirements.approve` (O&M Head, Assignee) still decides changes;
+`requirements.manage` (O&M Head, Assignee, Administration) opens the history.
+
+---
+
+# An O&M Head can take an existing requirement ticket off the portal (migration 078)
+
+## 1. What changes
+
+The **Existing Plant Requirements** register (migration 047) had only Open and Completed, so a
+ticket raised by mistake — or one superseded by the catalogue requirements that replaced that
+register — stayed on the page for good.
+
+Each row now has a **Remove** button for the O&M Head. It asks first, then the ticket leaves every
+list, filter and count in the portal at once and cannot be reopened from there; every route answers
+404 for it afterwards.
+
+**The row is kept.** `requirement_tickets` gains `deleted_at` and `deleted_by`, and every read
+filters on `deleted_at IS NULL`. A removal by mistake is undone in the database:
+
+```sql
+UPDATE requirement_tickets
+   SET deleted_at = NULL, deleted_by = NULL
+ WHERE ticket_no = 'REQ-...';
+```
+
+Every removal also writes an `audit_logs` entry with the ticket number, status, priority, item count
+and full text, plus the plant and the person — so what was removed is on record independently of
+that row.
+
+This applies to the legacy register only. The catalogue-based requirements in **Requests and
+history** carry approvals, stock reservations and fulfilment, and are not removable.
+
+`078` is **additive**: two nullable columns and one partial index, `IF NOT EXISTS`, nothing
+back-filled or dropped, safe to re-run.
+
+## 2. What to run, in order
+
+1. Take a backup (**Database → Backups**), or run it on staging first.
+2. Paste `database/migrations/078_requirement_ticket_archive.sql` into **SQL Editor** and run it.
+3. Check:
+   `select count(*) from requirement_tickets where deleted_at is not null;` returns **0**.
+4. Deploy.
+
+**Run 078 before (or together with) the deploy.** Every read of the register filters on
+`deleted_at`, so a deploy against a database without the column fails on the whole Existing Plant
+Requirements section.
+
+## 3. Roles
+
+- New permission `requirements.purge`, defined in `app/core/security.py` for the **O&M Head** alone.
+  Permissions are read from code, so there is nothing to add to `role_permissions`.
+- Assignees and Administration keep `requirements.manage` — they can still edit, reprioritise and
+  complete a ticket — but cannot remove one, and the button is not shown to them.
+- Supervisors and Site Engineers are unaffected.
+
+## 4. Nothing else changes
+
+- No change to auth, existing RLS, Storage or `render.yaml`.
+- No new runtime dependency, no Redis and no queue.

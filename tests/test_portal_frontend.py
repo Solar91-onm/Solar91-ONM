@@ -818,6 +818,25 @@ def test_spare_parts_never_asks_the_browser_to_decide_who_may_see_warehouse_stoc
         assert role not in code, f"{role} must not be a client-side visibility rule"
 
 
+def test_the_catalogue_page_decides_its_own_approval_wording_from_the_data_not_the_role(client):
+    """A first entry is saved; only a change to an entered number waits (migrations 077, 078)."""
+    rq = (PORTAL_ASSETS / "js" / "requirements.js").read_text(encoding="utf-8")
+    assert 'return !!(known && known.source === "manual");' in rq
+    assert "/api/requirements/quantity-history?" in rq
+    # The history box and the Remove button are gated on permissions, never on a role name.
+    assert 'function canPurge() { return can("requirements.purge"); }' in rq
+    assert 'if (!canManage()) return "";' in rq
+    # Role names appear in this file only as wording a person reads. What must not exist is a
+    # branch that decides what someone may do by comparing their role.
+    code = re.sub(r"/\*.*?\*/", "", rq, flags=re.S)
+    code = re.sub(r"^\s*//.*$", "", code, flags=re.M)
+    assert not re.search(r"\brole\s*[=!]==?", code), "visibility must come from can(), not the role"
+    # Removing a legacy ticket asks first, and says it cannot be undone from the portal.
+    assert 'data-rq-act="legacy-remove"' in rq
+    assert "cannot be brought back from here" in rq
+    assert 'method: "DELETE"' in rq
+
+
 def test_a_stock_operation_picks_its_item_from_the_equipment_catalogue(client):
     """Not from ``inventory_catalogue``, which holds a row only once a sub-part was requested.
 

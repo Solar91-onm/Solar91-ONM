@@ -483,6 +483,18 @@ def _propose(client, plant, item, quantity, make=None, note="Counted on site"):
                        json={"quantity": quantity, "make": make, "note": note})
 
 
+def _enter(client, plant, item, quantity, make=None):
+    """A Site Engineer's first entry for an item: saved at once, no approval (migration 077)."""
+    response = _propose(client, plant, item, quantity, make, note=None)
+    assert response.status_code == 201, response.text
+    assert response.json().get("saved") is True, response.text
+    return response.json()
+
+
+def _history(client, **params):
+    return client.get("/api/requirements/quantity-history", params=params)
+
+
 def _figure(client, plant, item):
     return client.get(f"/api/requirements/plants/{plant.id}/items").json()["items"].get(str(item.id))
 
@@ -500,14 +512,19 @@ def test_a_site_engineer_change_waits_until_an_assignee_approves_it(client, db):
     item = _item(db, "Solar PV Module", "545 Wp")
     _become(_engineer(db, plant, "rq60-se@example.com"))
 
+    # Their first entry stands on its own: nothing had been entered, so there is nothing to approve.
+    _enter(client, plant, item, 1838, "Renew")
+    assert _figure(client, plant, item) == {"quantity": 1838, "make": "Renew", "source": "manual", "version": 1}
+
+    # Changing that entered number is what waits.
     proposed = _propose(client, plant, item, 1836, "Renew", note="4 modules broken and removed")
     assert proposed.status_code == 201, proposed.text
     change = proposed.json()["change"]
     assert change["status"] == "Pending" and change["quantity"] == 1836
-    assert change["previous"] == {"quantity": 1840, "make": "Renew", "source": "bom"}
-    # Nothing has changed yet: the plant still shows its BOM figure, with the change beside it.
+    assert change["previous"] == {"quantity": 1838, "make": "Renew", "source": "manual"}
+    # Nothing has changed yet: the plant still shows the entered figure, with the change beside it.
     page = client.get(f"/api/requirements/plants/{plant.id}/items").json()
-    assert page["items"][str(item.id)]["quantity"] == 1840
+    assert page["items"][str(item.id)]["quantity"] == 1838
     assert page["changes"][str(item.id)]["quantity"] == 1836
     assert page["changes"][str(item.id)]["isMine"] is True
     # A Site Engineer cannot approve, not even someone else's change.
@@ -520,7 +537,7 @@ def test_a_site_engineer_change_waits_until_an_assignee_approves_it(client, db):
     approved = client.patch(f"/api/requirements/changes/{change['id']}/review", json={"decision": "approve"})
     assert approved.status_code == 200, approved.text
     assert approved.json()["change"]["status"] == "Approved"
-    assert _figure(client, plant, item) == {"quantity": 1836, "make": "Renew", "source": "manual", "version": 1}
+    assert _figure(client, plant, item) == {"quantity": 1836, "make": "Renew", "source": "manual", "version": 2}
     # A second answer finds it already dealt with.
     again = client.patch(f"/api/requirements/changes/{change['id']}/review", json={"decision": "reject", "note": "x"})
     assert again.status_code == 409
@@ -528,24 +545,45 @@ def test_a_site_engineer_change_waits_until_an_assignee_approves_it(client, db):
 
 
 def test_a_site_engineer_fills_in_an_item_that_has_no_number_at_all(client, db):
-    """The usual case at a plant: nothing is recorded, the engineer counts it, an approver confirms."""
+    """The usual case at a plant: nothing entered, the engineer counts it, and it is saved.
+
+    Migration 077. Making them wait for approval to fill in a blank is what stopped the blanks
+    being filled in; there is nothing to overwrite, so there is nothing to second-guess.
+    """
     seed_requirement_catalogue(db)
-    plant = _plant(db, "RQ65")
+    plant = _plant(db, "RQ68")
     item = _item(db, "Solar PV Module", "545 Wp")
-    _become(_engineer(db, plant, "rq65-se@example.com"))
+    _become(_engineer(db, plant, "rq68-se@example.com"))
     assert _figure(client, plant, item) is None
 
-    proposed = _propose(client, plant, item, 240, "Renew", note="counted on site")
-    assert proposed.status_code == 201, proposed.text
-    change = proposed.json()["change"]
-    assert change["status"] == "Pending" and change["previous"] == {"quantity": None, "make": None, "source": None}
-    # Still nothing recorded until it is approved.
-    assert _figure(client, plant, item) is None
-
-    login_user(client, db, role="O&M Head", email="rq65-head@example.com")
-    approved = client.patch(f"/api/requirements/changes/{change['id']}/review", json={"decision": "approve"})
-    assert approved.status_code == 200, approved.text
+    saved = _enter(client, plant, item, 240, "Renew")
+    # Recorded there and then, and the answer is the plant's own numbers, not a waiting change.
+    assert saved["items"][str(item.id)] == {"quantity": 240, "make": "Renew", "source": "manual", "version": 1}
+    assert saved["changes"] == {}
     assert _figure(client, plant, item) == {"quantity": 240, "make": "Renew", "source": "manual", "version": 1}
+
+    login_user(client, db, role="O&M Head", email="rq68-head@example.com")
+    assert client.get("/api/requirements/changes").json()["total"] == 0
+    assert client.get("/api/requirements/overview").json()["pendingChanges"] == 0
+
+
+def test_a_first_entry_over_a_bom_figure_is_still_a_first_entry(client, db):
+    """A number read from the BOM is not an entry: nobody typed it, so there is nothing to protect.
+
+    The authority is whether a number has been *entered* for that item, not whether the cell looks
+    empty on screen.
+    """
+    seed_requirement_catalogue(db)
+    plant = _plant(db, "RQ69")
+    _bom(db, plant, "Solar PV Module 545 Wp", 1840, maker="Renew")
+    item = _item(db, "Solar PV Module", "545 Wp")
+    _become(_engineer(db, plant, "rq69-se@example.com"))
+    assert _figure(client, plant, item)["source"] == "bom"
+
+    _enter(client, plant, item, 1836, "Renew")
+    assert _figure(client, plant, item) == {"quantity": 1836, "make": "Renew", "source": "manual", "version": 1}
+    # The second one is a change, BOM or no BOM.
+    assert _propose(client, plant, item, 1830, "Renew").json()["change"]["status"] == "Pending"
 
 
 def test_a_rejected_change_needs_a_reason_and_changes_nothing(client, db):
@@ -553,14 +591,16 @@ def test_a_rejected_change_needs_a_reason_and_changes_nothing(client, db):
     plant = _plant(db, "RQ61")
     item = _item(db, "MC4 Connector")
     _become(_engineer(db, plant, "rq61-se@example.com"))
-    change = _propose(client, plant, item, 400, "Elmax").json()["change"]
+    _enter(client, plant, item, 400, "Elmax")
+    change = _propose(client, plant, item, 450, "Elmax").json()["change"]
     login_user(client, db, role="O&M Head", email="rq61-head@example.com")
     url = f"/api/requirements/changes/{change['id']}/review"
     assert client.patch(url, json={"decision": "reject"}).status_code == 422
     rejected = client.patch(url, json={"decision": "reject", "note": "Count again with the store keeper"})
     assert rejected.status_code == 200
     assert rejected.json()["change"]["reviewNote"] == "Count again with the store keeper"
-    assert _figure(client, plant, item) is None
+    # The entered number is untouched: a rejection changes nothing, it does not undo.
+    assert _figure(client, plant, item) == {"quantity": 400, "make": "Elmax", "source": "manual", "version": 1}
 
 
 def test_one_change_per_item_waits_and_the_proposer_can_withdraw_it(client, db):
@@ -569,12 +609,13 @@ def test_one_change_per_item_waits_and_the_proposer_can_withdraw_it(client, db):
     item = _item(db, "MC4 Connector")
     engineer = _engineer(db, plant, "rq62-se@example.com")
     _become(engineer)
-    first = _propose(client, plant, item, 10, "Elmax").json()["change"]
-    assert _propose(client, plant, item, 12, "Elmax").status_code == 409
+    _enter(client, plant, item, 10, "Elmax")
+    first = _propose(client, plant, item, 12, "Elmax").json()["change"]
+    assert _propose(client, plant, item, 14, "Elmax").status_code == 409
     assert _propose(client, plant, item, 2.5, "Elmax").status_code == 422          # counted in Nos
     withdrawn = client.patch(f"/api/requirements/changes/{first['id']}/withdraw")
     assert withdrawn.status_code == 200 and withdrawn.json()["change"]["status"] == "Withdrawn"
-    assert _propose(client, plant, item, 12, "Elmax").status_code == 201
+    assert _propose(client, plant, item, 14, "Elmax").status_code == 201
 
 
 def test_nobody_approves_their_own_change_and_other_plants_are_hidden(client, db):
@@ -583,8 +624,9 @@ def test_nobody_approves_their_own_change_and_other_plants_are_hidden(client, db
     item = _item(db, "MC4 Connector")
     _become(_engineer(db, mine, "rq63-se@example.com"))
     assert _propose(client, other, item, 5, "Elmax").status_code == 404
+    _enter(client, mine, item, 7, "Elmax")
     head = login_user(client, db, role="O&M Head", email="rq63-head@example.com")
-    own = _propose(client, mine, item, 7, "Elmax").json()["change"]
+    own = _propose(client, mine, item, 9, "Elmax").json()["change"]
     assert client.patch(f"/api/requirements/changes/{own['id']}/review",
                         json={"decision": "approve"}).status_code == 403
     # Administration manages requirements but does not approve changes.
@@ -597,15 +639,19 @@ def test_nobody_approves_their_own_change_and_other_plants_are_hidden(client, db
 def test_waiting_changes_count_in_the_pending_figure_and_the_sidebar(client, db):
     seed_requirement_catalogue(db)
     plant = _plant(db, "RQ65")
+    item = _item(db, "MC4 Connector")
     _become(_engineer(db, plant, "rq65-se@example.com"))
-    _propose(client, plant, _item(db, "MC4 Connector"), 9, "Elmax")
+    _enter(client, plant, item, 9, "Elmax")
+    _propose(client, plant, item, 11, "Elmax")
     login_user(client, db, role="Assignee", email="rq65-assignee@example.com")
     body = client.get("/api/requirements/overview").json()
     assert body["pendingChanges"] == 1 and body["pending"] == 1
     sidebar = client.get("/api/notifications/sidebar").json()["overview"]["requirements_open"]
     assert sidebar == body["pending"]
     detail = client.get("/api/requirements/plants?detail=1").json()["plants"][0]
-    assert list(detail["changes"].values())[0]["quantity"] == 9
+    assert list(detail["changes"].values())[0]["quantity"] == 11
+    # The entry that was saved at once never waited, so it is counted nowhere here.
+    assert body["pendingChanges"] == 1
 
 
 def test_without_migration_075_the_page_loads_and_a_proposal_fails_plainly(client, db):
@@ -614,6 +660,14 @@ def test_without_migration_075_the_page_loads_and_a_proposal_fails_plainly(clien
     plant = _plant(db, "RQ66")
     item = _item(db, "MC4 Connector")
     RequirementQuantityChange.__table__.drop(db.get_bind())
+    # Saving a number does not depend on that table. The history row cannot be written and is
+    # dropped; the number itself, which is the point of the save, still goes in (migration 077).
+    login_user(client, db, role="O&M Head", email="rq66-setup@example.com")
+    saved = client.put(f"/api/requirements/plants/{plant.id}/items/{item.id}",
+                       json={"quantity": 5, "make": "Elmax", "version": 0})
+    assert saved.status_code == 200, saved.text
+    assert _figure(client, plant, item)["quantity"] == 5
+
     _become(_engineer(db, plant, "rq66-se@example.com"))
     response = _propose(client, plant, item, 9, "Elmax")
     assert response.status_code == 503 and "075" in response.json()["detail"]
@@ -635,3 +689,182 @@ def test_the_change_migration_is_additive_with_row_level_security():
     assert "create unique index if not exists uq_requirement_quantity_changes_pending" in sql
     assert "where status = 'pending'" in sql
     assert "enable row level security" in sql
+
+
+# ── Telling the approvers, and the history of every entry (migration 077) ───────────────────
+
+def _assignee(db, plant, email, name="Plant Assignee"):
+    user = User(auth_provider="test", external_subject=email, email=email, display_name=name,
+                role="Assignee", is_active=True)
+    db.add(user)
+    db.flush()
+    db.add(UserPlantAssignment(user_id=user.id, plant_id=plant.id, assignment_role="Assignee"))
+    db.commit()
+    return user
+
+
+def _notices(db, user, event=None):
+    from app.core.models import Notification
+    stmt = select(Notification).where(Notification.user_id == user.id)
+    if event:
+        stmt = stmt.where(Notification.event_type == event)
+    return list(db.scalars(stmt.order_by(Notification.created_at)))
+
+
+def test_a_change_tells_the_people_who_can_decide_it(client, db):
+    """The approvers are told a number is waiting. The person who asked is not told about it."""
+    seed_requirement_catalogue(db)
+    plant, elsewhere = _plant(db, "RQ70"), _plant(db, "RQ71")
+    item = _item(db, "Solar PV Module", "545 Wp")
+    head = login_user(client, db, role="O&M Head", email="rq70-head@example.com")
+    ours = _assignee(db, plant, "rq70-assignee@example.com")
+    theirs = _assignee(db, elsewhere, "rq70-other-assignee@example.com", name="Other Assignee")
+    engineer = _engineer(db, plant, "rq70-se@example.com")
+    _become(engineer)
+
+    _enter(client, plant, item, 1840, "Renew")
+    # A first entry needs nobody's approval, so it alerts nobody.
+    assert _notices(db, head) == [] and _notices(db, ours) == []
+
+    change = _propose(client, plant, item, 1836, "Renew", note="4 broken").json()["change"]
+    told = _notices(db, head, "requirement_quantity_change_proposed")
+    assert len(told) == 1
+    assert told[0].target_id == change["id"]
+    assert "RQ70" in told[0].message and "1,836" in told[0].message and "Req Engineer" in told[0].message
+    assert "approval" in told[0].title.lower()
+    # The plant's own Assignee is told; one responsible for a different plant is not.
+    assert len(_notices(db, ours, "requirement_quantity_change_proposed")) == 1
+    assert _notices(db, theirs) == []
+    assert _notices(db, engineer) == []
+
+
+def test_whoever_asked_is_told_what_was_decided(client, db):
+    seed_requirement_catalogue(db)
+    plant = _plant(db, "RQ72")
+    item = _item(db, "MC4 Connector")
+    engineer = _engineer(db, plant, "rq72-se@example.com")
+    _become(engineer)
+    _enter(client, plant, item, 400, "Elmax")
+    approve = _propose(client, plant, item, 450, "Elmax").json()["change"]
+
+    approver = login_user(client, db, role="Assignee", email="rq72-assignee@example.com")
+    client.patch(f"/api/requirements/changes/{approve['id']}/review", json={"decision": "approve"})
+    said = _notices(db, engineer, "requirement_quantity_change_approved")
+    assert len(said) == 1 and "450" in said[0].message
+
+    _become(engineer)
+    reject = _propose(client, plant, item, 500, "Elmax").json()["change"]
+    _become(approver)
+    client.patch(f"/api/requirements/changes/{reject['id']}/review",
+                 json={"decision": "reject", "note": "Count it again"})
+    refused = _notices(db, engineer, "requirement_quantity_change_rejected")
+    assert len(refused) == 1 and "Count it again" in refused[0].message
+
+
+def test_the_history_holds_every_entry_and_what_became_of_it(client, db):
+    seed_requirement_catalogue(db)
+    plant = _plant(db, "RQ73")
+    item = _item(db, "MC4 Connector")
+    engineer = _engineer(db, plant, "rq73-se@example.com")
+    _become(engineer)
+    _enter(client, plant, item, 400, "Elmax")
+    change = _propose(client, plant, item, 450, "Elmax", note="counted again").json()["change"]
+
+    approver = login_user(client, db, role="Assignee", email="rq73-assignee@example.com")
+    client.patch(f"/api/requirements/changes/{change['id']}/review",
+                 json={"decision": "approve", "note": "Matches the store book"})
+
+    body = _history(client).json()
+    assert body["total"] == 2
+    # Both were written in the same second, so pick each one out rather than trusting the tie order.
+    by_status = {e["status"]: e for e in body["entries"]}
+    newest, first = by_status["Approved"], by_status["Saved"]
+    assert newest["quantity"] == 450
+    assert newest["enteredBy"] == "Req Engineer" and newest["decidedBy"] == approver.display_name
+    assert newest["decisionNote"] == "Matches the store book"
+    assert newest["note"] == "counted again"
+    assert newest["previous"] == {"quantity": 400, "make": "Elmax", "source": "manual"}
+    assert newest["siteCode"] == "RQ73" and newest["specification"] == item.specification
+    # The first entry is there too, as what it was: saved, by the engineer, decided by nobody.
+    assert first["quantity"] == 400
+    assert first["enteredBy"] == "Req Engineer" and first["decidedBy"] is None
+    # Whoever has decided anything, for the filter.
+    assert body["approvers"] == [{"id": str(approver.id), "name": approver.display_name}]
+
+
+def test_a_managers_own_save_is_in_the_history_too(client, db):
+    """Saved at once, as it always was -- but recorded, so the history is the whole story."""
+    seed_requirement_catalogue(db)
+    plant = _plant(db, "RQ74")
+    item = _item(db, "MC4 Connector")
+    head = login_user(client, db, role="O&M Head", email="rq74-head@example.com")
+    assert client.put(f"/api/requirements/plants/{plant.id}/items/{item.id}",
+                      json={"quantity": 120, "make": "Elmax", "version": 0}).status_code == 200
+    # And clearing it back to the BOM figure is recorded as cleared, not as a zero.
+    assert client.put(f"/api/requirements/plants/{plant.id}/items/{item.id}",
+                      json={"quantity": None, "make": None, "version": 1}).status_code == 200
+
+    entries = _history(client).json()["entries"]
+    assert [e["status"] for e in entries] == ["Saved", "Saved"]
+    # Same second again, so go by the figures: one set it, the other cleared it.
+    cleared = next(e for e in entries if e["quantity"] is None)
+    assert cleared["previous"] == {"quantity": 120, "make": "Elmax", "source": "manual"}
+    assert any(e["quantity"] == 120 for e in entries)
+    assert all(e["enteredBy"] == head.display_name for e in entries)
+
+
+def test_the_history_filters_by_plant_by_who_decided_it_and_by_status(client, db):
+    seed_requirement_catalogue(db)
+    one, two = _plant(db, "RQ75"), _plant(db, "RQ76")
+    item = _item(db, "MC4 Connector")
+    engineer = _engineer(db, one, "rq75-se@example.com")
+    db.add(UserPlantAssignment(user_id=engineer.id, plant_id=two.id, assignment_role="Site Engineer"))
+    db.commit()
+    _become(engineer)
+    _enter(client, one, item, 10, "Elmax")
+    _enter(client, two, item, 20, "Elmax")
+    waiting = _propose(client, one, item, 12, "Elmax").json()["change"]
+    decided = _propose(client, two, item, 22, "Elmax").json()["change"]
+
+    approver = login_user(client, db, role="Assignee", email="rq75-assignee@example.com")
+    client.patch(f"/api/requirements/changes/{decided['id']}/review", json={"decision": "approve"})
+
+    assert _history(client).json()["total"] == 4
+    by_plant = _history(client, plant_id=str(one.id)).json()
+    assert by_plant["total"] == 2 and {e["siteCode"] for e in by_plant["entries"]} == {"RQ75"}
+    by_status = _history(client, status="Saved").json()
+    assert by_status["total"] == 2 and {e["status"] for e in by_status["entries"]} == {"Saved"}
+    # Filtering by the approver leaves out what nobody has decided yet.
+    by_person = _history(client, decided_by=str(approver.id)).json()
+    assert [e["id"] for e in by_person["entries"]] == [decided["id"]]
+    assert waiting["id"] not in [e["id"] for e in by_person["entries"]]
+    # Filters combine, and a plant outside scope is a 404 rather than an empty answer.
+    both = _history(client, plant_id=str(two.id), status="Approved").json()
+    assert [e["id"] for e in both["entries"]] == [decided["id"]]
+
+
+def test_only_the_roles_that_manage_requirements_can_open_the_history(client, db):
+    seed_requirement_catalogue(db)
+    plant = _plant(db, "RQ77")
+    _become(_engineer(db, plant, "rq77-se@example.com"))
+    assert _history(client).status_code == 403
+    login_user(client, db, role="Supervisor", email="rq77-sup@example.com")
+    assert _history(client).status_code == 403
+    for role in ("O&M Head", "Assignee", "Administration"):
+        login_user(client, db, role=role, email=f"rq77-{role[:3].lower()}@example.com")
+        assert _history(client).status_code == 200, role
+
+
+def test_the_history_migration_is_additive_and_reruns_safely():
+    from pathlib import Path
+    sql = (Path(__file__).resolve().parents[1] / "database" / "migrations" /
+           "077_requirement_quantity_history.sql").read_text(encoding="utf-8").lower()
+    for word in ("drop table", "drop index", "delete ", "truncate ", "update "):
+        assert word not in sql.replace("on delete", "").replace("on update", ""), word
+    # It widens the status check and drops one NOT NULL; it alters nothing else.
+    assert "alter column quantity drop not null" in sql
+    assert sql.count("alter column") == 1
+    assert "'saved'" in sql
+    assert sql.count("create index if not exists") == 2
+    # The one waiting change per plant item, from 075, is left exactly as it was.
+    assert "uq_requirement_quantity_changes_pending" not in sql

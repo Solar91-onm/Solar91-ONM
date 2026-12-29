@@ -84,6 +84,9 @@
     singlePlantId: "",
     req: { group: "", rows: [], total: 0, loading: false, loaded: false, error: "", token: 0, plantId: "" },
     changes: { status: "Pending", rows: [], total: 0, loading: false, loaded: false, error: "", token: 0 },
+    // Every entry made to a number of items and what became of it. Managers only; see loadHistory.
+    history: { rows: [], total: 0, approvers: [], plantId: "", decidedBy: "", status: "",
+               loading: false, loaded: false, error: "", token: 0 },
     view: null,                     // the open equipment: {plantId, category, equipment}
     raise: null, edit: null, notice: "", noticeTone: "ok",
     legacyRows: [], legacyTotal: 0, legacyOffset: 0, legacyLimit: 50,
@@ -106,6 +109,8 @@
   function canReview() { return can("inventory.approve"); }
   /** O&M Head and Assignee: approve a Site Engineer's change to a number of items. */
   function canApprove() { return can("requirements.approve"); }
+  /** O&M Head only: take an existing requirement ticket off the portal for good. */
+  function canPurge() { return can("requirements.purge"); }
   /** Those who cannot change a figure directly may propose one. */
   function canPropose() { return can("requirements.create") && !canManage(); }
   /**
@@ -356,6 +361,40 @@
     });
   }
 
+  /**
+   * The history of every entry made to a number of items. Only the roles that manage requirements
+   * can read it (O&M Head, Administration, Assignee), and the route refuses anyone else, so the
+   * section is not even asked for otherwise.
+   */
+  function loadHistory(append) {
+    var h = state.history;
+    if (!canManage()) return Promise.resolve();
+    var token = ++h.token;
+    var params = new URLSearchParams();
+    params.set("offset", String(append ? h.rows.length : 0));
+    params.set("limit", String(REQUEST_PAGE));
+    if (h.plantId) params.set("plant_id", h.plantId);
+    if (h.decidedBy) params.set("decided_by", h.decidedBy);
+    if (h.status) params.set("status", h.status);
+    h.loading = true;
+    h.error = "";
+    render();
+    return api.request("/api/requirements/quantity-history?" + params.toString()).then(function (body) {
+      if (token !== h.token) return;
+      h.rows = (append ? h.rows : []).concat(body.entries || []);
+      h.total = Number(body.total) || 0;
+      h.approvers = body.approvers || [];
+      h.loading = false;
+      h.loaded = true;
+      render();
+    }).catch(function (error) {
+      if (token !== h.token) return;
+      h.loading = false;
+      h.error = message(error, "The history could not be loaded.");
+      render();
+    });
+  }
+
   function legacyQuery() {
     var params = new URLSearchParams();
     params.set("offset", String(state.legacyOffset));
@@ -414,6 +453,8 @@
     // The changes list follows the plant on screen, so it too waits for the reader's plants.
     return startCommon().then(function () {
       loadChanges(false);
+      // The history needs the plant list for its filter, so it waits for the same answer.
+      loadHistory(false);
       if (singleMode()) {
         if (state.singlePlantId) loadDetail(state.singlePlantId, true);
       } else {
@@ -434,6 +475,7 @@
     }
     if (state.req.loaded) loadRequests(false);
     if (state.changes.loaded) loadChanges(false);
+    if (state.history.loaded) loadHistory(false);
     refreshSidebar();
   }
 
@@ -517,7 +559,8 @@
         '" data-rq-plant="' + esc(plantId) + '" data-rq-item="' + esc(item.id) + '" aria-label="' + esc(label) +
         '" title="' + esc(title) + '">' + icon(ICON_PENCIL) + "</button>";
     }
-    var asks = act === "propose-qty";
+    // Only a change to an entered number waits for approval; the first entry is saved as it is.
+    var asks = act === "propose-qty" && waitsForApproval(known);
     var pencil = act ? pen("quantity", (asks ? "Propose a change to the number of items for " : "Edit number of items for ") +
       item.specification, asks ? "Propose a change (needs approval)" : "Edit number and make") : "";
     var makePencil = act && !editing ? pen("make", (asks ? "Propose a change to the make for " : "Edit make for ") +
@@ -542,12 +585,26 @@
       items.map(function (item) { return specRow(plantId, item, data); }).join("") + "</div>";
   }
 
+  /**
+   * Whether this entry will wait for approval. Only a change to a number somebody has already
+   * entered does; the first entry for an item is saved at once (migration 077). The server decides
+   * the same way, from the same fact -- whether a number has been entered -- so this only labels
+   * the button; it never grants anything.
+   */
+  function waitsForApproval(known) {
+    return !!(known && known.source === "manual");
+  }
+
   function editForm(item, known) {
     var step = item.wholeOnly ? "1" : "0.001";
-    var propose = state.edit.mode === "propose";
+    var asking = state.edit.mode === "propose";
+    var propose = asking && waitsForApproval(known);
+    var first = asking && !propose;
     return '<form class="ep-rq-edit" data-rq-form="qty">' +
       (propose ? '<p class="ep-rq-note">Your change is sent to an O&amp;M Head or Assignee. The number changes only when they approve it.</p>' : "") +
-      (!propose && known && known.source !== "manual" ? '<p class="ep-rq-note">This number is read from ' +
+      (first ? '<p class="ep-rq-note">Nothing has been entered for this item yet, so your entry is saved as it is. ' +
+        "Changing it later needs an O&amp;M Head or Assignee to approve it.</p>" : "") +
+      (!asking && known && known.source !== "manual" ? '<p class="ep-rq-note">This number is read from ' +
         (known.source === "pm" ? "the plant's PM unit counts" : "the plant's BOM") + ". Once you save here, the number " +
         "stays as entered and later BOM changes no longer update it, until you choose Use BOM figure.</p>" : "") +
       '<label><span>Number</span><input name="quantity" type="number" min="0" step="' + step + '" inputmode="decimal" value="' +
@@ -561,7 +618,7 @@
         '<button type="submit" class="ep-rq-btn ep-rq-btn--primary"' + (state.edit.saving ? " disabled" : "") + ">" +
           (state.edit.saving ? (propose ? "Sending…" : "Saving…") : (propose ? "Send for approval" : "Save")) + "</button>" +
         '<button type="button" class="ep-rq-btn ep-rq-btn--ghost" data-rq-act="cancel-edit">Cancel</button>' +
-        (!propose && known && known.source === "manual" ? '<button type="button" class="ep-rq-btn ep-rq-btn--ghost" data-rq-act="clear-qty">Use BOM figure</button>' : "") +
+        (!asking && known && known.source === "manual" ? '<button type="button" class="ep-rq-btn ep-rq-btn--ghost" data-rq-act="clear-qty">Use BOM figure</button>' : "") +
       "</div></form>";
   }
 
@@ -569,8 +626,8 @@
     if (!data.unusedBomLines) return "";
     return '<p class="ep-rq-note">' + esc(data.unusedBomLines) + " BOM " + (data.unusedBomLines === 1 ? "line" : "lines") +
       " at this plant could not be matched to one catalogue item, so " + (data.unusedBomLines === 1 ? "it gives" : "they give") +
-      " no quantity here." + (canManage() ? " Use the pencil beside an item to enter its number." :
-        canPropose() ? " Use the pencil beside an item to propose its number for approval." : "") + "</p>";
+      " no quantity here." + (canManage() || canPropose()
+        ? " Use the pencil beside an item to enter its number." : "") + "</p>";
   }
 
   // ── Rendering: header ────────────────────────────────────────────────────────────────────
@@ -960,6 +1017,86 @@
         "Your changes apply once an O&amp;M Head or Assignee approves them.") + "</p></div>" + chips + "</header>" + body + "</section>";
   }
 
+  var HISTORY_STATUSES = [["", "All"], ["Saved", "Saved"], ["Pending", "Awaiting approval"],
+                          ["Approved", "Approved"], ["Rejected", "Rejected"], ["Withdrawn", "Withdrawn"]];
+
+  /**
+   * Every entry made to a plant's number of items, and what became of it: who entered it, who
+   * decided it and when. For the O&M Head, Administration and Assignees -- the roles that manage
+   * these numbers -- so that whoever approves a change can also see what has been approved.
+   */
+  function historySection() {
+    if (!canManage()) return "";
+    var h = state.history;
+    var plants = '<label class="ep-rq-field"><span>Plant</span><select data-rq-hist="plantId">' +
+      '<option value="">Every plant</option>' +
+      state.plants.map(function (p) {
+        return '<option value="' + esc(p.id) + '"' + (h.plantId === p.id ? " selected" : "") + ">" +
+          esc(p.name || p.siteCode) + "</option>";
+      }).join("") + "</select></label>";
+    var people = '<label class="ep-rq-field"><span>Approved by</span><select data-rq-hist="decidedBy">' +
+      '<option value="">Anyone</option>' +
+      h.approvers.map(function (person) {
+        return '<option value="' + esc(person.id) + '"' + (h.decidedBy === person.id ? " selected" : "") + ">" +
+          esc(person.name) + "</option>";
+      }).join("") + "</select></label>";
+    var statuses = '<label class="ep-rq-field"><span>Status</span><select data-rq-hist="status">' +
+      HISTORY_STATUSES.map(function (st) {
+        return '<option value="' + esc(st[0]) + '"' + (h.status === st[0] ? " selected" : "") + ">" +
+          esc(st[1]) + "</option>";
+      }).join("") + "</select></label>";
+    var clear = h.plantId || h.decidedBy || h.status
+      ? '<button type="button" class="ep-rq-btn ep-rq-btn--ghost" data-rq-act="history-clear">Clear</button>' : "";
+
+    var body;
+    if (h.error) body = problem(h.error, "history");
+    else if (h.loading && !h.rows.length) body = skeleton(2);
+    else if (!h.rows.length) {
+      body = '<p class="ep-rq-empty">' + (h.plantId || h.decidedBy || h.status
+        ? "No entries match these filters." : "No numbers have been entered yet.") + "</p>";
+    } else {
+      body = '<div class="ep-rq-hist">' + h.rows.map(historyRow).join("") + "</div>" +
+        (h.rows.length < h.total ? '<footer class="ep-rq-pager"><span>' + esc(h.rows.length) + " of " +
+          esc(h.total) + "</span><div>" +
+          '<button type="button" class="ep-rq-btn ep-rq-btn--ghost" data-rq-act="history-more"' +
+          (h.loading ? " disabled" : "") + ">" + (h.loading ? "Loading…" : "Load more") +
+          "</button></div></footer>" : "");
+    }
+    return '<section class="ep-rq-card ep-rq-reqsec" aria-labelledby="rq-hist-title">' +
+      '<header class="ep-rq-card__head"><div><h2 id="rq-hist-title">History</h2>' +
+      "<p>Every number entered, and whether it was saved as it was or waited for approval.</p></div></header>" +
+      '<div class="ep-rq-filters ep-rq-hist__filters">' + plants + people + statuses + clear + "</div>" +
+      body + "</section>";
+  }
+
+  function historyRow(row) {
+    var unit = row.unit ? " " + row.unit : "";
+    var figure = row.quantity == null ? "Cleared" : number(row.quantity) + unit;
+    var before = row.previous && row.previous.quantity != null
+      ? number(row.previous.quantity) + unit : "Not recorded";
+    var tone = { Saved: "completed", Pending: "pending", Approved: "completed",
+                 Rejected: "rejected", Withdrawn: "neutral" }[row.status] || "neutral";
+    var label = row.status === "Pending" ? "Awaiting approval"
+      : row.status === "Saved" ? "Saved as entered" : row.status;
+    var decided = row.decidedBy
+      ? (row.status === "Rejected" ? "Rejected by " : "Approved by ") + row.decidedBy +
+        (row.decidedAt ? " on " + String(row.decidedAt).slice(0, 10) : "")
+      : row.status === "Pending" ? "Not yet decided" : "No approval needed";
+    return '<article class="ep-rq-hist__row">' +
+      '<div><p class="ep-rq-req__no">' + esc(row.siteCode) + " · " + esc(row.category) + "</p>" +
+        "<h3>" + esc(row.equipment) + " — " + esc(row.specification) + "</h3>" +
+        '<p class="ep-rq-chg__fig"><s>' + esc(before) + "</s> → <b>" + esc(figure) + "</b>" +
+          (row.make ? " · " + esc(row.make) : "") + "</p>" +
+        (row.note ? '<p class="ep-rq-req__remark">' + esc(row.note) + "</p>" : "") +
+        (row.decisionNote ? '<p class="ep-rq-req__remark">Review note: ' + esc(row.decisionNote) + "</p>" : "") +
+      "</div>" +
+      '<div class="ep-rq-chg__side"><span class="ep-rq-status ep-rq-status--' + tone +
+        '"><i aria-hidden="true"></i>' + esc(label) + "</span>" +
+        "<small>Entered by " + esc(row.enteredBy || "—") + " on " +
+        esc(String(row.enteredAt || "").slice(0, 10)) + "</small>" +
+        "<small>" + esc(decided) + "</small></div></article>";
+  }
+
   function changeCard(row) {
     var unit = row.unit ? " " + row.unit : "";
     var before = row.previous && row.previous.quantity != null ? number(row.previous.quantity) + unit : "Not recorded";
@@ -1035,21 +1172,27 @@
         : !state.legacyRows.length
           ? '<p class="ep-rq-empty">No existing plant requirements match this filter.</p>'
           : '<div class="ep-rq-tablewrap"><table class="ep-rq-table ep-req-legacy-table"><thead><tr>' +
-            ["Ticket", "Plant", "Requirement", "Items", "Priority", "Status", "Raised by", "Raised on"].map(function (h) {
-              return "<th>" + esc(h) + "</th>";
-            }).join("") + "</tr></thead><tbody>" + state.legacyRows.map(function (row) {
+            ["Ticket", "Plant", "Requirement", "Items", "Priority", "Status", "Raised by", "Raised on"]
+              .concat(canPurge() ? ["Remove"] : []).map(function (h) {
+                return "<th>" + esc(h) + "</th>";
+              }).join("") + "</tr></thead><tbody>" + state.legacyRows.map(function (row) {
               return '<tr><td data-label="Ticket"><strong>' + esc(row.ticketNo) + '</strong></td><td data-label="Plant">' +
                 esc(row.siteCode || "—") + '</td><td data-label="Requirement" class="ep-req-legacy-description">' +
                 esc(row.description) + '</td><td data-label="Items" class="ep-rq-num">' + esc(row.demandCount) +
                 '</td><td data-label="Priority">' + esc(row.priority) + '</td><td data-label="Status">' + esc(row.status) +
                 '</td><td data-label="Raised by">' + esc(row.createdByName || "—") + '</td><td data-label="Raised on">' +
-                esc(String(row.createdAt || "").slice(0, 10)) + "</td></tr>";
+                esc(String(row.createdAt || "").slice(0, 10)) + "</td>" +
+                (canPurge() ? '<td data-label="Remove"><button type="button" class="ep-rq-btn ep-rq-btn--danger" ' +
+                  'data-rq-act="legacy-remove" data-rq-id="' + esc(row.id) + '" data-rq-ticket="' + esc(row.ticketNo) +
+                  '" aria-label="Remove ' + esc(row.ticketNo) + ' from the portal">Remove</button></td>' : "") +
+                "</tr>";
             }).join("") + "</tbody></table></div>";
     var pages = state.legacyTotal ? Math.ceil(state.legacyTotal / state.legacyLimit) : 0;
     var page = pages ? Math.floor(state.legacyOffset / state.legacyLimit) + 1 : 0;
     return '<section class="ep-rq-card ep-req-legacy" aria-labelledby="req-legacy-title">' +
       '<header class="ep-rq-card__head"><div><h2 id="req-legacy-title">Existing Plant Requirements</h2>' +
-      "<p>Requirement tickets raised before the catalogue, shown as they were recorded.</p></div>" +
+      "<p>Requirement tickets raised before the catalogue, shown as they were recorded." +
+      (canPurge() ? " Removing one takes it off the portal for good." : "") + "</p></div>" +
       '<label class="ep-rq-field"><span>Status</span><select data-legacy-filter="status"><option value="">All statuses</option>' +
       ["Open", "Completed"].map(function (s) { return option(s, s, state.legacyStatus); }).join("") + "</select></label></header>" +
       content +
@@ -1379,7 +1522,8 @@
   /** Spare Parts > All Plants: the numbers, their summary panels, and changes awaiting approval. */
   function catalogueBody() {
     return '<section class="ep-rq' + (singleMode() ? " ep-rq--single" : "") + '">' + notice() + kpis() +
-      (singleMode() ? singleCatalogueView() : matrixView()) + changeSection() + equipmentDrawer() + "</section>";
+      (singleMode() ? singleCatalogueView() : matrixView()) + changeSection() + historySection() +
+      equipmentDrawer() + "</section>";
   }
 
   /** Each mounted page redraws itself, keeping the caret and the matrix's scroll where they were. */
@@ -1425,11 +1569,19 @@
     e.error = "";
     render();
     api.request("/api/requirements/plants/" + encodeURIComponent(e.plantId) + "/items/" + encodeURIComponent(e.itemId) + "/changes", {
+      // A first entry has no Reason field: there is no change to give a reason for.
       method: "POST", body: { quantity: text, make: String(form.elements.make.value || "").trim() || null,
-                              note: String(form.elements.note.value || "").trim() || null }
-    }).then(function () {
+                              note: form.elements.note ? String(form.elements.note.value || "").trim() || null : null }
+    }).then(function (result) {
       state.edit = null;
-      state.notice = "Change sent for approval: " + item.specification + ". The number changes once an O&M Head or Assignee approves it.";
+      // A first entry needs nobody's approval, so the server saves it and answers with the plant's
+      // own numbers instead of a waiting change. Which it was is the server's call, not this file's.
+      if (result && result.saved) {
+        state.detail[e.plantId] = { loading: false, error: "", data: result };
+        state.notice = "Saved the number of items for " + item.specification + ".";
+      } else {
+        state.notice = "Change sent for approval: " + item.specification + ". The number changes once an O&M Head or Assignee approves it.";
+      }
       state.noticeTone = "ok";
       refreshAfterChange(e.plantId);
       render();
@@ -1458,6 +1610,33 @@
       state.notice = message(error, "The change could not be reviewed.");
       state.noticeTone = "error";
       if (error && error.status === 409) refreshAfterChange(plantId);
+      render();
+    });
+  }
+
+  /**
+   * Take an existing requirement ticket off the portal (migration 078). The O&M Head alone has the
+   * permission, and the route checks it again; this asks first because it cannot be undone here.
+   */
+  function removeLegacyTicket(id, ticketNo) {
+    if (!id) return;
+    if (!global.confirm("Remove " + (ticketNo || "this ticket") +
+      " from the portal?\n\nIt leaves every list and count and cannot be brought back from here.")) return;
+    api.request("/api/requirements/" + encodeURIComponent(id), { method: "DELETE" }).then(function () {
+      state.notice = "Removed " + (ticketNo || "the ticket") + " from the portal.";
+      state.noticeTone = "ok";
+      // The page it was on may now be past the end of a shorter list.
+      if (state.legacyOffset && state.legacyRows.length === 1) {
+        state.legacyOffset = Math.max(0, state.legacyOffset - state.legacyLimit);
+      }
+      loadLegacy();
+      loadOverview();
+      refreshSidebar();
+    }).catch(function (error) {
+      state.notice = message(error, "The ticket could not be removed.");
+      state.noticeTone = "error";
+      // Gone already, or never visible to this reader: either way the list on screen is stale.
+      if (error && error.status === 404) loadLegacy();
       render();
     });
   }
@@ -1666,6 +1845,15 @@
         loadChanges(false);
       } else if (act === "change-more") {
         loadChanges(true);
+      } else if (act === "legacy-remove") {
+        removeLegacyTicket(button.getAttribute("data-rq-id"), button.getAttribute("data-rq-ticket"));
+      } else if (act === "history-more") {
+        loadHistory(true);
+      } else if (act === "history-clear") {
+        state.history.plantId = "";
+        state.history.decidedBy = "";
+        state.history.status = "";
+        loadHistory(false);
       } else if (act === "change-review") {
         reviewChange(button.getAttribute("data-rq-id"), button.getAttribute("data-rq-review"), plantId);
       } else if (act === "change-withdraw") {
@@ -1718,6 +1906,7 @@
         else if (what === "plants") loadPlants();
         else if (what === "requests") loadRequests(false);
         else if (what === "changes") loadChanges(false);
+        else if (what === "history") loadHistory(false);
         else if (what.indexOf("detail:") === 0) loadDetail(what.slice(7), true);
       }
     });
@@ -1740,6 +1929,12 @@
         state.legacyStatus = target.value;
         state.legacyOffset = 0;
         loadLegacy();
+        return;
+      }
+      var hist = target.getAttribute("data-rq-hist");
+      if (hist) {
+        state.history[hist] = target.value;
+        loadHistory(false);
         return;
       }
       var line = target.getAttribute("data-rq-line");

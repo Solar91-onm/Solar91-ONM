@@ -385,7 +385,8 @@ def sidebar_counts(db: DB, user: CurrentUser):
     requirements_open = 0
     if not empty_scope:
         legacy_req_stmt = select(func.count()).select_from(RequirementTicket).where(
-            RequirementTicket.status == "Open")
+            # A ticket an O&M Head has removed (migration 078) is in no badge either.
+            RequirementTicket.status == "Open", RequirementTicket.deleted_at.is_(None))
         if scope is not None:
             legacy_req_stmt = legacy_req_stmt.where(RequirementTicket.plant_id.in_(scope))
         requirements_open = int(db.scalar(legacy_req_stmt) or 0)

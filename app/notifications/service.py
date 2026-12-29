@@ -172,19 +172,26 @@ _CATEGORY = {
     "task": {"task_assigned", "task_reassigned", "task_completed", "task_reported", "task_anomaly",
              "ptw_pending"},
     "access": {"role_changed", "equipment_responsibility_assigned", "equipment_responsibility_removed"},
+    # Spare Parts > All Plants: a change to a plant's number of items (migrations 075, 077).
+    "requirements": {"requirement_quantity_change_proposed", "requirement_quantity_change_approved",
+                     "requirement_quantity_change_rejected"},
 }
 _PRIORITY = {
     "critical": {"critical_issue", "washing_monthly_target_missed"},
     "high": {"pm_overdue", "pm_returned", "pm_unapproved", "issue_closure_requested",
              "issue_deletion_requested", "washing_overdue",
              "washing_cycle_compliance_low", "task_anomaly", "ptw_pending", "issue_reopened",
-             "pm_permission_requested", "issue_unassigned"},
+             "pm_permission_requested", "issue_unassigned",
+             # Somebody's number is waiting on a decision before it counts.
+             "requirement_quantity_change_proposed"},
     "normal": set(),
 }
 # Which of the five portal tones a category/priority pair reads as.
 _TONE = {"pm_approved": "green", "ticket_completed": "green", "task_completed": "green",
          "washing_cycle_completed": "green", "pm_permission_granted": "green",
-         "pm_permission_requested": "purple", "pm_permission_denied": "red"}
+         "pm_permission_requested": "purple", "pm_permission_denied": "red",
+         "requirement_quantity_change_approved": "green",
+         "requirement_quantity_change_rejected": "red"}
 
 
 def notification_category(event_type: str | None) -> str:
