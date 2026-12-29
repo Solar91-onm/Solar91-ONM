@@ -61,6 +61,28 @@
     typedName: "", typedEmail: ""
   };
 
+  // "Hand over responsibilities": one Assignee's standing work moved to another in one step.
+  // `report` is the preview just taken from the server; ANY change to who or what clears it,
+  // so a stale screen can never authorise a handover the operator was not shown. Mirrors the
+  // photo panel's rule, for the same reason.
+  var HANDOVER_SCOPES = [
+    ["site_issues", "Site issue responsibility", "Plant and equipment routing rules they own"],
+    ["equipment", "Equipment responsibility", "Equipment categories they are primary or backup for"],
+    ["pm", "Preventive Maintenance plants", "Plants they answer for on PM"],
+    ["health", "Health plants", "Plants they answer for on Health"],
+    ["washing", "Module cleaning plants", "Plants whose cleaning they own"],
+    ["open_work", "Open issues and tasks", "Work already assigned to them and not finished"]
+  ];
+  var handover = {
+    open: false, fromId: "", toId: "",
+    scopes: {},               // key -> ticked; every one starts on
+    loading: false,           // a preview is being taken
+    busy: false,              // the handover itself is running
+    error: "",
+    report: null              // the preview this screen is showing, or null
+  };
+  HANDOVER_SCOPES.forEach(function (row) { handover.scopes[row[0]] = true; });
+
   // Who may measure and clear photo storage. Mirrors PHOTO_STORAGE_ROLES in app/photos/router.py;
   // the API enforces it, this only decides whether to draw the controls.
   var PHOTO_STORAGE_ROLES = ["O&M Head", "Administration", "Assignee"];
@@ -848,6 +870,187 @@
     '</div>';
   }
 
+  function assigneeAccounts() {
+    return users.filter(function (person) { return person.role === "Assignee"; });
+  }
+
+  function handoverPerson(id) {
+    return users.find(function (person) { return person.id === id; });
+  }
+
+  function handoverScopeList() {
+    return HANDOVER_SCOPES.filter(function (row) { return handover.scopes[row[0]]; })
+      .map(function (row) { return row[0]; });
+  }
+
+  function handoverReady() {
+    return !!(handover.fromId && handover.toId && handover.fromId !== handover.toId &&
+      handoverScopeList().length);
+  }
+
+  /** Any change to who or what invalidates the preview on screen. */
+  function handoverChanged() {
+    handover.report = null;
+    handover.error = "";
+  }
+
+  function closeHandover() {
+    handover.open = false;
+    handover.fromId = "";
+    handover.toId = "";
+    handover.loading = false;
+    handover.busy = false;
+    handover.error = "";
+    handover.report = null;
+    HANDOVER_SCOPES.forEach(function (row) { handover.scopes[row[0]] = true; });
+  }
+
+  function runHandover(apply) {
+    if (!handoverReady() || handover.loading || handover.busy) return;
+    if (apply && (!handover.report || !handover.report.total_moves)) return;
+    if (apply) handover.busy = true; else handover.loading = true;
+    handover.error = "";
+    render();
+    api().request("/api/responsibility-handover/" + (apply ? "apply" : "preview"), {
+      method: "POST",
+      body: {from_user_id: handover.fromId, to_user_id: handover.toId, scopes: handoverScopeList()}
+    }).then(function (result) {
+      handover.loading = false;
+      handover.busy = false;
+      if (!apply) {
+        handover.report = result;
+        render();
+        return;
+      }
+      statusMessage = result.total_moves
+        ? result.total_moves + " responsibilit" + (result.total_moves === 1 ? "y" : "ies") +
+          " moved from " + (result.from.name || "them") + " to " + (result.to.name || "them") +
+          (result.total_skipped ? ", " + result.total_skipped + " left as they were." : ".")
+        : "There was nothing to hand over.";
+      closeHandover();
+      return loadUsers();
+    }).catch(function (error) {
+      handover.loading = false;
+      handover.busy = false;
+      handover.error = error.message || "The handover could not be " + (apply ? "completed" : "checked") + ".";
+      render();
+    });
+  }
+
+  function handoverPicker(side, chosen, people, label, help) {
+    return '<label class="ep-settings__handover-pick">' + escape(label) +
+      '<select data-handover-pick="' + side + '">' +
+        '<option value="">Choose a person</option>' +
+        people.map(function (person) {
+          return '<option value="' + escape(person.id) + '"' +
+            (person.id === chosen ? " selected" : "") + '>' +
+            escape((person.name || person.email || "Unnamed") +
+              (person.active ? "" : " · login disabled")) + '</option>';
+        }).join("") +
+      '</select><span>' + escape(help) + '</span></label>';
+  }
+
+  function handoverGroup(group) {
+    var detail = group.items.map(function (item) {
+      return '<li>' + escape(item.what) +
+        (item.detail ? ' <span>' + escape(item.detail) + '</span>' : "") + '</li>';
+    }).join("") + (group.more
+      ? '<li class="ep-settings__handover-more">and ' + group.more + ' more</li>' : "");
+    var skipped = group.skips.map(function (item) {
+      return '<li>' + escape(item.what) + ' <span>' + escape(item.reason) + '</span></li>';
+    }).join("");
+    return '<section class="ep-settings__handover-group">' +
+      '<h4>' + escape(group.label) +
+        '<span class="ep-settings__handover-count">' + group.moves + ' moving' +
+        (group.skipped ? ' · ' + group.skipped + ' left alone' : "") + '</span></h4>' +
+      (detail ? '<ul class="ep-settings__handover-items">' + detail + '</ul>' : "") +
+      (skipped ? '<ul class="ep-settings__handover-skips">' + skipped + '</ul>' : "") +
+      (!detail && !skipped ? '<p class="ep-settings__handover-note">Nothing of this kind.</p>' : "") +
+    '</section>';
+  }
+
+  function handoverPreview() {
+    if (handover.loading) {
+      return '<p class="ep-settings__handover-note" role="status">Checking what would move…</p>';
+    }
+    if (!handover.report) {
+      return '<p class="ep-settings__handover-note">Choose both people and what to move, then ' +
+        'check. Nothing changes until the result below is confirmed.</p>';
+    }
+    var report = handover.report;
+    return '<div class="ep-settings__handover-result">' +
+      '<p class="ep-settings__handover-headline"' + (report.total_moves ? "" : ' role="status"') + '>' +
+        (report.total_moves
+          ? '<strong>' + report.total_moves + '</strong> would move to ' +
+            escape(report.to.name || "them") +
+            (report.total_skipped ? ', <strong>' + report.total_skipped +
+              '</strong> would be left exactly as they are.' : '.')
+          : 'Nothing to hand over: ' + escape(report.from.name || "they") +
+            ' holds none of the selected responsibilities.') +
+      '</p>' +
+      report.groups.map(handoverGroup).join("") +
+    '</div>';
+  }
+
+  function renderHandoverDialog() {
+    if (!handover.open) return "";
+    var people = assigneeAccounts();
+    var leaving = people.filter(function (p) { return p.id !== handover.toId; });
+    // Only somebody who can still sign in can be given the work.
+    var taking = people.filter(function (p) { return p.active && p.id !== handover.fromId; });
+    var ready = handoverReady();
+    var canApply = !!(handover.report && handover.report.total_moves && !handover.busy);
+    return '<div class="ep-settings__modal ep-settings__modal--handover" data-handover-dialog>' +
+      '<button class="ep-settings__backdrop" type="button" data-settings-action="handover-close" ' +
+        'aria-label="Close dialog"></button>' +
+      '<section class="ep-settings__dialog ep-settings__dialog--handover" role="dialog" ' +
+        'aria-modal="true" aria-labelledby="settings-handover-title">' +
+        '<header><div><p>Login access</p>' +
+          '<h2 id="settings-handover-title">Hand over responsibilities</h2></div>' +
+          '<button type="button" class="ep-settings__icon-close" data-settings-action="handover-close" ' +
+            'aria-label="Close">×</button></header>' +
+        '<div class="ep-settings__handover-body">' +
+          '<p class="ep-settings__handover-note">Move everything one Assignee answers for to ' +
+            'another in one step. Finished work keeps the name of whoever did it, and neither ' +
+            'login is changed.</p>' +
+          (people.length < 2
+            ? '<p class="ep-settings__removal-blocked" role="alert">This needs at least two ' +
+              'Assignees. Change someone\u2019s role first.</p>'
+            : '<div class="ep-settings__handover-people">' +
+                handoverPicker("from", handover.fromId, leaving, "Currently held by",
+                  "The person leaving, or handing work on.") +
+                handoverPicker("to", handover.toId, taking, "Hand over to",
+                  "Must be an Assignee who can still sign in.") +
+              '</div>' +
+              '<fieldset class="ep-settings__handover-scopes">' +
+                '<legend>What to move</legend>' +
+                HANDOVER_SCOPES.map(function (row) {
+                  return '<label><input type="checkbox" data-handover-scope="' + escape(row[0]) + '"' +
+                    (handover.scopes[row[0]] ? " checked" : "") + ' /><span><strong>' +
+                    escape(row[1]) + '</strong>' + escape(row[2]) + '</span></label>';
+                }).join("") +
+              '</fieldset>' +
+              handoverPreview()) +
+          (handover.error
+            ? '<p class="ep-settings__removal-blocked" role="alert">' + escape(handover.error) + '</p>'
+            : "") +
+        '</div>' +
+        '<footer>' +
+          '<button type="button" class="ep-settings__button" data-settings-action="handover-close">Cancel</button>' +
+          '<button type="button" class="ep-settings__button" data-settings-action="handover-check"' +
+            (ready && !handover.loading && !handover.busy ? "" : " disabled") + '>' +
+            (handover.loading ? "Checking…" : "Check what would move") + '</button>' +
+          '<button type="button" class="ep-settings__button ep-settings__button--primary" ' +
+            'data-settings-action="handover-apply"' + (canApply ? "" : " disabled") + '>' +
+            (handover.busy ? "Handing over…"
+              : handover.report && handover.report.total_moves
+                ? "Hand over " + handover.report.total_moves
+                : "Hand over") + '</button>' +
+        '</footer>' +
+      '</section>' +
+    '</div>';
+  }
+
   function formatBytes(value) {
     var bytes = Math.max(0, Number(value) || 0);
     if (bytes >= 1000000000) return (bytes / 1000000000).toFixed(2) + " GB";
@@ -1114,7 +1317,12 @@
       ? '<section class="ep-settings__panel ep-settings__team" aria-labelledby="settings-team-title">' +
         '<div class="ep-settings__panel-intro ep-settings__team-intro"><div class="ep-settings__team-title"><div class="ep-settings__team-copy"><h2 id="settings-team-title">Team &amp; access</h2>' +
           '</div>' +
-          '<button type="button" class="ep-settings__button ep-settings__button--primary ep-settings__routing-launch" data-settings-action="open-issue-routing" aria-haspopup="dialog">Site Issue Responsibility</button></div></div>' +
+          '<div class="ep-settings__team-launchers">' +
+            '<button type="button" class="ep-settings__button ep-settings__button--primary ep-settings__routing-launch" data-settings-action="open-issue-routing" aria-haspopup="dialog">Site Issue Responsibility</button>' +
+            // Below it, because it is the same subject read the other way round: that button
+            // sets who answers for what, this one moves all of it to somebody else at once.
+            '<button type="button" class="ep-settings__button ep-settings__routing-launch" data-settings-action="open-handover" aria-haspopup="dialog">Hand over responsibilities</button>' +
+          '</div></div></div>' +
         renderRoleChips() +
         '<div class="ep-settings__toolbar">' +
           '<label class="ep-settings__sr-only" for="settings-search">Search name, email or plant</label>' +
@@ -1158,6 +1366,7 @@
       renderStorageCard(canManage) +
       // Part of the page, not appended afterwards, so typing into stage 3 can re-render freely.
       renderRemovalDialog() +
+      renderHandoverDialog() +
     "</div>";
     // Keep the native routing dialog mounted during async refreshes and form edits.
     var routingDialog = activeHost.querySelector("[data-issue-routing-dialog]");
@@ -2355,6 +2564,21 @@
     if (wiredHost === host) return;
     wiredHost = host;
     host.addEventListener("change", function (event) {
+      var side = event.target.getAttribute("data-handover-pick");
+      if (side) {
+        if (side === "from") handover.fromId = event.target.value;
+        else handover.toId = event.target.value;
+        handoverChanged();
+        render();
+        return;
+      }
+      var scope = event.target.getAttribute("data-handover-scope");
+      if (scope) {
+        handover.scopes[scope] = !!event.target.checked;
+        handoverChanged();
+        render();
+        return;
+      }
       if (event.target.getAttribute("data-removal-field") !== "ack") return;
       removal.acknowledged = !!event.target.checked;
       render();
@@ -2767,6 +2991,18 @@
         openModal("access", person);
       } else if (action === "edit-profile" && person) {
         openModal("profile", person);
+      } else if (action === "open-handover") {
+        closeHandover();
+        handover.open = true;
+        statusMessage = "";
+        render();
+      } else if (action === "handover-close") {
+        closeHandover();
+        render();
+      } else if (action === "handover-check") {
+        runHandover(false);
+      } else if (action === "handover-apply") {
+        runHandover(true);
       } else if (action === "remove-person" && canRemovePeople()) {
         openRemovalPicker();
       } else if (action === "removal-pick" && person && !person.is_self && canRemovePeople()) {

@@ -678,6 +678,12 @@
 .ep-issues__type--critical i { background: radial-gradient(circle at 34% 30%, #ff9a9e 0%, #f45a60 42%, #ec1c24 82%); background-color: #ec1c24; }   /* red */
 .ep-issues__type--medium i   { background: radial-gradient(circle at 34% 30%, #fffbe0 0%, #fff09a 42%, #ffe566 82%); background-color: #ffe566; }   /* light yellow */
 .ep-issues__type--low i      { background: radial-gradient(circle at 34% 30%, #fbfcfc 0%, #e6e8ea 42%, #d3d6d9 82%); background-color: #d3d6d9; }   /* light grey */
+/* On a handset the word goes back to 11px: the portal holds a legible-type floor there (see
+   tests/mobile_portal.py), and 8.8px is below what can be read at arm's length in daylight.
+   The lamp keeps its smaller size at every width. */
+@media (max-width: 760px) {
+  .ep-issues__type { font-size: 11px; }
+}
 
 .ep-issues__table-wrap {
   width: 100%;

@@ -261,6 +261,8 @@ def test_type_lamps_are_soft_red_light_yellow_and_light_grey_gradients_with_blac
     assert "border: 2px solid #2b2b2b;" in block and "border-radius: 50%;" in block
     assert "width: 16px;" in block and "height: 16px;" in block
     assert "font-size: 8.8px;" in block
+    # ...but never below the portal's legible-type floor on a phone.
+    assert "@media (max-width: 760px) {\n  .ep-issues__type { font-size: 11px; }" in ISSUES_CSS
     # Each lamp is a soft radial gradient that settles on the level's colour, which is also
     # its fallback fill.
     for level, colour in (("critical", "#ec1c24"), ("medium", "#ffe566"), ("low", "#d3d6d9")):

@@ -171,7 +171,9 @@ _CATEGORY = {
                 "washing_daily_report", "washing_monthly_target_missed", "washing_report_reviewed"},
     "task": {"task_assigned", "task_reassigned", "task_completed", "task_reported", "task_anomaly",
              "ptw_pending"},
-    "access": {"role_changed", "equipment_responsibility_assigned", "equipment_responsibility_removed"},
+    "access": {"role_changed", "equipment_responsibility_assigned", "equipment_responsibility_removed",
+               # One Assignee's standing responsibilities moved to another in one step.
+               "responsibility_handover"},
     # Spare Parts > All Plants: a change to a plant's number of items (migrations 075, 077).
     "requirements": {"requirement_quantity_change_proposed", "requirement_quantity_change_approved",
                      "requirement_quantity_change_rejected"},
@@ -182,6 +184,8 @@ _PRIORITY = {
              "issue_deletion_requested", "washing_overdue",
              "washing_cycle_compliance_low", "task_anomaly", "ptw_pending", "issue_reopened",
              "pm_permission_requested", "issue_unassigned",
+             # Taking on someone else's whole workload is not a routine update.
+             "responsibility_handover",
              # Somebody's number is waiting on a decision before it counts.
              "requirement_quantity_change_proposed"},
     "normal": set(),

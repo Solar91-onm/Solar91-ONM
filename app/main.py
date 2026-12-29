@@ -36,6 +36,7 @@ from app.imports.router import router as imports_router
 from app.issues.router import router as issues_router
 from app.notifications.router import router as notifications_router
 from app.equipment.router import router as equipment_router
+from app.users.handover import router as responsibility_handover_router
 from app.operations.router import router as operations_router
 from app.plants.router import router as plants_router
 from app.photos.router import router as photos_router
@@ -496,6 +497,7 @@ app.include_router(portal_router)
 app.include_router(categories_router)
 app.include_router(users_router)
 app.include_router(users_invites_router)
+app.include_router(responsibility_handover_router)
 app.include_router(movable_assets_router)
 app.include_router(bom_router)
 app.include_router(requirements_router)

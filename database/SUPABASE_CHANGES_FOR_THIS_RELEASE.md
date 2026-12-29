@@ -764,3 +764,73 @@ person again, which creates a new and separate account.
 
 - No change to auth, existing RLS, Storage or `render.yaml`.
 - No new runtime dependency, no Redis and no queue.
+
+---
+
+# Handing one Assignee's responsibilities to another (no migration)
+
+## 1. What changes
+
+Login access gains **Hand over responsibilities**, below **Site Issue Responsibility**. It moves
+everything one Assignee answers for to another in a single step — the job that otherwise means
+five screens and dozens of edits, where the one that gets missed is the one that quietly stops
+notifying anybody.
+
+Six things can change hands, each with its own tick, all on by default:
+
+| Tick | Where it lives |
+| --- | --- |
+| Site issue responsibility | `app_settings` → `site_issue_routing_v1` (primary/backup per plant × equipment) |
+| Equipment responsibility | `equipment_responsibilities` |
+| Preventive Maintenance plants | `plant_responsibilities` where `area = 'pm'` |
+| Health plants | `plant_responsibilities` where `area = 'health'` |
+| Module cleaning plants | `washing_config.assigned_user_id` |
+| Open issues and tasks | `issues.assigned_to`, `om_tasks.assignee_user_id` |
+
+Two endpoints, both O&M Head only (`users.manage`):
+
+- `POST /api/responsibility-handover/preview` — reads the current state and returns what would
+  move, grouped by kind, with everything it would refuse to touch and why. Writes nothing.
+- `POST /api/responsibility-handover/apply` — recomputes that plan against the database as it is
+  at that moment and carries it out in one transaction, under the same advisory lock ticket
+  creation takes, so a ticket raised mid-handover cannot be routed by half-moved rules.
+
+The plan is deliberately recomputed rather than carried over from the preview: a token would let
+a stale screen authorise a move the operator never saw.
+
+## 2. What it will not do
+
+- **Rewrite history.** `Closed`, `Resolved` and `Pending Closure` issues, and `Completed` or
+  `Cancelled` tasks, keep the name of whoever did the work. Only live work moves.
+- **Collapse two people into one.** Where the incoming person already holds the item — already
+  the primary on a rule the leaver backs up, already the backup for an equipment category being
+  handed over — that item is left exactly as it is and reported as skipped with the reason.
+  Nobody ends up as their own backup, and the `equipment_responsibilities` unique index is never
+  challenged.
+- **Change anybody's access.** Both people must be Assignees, the one taking over must have an
+  active login, and neither login is touched. Disabling or removing the leaver stays a separate
+  decision on their row.
+
+## 3. What to run
+
+**Nothing.** No new table, column, index or permission. Deploy as usual.
+
+To see what has been handed over since:
+
+```sql
+select created_at, actor_name,
+       before_state->>'holder' as from_person,
+       after_state->>'holder'  as to_person,
+       after_state->'moved'    as moved,
+       metadata->>'skipped'    as skipped
+from audit_logs
+where action = 'Handed over responsibilities'
+order by created_at desc;
+```
+
+## 4. Nothing else changes
+
+- One new notification event, `responsibility_handover`, under the existing **access** category;
+  it is sent to the person taking the work on and can never undo a completed handover.
+- No change to auth, existing RLS, Storage or `render.yaml`.
+- No new runtime dependency, no Redis and no queue.
