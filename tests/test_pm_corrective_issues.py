@@ -376,6 +376,10 @@ def test_frontend_offers_no_abnormality_and_a_one_go_raise():
     assert 'sourceTask: issue.source_task' in js
     assert js.count('pmSourceBadge(issue)') >= 3
     assert 'Preventive Maintenance' in js
-    assert "['OK','Not OK','N/A']" in pm and "'Abnormality','N/A'" not in pm
+    # N/A is no longer offered when recording a PM: the two answers are OK and Not OK. It is
+    # still rendered for a record that already carries it, so reopening an older checklist does
+    # not quietly force a different answer out of the operator.
+    assert "['OK','Not OK'].concat(prev.result==='N/A'?['N/A']:[])" in pm
+    assert "'Abnormality','N/A'" not in pm
     assert "Not OK results are sent to the plant's PM Assignee" in pm
     assert "/raise-issues'" in pm and 'data-pmx-raise-form' in pm

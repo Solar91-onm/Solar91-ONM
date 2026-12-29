@@ -46,8 +46,10 @@
   // takes the name and email back by hand. The API checks all three again; this is the part the
   // operator can see.
   var removal = {
+    open: false,          // the dialog is up; stage 0 with no person is the picker
+    search: "",           // the picker's search box
     person: null,         // the account being removed, as listed
-    stage: 0,             // 0 = closed, 1 = check, 2 = consequence, 3 = confirm
+    stage: 0,             // 0 = choose the person, 1 = check, 2 = consequence, 3 = confirm
     loading: false,       // the removal-check request for stage 1
     busy: false,          // the delete itself
     error: "",
@@ -576,12 +578,6 @@
       actions += '<button type="button" class="ep-settings__remove" data-settings-action="toggle-active" ' +
         'data-user-id="' + escape(person.id) + '">' + (person.active ? "Disable login" : "Enable login") + "</button>";
     }
-    // Deleting the account is a different thing from disabling it, so it reads differently and
-    // sits last. Only for whoever holds users.purge, and never on their own account.
-    if (!person.is_self && canRemovePeople()) {
-      actions += '<button type="button" class="ep-settings__danger" data-settings-action="remove-person" ' +
-        'data-user-id="' + escape(person.id) + '">Remove person</button>';
-    }
     return '<article class="ep-settings__person ep-settings__person--' + role + '">' +
       '<div class="ep-settings__person-cell">' +
         '<span class="ep-settings__avatar" aria-hidden="true">' + escape(initials) + '</span>' +
@@ -615,6 +611,8 @@
   }
 
   function closeRemoval() {
+    removal.open = false;
+    removal.search = "";
     removal.person = null;
     removal.stage = 0;
     removal.loading = false;
@@ -629,9 +627,32 @@
     removal.typedEmail = "";
   }
 
-  /** Stage 1: open on this account and ask the server what removing it would mean. */
-  function openRemoval(person) {
+  /** Open the dialog on its first step: which account is this about? */
+  function openRemovalPicker() {
     closeRemoval();
+    removal.open = true;
+    statusMessage = "";
+    render();
+    var box = activeHost && activeHost.querySelector("[data-removal-search]");
+    if (box) box.focus();
+  }
+
+  /** Who the picker offers: everyone but yourself, narrowed by the search box. */
+  function removalCandidates() {
+    var term = removal.search.trim().toLowerCase();
+    return users.filter(function (person) {
+      if (person.is_self) return false;
+      if (!term) return true;
+      return [person.name, person.email, person.role].join(" ").toLowerCase().indexOf(term) !== -1;
+    });
+  }
+
+  /** Stage 1: settle on this account and ask the server what removing it would mean. */
+  function openRemoval(person) {
+    var searchWas = removal.search;
+    closeRemoval();
+    removal.open = true;
+    removal.search = searchWas;
     removal.person = person;
     removal.stage = 1;
     removal.loading = true;
@@ -694,6 +715,28 @@
       }).join("") + '</ul>';
   }
 
+  function removalPicker() {
+    var list = removalCandidates();
+    return '<p class="ep-settings__removal-note">Choose the account to remove. This is for a login ' +
+        'created by mistake \u2014 to take someone\u2019s access away and keep their records, close ' +
+        'this and use <em>Disable login</em> on their row instead.</p>' +
+      '<label class="ep-settings__sr-only" for="settings-removal-search">Search the accounts</label>' +
+      '<input id="settings-removal-search" type="search" placeholder="Search name, email or role" ' +
+        'autocomplete="off" value="' + escape(removal.search) + '" data-removal-search />' +
+      '<p class="ep-settings__removal-note" role="status">' +
+        resultCount(list.length, users.length) + '</p>' +
+      (list.length
+        ? '<div class="ep-settings__removal-picks">' + list.map(function (person) {
+            return '<button type="button" class="ep-settings__removal-pick" ' +
+              'data-settings-action="removal-pick" data-user-id="' + escape(person.id) + '">' +
+              '<strong>' + escape(person.name || "Unnamed user") + '</strong>' +
+              '<span>' + escape(person.email || "No email address") + ' · ' +
+                escape(person.role || "") + ' · ' + (person.active ? "Enabled" : "Disabled") +
+              '</span></button>';
+          }).join("") + '</div>'
+        : '<p class="ep-settings__removal-note">No account matches that search.</p>');
+  }
+
   function removalStageOne() {
     var person = removal.person;
     var register = removal.registerPlants.map(function (row) { return row.site_code; });
@@ -754,12 +797,16 @@
   }
 
   function renderRemovalDialog() {
-    if (!removal.stage || !removal.person) return "";
-    var person = removal.person;
-    var stage = removal.stage;
-    var body = stage === 1 ? removalStageOne() : stage === 2 ? removalStageTwo() : removalStageThree();
+    if (!removal.open) return "";
+    var stage = removal.person ? removal.stage : 0;
+    var body = stage === 0 ? removalPicker()
+      : stage === 1 ? removalStageOne()
+      : stage === 2 ? removalStageTwo() : removalStageThree();
     var next = "";
-    if (stage === 1) {
+    if (stage === 0) {
+      // Nothing to move on to: picking someone is what moves on.
+      next = "";
+    } else if (stage === 1) {
       next = '<button type="button" class="ep-settings__button ep-settings__button--primary" ' +
         'data-settings-action="removal-next"' +
         (removal.loading || !removal.canRemove ? " disabled" : "") + '>Yes, this is the account</button>';
@@ -778,9 +825,11 @@
         'aria-label="Close dialog"></button>' +
       '<section class="ep-settings__dialog ep-settings__dialog--removal" role="dialog" aria-modal="true" ' +
         'aria-labelledby="settings-removal-title">' +
-        '<header><div><p>Remove person · Step ' + stage + ' of 3</p>' +
+        '<header><div><p>Remove person' +
+          (stage ? ' · Step ' + stage + ' of 3' : ' · Choose the person') + '</p>' +
           '<h2 id="settings-removal-title">' +
-          (stage === 1 ? "Check the account" : stage === 2 ? "What this does" : "Confirm the removal") +
+          (stage === 0 ? "Which account?" : stage === 1 ? "Check the account"
+            : stage === 2 ? "What this does" : "Confirm the removal") +
           '</h2></div>' +
           '<button type="button" class="ep-settings__icon-close" data-settings-action="removal-close" ' +
             'aria-label="Close">×</button></header>' +
@@ -789,7 +838,7 @@
             escape(removal.error) + '</p>' : "") +
         '</div>' +
         '<footer>' +
-          (stage > 1
+          (stage >= 1
             ? '<button type="button" class="ep-settings__button" data-settings-action="removal-back">Back</button>'
             : "") +
           '<button type="button" class="ep-settings__button" data-settings-action="removal-close">Cancel</button>' +
@@ -1075,6 +1124,11 @@
             renderRoleOptions(filters.role === "all" ? "" : filters.role) + '</select>' +
           '<button type="button" class="ep-settings__button" data-settings-action="refresh">Refresh</button>' +
           '<button type="button" class="ep-settings__button ep-settings__button--primary" data-settings-action="invite">+ Invite person</button>' +
+          // Deleting an account is rare and nothing can undo it, so it is one button next to
+          // Invite rather than a red button on all 88 rows. The person is chosen inside it.
+          (canRemovePeople()
+            ? '<button type="button" class="ep-settings__danger" data-settings-action="remove-person">Remove person</button>'
+            : "") +
         '</div>' +
         '<p class="ep-settings__result-count" role="status">' + resultCount(list.length, users.length) + '</p>' +
         (statusMessage ? '<p class="ep-settings__message" role="status">' + escape(statusMessage) + '</p>' : "") +
@@ -2308,6 +2362,17 @@
     host.addEventListener("input", function (event) {
       // Retyping the name and email that unlock "Remove permanently": the same live re-render
       // as the photo count below, so the button and the help line answer each keystroke.
+      if (event.target.hasAttribute("data-removal-search")) {
+        var searchAt = event.target.selectionStart;
+        removal.search = event.target.value;
+        render();
+        var searchBox = host.querySelector("[data-removal-search]");
+        if (searchBox) {
+          searchBox.focus();
+          try { searchBox.setSelectionRange(searchAt, searchAt); } catch (_) {}
+        }
+        return;
+      }
       var removalField = event.target.getAttribute("data-removal-field");
       if (removalField === "name" || removalField === "email") {
         var at = event.target.selectionStart;
@@ -2702,7 +2767,9 @@
         openModal("access", person);
       } else if (action === "edit-profile" && person) {
         openModal("profile", person);
-      } else if (action === "remove-person" && person && !person.is_self && canRemovePeople()) {
+      } else if (action === "remove-person" && canRemovePeople()) {
+        openRemovalPicker();
+      } else if (action === "removal-pick" && person && !person.is_self && canRemovePeople()) {
         openRemoval(person);
       } else if (action === "removal-close") {
         closeRemoval();
@@ -2713,9 +2780,24 @@
         removal.acknowledged = false;
         removal.typedName = "";
         removal.typedEmail = "";
-        removal.stage = Math.max(1, removal.stage - 1);
+        // Back out of step 1 and the choice of person goes with it, returning to the picker
+        // with the search still typed.
+        if (removal.stage <= 1) {
+          removal.person = null;
+          removal.stage = 0;
+          removal.traces = [];
+          removal.registerPlants = [];
+          removal.canRemove = false;
+          removal.blockedReason = "";
+        } else {
+          removal.stage = removal.stage - 1;
+        }
         removal.error = "";
         render();
+        if (!removal.person) {
+          var backBox = host.querySelector("[data-removal-search]");
+          if (backBox) backBox.focus();
+        }
       } else if (action === "removal-next") {
         if (removal.stage === 1 && removal.canRemove && !removal.loading) removal.stage = 2;
         else if (removal.stage === 2 && removal.acknowledged) removal.stage = 3;

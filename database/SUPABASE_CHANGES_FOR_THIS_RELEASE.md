@@ -704,12 +704,14 @@ Requirements section.
 
 ## 1. What changes
 
-Login access gains **Remove person**, which deletes an account outright instead of disabling it.
-It is for a login created by mistake. It is not the answer for someone who has left — that is
-still **Disable login**, which takes their access away and keeps every record they touched
-readable.
+Login access gains **Remove person**, one button beside **+ Invite person**, which deletes an
+account outright instead of disabling it. It is for a login created by mistake. It is not the
+answer for someone who has left — that is still **Disable login** on their row, which takes
+their access away and keeps every record they touched readable.
 
-Three stages stand in front of it, all three re-checked by the API and not only by the page:
+The button opens on a searchable picker of every account but the operator's own; choosing one
+starts the confirmation. Three stages stand in front of the deletion, all three re-checked by
+the API and not only by the page:
 
 1. **Who may ask.** New permission `users.purge`, held by the **O&M Head** alone, and never on
    their own account or the last active O&M Head.

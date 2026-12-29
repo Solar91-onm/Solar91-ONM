@@ -771,3 +771,23 @@ def test_preview_spells_out_refusals_before_the_save_button_is_offered(chromium)
         # can now press it believing this month's activity is about to move.
         assert dialog.locator('[data-ed="save"]').count()==1
     finally:page.close()
+
+def test_the_schedule_editors_day_list_scrolls_so_the_whole_month_stays_in_frame():
+    """A 24-inverter plant used to push the calendar off the bottom of the dialog.
+
+    The day list is one row per inverter, each with a warning note, so it is several times
+    taller than the calendar beside it. It now scrolls inside its own column and the calendar
+    sticks to the top of its own, which is what keeps every date of the month on screen while
+    the operator works down the list.
+    """
+    css = (ROOT / "assets/css/pm-tracking.css").read_text(encoding="utf-8-sig")
+    items = css[css.index(".s91pm-editor-items{"):].split("}")[0]
+    assert "overflow-y:auto" in items and "max-height:52dvh" in items
+    assert ".s91pm-editor-calendar{position:sticky;top:0}" in css
+    assert "align-items:start" in css[css.index(".s91pm-editor-layout{"):].split("}")[0]
+    # Stacked on a phone, a pinned calendar would sit on top of the list it belongs beside.
+    phone = css[css.index("@media(max-width:760px)"):]
+    assert ".s91pm-editor-calendar{position:static}" in phone
+    # The calendar column needs the class the stylesheet hangs all of this on.
+    pm = (ROOT / "assets/js/pm-tracking.js").read_text(encoding="utf-8-sig")
+    assert '<div class="s91pm-editor-calendar"><div class="s91pm-editor-grid">' in pm

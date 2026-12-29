@@ -1,10 +1,11 @@
-"""Removing an account in the browser: the three stages, and the three ways out of them.
+"""Removing an account in the browser: choosing the person, then the three stages.
 
-Deleting a login is the only action on Login access that nothing can undo, so the page makes
-the operator pass three separate gates before the button exists at all -- see the account the
-server found, acknowledge what removal does, then retype the name and email. These tests pin
-that nothing can be skipped, that stepping back un-does what the step ahead collected, and that
-an account with recorded work is stopped at the first stage with the reason on screen.
+Deleting a login is the only action on Login access that nothing can undo, and it is rare, so
+it is ONE button beside "+ Invite person" rather than a red button on every row. It opens on a
+picker -- which account is this about? -- and only then the three gates: see the account the
+server found, acknowledge what removal does, retype the name and email. These tests pin that
+the row buttons are gone, that nothing can be skipped, that stepping back un-does what the step
+ahead collected, and that an account with recorded work is stopped at the first stage.
 """
 from __future__ import annotations
 
@@ -15,7 +16,9 @@ from tests.test_site_issue_responsibility_dialog import chromium  # noqa: F401  
 ROOT = Path(__file__).resolve().parents[1]
 
 DIALOG = "[data-removal-dialog]"
-REMOVE = '[data-settings-action="remove-person"]'
+REMOVE = '.ep-settings__toolbar [data-settings-action="remove-person"]'
+PICK = '[data-settings-action="removal-pick"]'
+SEARCH = "[data-removal-search]"
 NEXT = '[data-settings-action="removal-next"]'
 BACK = '[data-settings-action="removal-back"]'
 CANCEL = '.ep-settings__dialog--removal footer [data-settings-action="removal-close"]'
@@ -93,23 +96,72 @@ def _page(browser, width=1280, can_purge=True):
 
 
 def _row(page, user_id):
-    return page.locator('[data-settings-action="remove-person"][data-user-id="' + user_id + '"]')
+    """Open the dialog from the toolbar and choose this account out of the picker."""
+    page.locator(REMOVE).click()
+    page.locator(DIALOG).wait_for()
+    page.locator(PICK + '[data-user-id="' + user_id + '"]').click()
+    return page.locator(DIALOG)
 
 
-def test_the_remove_button_is_only_there_for_whoever_may_use_it(chromium):
+def test_removal_is_one_toolbar_button_and_never_a_row_button(chromium):
     page = _page(chromium, can_purge=False)
     try:
-        assert page.locator(REMOVE).count() == 0
-        # Disabling a login is a different permission and stays available.
+        assert page.locator('[data-settings-action="remove-person"]').count() == 0
+        # Disabling a login is a different permission and stays on the rows.
         assert page.locator('[data-settings-action="toggle-active"]').count() == 2
     finally:
         page.close()
 
     page = _page(chromium, can_purge=True)
     try:
-        assert page.locator(REMOVE).count() == 2
-        # Never on your own account, whatever you are allowed to do.
-        assert _row(page, "u3").count() == 0
+        # Exactly one, in the toolbar beside "+ Invite person", and none on the rows.
+        assert page.locator('[data-settings-action="remove-person"]').count() == 1
+        assert page.locator(REMOVE).count() == 1
+        toolbar = page.locator(".ep-settings__toolbar").first
+        assert "Remove person" in toolbar.inner_text()
+        assert "Invite person" in toolbar.inner_text()
+        assert page.locator('.ep-settings__table [data-settings-action="remove-person"]').count() == 0
+    finally:
+        page.close()
+
+
+def test_the_picker_offers_everyone_but_yourself_and_searches(chromium):
+    page = _page(chromium)
+    try:
+        page.locator(REMOVE).click()
+        page.locator(DIALOG).wait_for()
+        assert "Choose the person" in page.locator(DIALOG + " header p").inner_text()
+        # Two accounts to choose from, not three: your own is never offered.
+        assert page.locator(PICK).count() == 2
+        assert page.locator(PICK + '[data-user-id="u3"]').count() == 0
+        assert "Showing 2 of 3" in page.locator(DIALOG).inner_text()
+
+        page.locator(SEARCH).fill("worker")
+        assert page.locator(PICK).count() == 1
+        assert page.locator(PICK).first.get_attribute("data-user-id") == "u2"
+
+        page.locator(SEARCH).fill("nobody at all")
+        assert page.locator(PICK).count() == 0
+        assert "No account matches" in page.locator(DIALOG).inner_text()
+    finally:
+        page.close()
+
+
+def test_choosing_someone_moves_on_and_back_returns_to_the_picker(chromium):
+    page = _page(chromium)
+    try:
+        page.locator(REMOVE).click()
+        page.locator(DIALOG).wait_for()
+        page.locator(SEARCH).fill("typo")
+        page.locator(PICK).click()
+        assert "Step 1 of 3" in page.locator(DIALOG + " header p").inner_text()
+        assert "typo@example.com" in page.locator(DIALOG).inner_text()
+
+        page.locator(BACK).click()
+        assert "Choose the person" in page.locator(DIALOG + " header p").inner_text()
+        # The search survives, so a mis-click does not mean typing it again.
+        assert page.locator(SEARCH).input_value() == "typo"
+        assert page.locator(PICK).count() == 1
     finally:
         page.close()
 
@@ -117,8 +169,7 @@ def test_the_remove_button_is_only_there_for_whoever_may_use_it(chromium):
 def test_the_three_stages_run_in_order_and_nothing_is_skipped(chromium):
     page = _page(chromium)
     try:
-        _row(page, "u1").click()
-        page.locator(DIALOG).wait_for()
+        _row(page, "u1")
         assert "Step 1 of 3" in page.locator(DIALOG + " header p").inner_text()
         # Stage 1 shows the account the server returned, not just the row that was clicked.
         assert "typo@example.com" in page.locator(DIALOG).inner_text()
@@ -147,8 +198,7 @@ def test_the_three_stages_run_in_order_and_nothing_is_skipped(chromium):
 def test_both_fields_must_match_before_the_button_works(chromium):
     page = _page(chromium)
     try:
-        _row(page, "u1").click()
-        page.locator(DIALOG).wait_for()
+        _row(page, "u1")
         page.locator(NEXT).click()
         page.locator(ACK).check()
         page.locator(NEXT).click()
@@ -175,8 +225,7 @@ def test_both_fields_must_match_before_the_button_works(chromium):
 def test_confirming_removes_the_account_and_says_so(chromium):
     page = _page(chromium)
     try:
-        _row(page, "u1").click()
-        page.locator(DIALOG).wait_for()
+        _row(page, "u1")
         page.locator(NEXT).click()
         page.locator(ACK).check()
         page.locator(NEXT).click()
@@ -203,8 +252,7 @@ def test_confirming_removes_the_account_and_says_so(chromium):
 def test_stepping_back_gives_up_what_the_step_ahead_collected(chromium):
     page = _page(chromium)
     try:
-        _row(page, "u1").click()
-        page.locator(DIALOG).wait_for()
+        _row(page, "u1")
         page.locator(NEXT).click()
         page.locator(ACK).check()
         page.locator(NEXT).click()
@@ -228,8 +276,7 @@ def test_stepping_back_gives_up_what_the_step_ahead_collected(chromium):
 def test_cancelling_leaves_nothing_behind(chromium):
     page = _page(chromium)
     try:
-        _row(page, "u1").click()
-        page.locator(DIALOG).wait_for()
+        _row(page, "u1")
         page.locator(NEXT).click()
         page.locator(ACK).check()
         page.locator(NEXT).click()
@@ -239,8 +286,7 @@ def test_cancelling_leaves_nothing_behind(chromium):
         assert page.evaluate("calls.filter((c) => c.method === 'DELETE').length") == 0
 
         # Opening it again starts from stage one with empty fields.
-        _row(page, "u1").click()
-        page.locator(DIALOG).wait_for()
+        _row(page, "u1")
         assert "Step 1 of 3" in page.locator(DIALOG + " header p").inner_text()
     finally:
         page.close()
@@ -249,8 +295,7 @@ def test_cancelling_leaves_nothing_behind(chromium):
 def test_an_account_with_work_is_stopped_at_the_first_stage(chromium):
     page = _page(chromium)
     try:
-        _row(page, "u2").click()
-        page.locator(DIALOG).wait_for()
+        _row(page, "u2")
         text = page.locator(DIALOG).inner_text()
         assert "12" in text and "site issues" in text
         assert "3" in text and "audit history entries" in text
@@ -264,8 +309,7 @@ def test_an_account_with_work_is_stopped_at_the_first_stage(chromium):
 def test_the_dialog_still_works_on_a_phone(chromium):
     page = _page(chromium, width=390)
     try:
-        _row(page, "u1").click()
-        page.locator(DIALOG).wait_for()
+        _row(page, "u1")
         dialog = page.locator(".ep-settings__dialog--removal")
         assert dialog.bounding_box()["width"] <= 390
         page.locator(NEXT).click()

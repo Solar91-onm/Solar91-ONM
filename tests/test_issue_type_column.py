@@ -256,7 +256,11 @@ def test_type_lamps_are_soft_red_light_yellow_and_light_grey_gradients_with_blac
     block = block[:block.index(".ep-issues__table-wrap {")]
     assert "flex-direction: column;" in block and "text-transform: uppercase;" in block
     assert "color: #111;" in block
-    assert "border: 2.5px solid #2b2b2b;" in block and "border-radius: 50%;" in block
+    # The lamp and its word were both cut by a fifth (20px/11px before), so the rim came down
+    # with them; what matters here is that it is still a dark rim on a full circle.
+    assert "border: 2px solid #2b2b2b;" in block and "border-radius: 50%;" in block
+    assert "width: 16px;" in block and "height: 16px;" in block
+    assert "font-size: 8.8px;" in block
     # Each lamp is a soft radial gradient that settles on the level's colour, which is also
     # its fallback fill.
     for level, colour in (("critical", "#ec1c24"), ("medium", "#ffe566"), ("low", "#d3d6d9")):

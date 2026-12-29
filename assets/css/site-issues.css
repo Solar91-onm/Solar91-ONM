@@ -654,7 +654,9 @@
   max-width: 74px;   /* one width for all three, so the column reads as a row of lamps */
   padding: 4px 4px 3px;
   background: none;
-  font-size: 11px;
+  /* Lamp and word are both a fifth smaller than they were (20px/11px), by request: the column
+     is scanned, not read, so it does not need the weight it had. */
+  font-size: 8.8px;
   font-weight: 750;
   letter-spacing: .03em;
   line-height: 1;
@@ -664,10 +666,10 @@
 }
 .ep-issues__type i {
   flex: none;
-  width: 20px;
-  height: 20px;
+  width: 16px;
+  height: 16px;
   box-sizing: border-box;
-  border: 2.5px solid #2b2b2b;
+  border: 2px solid #2b2b2b;
   border-radius: 50%;
 }
 /* Each lamp is a soft gradient rather than a flat fill: a pale highlight toward the top left
