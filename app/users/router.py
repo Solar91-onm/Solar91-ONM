@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
-from app.core.database import get_db
+from app.core.database import Base, get_db
 from app.core.models import (AuditLog, Plant, PlantRelocationRequest, PlantResponsibility, User,
                              UserPlantAssignment, WashingConfig)
 from app.core.security import (can_view_security_contacts, get_current_user, require_csrf,
@@ -1052,4 +1052,254 @@ def restore_register_entries(
             f"{target.display_name or 'They'} are back on the register at "
             + ", ".join(row["site_code"] for row in restored) + "."
         ),
+    }
+
+
+# ── Removing an account outright ─────────────────────────────────────────────────────────────
+
+# Every table that records WHO did something keeps the account id on an ``ON DELETE SET NULL``
+# column, so deleting a user would silently blank the authorship on their work rather than fail.
+# That is why removal is only offered for an account with nothing recorded against it -- the
+# accidentally created login this exists for. The set is read from the mapped metadata instead
+# of being typed out, so a new table with a ``created_by`` is covered the day it is added and
+# can never be forgotten here.
+#
+# The CASCADE columns are deliberately NOT traces: user_plant_assignments, notifications,
+# notification_preferences, equipment_responsibilities, offline_queue and invite_import_receipts
+# belong to the account itself and are meant to go with it. The one exception is
+# plant_relocation_requests.user_id, which cascades but holds a request someone raised about a
+# plant, so it is counted as work below.
+TRACE_LABELS: dict[str, str] = {
+    "audit_logs": "audit history entries",
+    "plants": "plant records created",
+    "site_photos": "photos uploaded",
+    "plant_relocation_requests": "plant relocation requests",
+    "issues": "site issues",
+    "issue_history": "site issue updates",
+    "issue_steps": "site issue steps",
+    "issue_etc_changes": "site issue date changes",
+    "requirement_tickets": "requirement tickets",
+    "handovers": "handovers",
+    "om_tasks": "scheduled maintenance tasks",
+    "pm_followups": "preventive maintenance follow-ups",
+    "pm_due_changes": "preventive maintenance date changes",
+    "plant_responsibilities": "plant responsibilities",
+    "washing_config": "module cleaning assignments",
+    "washing_daily_reports": "module cleaning day reports",
+    "inventory_movements": "stock movements approved",
+    "inventory_transactions": "stock operations",
+    "inventory_catalogue": "catalogue items created",
+    "material_requests": "material requests",
+    "app_settings": "portal settings changed",
+    "work_categories": "work categories created",
+    "pm_templates": "preventive maintenance templates",
+    "pm_scope_config": "preventive maintenance scope settings",
+    "pm_unit_config": "preventive maintenance unit settings",
+    "pm_cycle_plans": "preventive maintenance cycle plans",
+    "movable_assets": "movable assets",
+    "movable_asset_edits": "movable asset edits",
+    "bom_items": "BOM lines",
+    "plant_requirement_quantities": "plant item quantities",
+    "requirement_quantity_changes": "item quantity history",
+}
+
+
+def _trace_columns() -> dict[str, list]:
+    """Per table, the columns that would be blanked -- or whose row speaks for the person."""
+    found: dict[str, list] = {}
+    for table in Base.metadata.sorted_tables:
+        for column in table.columns:
+            for fk in column.foreign_keys:
+                if fk.column.table.name != "users":
+                    continue
+                keep = fk.ondelete == "SET NULL" or (
+                    table.name == "plant_relocation_requests" and column.name == "user_id"
+                )
+                if keep:
+                    found.setdefault(table.name, []).append(column)
+    return found
+
+
+def _owned_columns() -> list[object]:
+    """Columns on rows that belong to the account and are meant to go with it."""
+    return [
+        column
+        for table in Base.metadata.sorted_tables
+        for column in table.columns
+        for fk in column.foreign_keys
+        if fk.column.table.name == "users" and fk.ondelete == "CASCADE"
+    ]
+
+
+def _removal_traces(db: Session, user_id: UUID) -> list[dict]:
+    """What the portal still has in this account's name, biggest holding first.
+
+    One ``count(*)`` per TABLE rather than per column, over an ``OR`` of that table's user
+    columns, so an issue someone both raised and was assigned counts once and the number on
+    screen is the number of records. Most of these columns carry no index of their own, so this
+    is a short burst of small scans; it runs only when the dialog is opened or a delete is
+    attempted, never on a listing.
+    """
+    counts: dict[str, int] = {}
+    for table_name, columns in _trace_columns().items():
+        total = int(db.scalar(
+            select(func.count())
+            .select_from(columns[0].table)
+            .where(or_(*[column == user_id for column in columns]))
+        ) or 0)
+        if total:
+            counts[table_name] = total
+    return [
+        {"table": name, "label": TRACE_LABELS.get(name, name.replace("_", " ")), "count": counts[name]}
+        for name in sorted(counts, key=lambda n: (-counts[n], n))
+    ]
+
+
+def _register_plants(db: Session, user_id: UUID) -> list[dict]:
+    """Plants whose Site Engineer register still lists this account."""
+    rows = []
+    for plant in db.scalars(select(Plant).order_by(Plant.site_code)):
+        for entry in site_engineer_rows(plant.custom_fields):
+            if entry_user_id(entry) == str(user_id):
+                rows.append({"plant_id": str(plant.id), "site_code": plant.site_code})
+                break
+    return rows
+
+
+def _removal_blocker(db: Session, target: User, actor: User) -> str:
+    """Why this account may not be deleted at all, or "" when it may."""
+    if target.id == actor.id:
+        return "You cannot remove your own account."
+    if target.role == "O&M Head" and _active_head_count(db, exclude_id=target.id) == 0:
+        return "At least one active O&M Head is required, so this account cannot be removed."
+    return ""
+
+
+class RemovalConfirm(BaseModel):
+    """The third gate: the operator retypes the account's own name and email to proceed."""
+    confirm_name: str = Field(max_length=255)
+    confirm_email: str = Field(max_length=240)
+    understood: bool = False
+
+
+def _same(typed: str, stored: str | None) -> bool:
+    return typed.strip().casefold() == (stored or "").strip().casefold()
+
+
+@router.get("/{user_id}/removal-check")
+def removal_check(
+    user_id: UUID,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_permission("users.purge"))],
+):
+    """Stage one and two of the removal: who this is, and what removing them would mean.
+
+    Read-only, and deliberately separate from the delete itself so the operator is shown the
+    real state of the account before they are asked to confirm anything about it.
+    """
+    target = db.get(User, user_id)
+    if not target:
+        raise HTTPException(404, "User not found")
+    traces = _removal_traces(db, target.id)
+    blocker = _removal_blocker(db, target, user)
+    return {
+        "user": out(target),
+        "traces": traces,
+        "register_plants": _register_plants(db, target.id),
+        "blocked_reason": blocker or (
+            "This account has recorded work in the portal, so it cannot be deleted. "
+            "Disable the login instead -- that takes their access away and keeps the history."
+            if traces else ""
+        ),
+        "can_remove": not blocker and not traces,
+    }
+
+
+@router.delete("/{user_id}", dependencies=[Depends(require_csrf)])
+def remove_user(
+    user_id: UUID,
+    data: RemovalConfirm,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_permission("users.purge"))],
+):
+    """Delete an accidentally created account: the row itself, not a flag on it.
+
+    Three gates, each checked here and not only in the page, because the page is only the part
+    an operator can see:
+
+    1. who may do it at all -- ``users.purge``, held by the O&M Head alone, and never on their
+       own account or the last active head;
+    2. whether this account may go -- nothing of theirs is recorded anywhere in the portal. An
+       account that has filed, approved or edited anything is refused with the list of what it
+       holds, because deleting it would blank that authorship instead of removing a mistake;
+    3. that the operator means this account -- the name and email are retyped and matched, and
+       the consequences acknowledged.
+
+    What goes with the row is what the foreign keys say belongs to the account: its plant
+    assignments, notifications, notification preferences, equipment responsibility rows, queued
+    offline items and invite receipts. Those are deleted here explicitly rather than left to
+    ``ON DELETE CASCADE``, so the outcome does not depend on how a given database is configured.
+    Their listing on a plant's Site Engineer register goes too, in the same transaction, because
+    that lives in the plant's JSON and no foreign key would reach it.
+
+    The audit row is written by the O&M Head who did it and survives the delete, so the portal
+    keeps a record that the account existed and was removed, with the name and email on it.
+    """
+    target = db.get(User, user_id)
+    if not target:
+        raise HTTPException(404, "User not found")
+
+    blocker = _removal_blocker(db, target, user)
+    if blocker:
+        raise HTTPException(409, blocker)
+
+    traces = _removal_traces(db, target.id)
+    if traces:
+        raise HTTPException(409, detail={
+            "message": "This account has recorded work in the portal, so it cannot be deleted. "
+                       "Disable the login instead -- that takes their access away and keeps the "
+                       "history. Nothing was changed.",
+            "traces": traces,
+        })
+
+    if not data.understood:
+        raise HTTPException(422, "Confirm that you understand this cannot be undone.")
+    if not _same(data.confirm_name, target.display_name) or not _same(data.confirm_email, target.email):
+        raise HTTPException(
+            422,
+            "The name and email you typed do not match this account. Nothing was changed.",
+        )
+
+    # Every read first, then every write: the register is read before anything is deleted so
+    # the audit row below can name the plants this account was listed at.
+    register = _register_plants(db, target.id)
+
+    # The account's own rows are cleared here rather than left to the database, so the result
+    # is the same whatever the deployment's foreign keys are set to do.
+    for column in _owned_columns():
+        db.execute(delete(column.table).where(column == target.id))
+
+    if register and target.display_name:
+        PlantService(db).sync_engineer_register(
+            target.id, target.display_name, target_plant_ids=set(), reason="account_removed",
+        )
+
+    removed = {
+        "name": target.display_name, "email": target.email, "role": target.role,
+        "active": target.is_active, "provider": target.auth_provider,
+        "register_plants": [row["site_code"] for row in register],
+    }
+    db.add(AuditLog(
+        user_id=user.id, actor_name=user.display_name, action="Removed user account",
+        module="Users", entity_type="user", entity_id=str(target.id),
+        before_state=removed, after_state={"deleted": True},
+        metadata_json={"target_email": target.email, "target_name": target.display_name},
+    ))
+    db.flush()
+    db.delete(target)
+    db.commit()
+    return {
+        "removed": removed,
+        "message": (target.display_name or target.email or "That account")
+                   + " has been removed from the portal and the database.",
     }

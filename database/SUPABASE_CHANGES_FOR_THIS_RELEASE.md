@@ -697,3 +697,68 @@ Requirements section.
 
 - No change to auth, existing RLS, Storage or `render.yaml`.
 - No new runtime dependency, no Redis and no queue.
+
+---
+
+# Removing a user account from Login access (no migration)
+
+## 1. What changes
+
+Login access gains **Remove person**, which deletes an account outright instead of disabling it.
+It is for a login created by mistake. It is not the answer for someone who has left — that is
+still **Disable login**, which takes their access away and keeps every record they touched
+readable.
+
+Three stages stand in front of it, all three re-checked by the API and not only by the page:
+
+1. **Who may ask.** New permission `users.purge`, held by the **O&M Head** alone, and never on
+   their own account or the last active O&M Head.
+2. **Which accounts may go.** `GET /api/users/{id}/removal-check` counts every row in the
+   database that names the account on a `SET NULL` column — an issue, a requirement ticket, a
+   stock operation, an approval, a BOM line, one audit entry. If anything at all comes back, the
+   removal is refused with the list of what it holds, because deleting the row would blank that
+   authorship rather than remove a mistake. The column list is read from the mapped metadata, so
+   a table added later is covered without anyone remembering to add it.
+3. **That it is this account.** The name and the email are retyped and matched, and the
+   consequence acknowledged, before `DELETE /api/users/{id}` will do anything.
+
+A removal deletes the `users` row and, explicitly and in the same transaction, the rows that
+belong to it: `user_plant_assignments`, `notifications`, `notification_preferences`,
+`equipment_responsibilities`, `offline_queue`, `invite_import_receipts` and
+`plant_relocation_requests`. Those are cleared by the endpoint rather than left to
+`ON DELETE CASCADE`, so the result is the same whatever a given database's foreign keys are set
+to do. The person is also taken off every plant's Site Engineer register, which lives in
+`plants.custom_fields` and no foreign key would reach.
+
+## 2. What to run
+
+**Nothing.** No new table, no new column, no index — the account's foreign keys already say what
+goes with it. Deploy as usual.
+
+To see what has been removed since:
+
+```sql
+select created_at, actor_name, before_state->>'name' as removed_name,
+       before_state->>'email' as removed_email, before_state->>'role' as removed_role
+from audit_logs
+where action = 'Removed user account'
+order by created_at desc;
+```
+
+That audit row is written by the O&M Head who did it, so it survives the account it describes.
+It is the only record left of the removed login: the row itself is gone and cannot be restored
+from the portal. Restoring one means a point-in-time restore of the database, or inviting the
+person again, which creates a new and separate account.
+
+## 3. Roles
+
+- New permission `users.purge`, defined in `app/core/security.py` for the **O&M Head** alone.
+  Permissions are read from code, so there is nothing to add to `role_permissions`.
+- Administration keeps the assignment controls it had and never sees the button.
+- Everyone else is unaffected. Disabling and enabling a login is unchanged for every role that
+  could already do it.
+
+## 4. Nothing else changes
+
+- No change to auth, existing RLS, Storage or `render.yaml`.
+- No new runtime dependency, no Redis and no queue.

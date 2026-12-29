@@ -67,6 +67,9 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         # Takes an existing requirement ticket off the portal for good (migration 078). The O&M
         # Head alone: it removes a record from every list and count, and nobody else needs to.
         "requirements.purge",
+        # Deletes an account outright -- row and all -- for one accidentally created. The O&M
+        # Head alone, and only while the account has no recorded work: see remove_user().
+        "users.purge",
         # Inventory: browse any location, submit operations, and approve other people's.
         "inventory.view", "inventory.submit", "inventory.approve", "inventory.catalogue.manage",
     },

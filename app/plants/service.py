@@ -23,7 +23,8 @@ SYNC_REASONS = (
     "plant_team_edit",    # Settings -> Plant & engineer assignments changed this plant's team
     "relocation_confirm", # a plant access request was confirmed
     "role_change",        # the person is no longer a Site Engineer
-    "deactivated",        # the person's login was disabled or their account removed
+    "deactivated",        # the person's login was disabled
+    "account_removed",    # the account itself was deleted from the portal
     "transfer",           # a manual Transfer / move of a linked engineer
 )
 

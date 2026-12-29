@@ -40,6 +40,25 @@
     confirmCount: "",     // the typed count that unlocks "Delete permanently"
     error: "", message: "", result: null
   };
+  // "Remove person": deleting an accidentally created account outright, row and all. Three
+  // stages, because this is the one action on the page that nothing can undo -- stage 1 shows
+  // what the server actually found against the account, stage 2 states the consequence, stage 3
+  // takes the name and email back by hand. The API checks all three again; this is the part the
+  // operator can see.
+  var removal = {
+    person: null,         // the account being removed, as listed
+    stage: 0,             // 0 = closed, 1 = check, 2 = consequence, 3 = confirm
+    loading: false,       // the removal-check request for stage 1
+    busy: false,          // the delete itself
+    error: "",
+    traces: [],           // [{table, label, count}] -- what the portal holds in their name
+    registerPlants: [],   // plants whose Site Engineer register still lists them
+    canRemove: false,     // the server's verdict, not ours
+    blockedReason: "",
+    acknowledged: false,  // stage 2's tick
+    typedName: "", typedEmail: ""
+  };
+
   // Who may measure and clear photo storage. Mirrors PHOTO_STORAGE_ROLES in app/photos/router.py;
   // the API enforces it, this only decides whether to draw the controls.
   var PHOTO_STORAGE_ROLES = ["O&M Head", "Administration", "Assignee"];
@@ -557,6 +576,12 @@
       actions += '<button type="button" class="ep-settings__remove" data-settings-action="toggle-active" ' +
         'data-user-id="' + escape(person.id) + '">' + (person.active ? "Disable login" : "Enable login") + "</button>";
     }
+    // Deleting the account is a different thing from disabling it, so it reads differently and
+    // sits last. Only for whoever holds users.purge, and never on their own account.
+    if (!person.is_self && canRemovePeople()) {
+      actions += '<button type="button" class="ep-settings__danger" data-settings-action="remove-person" ' +
+        'data-user-id="' + escape(person.id) + '">Remove person</button>';
+    }
     return '<article class="ep-settings__person ep-settings__person--' + role + '">' +
       '<div class="ep-settings__person-cell">' +
         '<span class="ep-settings__avatar" aria-hidden="true">' + escape(initials) + '</span>' +
@@ -571,6 +596,207 @@
         (person.active ? "" : " is-removed") + '"><i></i>' + escape(activeStatus) + '</span></div>' +
       '<div class="ep-settings__actions">' + actions + '</div>' +
     "</article>";
+  }
+
+  function canRemovePeople() {
+    return api().can("users.purge");
+  }
+
+  function sameText(typed, stored) {
+    // The server compares the same way: the words matter, the case and the stray space do not.
+    return String(typed || "").trim().toLowerCase() === String(stored || "").trim().toLowerCase();
+  }
+
+  function removalTyped() {
+    var person = removal.person;
+    if (!person) return false;
+    return sameText(removal.typedName, person.name) && sameText(removal.typedEmail, person.email) &&
+      String(person.name || "").trim() !== "" && String(person.email || "").trim() !== "";
+  }
+
+  function closeRemoval() {
+    removal.person = null;
+    removal.stage = 0;
+    removal.loading = false;
+    removal.busy = false;
+    removal.error = "";
+    removal.traces = [];
+    removal.registerPlants = [];
+    removal.canRemove = false;
+    removal.blockedReason = "";
+    removal.acknowledged = false;
+    removal.typedName = "";
+    removal.typedEmail = "";
+  }
+
+  /** Stage 1: open on this account and ask the server what removing it would mean. */
+  function openRemoval(person) {
+    closeRemoval();
+    removal.person = person;
+    removal.stage = 1;
+    removal.loading = true;
+    statusMessage = "";
+    render();
+    api().request("/api/users/" + encodeURIComponent(person.id) + "/removal-check")
+      .then(function (body) {
+        if (!removal.person || removal.person.id !== person.id) return;
+        removal.traces = Array.isArray(body.traces) ? body.traces : [];
+        removal.registerPlants = Array.isArray(body.register_plants) ? body.register_plants : [];
+        removal.canRemove = !!body.can_remove;
+        removal.blockedReason = body.blocked_reason || "";
+        // The listing can be minutes old; the server's copy is the one to show.
+        if (body.user) removal.person = body.user;
+        removal.loading = false;
+        render();
+      }).catch(function (error) {
+        if (!removal.person || removal.person.id !== person.id) return;
+        removal.loading = false;
+        removal.error = error.message || "Could not check this account.";
+        render();
+      });
+  }
+
+  function submitRemoval() {
+    var person = removal.person;
+    if (!person || removal.busy || !removal.canRemove || !removal.acknowledged || !removalTyped()) return;
+    removal.busy = true;
+    removal.error = "";
+    render();
+    api().request("/api/users/" + encodeURIComponent(person.id), {
+      method: "DELETE",
+      body: {
+        confirm_name: removal.typedName,
+        confirm_email: removal.typedEmail,
+        understood: removal.acknowledged
+      }
+    }).then(function (result) {
+      statusMessage = (result && result.message) ||
+        ((person.name || person.email) + " has been removed from the portal and the database.");
+      closeRemoval();
+      if (plantTeams.loaded) loadPlantTeams(true);
+      return loadUsers();
+    }).catch(function (error) {
+      removal.busy = false;
+      removal.error = error.message || "Could not remove this account.";
+      render();
+    });
+  }
+
+  function removalTraceList() {
+    if (removal.loading) return '<p class="ep-settings__removal-note">Checking what this account holds…</p>';
+    if (!removal.traces.length) {
+      return '<p class="ep-settings__removal-ok">Nothing is recorded in this account\u2019s name. ' +
+        'It has filed, approved and edited nothing.</p>';
+    }
+    return '<p class="ep-settings__removal-note">The portal still holds work in this account\u2019s name:</p>' +
+      '<ul class="ep-settings__removal-traces">' + removal.traces.map(function (trace) {
+        return '<li><strong>' + escape(String(trace.count)) + '</strong> ' + escape(trace.label) + '</li>';
+      }).join("") + '</ul>';
+  }
+
+  function removalStageOne() {
+    var person = removal.person;
+    var register = removal.registerPlants.map(function (row) { return row.site_code; });
+    return '<div class="ep-settings__removal-identity">' +
+        '<p><span>Name</span><strong>' + escape(person.name || "No name") + '</strong></p>' +
+        '<p><span>Email</span><strong>' + escape(person.email || "No email address") + '</strong></p>' +
+        '<p><span>Role</span><strong>' + escape(person.role || "") + '</strong></p>' +
+        '<p><span>Login</span><strong>' + (person.invited ? "Not signed in yet" : "Google account linked") +
+          ' · ' + (person.active ? "Enabled" : "Disabled") + '</strong></p>' +
+      '</div>' +
+      (register.length
+        ? '<p class="ep-settings__removal-note">Listed on the Site Engineer register at ' +
+          escape(register.join(", ")) + '. Removing the account takes those entries off too.</p>'
+        : "") +
+      removalTraceList() +
+      (removal.blockedReason
+        ? '<p class="ep-settings__removal-blocked" role="alert">' + escape(removal.blockedReason) + '</p>'
+        : "");
+  }
+
+  function removalStageTwo() {
+    var person = removal.person;
+    return '<p class="ep-settings__removal-note">Removing <strong>' +
+        escape(person.name || person.email || "this account") + '</strong> does all of this at once:</p>' +
+      '<ul class="ep-settings__removal-consequences">' +
+        '<li>The account row is deleted from the database. It is not disabled or hidden \u2014 it is gone.</li>' +
+        '<li>Their plant assignments, notifications, notification settings and equipment ' +
+          'responsibility go with it.</li>' +
+        '<li>They are taken off every plant\u2019s Site Engineer register.</li>' +
+        '<li>They lose access immediately and cannot sign in again. Inviting them back creates ' +
+          'a new, separate account.</li>' +
+        '<li><strong>This cannot be undone from the portal.</strong> To keep someone\u2019s history ' +
+          'and only take their access away, close this and use <em>Disable login</em> instead.</li>' +
+      '</ul>' +
+      '<label class="ep-settings__removal-ack"><input type="checkbox" data-removal-field="ack"' +
+        (removal.acknowledged ? " checked" : "") + ' /> I understand this deletes the account and ' +
+        'cannot be undone.</label>';
+  }
+
+  function removalStageThree() {
+    var person = removal.person;
+    var nameOk = sameText(removal.typedName, person.name);
+    var emailOk = sameText(removal.typedEmail, person.email);
+    return '<p class="ep-settings__removal-note">Last step. Type this account\u2019s name and email ' +
+        'address to confirm you are removing the right person.</p>' +
+      '<label class="ep-settings__removal-type">Name<br /><span>' + escape(person.name || "") + '</span>' +
+        '<input type="text" autocomplete="off" spellcheck="false" maxlength="255" ' +
+        'aria-label="Retype the name" value="' + escape(removal.typedName) + '" ' +
+        'data-removal-field="name" /></label>' +
+      '<label class="ep-settings__removal-type">Email<br /><span>' + escape(person.email || "") + '</span>' +
+        '<input type="text" autocomplete="off" spellcheck="false" maxlength="240" ' +
+        'aria-label="Retype the email address" value="' + escape(removal.typedEmail) + '" ' +
+        'data-removal-field="email" /></label>' +
+      '<p class="ep-settings__removal-note" role="status">' +
+        (removalTyped() ? "Both match. The button below removes the account."
+          : (nameOk ? "" : "The name does not match yet. ") + (emailOk ? "" : "The email does not match yet.")) +
+      '</p>';
+  }
+
+  function renderRemovalDialog() {
+    if (!removal.stage || !removal.person) return "";
+    var person = removal.person;
+    var stage = removal.stage;
+    var body = stage === 1 ? removalStageOne() : stage === 2 ? removalStageTwo() : removalStageThree();
+    var next = "";
+    if (stage === 1) {
+      next = '<button type="button" class="ep-settings__button ep-settings__button--primary" ' +
+        'data-settings-action="removal-next"' +
+        (removal.loading || !removal.canRemove ? " disabled" : "") + '>Yes, this is the account</button>';
+    } else if (stage === 2) {
+      next = '<button type="button" class="ep-settings__button ep-settings__button--primary" ' +
+        'data-settings-action="removal-next"' + (removal.acknowledged ? "" : " disabled") +
+        '>I understand, continue</button>';
+    } else {
+      next = '<button type="button" class="ep-settings__danger ep-settings__danger--confirm" ' +
+        'data-settings-action="removal-confirm"' +
+        (removalTyped() && !removal.busy ? "" : " disabled") + '>' +
+        (removal.busy ? "Removing…" : "Remove permanently") + '</button>';
+    }
+    return '<div class="ep-settings__modal ep-settings__modal--removal" data-removal-dialog>' +
+      '<button class="ep-settings__backdrop" type="button" data-settings-action="removal-close" ' +
+        'aria-label="Close dialog"></button>' +
+      '<section class="ep-settings__dialog ep-settings__dialog--removal" role="dialog" aria-modal="true" ' +
+        'aria-labelledby="settings-removal-title">' +
+        '<header><div><p>Remove person · Step ' + stage + ' of 3</p>' +
+          '<h2 id="settings-removal-title">' +
+          (stage === 1 ? "Check the account" : stage === 2 ? "What this does" : "Confirm the removal") +
+          '</h2></div>' +
+          '<button type="button" class="ep-settings__icon-close" data-settings-action="removal-close" ' +
+            'aria-label="Close">×</button></header>' +
+        '<div class="ep-settings__removal-body">' + body +
+          (removal.error ? '<p class="ep-settings__removal-blocked" role="alert">' +
+            escape(removal.error) + '</p>' : "") +
+        '</div>' +
+        '<footer>' +
+          (stage > 1
+            ? '<button type="button" class="ep-settings__button" data-settings-action="removal-back">Back</button>'
+            : "") +
+          '<button type="button" class="ep-settings__button" data-settings-action="removal-close">Cancel</button>' +
+          next +
+        '</footer>' +
+      '</section>' +
+    '</div>';
   }
 
   function formatBytes(value) {
@@ -876,6 +1102,8 @@
       renderPlantTeams(canAssign) +
       renderEquipmentPanel(canManage) +
       renderStorageCard(canManage) +
+      // Part of the page, not appended afterwards, so typing into stage 3 can re-render freely.
+      renderRemovalDialog() +
     "</div>";
     // Keep the native routing dialog mounted during async refreshes and form edits.
     var routingDialog = activeHost.querySelector("[data-issue-routing-dialog]");
@@ -2072,7 +2300,27 @@
   function wire(host) {
     if (wiredHost === host) return;
     wiredHost = host;
+    host.addEventListener("change", function (event) {
+      if (event.target.getAttribute("data-removal-field") !== "ack") return;
+      removal.acknowledged = !!event.target.checked;
+      render();
+    });
     host.addEventListener("input", function (event) {
+      // Retyping the name and email that unlock "Remove permanently": the same live re-render
+      // as the photo count below, so the button and the help line answer each keystroke.
+      var removalField = event.target.getAttribute("data-removal-field");
+      if (removalField === "name" || removalField === "email") {
+        var at = event.target.selectionStart;
+        if (removalField === "name") removal.typedName = event.target.value;
+        else removal.typedEmail = event.target.value;
+        render();
+        var typed = host.querySelector('[data-removal-field="' + removalField + '"]');
+        if (typed) {
+          typed.focus();
+          try { typed.setSelectionRange(at, at); } catch (_) {}
+        }
+        return;
+      }
       // Typing the photo count that unlocks "Delete permanently": re-render so the button and
       // its help text react as it is typed, then put the caret back where it was.
       if (event.target.dataset.clearField === "confirmCount") {
@@ -2454,6 +2702,27 @@
         openModal("access", person);
       } else if (action === "edit-profile" && person) {
         openModal("profile", person);
+      } else if (action === "remove-person" && person && !person.is_self && canRemovePeople()) {
+        openRemoval(person);
+      } else if (action === "removal-close") {
+        closeRemoval();
+        render();
+      } else if (action === "removal-back") {
+        // Stepping back gives up everything the later stages collected, so a stage is never
+        // arrived at pre-satisfied: the tick and the two typed fields are asked for again.
+        removal.acknowledged = false;
+        removal.typedName = "";
+        removal.typedEmail = "";
+        removal.stage = Math.max(1, removal.stage - 1);
+        removal.error = "";
+        render();
+      } else if (action === "removal-next") {
+        if (removal.stage === 1 && removal.canRemove && !removal.loading) removal.stage = 2;
+        else if (removal.stage === 2 && removal.acknowledged) removal.stage = 3;
+        removal.error = "";
+        render();
+      } else if (action === "removal-confirm") {
+        submitRemoval();
       } else if (action === "close") {
         closeModal();
       } else if (action === "resend" && person) {

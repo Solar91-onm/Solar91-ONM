@@ -1234,3 +1234,143 @@
   .ep-settings__plant-card-foot button { min-height: 44px; }
   .ep-settings__assign-open { width: 100%; min-height: 44px; }
 }
+
+/* ── Remove person: the three-stage account deletion ──────────────────────────────────────── */
+
+.ep-settings__danger {
+  min-height: 34px;
+  padding: 0 9px;
+  border: 1px solid var(--ep-red);
+  border-radius: var(--ep-radius-sm);
+  background: var(--ep-red-soft);
+  color: var(--ep-red);
+  cursor: pointer;
+  font-size: var(--ep-fs-xs);
+  font-weight: 700;
+}
+
+.ep-settings__danger:hover { background: var(--ep-red); color: #FFF; }
+
+.ep-settings__danger--confirm {
+  min-height: 38px;
+  padding: 0 16px;
+  background: var(--ep-red);
+  color: #FFF;
+  font-size: var(--ep-fs-sm);
+}
+
+.ep-settings__danger--confirm:hover { background: var(--ep-red); filter: brightness(0.92); }
+.ep-settings__danger[disabled] { opacity: 0.5; cursor: not-allowed; filter: none; }
+.ep-settings__danger--confirm[disabled]:hover { background: var(--ep-red); filter: none; }
+
+.ep-settings__dialog--removal { width: min(520px, 100%); }
+
+.ep-settings__removal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ep-settings__removal-identity {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--ep-border);
+  border-radius: var(--ep-radius-sm);
+  background: var(--ep-bg-muted);
+}
+
+.ep-settings__removal-identity p {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  font-size: var(--ep-fs-sm);
+}
+
+.ep-settings__removal-identity span { color: var(--ep-text-muted); }
+.ep-settings__removal-identity strong { text-align: right; word-break: break-word; }
+
+.ep-settings__removal-note {
+  margin: 0;
+  color: var(--ep-text-muted);
+  font-size: var(--ep-fs-sm);
+  line-height: 1.5;
+}
+
+.ep-settings__removal-ok {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid #BCE4C9;
+  border-radius: var(--ep-radius-sm);
+  background: #EAF7EF;
+  color: var(--ep-accent-strong);
+  font-size: var(--ep-fs-sm);
+}
+
+.ep-settings__removal-blocked {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--ep-red);
+  border-radius: var(--ep-radius-sm);
+  background: var(--ep-red-soft);
+  color: var(--ep-red);
+  font-size: var(--ep-fs-sm);
+  line-height: 1.5;
+}
+
+.ep-settings__removal-traces,
+.ep-settings__removal-consequences {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--ep-text-muted);
+  font-size: var(--ep-fs-sm);
+  line-height: 1.6;
+}
+
+.ep-settings__removal-traces strong { color: var(--ep-text); }
+
+.ep-settings__removal-ack {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--ep-border);
+  border-radius: var(--ep-radius-sm);
+  color: var(--ep-text);
+  font-size: var(--ep-fs-sm);
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.ep-settings__removal-ack input {
+  width: 18px;
+  min-height: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+
+.ep-settings__removal-type {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--ep-text-muted);
+  font-size: var(--ep-fs-sm);
+  font-weight: 600;
+}
+
+.ep-settings__removal-type span {
+  color: var(--ep-text);
+  font-family: var(--ep-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: var(--ep-fs-xs);
+  font-weight: 500;
+  word-break: break-all;
+}
+
+@media (max-width: 640px) {
+  .ep-settings__removal-identity p { flex-direction: column; gap: 2px; }
+  .ep-settings__removal-identity strong { text-align: left; }
+  .ep-settings__dialog--removal footer { flex-wrap: wrap; }
+  .ep-settings__dialog--removal footer button { flex: 1 1 auto; }
+}
