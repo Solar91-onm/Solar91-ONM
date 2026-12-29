@@ -1001,22 +1001,6 @@ button.ep-rq-badge--amber:hover { background: #fbe7c4; }
 .ep-rq-change b { color: #5a4a12; font-variant-numeric: tabular-nums; }
 .ep-rq-change__actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .ep-rq-change__actions .ep-rq-btn { min-height: 30px; padding: 3px 10px; font-size: var(--ep-fs-xs); }
-.ep-rq-bomlink {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 6px;
-  padding: 3px 10px;
-  border: 1px solid var(--rq-line);
-  border-radius: 999px;
-  background: #fff;
-  color: var(--rq-forest);
-  font-size: var(--ep-fs-xs);
-  font-weight: 650;
-  cursor: pointer;
-}
-.ep-rq-bomlink:hover { background: var(--rq-mint); }
-.ep-rq-bomlink:focus-visible { outline: 2px solid var(--ep-accent-ring); outline-offset: 2px; }
 .ep-rq-sourcenote { margin: 4px 16px 0; color: var(--rq-muted); font-size: var(--ep-fs-xs); }
 .ep-rq-changes { display: grid; gap: 8px; }
 .ep-rq-chg {

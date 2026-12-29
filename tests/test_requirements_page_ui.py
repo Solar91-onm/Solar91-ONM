@@ -1,4 +1,9 @@
-"""The Requirements page in a real browser, against a stubbed API.
+"""The requirements module's two views in a real browser, against a stubbed API.
+
+The module is mounted twice in the portal: the Requirements page (raising a requirement and the
+tickets) and Spare Parts > All Plants (the numbers per plant). Each test opens the one it is
+about, with open_page or open_catalogue; the Spare Parts page's own tabs are covered in
+tests/test_spare_parts_page_ui.py.
 
 The API stub answers only the routes the page is meant to call and fails on anything else, so a
 stray or repeated request shows up as a failure. Server-side scope and validation are covered by
@@ -115,7 +120,8 @@ MANAGER_PLANTS = [{"id": "p1", "siteCode": "LKT01", "name": "Lakhoti Plant"},
                   {"id": "p2", "siteCode": "CRI01", "name": "Chhapri Plant"}]
 
 
-def open_page(browser, width, manage, plants, submit=True, setup=None):
+def mount(browser, width, manage, plants, submit=True, setup=None, view="tickets"):
+    """Open one of the module's two mounts: the Requirements page, or Spare Parts > All Plants."""
     page = browser.new_page(viewport={"width": width, "height": 900})
     page.set_default_timeout(5000)
     page.set_content('<main id="host" style="padding:16px"></main>')
@@ -125,12 +131,27 @@ def open_page(browser, width, manage, plants, submit=True, setup=None):
     if setup:
         page.evaluate(setup)
     page.add_script_tag(path=str(ROOT / "assets" / "js" / "requirements.js"))
-    page.evaluate("Solar91PortalRequirements.show(document.getElementById('host'))")
+    entry = "show" if view == "tickets" else "showCatalogue"
+    page.evaluate(f"Solar91PortalRequirements.{entry}(document.getElementById('host'))")
     return page
+
+
+def open_page(browser, width, manage, plants, submit=True, setup=None):
+    """The Requirements page: raising a requirement and the tickets raised."""
+    return mount(browser, width, manage, plants, submit=submit, setup=setup, view="tickets")
+
+
+def open_catalogue(browser, width, manage, plants, submit=True, setup=None):
+    """Spare Parts > All Plants: the numbers themselves."""
+    return mount(browser, width, manage, plants, submit=submit, setup=setup, view="catalogue")
 
 
 def ready(page):
     page.locator(".ep-rq-mx tbody .ep-rq-mx__plant", has_text="Lakhoti Plant").wait_for()
+
+
+def tickets_ready(page):
+    page.locator(".ep-rq-reqsec").wait_for()
 
 
 def cell(page, plant, equipment):
@@ -146,7 +167,7 @@ def no_sideways_scroll(page):
 
 
 def test_manager_matrix_shows_each_plants_own_numbers_by_equipment(chromium):
-    page = open_page(chromium, 1440, True, MANAGER_PLANTS)
+    page = open_catalogue(chromium, 1440, True, MANAGER_PLANTS)
     try:
         ready(page)
         assert page.locator(".ep-rq-kpi b").all_inner_texts() == ["2", "4", "6", "1"]
@@ -162,18 +183,18 @@ def test_manager_matrix_shows_each_plants_own_numbers_by_equipment(chromium):
         calls = page.evaluate("window.calls")
         assert [c for c in calls if c.startswith("/api/requirements/plants")] == \
             ["/api/requirements/plants?detail=1&offset=0&limit=20"]
-        # One Raise Requirement button, in the header beside Catalogue / Requests.
-        assert page.locator('[data-rq-act="raise"]').count() == 1
-        assert page.locator('.ep-rq-hero__actions [data-rq-act="raise"]').count() == 1
-        assert page.locator(".ep-rq-hero__actions .ep-rq-tabs").count() == 1
+        # Raising a requirement belongs to the Requirements page; nothing here raises one.
+        assert page.locator('[data-rq-act="raise"]').count() == 0
         assert page.locator(".ep-rq-mx").get_by_text("Raise").count() == 0
+        # Nor does anything here link out to a plant's BOM page.
+        assert page.locator(".ep-rq-bomlink").count() == 0
         assert no_sideways_scroll(page)
     finally:
         page.close()
 
 
 def test_category_chips_switch_columns_and_mixed_units_are_never_added_up(chromium):
-    page = open_page(chromium, 1440, True, MANAGER_PLANTS)
+    page = open_catalogue(chromium, 1440, True, MANAGER_PLANTS)
     try:
         ready(page)
         page.locator('.ep-rq-matrix [data-rq-act="category"][data-rq-cat="Cables"]').click()
@@ -197,7 +218,7 @@ def shut(page):
 
 
 def test_all_categories_shows_one_column_per_category_and_opens_one_at_a_time(chromium):
-    page = open_page(chromium, 1440, True, MANAGER_PLANTS)
+    page = open_catalogue(chromium, 1440, True, MANAGER_PLANTS)
     try:
         ready(page)
         page.locator('.ep-rq-matrix [data-rq-act="category"][data-rq-cat=""]').click()
@@ -240,7 +261,7 @@ def test_all_categories_shows_one_column_per_category_and_opens_one_at_a_time(ch
 
 
 def test_a_search_shows_matching_equipment_from_every_category(chromium):
-    page = open_page(chromium, 1440, True, MANAGER_PLANTS)
+    page = open_catalogue(chromium, 1440, True, MANAGER_PLANTS)
     try:
         ready(page)
         page.locator('.ep-rq-matrix [data-rq-act="category"][data-rq-cat="Cables"]').click()
@@ -259,7 +280,7 @@ def test_a_search_shows_matching_equipment_from_every_category(chromium):
 
 
 def test_a_cell_opens_every_sub_part_with_its_make_and_number_and_no_raise_button(chromium):
-    page = open_page(chromium, 1440, True, MANAGER_PLANTS)
+    page = open_catalogue(chromium, 1440, True, MANAGER_PLANTS)
     try:
         ready(page)
         cell(page, "p1", "Solar PV Module").click()
@@ -281,7 +302,7 @@ def test_a_cell_opens_every_sub_part_with_its_make_and_number_and_no_raise_butto
 
 
 def test_the_plant_column_and_headings_stay_put_while_the_matrix_scrolls(chromium):
-    page = open_page(chromium, 1024, True, MANAGER_PLANTS)
+    page = open_catalogue(chromium, 1024, True, MANAGER_PLANTS)
     try:
         ready(page)
         page.locator('.ep-rq-matrix [data-rq-act="category"][data-rq-cat=""]').click()
@@ -305,7 +326,7 @@ def test_the_plant_column_and_headings_stay_put_while_the_matrix_scrolls(chromiu
 def test_raise_form_walks_plant_category_equipment_sub_part_make_and_submits_once(chromium):
     page = open_page(chromium, 1440, True, MANAGER_PLANTS)
     try:
-        ready(page)
+        tickets_ready(page)
         page.locator('[data-rq-act="raise"]').click()
         form = page.get_by_role("dialog", name="Raise Requirement")
         form.wait_for()
@@ -357,7 +378,10 @@ def test_raise_form_walks_plant_category_equipment_sub_part_make_and_submits_onc
         assert page.evaluate("window.Solar91SidebarNotify.refreshed") >= 1
         after = page.evaluate("window.calls")[before:]
         assert "/api/requirements/overview" in after
-        assert any(c.startswith("/api/requirements/plants?detail=1") for c in after)
+        assert any(c.startswith("/api/requirements/requests?") for c in after)
+        # The matrix is not on this page, so only the plant the form used is read again.
+        assert "/api/requirements/plants/p1/items" in after
+        assert not any(c.startswith("/api/requirements/plants?") for c in after)
     finally:
         page.close()
 
@@ -365,7 +389,7 @@ def test_raise_form_walks_plant_category_equipment_sub_part_make_and_submits_onc
 def test_changing_a_choice_clears_what_depended_on_it(chromium):
     page = open_page(chromium, 1440, True, MANAGER_PLANTS)
     try:
-        ready(page)
+        tickets_ready(page)
         page.locator('[data-rq-act="raise"]').click()
         form = page.get_by_role("dialog", name="Raise Requirement")
         form.locator('[data-rq-field="raiseEquipment"]').select_option("String Inverter")
@@ -384,7 +408,7 @@ def test_changing_a_choice_clears_what_depended_on_it(chromium):
 def test_complete_equipment_sends_only_the_sub_parts_given_a_number(chromium):
     page = open_page(chromium, 1440, True, MANAGER_PLANTS)
     try:
-        ready(page)
+        tickets_ready(page)
         page.locator('[data-rq-act="raise"]').click()
         form = page.get_by_role("dialog", name="Raise Requirement")
         form.locator('[data-rq-field="raisePlant"]').select_option("p2")
@@ -402,28 +426,47 @@ def test_complete_equipment_sends_only_the_sub_parts_given_a_number(chromium):
         page.close()
 
 
-def test_site_engineer_gets_their_plant_as_cards_and_a_locked_plant_in_the_form(chromium):
-    page = open_page(chromium, 390, False, MANAGER_PLANTS[:1])
+def test_an_engineer_with_two_plants_gets_those_two_and_no_portfolio_view(chromium):
+    """Their plants are whatever the server returned for them: there is no all-plants view here."""
+    page = open_catalogue(chromium, 1440, False, MANAGER_PLANTS)
     try:
         page.get_by_role("heading", name="Lakhoti Plant").wait_for()
-        assert page.locator(".ep-rq-mx").count() == 0 and page.locator(".ep-rq-kpis").count() == 0
+        assert page.locator(".ep-rq-mx").count() == 0
+        picker = page.locator('[data-rq-field="singlePlant"]')
+        assert picker.locator("option").all_inner_texts() == ["LKT01 · Lakhoti Plant", "CRI01 · Chhapri Plant"]
+        # One plant at a time, and never the portfolio list that pages every plant.
+        calls = page.evaluate("window.calls")
+        assert not any(c.startswith("/api/requirements/plants?") for c in calls)
+        assert "/api/requirements/plants/p1/items" in calls
+        assert "/api/requirements/plants/p2/items" not in calls
+
+        picker.select_option("p2")
+        page.get_by_role("heading", name="Chhapri Plant").wait_for()
+        assert "/api/requirements/plants/p2/items" in page.evaluate("window.calls")
+        assert page.locator(".ep-rq-mx").count() == 0
+    finally:
+        page.close()
+
+
+def test_site_engineer_gets_their_own_plant_as_cards_with_the_same_summary_panels(chromium):
+    page = open_catalogue(chromium, 390, False, MANAGER_PLANTS[:1])
+    try:
+        page.get_by_role("heading", name="Lakhoti Plant").wait_for()
+        assert page.locator(".ep-rq-mx").count() == 0
         assert page.locator(".ep-rq").get_by_text("All Plants").count() == 0
-        assert page.locator(".ep-rq-hero__actions .ep-rq-tabs").count() == 1
-        assert page.locator('[data-rq-act="raise"]').count() == 1
+        # The counts and the panels are theirs too, for their own plant.
+        assert page.locator(".ep-rq-kpis").count() == 1
+        page.locator(".ep-rq-side h2", has_text="Category Distribution").wait_for()
+        # Raising a requirement is the Requirements page's job, not this one's.
+        assert page.locator('[data-rq-act="raise"]').count() == 0
         page.locator(".ep-rq-cat__head", has_text="PV & Monitoring").click()
         page.locator(".ep-rq-eq__toggle", has_text="Solar PV Module").click()
         card = page.locator(".ep-rq-spec:not(.ep-rq-spec--head)").first
         text = card.inner_text()
         assert "No. of Items" in text and "Make" in text and "1,200" in text
-        assert page.locator(".ep-rq-tree").get_by_text("Raise").count() == 0
+        # They fill in their own plant's numbers by proposing them; they never write directly.
         assert page.locator('[data-rq-act="edit-qty"]').count() == 0
-        assert no_sideways_scroll(page)
-
-        page.locator('[data-rq-act="raise"]').click()
-        form = page.get_by_role("dialog", name="Raise Requirement")
-        form.wait_for()
-        assert form.locator('[data-rq-field="raisePlant"]').count() == 0
-        assert "Lakhoti Plant" in form.locator("[data-rq-locked-plant]").inner_text()
+        assert page.locator('[data-rq-act="propose-qty"]').count() > 0
         assert no_sideways_scroll(page)
         calls = page.evaluate("window.calls")
         assert not any(c.startswith("/api/requirements/plants?") for c in calls)
@@ -432,19 +475,34 @@ def test_site_engineer_gets_their_plant_as_cards_and_a_locked_plant_in_the_form(
         page.close()
 
 
+def test_a_site_engineers_raise_form_is_locked_to_their_own_plant(chromium):
+    page = open_page(chromium, 390, False, MANAGER_PLANTS[:1])
+    try:
+        tickets_ready(page)
+        assert page.locator(".ep-rq-mx").count() == 0 and page.locator(".ep-rq-kpis").count() == 0
+        page.locator('[data-rq-act="raise"]').click()
+        form = page.get_by_role("dialog", name="Raise Requirement")
+        form.wait_for()
+        assert form.locator('[data-rq-field="raisePlant"]').count() == 0
+        assert "Lakhoti Plant" in form.locator("[data-rq-locked-plant]").inner_text()
+        assert no_sideways_scroll(page)
+        assert not any(c.startswith("/api/requirements/plants?") for c in page.evaluate("window.calls"))
+    finally:
+        page.close()
+
+
 def test_a_reader_who_cannot_raise_sees_no_raise_button(chromium):
     page = open_page(chromium, 1280, False, MANAGER_PLANTS[:1], submit=False)
     try:
-        page.get_by_role("heading", name="Lakhoti Plant").wait_for()
+        tickets_ready(page)
         assert page.locator('[data-rq-act="raise"]').count() == 0
-        assert page.locator(".ep-rq-tabs").count() == 1
     finally:
         page.close()
 
 
 @pytest.mark.parametrize("width", [390, 768, 1024, 1280, 1440])
-def test_manager_page_never_scrolls_sideways_and_keeps_text_readable(chromium, width):
-    page = open_page(chromium, width, True, MANAGER_PLANTS)
+def test_the_all_plants_view_never_scrolls_sideways_and_keeps_text_readable(chromium, width):
+    page = open_catalogue(chromium, width, True, MANAGER_PLANTS)
     try:
         ready(page)
         page.locator('.ep-rq-matrix [data-rq-act="category"][data-rq-cat=""]').click()
@@ -454,6 +512,21 @@ def test_manager_page_never_scrolls_sideways_and_keeps_text_readable(chromium, w
           .filter(el => el.offsetParent !== null)
           .map(el => parseFloat(getComputedStyle(el).fontSize)).filter(size => size < 11)""")
         assert small == []
+        # Back to one category, and open a cell: the drawer fits this width too.
+        page.locator('.ep-rq-matrix [data-rq-act="category"][data-rq-cat="PV & Monitoring"]').click()
+        cell(page, "p1", "Solar PV Module").click()
+        page.get_by_role("dialog", name="Solar PV Module").wait_for()
+        assert no_sideways_scroll(page)
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("width", [390, 768, 1280])
+def test_the_requirements_page_never_scrolls_sideways(chromium, width):
+    page = open_page(chromium, width, True, MANAGER_PLANTS)
+    try:
+        tickets_ready(page)
+        assert no_sideways_scroll(page), page.evaluate("document.documentElement.scrollWidth")
         page.locator('[data-rq-act="raise"]').click()
         page.get_by_role("dialog", name="Raise Requirement").wait_for()
         assert no_sideways_scroll(page)
@@ -461,7 +534,7 @@ def test_manager_page_never_scrolls_sideways_and_keeps_text_readable(chromium, w
         page.close()
 
 
-# ── Layout, changes that wait for approval, and the BOM link ─────────────────────────────────
+# ── Layout and the changes that wait for approval ────────────────────────────────────────────
 
 PENDING = """window.pendingChanges = {p1: {i1: {id: 'c1', quantity: 1196, make: 'Renew',
   note: '4 broken', requestedBy: 'Site Engineer A', isMine: false}}};
@@ -473,7 +546,7 @@ window.changeRows = [{id: 'c1', status: 'Pending', plantId: 'p1', siteCode: 'LKT
 
 
 def test_the_overview_sits_in_a_column_beside_the_matrix_on_a_wide_screen(chromium):
-    page = open_page(chromium, 1440, True, MANAGER_PLANTS)
+    page = open_catalogue(chromium, 1440, True, MANAGER_PLANTS)
     try:
         ready(page)
         page.locator(".ep-rq-side h2", has_text="Category Distribution").wait_for()
@@ -492,7 +565,7 @@ def test_the_overview_sits_in_a_column_beside_the_matrix_on_a_wide_screen(chromi
 
 
 def test_below_1200px_the_overview_goes_back_under_the_matrix(chromium):
-    page = open_page(chromium, 1024, True, MANAGER_PLANTS)
+    page = open_catalogue(chromium, 1024, True, MANAGER_PLANTS)
     try:
         ready(page)
         page.locator(".ep-rq-side h2", has_text="Category Distribution").wait_for()
@@ -504,8 +577,33 @@ def test_below_1200px_the_overview_goes_back_under_the_matrix(chromium):
         page.close()
 
 
+def test_a_site_engineer_fills_in_a_number_that_was_never_recorded(chromium):
+    """At the plant, the usual case is a blank: the engineer enters it and an approver confirms."""
+    page = open_catalogue(chromium, 390, False, MANAGER_PLANTS[:1])
+    try:
+        page.get_by_role("heading", name="Lakhoti Plant").wait_for()
+        page.locator(".ep-rq-cat__head", has_text="PV & Monitoring").click()
+        page.locator(".ep-rq-eq__toggle", has_text="Solar PV Module").click()
+        blank = page.locator(".ep-rq-spec", has_text="550 Wp")
+        assert "Not recorded" in blank.inner_text()
+        blank.locator('[data-rq-act="propose-qty"][data-rq-focus="quantity"]').click()
+        form = page.locator('[data-rq-form="qty"]')
+        assert form.locator('input[name="quantity"]').input_value() == ""
+        form.locator('input[name="quantity"]').fill("40")
+        form.locator('input[name="make"]').fill("Renew")
+        form.locator('input[name="note"]').fill("counted on site")
+        form.get_by_role("button", name="Send for approval").click()
+        page.locator(".ep-rq-notice", has_text="sent for approval").wait_for()
+        assert page.evaluate("window.changePosts") == [
+            {"plant": "p1", "item": "i2", "body": {"quantity": "40", "make": "Renew", "note": "counted on site"}}]
+        # Nothing is written to the plant's own numbers until an approver says so.
+        assert page.evaluate("window.puts") == []
+    finally:
+        page.close()
+
+
 def test_a_site_engineer_proposes_a_change_that_waits_for_approval(chromium):
-    page = open_page(chromium, 390, False, MANAGER_PLANTS[:1])
+    page = open_catalogue(chromium, 390, False, MANAGER_PLANTS[:1])
     try:
         page.get_by_role("heading", name="Lakhoti Plant").wait_for()
         page.locator(".ep-rq-cat__head", has_text="PV & Monitoring").click()
@@ -535,7 +633,7 @@ def test_a_site_engineer_proposes_a_change_that_waits_for_approval(chromium):
 
 def test_a_waiting_change_shows_beside_the_number_and_its_proposer_can_withdraw_it(chromium):
     setup = PENDING.replace("isMine: false}}}", "isMine: true}}}")
-    page = open_page(chromium, 390, False, MANAGER_PLANTS[:1], setup=setup)
+    page = open_catalogue(chromium, 390, False, MANAGER_PLANTS[:1], setup=setup)
     try:
         page.get_by_role("heading", name="Lakhoti Plant").wait_for()
         page.locator(".ep-rq-cat__head", has_text="PV & Monitoring").click()
@@ -553,7 +651,7 @@ def test_a_waiting_change_shows_beside_the_number_and_its_proposer_can_withdraw_
 
 
 def test_an_approver_approves_a_change_from_the_cell_and_from_the_requests_view(chromium):
-    page = open_page(chromium, 1440, True, MANAGER_PLANTS, setup=PENDING)
+    page = open_catalogue(chromium, 1440, True, MANAGER_PLANTS, setup=PENDING)
     try:
         ready(page)
         cell(page, "p1", "Solar PV Module").click()
@@ -579,7 +677,7 @@ def test_an_approver_approves_a_change_from_the_cell_and_from_the_requests_view(
 
 
 def test_a_manager_edits_the_make_from_the_make_column(chromium):
-    page = open_page(chromium, 1440, True, MANAGER_PLANTS)
+    page = open_catalogue(chromium, 1440, True, MANAGER_PLANTS)
     try:
         ready(page)
         cell(page, "p1", "Solar PV Module").click()
@@ -602,7 +700,7 @@ def test_a_manager_edits_the_make_from_the_make_column(chromium):
 
 
 def test_a_site_engineer_proposes_a_different_make(chromium):
-    page = open_page(chromium, 390, False, MANAGER_PLANTS[:1])
+    page = open_catalogue(chromium, 390, False, MANAGER_PLANTS[:1])
     try:
         page.get_by_role("heading", name="Lakhoti Plant").wait_for()
         page.locator(".ep-rq-cat__head", has_text="PV & Monitoring").click()
@@ -620,15 +718,41 @@ def test_a_site_engineer_proposes_a_different_make(chromium):
         page.close()
 
 
-def test_the_cell_links_to_that_plants_bom(chromium):
+def test_a_cell_no_longer_links_out_to_that_plants_bom(chromium):
+    """The BOM link is gone from All Plants; a plant's BOM is reached from Plants in the sidebar."""
     setup = """window.Solar91PortalNav = {opened: [], openPlantDetail(code, section) {
       this.opened.push([code, section]); return true; }};"""
-    page = open_page(chromium, 1440, True, MANAGER_PLANTS, setup=setup)
+    page = open_catalogue(chromium, 1440, True, MANAGER_PLANTS, setup=setup)
     try:
         ready(page)
         cell(page, "p1", "Solar PV Module").click()
-        page.get_by_role("button", name="Open this plant's BOM").click()
-        assert page.evaluate("window.Solar91PortalNav.opened") == [["LKT01", "bom"]]
-        assert page.get_by_role("dialog").count() == 0
+        drawer = page.get_by_role("dialog", name="Solar PV Module")
+        drawer.wait_for()
+        # The source of a number still reads "From BOM"; what is gone is the way out to that page.
+        assert "From BOM" in drawer.inner_text()
+        assert drawer.get_by_role("button", name="Open this plant's BOM").count() == 0
+        assert page.locator(".ep-rq-bomlink").count() == 0
+        assert page.evaluate("window.Solar91PortalNav.opened") == []
+    finally:
+        page.close()
+
+
+def test_a_count_of_open_requests_opens_the_requirements_page_on_that_status(chromium):
+    """The tickets live on their own page now, so All Plants sends the reader there."""
+    setup = "window.Solar91PortalNav = {opened: 0, openRequirements() { this.opened += 1; return true; }};"
+    page = open_catalogue(chromium, 1440, True, MANAGER_PLANTS, setup=setup)
+    try:
+        ready(page)
+        page.locator('[data-rq-act="show-requests"][data-rq-group="pending"]').first.click()
+        page.wait_for_function("window.Solar91PortalNav.opened === 1")
+        # The list is not read here: the page that owns it reads it as it opens, on that status.
+        assert not any(c.startswith("/api/requirements/requests?") for c in page.evaluate("window.calls"))
+        page.evaluate("""() => {
+          const host = document.createElement('div');
+          document.body.append(host);
+          Solar91PortalRequirements.show(host);
+        }""")
+        page.wait_for_function(
+            "window.calls.some(c => c.includes('/api/requirements/requests?') && c.includes('status_group=pending'))")
     finally:
         page.close()

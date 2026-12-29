@@ -1163,12 +1163,12 @@
     var requirements = document.querySelector('[data-nav="requirements"]');
     if (requirements) requirements.hidden = !canOpenRequirements(role);
     var spareParts = document.querySelector('[data-nav="spare-parts"]');
-    // A Site Engineer or Supervisor raises and follows requirements for their own plants, so the
-    // group shows for them with Requirements alone. Spare Parts stays a manager's page.
-    if (spareParts) spareParts.hidden = restricted || !canOpenSpareParts(role);
+    // Spare Parts now also holds each plant's equipment numbers, which a Site Engineer keeps up
+    // to date for their own plant, so the page opens for them too. Everything on it is scoped by
+    // the server: their own plant's store and their own plant's items, never the warehouse.
+    if (spareParts) spareParts.hidden = !canOpenSpareParts(role);
     var inventoryGroup = document.querySelector('[data-nav-group="inventory"]');
-    if (inventoryGroup) inventoryGroup.hidden = !canOpenInventory(role) ||
-      (restricted && !canOpenRequirements(role));
+    if (inventoryGroup) inventoryGroup.hidden = !canOpenInventory(role);
     if (navState.activeView === "security" && security && security.hidden) {
       setOverviewState();
     }
@@ -1200,18 +1200,7 @@
       updateHighlights();
     });
     var requirementsBtn = document.querySelector('[data-nav="requirements"]');
-    if (requirementsBtn) requirementsBtn.addEventListener("click", function () {
-      if (!canOpenRequirements(currentRole)) return;
-      navState.activeView = "requirements";
-      navState.selectedPlant = null;
-      navState.selectedSubPage = null;
-      navState.selectedViewPage = null;
-      navState.selectedRange = null;
-      writeNavigationHistory(false);
-      renderPlantList(document.querySelector("[data-plant-search]")?.value || "");
-      updateContentArea();
-      updateHighlights();
-    });
+    if (requirementsBtn) requirementsBtn.addEventListener("click", function () { openRequirements(); });
     var sparePartsBtn = document.querySelector('[data-nav="spare-parts"]');
     if (sparePartsBtn) sparePartsBtn.addEventListener("click", function () {
       if (!canOpenSpareParts(currentRole)) return;
@@ -1414,6 +1403,25 @@
     });
   }
 
+  /**
+   * Open the Requirements page, as its sidebar item does. Spare Parts > All Plants calls this
+   * when a reader follows a count of open requirements to the tickets behind it.
+   */
+  function openRequirements() {
+    if (!canOpenRequirements(currentRole)) return false;
+    navState.activeView = "requirements";
+    navState.selectedPlant = null;
+    navState.selectedSubPage = null;
+    navState.selectedViewPage = null;
+    navState.selectedRange = null;
+    writeNavigationHistory(false);
+    setGroupExpanded("inventory", true);
+    renderPlantList(document.querySelector("[data-plant-search]")?.value || "");
+    updateContentArea();
+    updateHighlights();
+    return true;
+  }
+
   /** Open one plant's Info section (e.g. its BOM), as the sidebar's own link does. */
   function openPlantDetail(siteCode, section) {
     if (!siteCode || !DETAIL_SECTIONS.some(function (item) { return item.id === section; })) return false;
@@ -1451,6 +1459,7 @@
     selectPlant: selectPlant,
     selectView: selectView,
     selectPlantPage: selectPlantPage,
+    openRequirements: openRequirements,
     openPlantDetail: openPlantDetail,
     openPMCalendar: openPMCalendar,
     closePMCalendar: closePMCalendar,

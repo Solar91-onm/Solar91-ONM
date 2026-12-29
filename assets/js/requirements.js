@@ -1,5 +1,10 @@
 /**
- * Requirements: the plant-wise equipment catalogue, and raising a requirement against it.
+ * The plant-wise equipment catalogue and the requirement tickets raised against it. One module,
+ * one copy of the catalogue, mounted on two pages under Inventory Management:
+ *
+ *   show(host)          Requirements: raising a requirement and the ticket lists, nothing else.
+ *   showCatalogue(host) Spare Parts > All Plants: the matrix, its summary panels, the sub-part
+ *                       drawer, and the changes to a number of items that wait for approval.
  *
  * Hierarchy: category > equipment > sub part / specification, each specification with its make
  * and the number installed at a plant. The catalogue is the same for every plant and is read once.
@@ -7,10 +12,10 @@
  * Those who manage requirements get the all-plants matrix: one row per plant, one column per
  * equipment, grouped under its category, the PM matrix's layout. A cell holds that plant's own
  * number of that equipment; opening it lists every sub-part with its make and number. Anyone
- * else gets their own plant as cards.
+ * else gets their own plant as cards, with the same summary panels for their own plant.
  *
- * There is one way to raise a requirement: the Raise Requirement button beside the
- * Catalogue / Requests switch. Its form walks plant > category > equipment > sub-part > make.
+ * There is one way to raise a requirement: the Raise Requirement button on the Requirements
+ * page. Its form walks plant > category > equipment > sub-part > make.
  *
  * Who sees what is the server's answer, not this file's: every list is scoped by the API, and a
  * plant outside the reader's scope is a 404. The page only chooses a layout.
@@ -18,15 +23,16 @@
  * A requirement raised here is an ordinary material request: it is approved, rejected or
  * cancelled through /api/inventory/requests, the same maker-checker flow as before.
  *
- * A plant's number of items comes from its BOM (Plants > plant > Info > BOM), its PM units, or a
- * figure entered here. Managers change a figure directly. A Site Engineer proposes a change
- * instead; it applies only once an O&M Head or Assignee approves it (/api/requirements/changes).
+ * A plant's number of items comes from its BOM, its PM units, or a figure entered on the All
+ * Plants view. Managers change a figure directly. A Site Engineer proposes a change instead; it
+ * applies only once an O&M Head or Assignee approves it (/api/requirements/changes).
  */
 (function (global) {
   "use strict";
 
-  var host = null;
-  var wiredHost = null;
+  // The two mount points. Each page mounts the half it owns; both read the same state, so a
+  // number saved on one is already right when the other is opened.
+  var hosts = { tickets: null, catalogue: null };
   var api = global.Solar91PortalAPI;
 
   // One soft tone per workbook category, used for its header, icon and badges everywhere on the
@@ -75,7 +81,6 @@
                category: "", equipment: "", make: "", status: "", coverage: "" },
     matrixCategory: null,           // the category whose columns the matrix shows; "" = every one
     matrixOpen: null,               // under "All categories", the one category shown expanded
-    mode: "catalogue",              // catalogue | requests
     singlePlantId: "",
     req: { group: "", rows: [], total: 0, loading: false, loaded: false, error: "", token: 0, plantId: "" },
     changes: { status: "Pending", rows: [], total: 0, loading: false, loaded: false, error: "", token: 0 },
@@ -83,7 +88,8 @@
     raise: null, edit: null, notice: "", noticeTone: "ok",
     legacyRows: [], legacyTotal: 0, legacyOffset: 0, legacyLimit: 50,
     legacyStatus: "", legacyLoading: false, legacyError: "", legacyToken: 0,
-    started: false
+    // What each page has fetched once already, so re-opening a page shows it at once.
+    started: { tickets: false, catalogue: false }
   };
 
   // ── Helpers ──────────────────────────────────────────────────────────────────────────────
@@ -102,8 +108,19 @@
   function canApprove() { return can("requirements.approve"); }
   /** Those who cannot change a figure directly may propose one. */
   function canPropose() { return can("requirements.create") && !canManage(); }
-  function canOpenBom() {
-    return canManage() && !!(global.Solar91PortalNav && global.Solar91PortalNav.openPlantDetail);
+  /**
+   * The ticket lists live on the Requirements page, so a count on the All Plants view opens that
+   * page rather than showing the list twice. Without the sidebar (a test harness, say) the counts
+   * stay as plain figures.
+   */
+  function openTickets(options) {
+    var nav = global.Solar91PortalNav;
+    var o = options || {};
+    state.req.group = o.group || "";
+    state.req.plantId = o.plantId || "";
+    // That page reads the list itself as it opens, so it is not read twice here.
+    if (nav && nav.openRequirements && nav.openRequirements()) return;
+    loadRequests(false);
   }
   /** Portfolio matrix for those who manage requirements; their own plant for everyone else. */
   function singleMode() { return !canManage(); }
@@ -319,8 +336,8 @@
     params.set("status", c.status);
     params.set("offset", String(append ? c.rows.length : 0));
     params.set("limit", String(REQUEST_PAGE));
-    var plant = state.req.plantId || (singleMode() ? state.singlePlantId : "");
-    if (plant) params.set("plant_id", plant);
+    // The changes list sits beside the numbers, so it follows the plant whose numbers are shown.
+    if (singleMode() && state.singlePlantId) params.set("plant_id", state.singlePlantId);
     c.loading = true;
     c.error = "";
     render();
@@ -366,14 +383,38 @@
     });
   }
 
-  function start() {
+  /** The catalogue and the reader's plants: both pages need them, and both are read once. */
+  var common = null;
+  function startCommon() {
+    if (common) return common;
     var plantsPromise = (api.plants ? api.plants() : Promise.resolve([])).catch(function () { return []; });
+    common = Promise.all([loadCatalogue(), plantsPromise]).then(function (results) {
+      state.plantsList = results[1] || [];
+      if (singleMode() && !state.singlePlantId && state.plantsList.length) {
+        state.singlePlantId = state.plantsList[0].id;
+      }
+      render();
+    });
+    return common;
+  }
+
+  /**
+   * Requirements: the tickets raised, and what it takes to raise one. The list waits for the
+   * reader's own plants, so a single-plant reader's first page is already scoped to their plant.
+   */
+  function startTickets() {
     loadLegacy();
     loadOverview();
-    return Promise.all([loadCatalogue(), plantsPromise]).then(function (results) {
-      state.plantsList = results[1] || [];
+    return startCommon().then(function () { loadRequests(false); });
+  }
+
+  /** All Plants: the numbers themselves, and the changes waiting on them. */
+  function startCatalogue() {
+    loadOverview();
+    // The changes list follows the plant on screen, so it too waits for the reader's plants.
+    return startCommon().then(function () {
+      loadChanges(false);
       if (singleMode()) {
-        if (!state.singlePlantId && state.plantsList.length) state.singlePlantId = state.plantsList[0].id;
         if (state.singlePlantId) loadDetail(state.singlePlantId, true);
       } else {
         loadPlants();
@@ -382,13 +423,17 @@
     });
   }
 
-  /** After a save: the counts, the plant's numbers and the request list all read again. */
+  /** After a save: the counts, the plant's numbers and the lists on screen all read again. */
   function refreshAfterChange(plantId) {
     loadOverview();
-    if (!singleMode()) loadPlants();
-    else if (plantId) loadDetail(plantId, true);
-    if (state.req.loaded || state.mode === "requests") loadRequests(false);
-    if (state.changes.loaded || state.mode === "requests") loadChanges(false);
+    if (hosts.catalogue) {
+      if (!singleMode()) loadPlants();
+      else if (plantId) loadDetail(plantId, true);
+    } else if (plantId && state.detail[plantId]) {
+      loadDetail(plantId, true);
+    }
+    if (state.req.loaded) loadRequests(false);
+    if (state.changes.loaded) loadChanges(false);
     refreshSidebar();
   }
 
@@ -531,19 +576,14 @@
   // ── Rendering: header ────────────────────────────────────────────────────────────────────
 
   function hero() {
-    var tabs = '<div class="ep-rq-tabs" role="tablist" aria-label="Requirements view">' +
-      [["catalogue", "Catalogue"], ["requests", "Requests"]].map(function (t) {
-        return '<button type="button" role="tab" aria-selected="' + (state.mode === t[0]) + '" data-rq-act="mode" data-rq-mode="' +
-          t[0] + '"' + (state.mode === t[0] ? ' class="is-active"' : "") + ">" + t[1] + "</button>";
-      }).join("") + "</div>";
     // The one place a requirement is raised from.
     var raise = canRaise() ? '<button type="button" class="ep-rq-btn ep-rq-btn--primary ep-rq-raise" data-rq-act="raise">' +
       icon(ICON_PLUS) + "Raise Requirement</button>" : "";
     return '<header class="ep-rq-hero">' +
       '<span class="ep-rq-hero__icon">' + icon('<path d="M9 4h6M9 4a1 1 0 0 0-1 1v1h8V5a1 1 0 0 0-1-1M8 6H6v14h12V6h-2"/><path d="m9 13 2 2 4-4"/>') + "</span>" +
       '<div class="ep-rq-hero__text"><p class="ep-rq-kicker">Inventory Management</p><h1>Requirements</h1>' +
-        "<p>Plant-wise equipment and sub-part catalogue.</p></div>" +
-      '<div class="ep-rq-hero__actions">' + tabs + raise + "</div></header>";
+        "<p>Requirements raised against the equipment catalogue.</p></div>" +
+      '<div class="ep-rq-hero__actions">' + raise + "</div></header>";
   }
 
   function pendingNote(o) {
@@ -841,9 +881,14 @@
           "Number of items each plant holds. Open a cell to see every sub-part, make and number.") + "</p></div>" +
         (state.plantsLoading && state.plants.length ? '<span class="ep-rq-muted" role="status">Updating…</span>' : "") +
       "</header>" + categoryChips(true) + matrix() +
-      '<p class="ep-rq-sourcenote">Numbers are read from each plant\'s BOM (Plants › plant › Info › BOM) and PM units, ' +
+      '<p class="ep-rq-sourcenote">Numbers are read from each plant\'s BOM and PM units, ' +
         "unless one was entered here. A change to a BOM shows here on the next refresh.</p>" +
       "</section>" + insights() + "</div>";
+  }
+
+  /** A single-plant reader gets the same summary panels beside their own plant's items. */
+  function singleCatalogueView() {
+    return '<div class="ep-rq-split">' + singleView() + insights() + "</div>";
   }
 
   // ── Rendering: one equipment at one plant ────────────────────────────────────────────────
@@ -862,9 +907,7 @@
     return '<div class="ep-issues__overlay ep-rq-overlay"><button type="button" class="ep-issues__backdrop" data-rq-act="close-view" aria-label="Close"></button>' +
       '<aside class="ep-issues__drawer ep-rq-drawer ep-rq-drawer--wide ep-rq-tone--' + esc(toneOf(v.category)) + '" role="dialog" aria-modal="true" aria-labelledby="rq-view-title">' +
       '<header class="ep-issues__drawer-head ep-rq-drawer__head"><div><p>' + esc(v.category) + '</p><h2 id="rq-view-title">' + esc(v.equipment) + "</h2>" +
-        '<span class="ep-rq-drawer__plant">' + esc(plantName(plant)) + " · " + esc(plantCode(plant)) + "</span>" +
-        (canOpenBom() ? '<button type="button" class="ep-rq-bomlink" data-rq-act="open-bom" data-rq-plant="' + esc(v.plantId) +
-          '">Open this plant\'s BOM ›</button>' : "") + "</div>" +
+        '<span class="ep-rq-drawer__plant">' + esc(plantName(plant)) + " · " + esc(plantCode(plant)) + "</span></div>" +
       '<button type="button" class="ep-issues__drawer-x" data-rq-act="close-view" aria-label="Close">×</button></header>' +
       '<div class="ep-issues__drawer-content ep-rq-tree">' + body + "</div></aside></div>";
   }
@@ -1264,7 +1307,7 @@
     if (start && findCategory(start)) state.raise.category = start;
     if (plantId) loadDetail(plantId, false);
     render();
-    var first = host.querySelector('.ep-rq-drawer select:not([disabled])');
+    var first = hosts.tickets && hosts.tickets.querySelector('.ep-rq-drawer select:not([disabled])');
     if (first) first.focus();
   }
 
@@ -1321,21 +1364,34 @@
 
   // ── Page ─────────────────────────────────────────────────────────────────────────────────
 
-  function render() {
-    if (!host) return;
+  function notice() {
+    return state.notice ? '<p class="ep-rq-notice ep-rq-notice--' + state.noticeTone + '" role="status">' + esc(state.notice) +
+      ' <button type="button" data-rq-act="dismiss" aria-label="Dismiss">×</button></p>' : "";
+  }
+
+  /** The Requirements page: raising a requirement, and the tickets already raised. */
+  function ticketsBody() {
+    return '<section class="ep-rq' + (singleMode() ? " ep-rq--single" : "") + '">' + hero() + notice() +
+      requestList(singleMode() ? "My plant's requests" : "Requests and history") +
+      legacyTable() + raiseForm() + "</section>";
+  }
+
+  /** Spare Parts > All Plants: the numbers, their summary panels, and changes awaiting approval. */
+  function catalogueBody() {
+    return '<section class="ep-rq' + (singleMode() ? " ep-rq--single" : "") + '">' + notice() + kpis() +
+      (singleMode() ? singleCatalogueView() : matrixView()) + changeSection() + equipmentDrawer() + "</section>";
+  }
+
+  /** Each mounted page redraws itself, keeping the caret and the matrix's scroll where they were. */
+  function renderHost(host, body) {
+    if (!host || !host.isConnected) return;
     var active = document.activeElement;
     var focusField = active && host.contains(active) && (active.getAttribute("data-rq-field") || active.getAttribute("data-rq-line") &&
       "line:" + active.getAttribute("data-rq-line") + ":" + active.getAttribute("data-rq-line-field"));
     var caret = focusField && typeof active.selectionStart === "number" ? active.selectionStart : null;
     var scroller = host.querySelector(".ep-rq-mxwrap");
     var scroll = scroller ? [scroller.scrollLeft, scroller.scrollTop] : null;
-    var notice = state.notice ? '<p class="ep-rq-notice ep-rq-notice--' + state.noticeTone + '" role="status">' + esc(state.notice) +
-      ' <button type="button" data-rq-act="dismiss" aria-label="Dismiss">×</button></p>' : "";
-    var body;
-    if (state.mode === "requests") body = changeSection() + requestList(singleMode() ? "My plant's requests" : "Requests and history");
-    else body = singleMode() ? singleView() : matrixView();
-    host.innerHTML = '<section class="ep-rq' + (singleMode() ? " ep-rq--single" : "") + '">' + hero() + notice +
-      (singleMode() ? "" : kpis()) + body + legacyTable() + equipmentDrawer() + raiseForm() + "</section>";
+    host.innerHTML = body();
     var nextScroller = host.querySelector(".ep-rq-mxwrap");
     if (scroll && nextScroller) { nextScroller.scrollLeft = scroll[0]; nextScroller.scrollTop = scroll[1]; }
     if (focusField) {
@@ -1349,6 +1405,11 @@
         }
       }
     }
+  }
+
+  function render() {
+    renderHost(hosts.tickets, ticketsBody);
+    renderHost(hosts.catalogue, catalogueBody);
   }
 
   // ── Actions ──────────────────────────────────────────────────────────────────────────────
@@ -1412,18 +1473,6 @@
       state.noticeTone = "error";
       render();
     });
-  }
-
-  function openBom(plantId) {
-    var record = plantRecord(plantId);
-    var nav = global.Solar91PortalNav;
-    state.view = null;
-    state.edit = null;
-    if (!record || !nav || !nav.openPlantDetail || !nav.openPlantDetail(record.siteCode, "bom")) {
-      state.notice = "This plant's BOM could not be opened from here. Open it from Plants in the sidebar.";
-      state.noticeTone = "error";
-    }
-    render();
   }
 
   function saveQuantity(form, clear) {
@@ -1548,8 +1597,8 @@
   }
 
   function wire(element) {
-    if (wiredHost === element) return;
-    wiredHost = element;
+    if (element.dataset.rqWired === "1") return;
+    element.dataset.rqWired = "1";
     element.addEventListener("click", function (event) {
       var legacyPage = event.target.closest("[data-legacy-page]");
       if (legacyPage && !legacyPage.disabled) {
@@ -1562,19 +1611,14 @@
       if (!button || button.disabled) return;
       var act = button.getAttribute("data-rq-act");
       var plantId = button.getAttribute("data-rq-plant");
-      if (act === "mode") {
-        state.mode = button.getAttribute("data-rq-mode");
-        if (state.mode === "requests" && !state.req.loaded) loadRequests(false);
-        if (state.mode === "requests" && !state.changes.loaded) loadChanges(false);
-        render();
-      } else if (act === "raise") {
+      if (act === "raise") {
         openRaise();
       } else if (act === "cell") {
         state.view = { plantId: plantId, category: button.getAttribute("data-rq-cat"), equipment: button.getAttribute("data-rq-eq") };
         state.edit = null;
         loadDetail(plantId, false);
         render();
-        var close = host.querySelector(".ep-rq-drawer .ep-issues__drawer-x");
+        var close = element.querySelector(".ep-rq-drawer .ep-issues__drawer-x");
         if (close) close.focus();
       } else if (act === "close-view") {
         state.view = null;
@@ -1594,7 +1638,7 @@
                        mode: act === "propose-qty" ? "propose" : "set" };
         var field = button.getAttribute("data-rq-focus") === "make" ? "make" : "quantity";
         render();
-        var input = host.querySelector('.ep-rq-edit input[name="' + field + '"]');
+        var input = element.querySelector('.ep-rq-edit input[name="' + field + '"]');
         if (input) { input.focus(); if (field === "make") input.select(); }
       } else if (act === "cancel-edit") {
         state.edit = null;
@@ -1609,23 +1653,14 @@
         state.plantOffset = Math.max(0, state.plantOffset + Number(button.getAttribute("data-rq-dir")) * PLANT_PAGE);
         loadPlants();
       } else if (act === "plant-requests") {
-        state.mode = "requests";
-        state.req.plantId = plantId;
-        state.req.group = "";
-        loadRequests(false);
-        loadChanges(false);
+        openTickets({ plantId: plantId });
       } else if (act === "show-requests") {
-        state.mode = "requests";
-        state.req.group = button.getAttribute("data-rq-group") || "";
-        state.req.plantId = "";
-        loadRequests(false);
-        if (!state.changes.loaded) loadChanges(false);
+        openTickets({ group: button.getAttribute("data-rq-group") || "" });
       } else if (act === "show-changes") {
-        state.mode = "requests";
-        state.req.plantId = "";
         state.changes.status = "Pending";
         loadChanges(false);
-        if (!state.req.loaded) loadRequests(false);
+        var section = element.querySelector(".ep-rq-changes, .ep-rq-reqsec");
+        if (section && section.scrollIntoView) section.scrollIntoView({ block: "start" });
       } else if (act === "change-status") {
         state.changes.status = button.getAttribute("data-rq-status") || "Pending";
         loadChanges(false);
@@ -1635,15 +1670,12 @@
         reviewChange(button.getAttribute("data-rq-id"), button.getAttribute("data-rq-review"), plantId);
       } else if (act === "change-withdraw") {
         withdrawChange(button.getAttribute("data-rq-id"), plantId);
-      } else if (act === "open-bom") {
-        openBom(plantId);
       } else if (act === "req-group") {
         state.req.group = button.getAttribute("data-rq-group") || "";
         loadRequests(false);
       } else if (act === "req-plant-clear") {
         state.req.plantId = "";
         loadRequests(false);
-        loadChanges(false);
       } else if (act === "req-more") {
         loadRequests(true);
       } else if (act === "review") {
@@ -1652,7 +1684,6 @@
         cancelRequest(button.getAttribute("data-rq-id"));
       } else if (act === "category") {
         var name = button.getAttribute("data-rq-cat") || "";
-        state.mode = "catalogue";
         state.matrixCategory = name;
         state.matrixOpen = null;
         if (state.filters.equipment && equipmentNames(name).indexOf(state.filters.equipment) === -1) state.filters.equipment = "";
@@ -1661,11 +1692,11 @@
         var cat = button.getAttribute("data-rq-cat") || "";
         state.matrixOpen = state.matrixOpen === cat ? null : cat;
         render();
-        var head = Array.prototype.filter.call(host.querySelectorAll('.ep-rq-mx thead [data-rq-act="expand-cat"]'),
+        var head = Array.prototype.filter.call(element.querySelectorAll('.ep-rq-mx thead [data-rq-act="expand-cat"]'),
           function (el) { return el.getAttribute("data-rq-cat") === cat; })[0];
         if (head) {
           // Bring the category to just right of the pinned Plant column.
-          var wrap = host.querySelector(".ep-rq-mxwrap"), th = head.closest("th");
+          var wrap = element.querySelector(".ep-rq-mxwrap"), th = head.closest("th");
           var pinned = wrap && wrap.querySelector("thead .ep-rq-mx__plant");
           if (wrap && th) {
             var edge = pinned ? pinned.getBoundingClientRect().right : wrap.getBoundingClientRect().left;
@@ -1676,7 +1707,6 @@
       } else if (act === "single-category") {
         setFilter("category", button.getAttribute("data-rq-cat") || "");
       } else if (act === "coverage") {
-        state.mode = "catalogue";
         setFilter("coverage", button.getAttribute("data-rq-coverage") || "");
       } else if (act === "dismiss") {
         state.notice = "";
@@ -1743,27 +1773,42 @@
     });
   }
 
+  /** The Requirements page: the tickets, and the form that raises one. */
   function show(nextHost) {
     if (!nextHost) throw new Error("Requirements host element is missing.");
-    host = nextHost;
-    wire(host);
-    if (!state.started) {
-      state.started = true;
-      render();
-      start();
+    hosts.tickets = nextHost;
+    wire(nextHost);
+    render();
+    if (!state.started.tickets) {
+      state.started.tickets = true;
+      startTickets();
       return;
     }
     // Coming back to the page: show what is already here at once, and bring the counts up to date.
-    render();
     loadOverview();
+    loadRequests(false);
+    loadLegacy();
+  }
+
+  /** Spare Parts > All Plants: the same catalogue, as numbers per plant. */
+  function showCatalogue(nextHost) {
+    if (!nextHost) throw new Error("Plant items host element is missing.");
+    hosts.catalogue = nextHost;
+    wire(nextHost);
+    render();
+    if (!state.started.catalogue) {
+      state.started.catalogue = true;
+      startCatalogue();
+      return;
+    }
+    loadOverview();
+    loadChanges(false);
     if (singleMode()) {
       if (state.singlePlantId) loadDetail(state.singlePlantId, true);
     } else {
       loadPlants();
     }
-    if (state.req.loaded) loadRequests(false);
-    if (state.changes.loaded) loadChanges(false);
   }
 
-  global.Solar91PortalRequirements = { show: show };
+  global.Solar91PortalRequirements = { show: show, showCatalogue: showCatalogue };
 }(window));

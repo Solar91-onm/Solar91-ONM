@@ -11,8 +11,9 @@
     "site-issues": ["table-sort", "table-column-filter", "register-io", "photo-evidence", "drafts"],
     // The catalogue is a tree of expandable cards, not a sortable register.
     requirements: [],
-    // The stock register is sortable and column-filterable like every other portal table.
-    "spare-parts": ["table-sort", "table-column-filter"],
+    // The stock register is sortable and column-filterable like every other portal table. Its
+    // All Plants tab is the catalogue the requirements module owns, so that module comes with it.
+    "spare-parts": ["table-sort", "table-column-filter", "requirements"],
     "inverter-health": ["table-sort", "table-column-filter"],
     // Both Module Cleaning screens drive extra cleaning through the one shared module, so the
     // wording, the two-step delete confirm and the role gate cannot drift apart.

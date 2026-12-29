@@ -695,9 +695,14 @@ def test_requirements_page_is_the_plant_wise_catalogue_with_role_layouts(client)
     assert 'if (navState.activeView === "requirements") return ["requirements"];' in navigation
     assert "requirements: []," in modules
 
+    # One module, two mounts: the Requirements page is the tickets, Spare Parts > All Plants is
+    # the catalogue of numbers. Both read the same catalogue, fetched once.
+    assert "global.Solar91PortalRequirements = { show: show, showCatalogue: showCatalogue };" in requirements
+    assert "function ticketsBody()" in requirements and "function catalogueBody()" in requirements
+
     # Header and the four counts the brief names, all read from the server.
     assert "<h1>Requirements</h1>" in requirements
-    assert "Plant-wise equipment and sub-part catalogue." in requirements
+    assert "Requirements raised against the equipment catalogue." in requirements
     for label in ("Total Plants", "Total Equipment", "Total Sub-parts / Specifications", "Pending Requirements"):
         assert label in requirements
     for route in ("/api/requirements/catalogue", "/api/requirements/overview", "/api/requirements/plants?",
@@ -715,10 +720,13 @@ def test_requirements_page_is_the_plant_wise_catalogue_with_role_layouts(client)
     # Opening a cell lists every sub-part with its make and number.
     for label in ("Sub Part / Specification", "Make", "No. of Items", "Not recorded"):
         assert label in requirements
-    # One way to raise a requirement: the header button beside Catalogue / Requests. Nothing in
-    # the matrix, the cards or a specification row raises one.
+    # One way to raise a requirement: the Requirements page header button. Nothing in the matrix,
+    # the cards or a specification row raises one.
     assert requirements.count('data-rq-act="raise"') == 1
     for retired in ("raise-item", "raise-eq", "+ Raise Requirement", "+ Raise for equipment"):
+        assert retired not in requirements
+    # The All Plants view no longer links out to a plant's BOM page.
+    for retired in ("open-bom", "ep-rq-bomlink", "Open this plant"):
         assert retired not in requirements
     # Its form walks plant > category > equipment > sub-part > make, with complete equipment too.
     # (The order on screen is checked in a browser: tests/test_requirements_page_ui.py.)
@@ -758,11 +766,11 @@ def test_requirements_page_is_the_plant_wise_catalogue_with_role_layouts(client)
     assert "@media (max-width: 760px)" in styles
 
 
-def test_site_engineers_see_requirements_but_not_spare_parts_in_the_sidebar(client):
+def test_site_engineers_reach_both_inventory_pages_and_the_server_scopes_them(client):
+    """Spare Parts holds a plant's own equipment numbers now, so its page opens for them too."""
     navigation = (PORTAL_ASSETS / "js" / "navigation.js").read_text(encoding="utf-8")
-    assert "if (spareParts) spareParts.hidden = restricted || !canOpenSpareParts(role);" in navigation
-    assert "inventoryGroup.hidden = !canOpenInventory(role) ||" in navigation
-    assert "(restricted && !canOpenRequirements(role));" in navigation
+    assert "if (spareParts) spareParts.hidden = !canOpenSpareParts(role);" in navigation
+    assert "if (inventoryGroup) inventoryGroup.hidden = !canOpenInventory(role);" in navigation
     assert 'var REQUIREMENTS_PAGE_ROLES = ["O&M Head", "Assignee", "Administration", "Site Engineer", "Supervisor"];' in navigation
 
 
@@ -784,7 +792,12 @@ def test_inventory_management_group_holds_requirements_and_spare_parts(client):
     assert "data-spare-parts-host" in page
     assert '"spare-parts": "/assets/js/spare-parts.js?v=' in page
     assert 'if (navState.activeView === "spare-parts") return ["spare-parts"];' in navigation
-    assert '"spare-parts": ["table-sort", "table-column-filter"]' in modules
+    # Its All Plants tab is the catalogue the requirements module owns, so that module comes too.
+    assert '"spare-parts": ["table-sort", "table-column-filter", "requirements"]' in modules
+    spare = (PORTAL_ASSETS / "js" / "spare-parts.js").read_text(encoding="utf-8")
+    assert "Solar91PortalRequirements.showCatalogue(panel)" in spare
+    assert '[["stock", "Stock"], ["catalogue", portfolio() ? "All Plants" : "My Plant"]]' in spare
+    assert 'data-sp-tab' in spare
 
     # Its two dots are the low-stock and out-of-stock counts, amber and red, no capsules.
     assert 'data-nav-notify="spare_parts_low"' in group

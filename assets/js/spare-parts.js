@@ -1,5 +1,9 @@
 /**
- * Spare Parts: the live stock register for the Central Warehouse and each plant.
+ * Spare Parts: two tabs. Stock is the live stock register for the Central Warehouse and each
+ * plant. All Plants is the equipment catalogue plant by plant -- how many of each item a plant
+ * holds, what it is, and the changes to those numbers that wait for approval. That half is
+ * rendered by the requirements module (Solar91PortalRequirements.showCatalogue), which owns the
+ * catalogue for both pages; this file only gives it a place to mount.
  *
  * Scope is the server's job, not this file's. /api/inventory/locations returns only the
  * locations the signed-in user may read -- a Site Engineer gets their own plant's store and
@@ -16,6 +20,7 @@
   var host = null;
   var wiredHost = null;
   var state = {
+    tab: "",                 // stock | catalogue; chosen on first open from the reader's scope
     locations: [],
     locationId: "",          // "" means every location in scope
     rows: [],
@@ -182,17 +187,50 @@
     return '<div class="ep-sp-actions">' + actionBar + '</div>' + pending + modal;
   }
 
+  /** Whose plants the All Plants tab is about: everyone's, or only the reader's own. */
+  function portfolio() {
+    return !!(api() && api().can && api().can("requirements.manage"));
+  }
+
+  function tabs() {
+    var items = [["stock", "Stock"], ["catalogue", portfolio() ? "All Plants" : "My Plant"]];
+    return '<div class="ep-rq-tabs ep-sp-tabs" role="tablist" aria-label="Spare Parts view">' +
+      items.map(function (t) {
+        return '<button type="button" role="tab" aria-selected="' + (state.tab === t[0]) +
+          '" data-sp-tab="' + t[0] + '"' + (state.tab === t[0] ? ' class="is-active"' : "") + ">" +
+          esc(t[1]) + "</button>";
+      }).join("") + "</div>";
+  }
+
   function render() {
     if (!host) return;
+    var stock = state.tab === "stock";
     host.innerHTML =
       '<section class="ep-sp">' +
         '<div class="ep-sp-head"><h1>Spare Parts</h1>' +
-          "<p>Live stock for the Central Warehouse and each plant. Quantities are never combined " +
-          "across locations.</p></div>" +
-        (state.error ? '<p role="alert" class="ep-sp-error">' + esc(state.error) + "</p>" : "") +
-        (state.notice ? '<p class="ep-sp-notice" role="status">' + esc(state.notice) + "</p>" : "") +
-        kpis() + filters() + operations() + table() +
+          "<p>" + (stock
+            ? "Live stock for the Central Warehouse and each plant. Quantities are never combined across locations."
+            : "The equipment catalogue, with the number of items each plant holds.") + "</p>" +
+          tabs() + "</div>" +
+        (stock
+          ? (state.error ? '<p role="alert" class="ep-sp-error">' + esc(state.error) + "</p>" : "") +
+            (state.notice ? '<p class="ep-sp-notice" role="status">' + esc(state.notice) + "</p>" : "") +
+            kpis() + filters() + operations() + table()
+          : '<div data-sp-catalogue-host></div>') +
       "</section>";
+    if (!stock) mountCatalogue();
+  }
+
+  /** Hand the All Plants tab to the module that owns the catalogue. */
+  function mountCatalogue() {
+    var panel = host && host.querySelector("[data-sp-catalogue-host]");
+    if (!panel) return;
+    if (!global.Solar91PortalRequirements || !global.Solar91PortalRequirements.showCatalogue) {
+      panel.innerHTML = '<p class="ep-sp-empty" role="alert">This part of the page could not be loaded. ' +
+        "Reload the portal and try again.</p>";
+      return;
+    }
+    global.Solar91PortalRequirements.showCatalogue(panel);
   }
 
   function query() {
@@ -259,6 +297,15 @@
       timer = setTimeout(loadStock, 250);
     });
     element.addEventListener("click", function (event) {
+      var tab = event.target.closest("[data-sp-tab]");
+      if (tab) {
+        var next = tab.getAttribute("data-sp-tab");
+        if (next === state.tab) return;
+        state.tab = next;
+        render();
+        if (next === "stock" && !state.loaded) loadScope().then(loadStock);
+        return;
+      }
       var actionButton = event.target.closest("[data-sp-action]");
       if (actionButton) {
         var action = actionButton.getAttribute("data-sp-action");
@@ -340,8 +387,10 @@
     if (!nextHost) throw new Error("Spare Parts host element is missing.");
     host = nextHost;
     wire(host);
+    // A reader with one plant comes here for that plant's items; a portfolio role for the stock.
+    if (!state.tab) state.tab = portfolio() ? "stock" : "catalogue";
     render();
-    loadScope().then(loadStock);
+    if (state.tab === "stock") loadScope().then(loadStock);
   }
 
   global.Solar91PortalSpareParts = { show: show };

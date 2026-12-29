@@ -252,10 +252,12 @@ def test_landscape_phone_keeps_every_route_usable(browser, portal):
 # ── roles ───────────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("role,visible,hidden", [
-    ("Site Engineer", ["view:pm", "view:washing", "view:movable-assets", "requirements"],
-     ["security", "spare-parts"]),
-    ("Supervisor", ["view:details", "view:pm", "view:washing", "requirements"],
-     ["security", "spare-parts"]),
+    # Spare Parts carries each plant's equipment numbers now, which a Site Engineer keeps up to
+    # date for their own plant, so the page is offered to them; the server scopes what it shows.
+    ("Site Engineer", ["view:pm", "view:washing", "view:movable-assets", "requirements", "spare-parts"],
+     ["security"]),
+    ("Supervisor", ["view:details", "view:pm", "view:washing", "requirements", "spare-parts"],
+     ["security"]),
     ("Assignee", ["view:details", "view:pm", "view:washing", "security"], []),
 ])
 def test_a_role_is_offered_exactly_its_own_routes_on_a_phone(browser, db, client, role,

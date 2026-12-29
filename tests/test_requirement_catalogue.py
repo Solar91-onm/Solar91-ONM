@@ -527,6 +527,27 @@ def test_a_site_engineer_change_waits_until_an_assignee_approves_it(client, db):
     assert client.get("/api/requirements/changes").json()["total"] == 0
 
 
+def test_a_site_engineer_fills_in_an_item_that_has_no_number_at_all(client, db):
+    """The usual case at a plant: nothing is recorded, the engineer counts it, an approver confirms."""
+    seed_requirement_catalogue(db)
+    plant = _plant(db, "RQ65")
+    item = _item(db, "Solar PV Module", "545 Wp")
+    _become(_engineer(db, plant, "rq65-se@example.com"))
+    assert _figure(client, plant, item) is None
+
+    proposed = _propose(client, plant, item, 240, "Renew", note="counted on site")
+    assert proposed.status_code == 201, proposed.text
+    change = proposed.json()["change"]
+    assert change["status"] == "Pending" and change["previous"] == {"quantity": None, "make": None, "source": None}
+    # Still nothing recorded until it is approved.
+    assert _figure(client, plant, item) is None
+
+    login_user(client, db, role="O&M Head", email="rq65-head@example.com")
+    approved = client.patch(f"/api/requirements/changes/{change['id']}/review", json={"decision": "approve"})
+    assert approved.status_code == 200, approved.text
+    assert _figure(client, plant, item) == {"quantity": 240, "make": "Renew", "source": "manual", "version": 1}
+
+
 def test_a_rejected_change_needs_a_reason_and_changes_nothing(client, db):
     seed_requirement_catalogue(db)
     plant = _plant(db, "RQ61")
