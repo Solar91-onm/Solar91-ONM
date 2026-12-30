@@ -5,6 +5,13 @@
   "use strict";
 
   var ROLES = ["O&M Head", "Assignee", "Administration", "Supervisor", "Site Engineer", "Viewer"];
+  // The Account column says "Enabled" or "Disabled", so the filter that hides leavers says the
+  // same words rather than inventing "active" and "archived" for the same two states.
+  var STATUS_FILTERS = [
+    ["enabled", "Enabled accounts"],
+    ["disabled", "Disabled accounts"],
+    ["all", "Enabled and disabled"]
+  ];
   var roleClasses = {
     "O&M Head": "om",
     Assignee: "assignee",
@@ -14,7 +21,11 @@
     Viewer: "viewer"
   };
   var users = [];
-  var filters = { search: "", role: "all" };
+  // A disabled account is a leaver: their records stay in the portal, but they are not part
+  // of the team any more, so the list and its count are about the people who can actually
+  // sign in. "status" is the one filter that starts narrowed -- the others start at "all" --
+  // because a portfolio collects far more leavers than it ever has current people.
+  var filters = { search: "", role: "all", status: "enabled" };
   var statusMessage = "";
   var activeHost = null;
   var wiredHost = null;
@@ -572,9 +583,29 @@
     return count ? count + (count === 1 ? " plant assigned" : " plants assigned") : "No plants assigned";
   }
 
+  /**
+   * The accounts the status filter admits, before the search box and the role filter narrow it.
+   *
+   * This is what "of N" in the result count is counted against, so the count never claims to be
+   * showing 85 of 88 while three of those 88 can never appear. Disabled people are never thrown
+   * away, only set aside: the filter puts them back, and the picker in "Remove person" and the
+   * handover dialog read `users` directly and still see everyone.
+   */
+  function statusPool() {
+    if (filters.status === "disabled") {
+      return users.filter(function (person) { return !person.active; });
+    }
+    if (filters.status === "all") return users;
+    return users.filter(function (person) { return person.active; });
+  }
+
+  function disabledCount() {
+    return users.filter(function (person) { return !person.active; }).length;
+  }
+
   function filteredUsers() {
     var term = filters.search.trim().toLowerCase();
-    return users.filter(function (person) {
+    return statusPool().filter(function (person) {
       if (filters.role !== "all" && person.role !== filters.role) return false;
       if (!term) return true;
       return [person.name, person.email, person.role, plantScope(person)]
@@ -610,6 +641,36 @@
 
   function resultCount(shown, total) {
     return "Showing " + shown + " of " + total;
+  }
+
+  /** What the table says when the filters leave nothing, which names the filter responsible. */
+  function emptyListNote() {
+    if (!users.length) return "No user accounts were found.";
+    if (!statusPool().length) {
+      return filters.status === "disabled"
+        ? "No account is disabled. Everybody here can sign in."
+        : "Every account is disabled. Choose \u201cEnabled and disabled\u201d to see them.";
+    }
+    return filters.status === "enabled" ? "No enabled account matches this search."
+      : filters.status === "disabled" ? "No disabled account matches this search."
+      : "No accounts match this search.";
+  }
+
+  /**
+   * The people count under the toolbar, and -- when leavers are being left out -- how many.
+   *
+   * Saying only "Showing 85 of 85" would quietly hide the fact that anything was left out, so
+   * the number of disabled accounts is stated beside it with the one click that shows them.
+   */
+  function peopleCount(shown) {
+    var hidden = filters.status === "enabled" ? disabledCount() : 0;
+    return resultCount(shown, statusPool().length) +
+      (hidden
+        ? " \u00b7 " + hidden + (hidden === 1 ? " disabled account is" : " disabled accounts are") +
+          " not shown. " +
+          '<button type="button" class="ep-settings__count-link" ' +
+          'data-settings-action="show-disabled">Show them</button>'
+        : "");
   }
 
   /**
@@ -1389,6 +1450,13 @@
           '<label class="ep-settings__sr-only" for="settings-role-filter">Filter by role</label>' +
           '<select id="settings-role-filter" data-settings-filter="role"><option value="all"' + (filters.role === "all" ? " selected" : "") + '>All roles</option>' +
             renderRoleOptions(filters.role === "all" ? "" : filters.role) + '</select>' +
+          '<label class="ep-settings__sr-only" for="settings-status-filter">Filter by account status</label>' +
+          '<select id="settings-status-filter" data-settings-filter="status">' +
+            STATUS_FILTERS.map(function (option) {
+              return '<option value="' + option[0] + '"' +
+                (filters.status === option[0] ? " selected" : "") + '>' +
+                escape(option[1]) + '</option>';
+            }).join("") + '</select>' +
           '<button type="button" class="ep-settings__button" data-settings-action="refresh">Refresh</button>' +
           '<button type="button" class="ep-settings__button ep-settings__button--primary" data-settings-action="invite">+ Invite person</button>' +
           // Deleting an account is rare and nothing can undo it, so it is one button next to
@@ -1397,7 +1465,7 @@
             ? '<button type="button" class="ep-settings__danger" data-settings-action="remove-person">Remove person</button>'
             : "") +
         '</div>' +
-        '<p class="ep-settings__result-count" role="status">' + resultCount(list.length, users.length) + '</p>' +
+        '<p class="ep-settings__result-count" role="status">' + peopleCount(list.length) + '</p>' +
         (statusMessage ? '<p class="ep-settings__message" role="status">' + escape(statusMessage) + '</p>' : "") +
         (loading
           ? '<p class="ep-settings__empty" role="status">Loading real user accounts…</p>'
@@ -1408,7 +1476,7 @@
             '</div>' +
             (list.length
               ? list.map(renderRow).join("")
-              : '<p class="ep-settings__empty">' + (users.length ? "No accounts match this search." : "No user accounts were found.") + '</p>') +
+              : '<p class="ep-settings__empty">' + escape(emptyListNote()) + '</p>') +
           '</div>') +
         '<p class="ep-settings__footnote">Sign-in is Google, through Supabase Auth. This page manages Solar91 access: adding a person here is what grants it. No sign-in credentials are shown or stored by Solar91.</p>' +
       '</section>'
@@ -2879,6 +2947,9 @@
       if (event.target.dataset.settingsFilter === "role") {
         filters.role = event.target.value;
         render();
+      } else if (event.target.dataset.settingsFilter === "status") {
+        filters.status = event.target.value;
+        render();
       } else if (event.target.matches("[data-settings-supervisor]")) {
         // Into the draft only. Nothing is written until Save -- replacing a Supervisor takes
         // their read access to the plant away.
@@ -3100,6 +3171,9 @@
       if (action === "refresh") {
         statusMessage = "";
         loadUsers();
+      } else if (action === "show-disabled") {
+        filters.status = "all";
+        render();
       } else if (action === "refresh-storage") {
         storageMessage = "";
         loadStorageUsage(true);
@@ -3258,7 +3332,13 @@
           method: "PATCH",
           body: { is_active: nextActive }
         }).then(function (result) {
-          statusMessage = nextActive ? "Login access enabled." : "Login access disabled.";
+          // Disabling someone takes their row out of the list under the default filter, so the
+          // message says where they went rather than letting the row appear to vanish.
+          statusMessage = nextActive
+            ? "Login access enabled."
+            : "Login access disabled." + (filters.status === "enabled"
+                ? " They are no longer shown in this list \u2014 choose \u201cDisabled accounts\u201d to find them."
+                : "");
           announceRegisterRemoval(person.id, person.name,
             ((result && result.register_changes) || {}).removed);
           if (plantTeams.loaded) loadPlantTeams(true);
