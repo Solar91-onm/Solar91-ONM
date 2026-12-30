@@ -7,6 +7,8 @@ allowed to keep. Both are tested here.
 """
 from __future__ import annotations
 
+import json
+
 from datetime import date, timedelta
 
 import pytest
@@ -245,3 +247,54 @@ def test_routes_that_must_not_be_conditional_stay_no_store(client, db, path):
     if response.status_code == 200:
         assert "no-store" in response.headers.get("Cache-Control", "")
         assert response.headers.get("ETag") is None
+
+
+def test_adding_a_plant_ends_the_304_on_both_dashboard_reads(client, db):
+    """The other direction, and the one that bit in production: new plants were added and the
+    Dashboard went on showing the old count.
+
+    A fresh plant does carry a fresh ``updated_at``, so MAX moves -- on a database whose clock
+    is fine-grained. SQLite's CURRENT_TIMESTAMP ticks once a second, so a plant added in the
+    same second as the last read moved nothing at all, and the token is meant to survive a
+    coarse clock: that is why every other source here is counted as well as timestamped.
+    """
+    _seed(db)
+    login_user(client, db, role="O&M Head", name="Head", email="head-cnd-add@example.com")
+    ranged = "/api/portal/overview/range?period=month"
+    tag = _validator(client.get(ranged))
+    overview_tag = _validator(client.get(OVERVIEW))
+
+    # No sleep: added within the same clock tick as the read above, deliberately.
+    db.add(Plant(site_code="CND005", plant_name="Conditional Five"))
+    db.commit()
+
+    after = client.get(ranged, headers={"If-None-Match": tag})
+    assert after.status_code == 200, "a new plant must end the 304"
+    assert after.json()["totals"]["totalPlants"] == 3
+    assert client.get(OVERVIEW, headers={"If-None-Match": overview_tag}).status_code == 200
+    listed = client.get("/api/portal/plants").json()["plants"]
+    assert after.json()["totals"]["totalPlants"] == len(listed)
+
+
+def test_swapping_one_plant_for_another_ends_the_304(client, db):
+    """Same count, different plants: the size alone cannot see this, so the validator carries
+    the plant identities too."""
+    _seed(db)
+    spare = Plant(site_code="CND006", plant_name="Conditional Six")
+    db.add(spare)
+    db.commit()
+    _dated(db, "2026-01-01 00:00:00+00:00", site_code="CND006")
+    _dated(db, "2026-06-01 00:00:00+00:00", others_of="CND006")
+    login_user(client, db, role="O&M Head", name="Head", email="head-cnd-swap@example.com")
+    ranged = "/api/portal/overview/range?period=month"
+    tag = _validator(client.get(ranged))
+
+    db.delete(db.get(Plant, spare.id))
+    db.add(Plant(site_code="CND007", plant_name="Conditional Seven"))
+    db.commit()
+    _dated(db, "2026-02-01 00:00:00+00:00", site_code="CND007")
+
+    after = client.get(ranged, headers={"If-None-Match": tag})
+    assert after.status_code == 200, "one plant swapped for another must end the 304"
+    blob = json.dumps(after.json()["rows"])
+    assert "CND007" in blob and "CND006" not in blob

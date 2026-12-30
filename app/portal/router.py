@@ -101,8 +101,15 @@ def overview_range(
     # Read once and handed to the rebuild below, which needs the same plants and token: each read
     # repeated here is a full round trip on every Dashboard open.
     plants = service.overview_plants(db, user)
-    version = service.overview_version(db, user, [plant.id for plant in plants])
-    validator = read_validator(request, scope=scope_fingerprint(user, user_scoped_plant_ids(db, user)),
+    plant_ids = [plant.id for plant in plants]
+    version = service.overview_version(db, user, plant_ids)
+    # Fingerprinted on the plants this payload actually covers, exactly as /overview above does.
+    # It used to pass `user_scoped_plant_ids`, which is simply None for a portfolio role, so the
+    # whole fingerprint was the constant "portfolio": adding or removing a plant could not reach
+    # the validator through it, and the Dashboard's plant count, capacity chips and rows could
+    # sit on a 304 showing the portfolio as it was. The version carries the scope size now, and
+    # this carries the identities, so a swap of one plant for another is seen as well.
+    validator = read_validator(request, scope=scope_fingerprint(user, set(plant_ids)),
                                version=version)
     unchanged = not_modified(request, validator)
     if unchanged is not None:
