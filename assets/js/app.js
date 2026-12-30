@@ -215,6 +215,17 @@
       }).catch(function () { /* the portal works without the bell; nothing else depends on it */ });
     }
 
+    // The plant access pop-up: only for the two roles that may decide a request, so a Site
+    // Engineer never fetches it, and only after the session's permissions are known. Without it
+    // a reviewer had to keep reopening Site Engineer and Security to see whether anyone had
+    // asked for a plant; see assets/js/plant-access-alert.js.
+    if (global.Solar91Modules && global.Solar91PortalAPI &&
+        global.Solar91PortalAPI.can("relocation_requests.manage")) {
+      global.Solar91Modules.load(["plant-access-alert"]).then(function () {
+        if (global.Solar91PlantAccessAlert) global.Solar91PlantAccessAlert.init();
+      }).catch(function () { /* the Security page still shows every request */ });
+    }
+
     showPlantIdentity(user.plant, user.role, user.plant_count);
 
     // Only here: a valid session whose role has been granted access. It is never reached from

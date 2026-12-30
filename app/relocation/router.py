@@ -7,19 +7,26 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, aliased
 
 from app.core.database import get_db
 from app.core.models import Plant, PlantRelocationRequest, User, UserPlantAssignment
 from app.core.security import get_current_user, require_csrf, require_permission, user_scoped_plant_ids
+from app.notifications.service import notify_users, users_with_role
 from app.plants.codes import find_plant_by_code, normalize_site_code
 from app.plants.service import PlantService
 
 router = APIRouter(prefix="/api/relocation-requests", tags=["Relocation requests"])
 
 MANAGER_ROLES = {"O&M Head", "Assignee"}
-# One access request can contain up to two independently reviewable destination plants.
-MAX_PLANTS_PER_ACCESS_REQUEST = 2
+# One "I need access to another plant too" request can name up to this many destination plants,
+# each becoming its own independently reviewable row. A Site Engineer covering several nearby
+# sites asks once instead of raising a separate request per plant.
+#
+# It bounds the ADD kind only. A transfer names exactly one destination whatever this is set to
+# (_one_destination_for_a_transfer below): a person cannot have moved to three places.
+MAX_PLANTS_PER_ACCESS_REQUEST = 3
 
 
 class RelocationRequestCreate(BaseModel):
@@ -203,7 +210,61 @@ def create_relocation_request(
     db.commit()
     for request in requests:
         db.refresh(request)
+    # Told only once the requests are safely stored, and never in a way that can lose one: a
+    # notification that cannot be written must not undo a request somebody raised on site. This
+    # matches how every other workflow in the portal notifies.
+    try:
+        _notify_reviewers(db, user, requests)
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
     return [_dict(request, user.display_name, None) for request in requests]
+
+
+def _notify_reviewers(
+    db: Session, requester: User, requests: list[PlantRelocationRequest]
+) -> None:
+    """Tell every O&M Head and Assignee, the moment a request is raised.
+
+    Nothing was sent before: a reviewer learned of a request only by opening the Site Engineer
+    and Security page and looking, so people kept re-checking a page that was empty almost every
+    time. The notification row is the durable record -- it reaches the bell, the panel and the
+    unread count like any other -- and the dashboard's pop-up
+    (``assets/js/plant-access-alert.js``) reads the same pending queue for the immediate nudge.
+
+    One notification per request row, so a three-plant ask is three decisions in the list rather
+    than one lumped message, and ``dedupe_key`` keeps a retry from doubling any of them.
+    """
+    reviewers = users_with_role(db, MANAGER_ROLES)
+    if not reviewers:
+        return
+    who = requester.display_name or "A site engineer"
+    for request in requests:
+        transfer = (request.request_kind or "add") == "transfer"
+        if transfer:
+            title = f"{who} has moved to {request.to_site_code}"
+            message = (
+                f"Confirming grants access at {request.to_site_code} and withdraws access at "
+                f"{request.from_site_code}."
+            )
+        else:
+            title = f"{who} needs access to {request.to_site_code}"
+            message = (
+                f"Confirming adds {request.to_site_code}. Access at "
+                f"{request.from_site_code} is kept."
+            )
+        if request.note:
+            message += f" They wrote: \u201c{request.note}\u201d"
+        notify_users(
+            db,
+            reviewers,
+            event_type="plant_access_requested",
+            title=title,
+            message=message,
+            target_type="relocation_request",
+            target_id=str(request.id),
+            dedupe_key=f"plant_access_requested:{request.id}",
+        )
 
 
 def _decision_note(

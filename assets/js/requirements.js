@@ -1437,12 +1437,19 @@
   }
 
   function openRaise() {
-    var locked = singleMode();
-    var plantId = locked ? state.singlePlantId
-      : state.filters.plantId || (state.plantsList.length === 1 ? state.plantsList[0].id : "");
+    // The plant is fixed only when there is genuinely nothing to choose: the person holds ONE
+    // plant. A Site Engineer who covers two or three sites must say which one the requirement is
+    // for -- locking it to whichever plant the page happened to be showing filed their request
+    // against the wrong site, with no way in the form to correct it.
+    var ownPlantsOnly = singleMode();
+    var onlyPlantId = state.plantsList.length === 1 ? state.plantsList[0].id : "";
+    var plantId = ownPlantsOnly
+      ? (state.singlePlantId || onlyPlantId)      // the plant they are looking at, as the default
+      : (state.filters.plantId || onlyPlantId);
     state.view = null;
     state.raise = {
-      plantId: plantId, plantLocked: locked && !!plantId, category: "", equipment: "", spec: "",
+      plantId: plantId, plantLocked: ownPlantsOnly && !!onlyPlantId,
+      category: "", equipment: "", spec: "",
       make: "", quantity: "", lines: [], remark: "", error: "", submitting: false, submissionId: uuid()
     };
     // Start from the category the reader is already looking at.

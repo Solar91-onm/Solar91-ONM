@@ -59,7 +59,10 @@ LAZY_MODULES = [
                 "notifications",
                 # The sidebar's small status dots: fetched alongside the notification centre,
                 # right after login, for the same reason -- it is portal-wide, not one page's.
-                "sidebar-notifications"]
+                "sidebar-notifications",
+                # The plant access request pop-up: fetched after login, and only for the two
+                # roles that may decide a request, so most sessions never download it at all.
+                "plant-access-alert"]
 # The standalone Photo Gallery page is gone: Site Issue, Module Cleaning and PM evidence is
 # viewed inside the record that owns it, so no gallery module is named here.
 

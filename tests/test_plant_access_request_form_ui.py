@@ -23,7 +23,7 @@ PAGE = """
 </main>
 """
 
-STUB = """(role) => {
+STUB = """([role, plants]) => {
   // Only enough of the data adapter for init() to get as far as wiring the Request button;
   // this test is about the request form, not the overview's tiles.
   // businessDate and the resolved range matter: the Request button is wired in
@@ -48,11 +48,7 @@ STUB = """(role) => {
       calls.push({path: path, method: (options && options.method) || 'GET',
                   body: options && options.body});
       if (path === '/api/relocation-requests/plant-options') {
-        return Promise.resolve([
-          {site_code: 'ABH01', plant_name: 'ABHANERI 01'},
-          {site_code: 'ALN01', plant_name: 'ALANIYA 01'},
-          {site_code: 'BHT01', plant_name: 'BHATPURA 01'}
-        ]);
+        return Promise.resolve(plants.map((code) => ({site_code: code, plant_name: code + ' PLANT'})));
       }
       if (path === '/api/relocation-requests' && options && options.method === 'POST') {
         return Promise.resolve({id: 'r1', requestKind: (options.body || {}).request_kind});
@@ -63,7 +59,7 @@ STUB = """(role) => {
 }"""
 
 
-def _drawer(browser, role="Site Engineer"):
+def _drawer(browser, role="Site Engineer", plants=("ABH01", "ALN01", "BHT01")):
     page = browser.new_page(viewport={"width": 1280, "height": 1000})
     page.set_default_timeout(5000)
     page.set_content(PAGE)
@@ -71,7 +67,7 @@ def _drawer(browser, role="Site Engineer"):
         page.add_style_tag(path=str(ROOT / "assets/css" / css))
     # The real formatter, not a stand-in: overview.js escapes every site code through it.
     page.add_script_tag(path=str(ROOT / "assets/js/format.js"))
-    page.evaluate(STUB, role)
+    page.evaluate(STUB, [role, list(plants)])
     page.add_script_tag(path=str(ROOT / "assets/js/overview.js"))
     page.evaluate("Solar91PortalOverview.init()")
     page.locator("[data-request-relocation]").click()
@@ -116,22 +112,74 @@ def test_the_form_opens_on_the_case_that_could_not_be_reported_before(chromium):
         page.close()
 
 
-def test_transfer_asks_for_one_destination_and_add_asks_for_two(chromium):
+def test_transfer_asks_for_one_destination_and_add_asks_for_three(chromium):
+    """A Site Engineer can cover three nearby sites, so "another plant too" asks for three in one
+    request. A move still goes to exactly one place; asking for three would describe nothing real."""
     page = _drawer(chromium)
     try:
-        # A move goes to exactly one place; asking for two would describe nothing real.
         assert _selects(page).count() == 1
         assert "move" in _host(page).inner_text().lower()
 
         _choose(page, "add")
         page.wait_for_function(
-            "document.querySelectorAll(\"[data-relocation-request-host] select[name^='toCode']\").length === 2")
-        assert _selects(page).count() == 2
+            "document.querySelectorAll(\"[data-relocation-request-host] select[name^='toCode']\").length === 3")
+        assert _selects(page).count() == 3
+        # Only the first is required; the other two are marked optional and can be left empty.
+        labels = _host(page).inner_text()
+        assert "New plant 1" in labels and "New plant 2 (optional)" in labels
+        assert "New plant 3 (optional)" in labels
+        assert page.locator("select[name='toCode1']").get_attribute("required") is not None
+        assert page.locator("select[name='toCode2']").get_attribute("required") is None
+        assert page.locator("select[name='toCode3']").get_attribute("required") is None
 
         _choose(page, "transfer")
         page.wait_for_function(
             "document.querySelectorAll(\"[data-relocation-request-host] select[name^='toCode']\").length === 1")
         assert _selects(page).count() == 1
+    finally:
+        page.close()
+
+
+def test_a_plant_chosen_in_one_slot_is_not_offered_in_the_others(chromium):
+    """The same plant cannot be requested twice, and the form says so by not offering it rather
+    than by letting the engineer reach the review step and bounce off a server error."""
+    page = _drawer(chromium)
+    try:
+        page.select_option("[data-relocation-request-host] select[name='fromCode']", "ALN01")
+        _choose(page, "add")
+        page.wait_for_function(
+            "document.querySelectorAll(\"[data-relocation-request-host] select[name^='toCode']\").length === 3")
+        _set_to(page, 0, "ABH01")
+
+        def values(name):
+            return page.eval_on_selector_all(
+                f"[data-relocation-request-host] select[name='{name}'] option",
+                "els => els.map(e => e.value).filter(Boolean)")
+
+        # The plant being left is in no destination list, and ABH01 is gone from slots 2 and 3.
+        assert "ALN01" not in values("toCode1")
+        assert values("toCode2") == ["BHT01"]
+        assert values("toCode3") == ["BHT01"]
+        # ...but the slot that holds it still lists it, or its own selection would vanish.
+        assert "ABH01" in values("toCode1")
+    finally:
+        page.close()
+
+
+def test_picking_a_plant_already_held_below_clears_that_lower_slot(chromium):
+    page = _drawer(chromium)
+    try:
+        page.select_option("[data-relocation-request-host] select[name='fromCode']", "ALN01")
+        _choose(page, "add")
+        page.wait_for_function(
+            "document.querySelectorAll(\"[data-relocation-request-host] select[name^='toCode']\").length === 3")
+        _set_to(page, 1, "BHT01")
+        assert page.locator("select[name='toCode2']").input_value() == "BHT01"
+        # Choosing BHT01 higher up gives it up below rather than sending it twice.
+        _set_to(page, 0, "BHT01")
+        page.wait_for_function(
+            "document.querySelector(\"[data-relocation-request-host] select[name='toCode2']\").value === ''")
+        assert page.locator("select[name='toCode1']").input_value() == "BHT01"
     finally:
         page.close()
 
@@ -143,7 +191,7 @@ def test_the_destination_a_transfer_already_holds_is_kept_when_the_kind_changes(
         _set_to(page, 0, "ABH01")
         _choose(page, "add")
         page.wait_for_function(
-            "document.querySelectorAll(\"[data-relocation-request-host] select[name^='toCode']\").length === 2")
+            "document.querySelectorAll(\"[data-relocation-request-host] select[name^='toCode']\").length === 3")
         # Switching the kind must not silently throw away what was already typed.
         assert page.input_value("[data-relocation-request-host] select[name='fromCode']") == "ALN01"
         assert page.input_value("[data-relocation-request-host] select[name='toCode1']") == "ABH01"
@@ -157,7 +205,7 @@ def _review(page, kind, from_code="ALN01", to_codes=("ABH01",)):
     _choose(page, kind)
     page.wait_for_function(
         "document.querySelectorAll(\"[data-relocation-request-host] select[name^='toCode']\").length === "
-        + ("1" if kind == "transfer" else "2"))
+        + ("1" if kind == "transfer" else "3"))
     page.select_option("[data-relocation-request-host] select[name='fromCode']", from_code)
     for index, code in enumerate(to_codes):
         _set_to(page, index, code)
@@ -205,7 +253,7 @@ def test_submitting_sends_the_kind_the_engineer_chose(chromium):
         page.close()
 
 
-def test_submitting_an_additional_plant_request_sends_both_destinations(chromium):
+def test_submitting_an_additional_plant_request_sends_every_destination(chromium):
     page = _drawer(chromium)
     try:
         _review(page, "add", to_codes=("ABH01", "BHT01"))
@@ -214,6 +262,21 @@ def test_submitting_an_additional_plant_request_sends_both_destinations(chromium
         sent = page.evaluate("calls.find(c => c.method === 'POST')")
         assert sent["body"]["request_kind"] == "add"
         assert sorted(sent["body"]["to_site_codes"]) == ["ABH01", "BHT01"]
+    finally:
+        page.close()
+
+
+def test_a_request_can_name_three_plants_in_one_go(chromium):
+    """The whole point of the third slot: one request, three independently reviewable plants."""
+    page = _drawer(chromium, plants=("ABH01", "ALN01", "BHT01", "CHR01"))
+    try:
+        _review(page, "add", to_codes=("ABH01", "BHT01", "CHR01"))
+        assert "ABH01, BHT01, CHR01" in _host(page).inner_text()
+        page.locator("[data-relocation-action='submit']").click()
+        page.wait_for_function("calls.some(c => c.method === 'POST')")
+        sent = page.evaluate("calls.find(c => c.method === 'POST')")
+        assert sorted(sent["body"]["to_site_codes"]) == ["ABH01", "BHT01", "CHR01"]
+        assert sent["body"]["from_site_code"] == "ALN01"
     finally:
         page.close()
 

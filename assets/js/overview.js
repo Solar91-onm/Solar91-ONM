@@ -433,7 +433,10 @@
   // An O&M Head or Assignee reviews either from the Site Engineer and Security page. Until a
   // request kind existed, every request was additive, so an engineer who had actually MOVED had
   // no way to say so and ended up holding access to a plant they had left.
-  const MAX_PLANTS_PER_ACCESS_REQUEST = 2;
+  // Destination slots on "I need access to another plant too". Must match
+  // MAX_PLANTS_PER_ACCESS_REQUEST in app/relocation/router.py: a slot the server would refuse is
+  // a field that can only produce a 422. A transfer always collapses to the first slot.
+  const MAX_PLANTS_PER_ACCESS_REQUEST = 3;
   let relocation = {
     open: false, step: "form", kind: "transfer", fromCode: "", toCodes: [], note: "",
     submitting: false, error: null, readOnly: false
@@ -497,13 +500,18 @@
     renderRelocationForm();
   }
 
-  function plantSelectOptions(selectedCode, excludedCode) {
+  /** `excluded` is a site code or a list of them: the plants this dropdown must not offer. */
+  function plantSelectOptions(selectedCode, excluded) {
     if (!relocationPlantOptions) {
       return '<option value="">' + (relocationPlantOptionsError ? "Could not load plants" : "Loading plants…") + '</option>';
     }
+    const hidden = (Array.isArray(excluded) ? excluded : [excluded])
+      .filter(Boolean).map((code) => String(code).toUpperCase());
     const opts = ['<option value="">Select a plant…</option>'];
     relocationPlantOptions.forEach((p) => {
-      if (p.site_code === excludedCode) return;
+      // The plant already chosen in THIS slot always stays listed, or changing another slot
+      // would silently blank this one's selection.
+      if (p.site_code !== selectedCode && hidden.includes(String(p.site_code).toUpperCase())) return;
       const label = p.plant_name ? p.plant_name + " (" + p.site_code + ")" : p.site_code;
       opts.push('<option value="' + fmt.escape(p.site_code) + '"' +
         (p.site_code === selectedCode ? " selected" : "") + '>' + fmt.escape(label) + '</option>');
@@ -536,6 +544,29 @@
     '</fieldset>';
   }
 
+  /**
+   * The destination dropdowns: one on a transfer, MAX_PLANTS_PER_ACCESS_REQUEST on an add, with
+   * only the first required. Each slot leaves out the plants the slots ABOVE it already hold and
+   * the current plant, so the same plant cannot be asked for twice and the server's duplicate
+   * and same-plant checks are never the first time the engineer hears about it.
+   */
+  function renderRelocationDestinations(transfer, fieldAttr, disabledAttr) {
+    const slots = transfer ? 1 : MAX_PLANTS_PER_ACCESS_REQUEST;
+    const fields = [];
+    for (let index = 0; index < slots; index += 1) {
+      const label = transfer ? "Plant you have moved to"
+        : index === 0 ? "New plant 1" : "New plant " + (index + 1) + " (optional)";
+      // Everything already chosen above this slot, plus the plant being left.
+      const taken = relocation.toCodes.slice(0, index).filter(Boolean).concat(
+        relocation.fromCode ? [relocation.fromCode] : []);
+      fields.push('<label class="ep-issues__wizard-field">' + label +
+        '<select name="toCode' + (index + 1) + '"' +
+          (index === 0 ? fieldAttr : (disabledAttr ? " disabled" : "")) + '>' +
+          plantSelectOptions(relocation.toCodes[index], taken) + '</select></label>');
+    }
+    return fields.join("");
+  }
+
   function renderRelocationFormFields() {
     const readOnly = relocation.readOnly;
     const loading = !relocationPlantOptions && !relocationPlantOptionsError;
@@ -550,17 +581,13 @@
         'entry \u2014 mobile number and reporting manager included \u2014 moves with you.</p>'
       : remaining === null ? "" :
         '<p class="ep-relocation__hint">Select up to ' + remaining +
-        ' new plants. Each selection is reviewed separately; existing plant access is retained.</p>';
+        ' new plants — only the first is required. Each one is reviewed separately, so some ' +
+        'may be approved and others not, and the plant you are on now is kept either way.</p>';
     return '<form data-relocation-form>' +
       renderRelocationKindChoice(readOnly) +
       '<label class="ep-issues__wizard-field">Current plant' +
         '<select name="fromCode"' + fieldAttr + '>' + plantSelectOptions(relocation.fromCode) + '</select></label>' +
-      '<label class="ep-issues__wizard-field">' + (transfer ? "Plant you have moved to" : "New plant 1") +
-        '<select name="toCode1"' + fieldAttr + '>' + plantSelectOptions(relocation.toCodes[0], relocation.fromCode) + '</select></label>' +
-      (transfer ? "" :
-        '<label class="ep-issues__wizard-field">New plant 2 (optional)' +
-          '<select name="toCode2"' + (readOnly || loading ? " disabled" : "") + '>' +
-          plantSelectOptions(relocation.toCodes[1], relocation.toCodes[0] || relocation.fromCode) + '</select></label>') +
+      renderRelocationDestinations(transfer, fieldAttr, readOnly || loading) +
       slotsHint +
       '<label class="ep-issues__wizard-field">Note (optional)' +
         '<textarea name="note" maxlength="1000" rows="3" placeholder="Anything the reviewer should know"' +
@@ -651,14 +678,28 @@
       }
       if (field.name === "fromCode") {
         relocation.fromCode = field.value;
-        if (relocation.toCodes.includes(field.value)) relocation.toCodes = [];
+        // The plant being left cannot also be a destination.
+        relocation.toCodes = relocation.toCodes.map((code) => code === field.value ? "" : code);
         renderRelocationForm("toCode1");
-      } else if (field.name === "toCode1") {
-        relocation.toCodes[0] = field.value;
-        if (relocation.toCodes[1] === field.value) relocation.toCodes[1] = "";
-        renderRelocationForm("toCode2");
-      } else if (field.name === "toCode2") {
-        relocation.toCodes[1] = field.value;
+        return;
+      }
+      const slot = /^toCode(\d+)$/.exec(field.name);
+      if (!slot) return;
+      const index = Number(slot[1]) - 1;
+      relocation.toCodes[index] = field.value;
+      // The same plant cannot be asked for twice: a later slot holding what was just chosen here
+      // gives it up, and the form redraws so that slot's dropdown no longer offers it either.
+      let cleared = false;
+      for (let later = index + 1; later < relocation.toCodes.length; later += 1) {
+        if (field.value && relocation.toCodes[later] === field.value) {
+          relocation.toCodes[later] = "";
+          cleared = true;
+        }
+      }
+      // Redrawing moves focus, so it only happens when a LATER dropdown's options actually
+      // changed -- never while the engineer is still working down the last slot.
+      if (cleared || index + 1 < (relocationIsTransfer() ? 1 : MAX_PLANTS_PER_ACCESS_REQUEST)) {
+        renderRelocationForm("toCode" + (index + 2));
       }
     });
     host.addEventListener("input", (ev) => {
@@ -670,8 +711,11 @@
       ev.preventDefault();
       if (relocation.readOnly) return;
       const fromCode = form.fromCode.value.trim();
-      const toCodes = [form.toCode1.value, form.toCode2 ? form.toCode2.value : ""]
-        .map((code) => code.trim()).filter(Boolean);
+      const toCodes = [];
+      for (let index = 1; index <= MAX_PLANTS_PER_ACCESS_REQUEST; index += 1) {
+        const field = form["toCode" + index];
+        if (field && field.value.trim()) toCodes.push(field.value.trim());
+      }
       if (relocationIsTransfer() && toCodes.length > 1) {
         relocation.error = "A transfer moves you to one plant. Choose a single new plant.";
         renderRelocationForm();
@@ -688,7 +732,7 @@
         return;
       }
       if (new Set(toCodes.map((code) => code.toUpperCase())).size !== toCodes.length) {
-        relocation.error = "Choose two different new plants.";
+        relocation.error = "Choose a different plant in each box.";
         renderRelocationForm();
         return;
       }

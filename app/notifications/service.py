@@ -173,7 +173,10 @@ _CATEGORY = {
              "ptw_pending"},
     "access": {"role_changed", "equipment_responsibility_assigned", "equipment_responsibility_removed",
                # One Assignee's standing responsibilities moved to another in one step.
-               "responsibility_handover"},
+               "responsibility_handover",
+               # A Site Engineer has asked for a plant: raised from the dashboard's Request
+               # button, decided on the Site Engineer and Security page.
+               "plant_access_requested"},
     # Spare Parts > All Plants: a change to a plant's number of items (migrations 075, 077).
     "requirements": {"requirement_quantity_change_proposed", "requirement_quantity_change_approved",
                      "requirement_quantity_change_rejected"},
@@ -187,7 +190,9 @@ _PRIORITY = {
              # Taking on someone else's whole workload is not a routine update.
              "responsibility_handover",
              # Somebody's number is waiting on a decision before it counts.
-             "requirement_quantity_change_proposed"},
+             "requirement_quantity_change_proposed",
+             # Somebody cannot get at the plant they are standing on until this is decided.
+             "plant_access_requested"},
     "normal": set(),
 }
 # Which of the five portal tones a category/priority pair reads as.

@@ -279,3 +279,59 @@
   .ep-notification-alert, .ep-notification-alert.is-leaving, .ep-notification-alert.is-repeat,
   .ep-notify__button.is-ringing svg, .ep-notification-alert .ep-alert-bell svg { animation: none !important; }
 }
+
+/* ── Plant access request pop-up (assets/js/plant-access-alert.js) ─────────
+   The modal an O&M Head or Assignee gets when a Site Engineer asks for a plant. It reuses the
+   portal's overlay, modal frame and buttons (.ep-pd__*, plant-details.css, render-blocking like
+   this sheet), so only the queue inside it is styled here. */
+.ep-pac__modal { width: min(620px, 100%); }
+.ep-pac__list {
+  list-style: none; margin: 0; padding: 0 var(--ep-s-5);
+  display: grid; gap: var(--ep-s-3);
+}
+.ep-pac__item {
+  display: grid; gap: var(--ep-s-3);
+  padding: var(--ep-s-4);
+  border: 1px solid var(--ep-border); border-radius: var(--ep-radius-lg);
+  background: var(--ep-bg);
+}
+.ep-pac__info { font-size: var(--ep-fs-sm); line-height: 1.55; color: var(--ep-text); }
+.ep-pac__kind {
+  display: inline-block; margin: 0 0 6px; padding: 2px 8px;
+  border-radius: 999px; font-size: var(--ep-fs-xs); font-weight: 700; letter-spacing: .02em;
+}
+.ep-pac__kind.is-transfer { background: #fef3c7; color: #92400e; }
+.ep-pac__kind.is-add { background: #e0f2fe; color: #075985; }
+.ep-pac__route { white-space: nowrap; font-weight: 700; }
+.ep-pac__consequence {
+  display: block; margin-top: 6px; font-size: var(--ep-fs-xs); color: var(--ep-text-muted);
+}
+.ep-pac__note {
+  margin-top: var(--ep-s-2); padding: var(--ep-s-2) var(--ep-s-3);
+  border-left: 3px solid var(--ep-border-strong); border-radius: var(--ep-radius-sm);
+  background: var(--ep-bg-muted); font-style: italic; color: var(--ep-text-muted);
+}
+.ep-pac__reject-form { display: grid; gap: 6px; margin-top: var(--ep-s-3); }
+.ep-pac__reject-form label { font-size: var(--ep-fs-xs); color: var(--ep-text-muted); font-weight: 600; }
+.ep-pac__reject-form textarea {
+  width: 100%; padding: 8px 10px; font: inherit; color: var(--ep-text);
+  border: 1px solid var(--ep-border-strong); border-radius: var(--ep-radius-md);
+  background: var(--ep-bg); resize: vertical;
+}
+.ep-pac__actions { display: flex; flex-wrap: wrap; gap: var(--ep-s-2); }
+.ep-pac__done {
+  margin: 0 var(--ep-s-5); padding: var(--ep-s-3);
+  border-radius: var(--ep-radius-md); background: var(--ep-bg-muted);
+  font-size: var(--ep-fs-sm); color: var(--ep-text-muted);
+}
+.ep-pac__notice {
+  margin: var(--ep-s-3) var(--ep-s-5) 0; padding: var(--ep-s-2) var(--ep-s-3);
+  border-radius: var(--ep-radius-md); background: var(--ep-bg-muted);
+  font-size: var(--ep-fs-sm); color: var(--ep-text);
+}
+.ep-pac__notice.is-error { background: #fee2e2; color: #991b1b; }
+/* On a phone the two buttons take the full width rather than crowding onto one line. */
+@media (max-width: 480px) {
+  .ep-pac__list { padding: 0 var(--ep-s-4); }
+  .ep-pac__actions .ep-pd__btn { flex: 1 1 auto; }
+}

@@ -107,6 +107,7 @@ the PM daily plan. Added here:
 | `pm_overdue`, pending-approval digest | once per plant per day, from the hourly job |
 | `issue_unassigned` | O&M Heads, when no responsibility is configured for that equipment |
 | `equipment_responsibility_assigned` / `_removed` | the person whose responsibility changed |
+| `plant_access_requested` | every O&M Head and Assignee, when a Site Engineer raises a plant access request from the dashboard's Request button (one per requested plant, category `access`, priority `high`) |
 
 Each carries a dedupe key derived from the record's own saved timestamps, so a retried request
 cannot produce a second copy, and the hourly job's reminders are keyed by the day. Notifications
@@ -215,3 +216,32 @@ against any database from this change, and no live-service or concurrency testin
 Saving an active primary Assignee in either Login Access configuration view automatically routes matching open, unassigned site issues across all plants in the same transaction. Existing assigned tickets (including legacy free-text owners), closed/deleted tickets, and other categories are preserved. The response shows the number routed; ticket history and a summary notification are written. New issues default to the equipment primary, including those reported by Assignees. An explicit authorized assignee remains an override; an Assignee who reports an issue with no configured owner remains its owner. Only a primary active Assignee, not a backup or a Head, automatically holds tickets.
 
 All Assignees and O&M Heads may manage recurring schedules for every plant/equipment, independently of their equipment routing responsibilities. Site Engineers retain single-plant access and checklist recording; only O&M Heads approve/return checklists. See the release notes for deployment verification.
+
+---
+
+## Plant access requests reach the reviewer (30 December 2026)
+
+A request raised from the dashboard's **Request** button used to sit in
+`plant_relocation_requests` with nothing sent: the only way to learn of one was to open **Site
+Engineer and Security** and look, so reviewers re-checked an almost always empty page while
+somebody waited for a plant they were standing at.
+
+Two things changed, no schema change and no new endpoint:
+
+* `POST /api/relocation-requests` now writes a `plant_access_requested` notification per
+  requested plant to every O&M Head and Assignee (`app/relocation/router.py`,
+  `_notify_reviewers`). The dedupe key is the request's own id, so a retry cannot double it.
+  The requester is not notified about their own request.
+* `assets/js/plant-access-alert.js` raises a modal on the dashboard for those same two roles.
+  It is fetched after login only when the session holds `relocation_requests.manage`, polls
+  `GET /api/relocation-requests` at the notification bell's own 60s visibility-gated cadence,
+  and **Confirm** / **Reject** in the dialog call the same two endpoints the Security page
+  calls, so a decision no longer costs a page visit.
+
+The pop-up never shows the same request twice: each id it has raised is kept in `localStorage`
+per user, and closing the dialog means "not now", not "show me again in a minute". The request
+stays in the bell and on the Security page either way, and a *new* request re-opens the dialog
+with everything still pending listed. A role that cannot decide a request never polls.
+
+Covered by `tests/test_plant_access_alert_ui.py` (7 browser tests) and the two notification
+tests in `tests/test_relocation_requests.py`.

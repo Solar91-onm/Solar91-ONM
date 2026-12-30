@@ -68,14 +68,19 @@ def test_sidebar_order_and_overview_metric_grid(client):
     assert "@media (max-width: 760px)" in density
 
 
-def test_dashboard_access_request_offers_two_distinct_new_plant_selectors():
+def test_dashboard_access_request_offers_three_distinct_new_plant_selectors():
+    """An engineer covering three nearby sites asks once. The slots are generated from the
+    limit rather than written out one by one, and the limit must match the server's own
+    MAX_PLANTS_PER_ACCESS_REQUEST (app/relocation/router.py), which validates the list."""
     overview = (PORTAL_ASSETS / "js" / "overview.js").read_text(encoding="utf-8")
-    assert 'name="toCode1"' in overview
-    assert 'name="toCode2"' in overview
-    assert "MAX_PLANTS_PER_ACCESS_REQUEST = 2" in overview
-    # Both selectors are still read on submit, but toCode2 is now guarded: a transfer renders
-    # one destination only, so reading .value off a field that is not in the form would throw.
-    assert 'form.toCode1.value, form.toCode2 ? form.toCode2.value : ""' in overview
+    router = (ROOT / "app" / "relocation" / "router.py").read_text(encoding="utf-8")
+    assert "MAX_PLANTS_PER_ACCESS_REQUEST = 3" in overview
+    assert "MAX_PLANTS_PER_ACCESS_REQUEST = 3" in router
+    assert "'<select name=\"toCode' + (index + 1) + '\"'" in overview
+    # Every slot is read on submit, and a missing one is skipped: a transfer renders a single
+    # destination, so reading .value off a field that is not in the form would throw.
+    assert 'const field = form["toCode" + index];' in overview
+    assert 'if (field && field.value.trim()) toCodes.push(field.value.trim());' in overview
     assert 'name="toCodes" multiple' not in overview
 
 

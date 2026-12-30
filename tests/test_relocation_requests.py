@@ -115,7 +115,7 @@ def test_site_engineer_cannot_request_from_a_plant_they_are_not_assigned_to(clie
 
 
 def test_relocation_request_rejects_bad_input(client, db):
-    source, destination, extra0, extra1 = _plants(db, extra=2)
+    source, destination, extra0, extra1, extra2 = _plants(db, extra=3)
     engineer = login_user(client, db, role="Site Engineer", name="Asha", email="relo-eng3@example.com")
     grant_assignee_plants(db, engineer.id, source.id)
 
@@ -129,9 +129,10 @@ def test_relocation_request_rejects_bad_input(client, db):
     })
     assert unknown.status_code == 404
 
+    # Three destinations is the cap (MAX_PLANTS_PER_ACCESS_REQUEST); a fourth is refused.
     over_limit = client.post("/api/relocation-requests", json={
         "from_site_code": source.site_code,
-        "to_site_codes": [destination.site_code, extra0.site_code, extra1.site_code],
+        "to_site_codes": [destination.site_code, extra0.site_code, extra1.site_code, extra2.site_code],
     })
     assert over_limit.status_code == 422
 
@@ -216,6 +217,54 @@ def test_a_site_engineer_already_assigned_to_multiple_plants_can_request_two_mor
     })
     assert response.status_code == 201, response.text
     assert len(response.json()) == 2
+
+
+def test_a_site_engineer_can_request_three_new_plants_in_one_request(client, db):
+    """A Site Engineer covering several nearby sites asks once. Each plant becomes its own
+    reviewable row, so an O&M Head can approve some and reject others."""
+    source, destination, extra0, extra1 = _plants(db, extra=2)
+    engineer = login_user(client, db, role="Site Engineer", name="Asha", email="relo-eng-three@example.com")
+    grant_assignee_plants(db, engineer.id, source.id)
+
+    response = client.post("/api/relocation-requests", json={
+        "from_site_code": source.site_code,
+        "to_site_codes": [destination.site_code, extra0.site_code, extra1.site_code],
+    })
+    assert response.status_code == 201, response.text
+    rows = response.json()
+    assert len(rows) == 3
+    assert {row["toSiteCode"] for row in rows} == {
+        destination.site_code, extra0.site_code, extra1.site_code}
+    assert {row["fromSiteCode"] for row in rows} == {source.site_code}
+    assert {row["requestKind"] for row in rows} == {"add"}
+
+
+def test_confirming_one_of_three_requested_plants_leaves_the_others_pending(client, db):
+    """Each plant is decided on its own, and the engineer keeps the plant they are already on."""
+    source, destination, extra0, extra1 = _plants(db, extra=2)
+    head = login_user(client, db, role="O&M Head", email="relo-head-three@example.com")
+    engineer = login_user(client, db, role="Site Engineer", name="Asha", email="relo-eng-three2@example.com")
+    grant_assignee_plants(db, engineer.id, source.id)
+    created = client.post("/api/relocation-requests", json={
+        "from_site_code": source.site_code,
+        "to_site_codes": [destination.site_code, extra0.site_code, extra1.site_code],
+    }).json()
+
+    _login_as(head)
+    first = next(row for row in created if row["toSiteCode"] == destination.site_code)
+    assert client.post(f"/api/relocation-requests/{first['id']}/confirm").status_code == 200
+    still_pending = {row["toSiteCode"] for row in client.get("/api/relocation-requests").json()}
+    assert still_pending == {extra0.site_code, extra1.site_code}
+
+    # The current plant is kept, and only the approved one was added.
+    assert _assigned_plant_ids(db, engineer.id) == {source.id, destination.id}
+
+    # Approving the remaining two adds them without ever touching the source.
+    for row in created:
+        if row["toSiteCode"] != destination.site_code:
+            assert client.post(f"/api/relocation-requests/{row['id']}/confirm").status_code == 200
+    assert _assigned_plant_ids(db, engineer.id) == {
+        source.id, destination.id, extra0.id, extra1.id}
 
 
 def test_om_head_confirms_and_access_is_added_without_removing_the_source_plant(client, db):
@@ -427,3 +476,62 @@ def test_plant_options_lists_every_plant_for_any_signed_in_role(client, db):
     # Each row names the plant, not just the code, so the dropdown can show a readable label.
     assert any(row["site_code"] == destination.site_code and row["plant_name"] == "Destination"
                for row in response.json())
+
+
+def test_raising_a_request_notifies_every_reviewer_at_once(client, db):
+    """Nothing was sent before this: a reviewer learned of a request only by opening the Site
+    Engineer and Security page and looking. Both roles that may decide one are told, each
+    request gets its own notification, and the requester is not told about their own ask."""
+    from app.core.models import Notification
+
+    source, destination, extra0 = _plants(db, extra=1)
+    head = login_user(client, db, role="O&M Head", email="relo-notify-head@example.com")
+    assignee = login_user(client, db, role="Assignee", email="relo-notify-assignee@example.com")
+    engineer = login_user(client, db, role="Site Engineer", name="Asha",
+                          email="relo-notify-eng@example.com")
+    grant_assignee_plants(db, engineer.id, source.id)
+
+    created = client.post("/api/relocation-requests", json={
+        "from_site_code": source.site_code,
+        "to_site_codes": [destination.site_code, extra0.site_code],
+        "note": "Covering both sites this month",
+    })
+    assert created.status_code == 201, created.text
+
+    rows = list(db.scalars(
+        select(Notification).where(Notification.event_type == "plant_access_requested")
+    ))
+    # Two requests x two reviewers, and nothing for the engineer who raised them.
+    assert len(rows) == 4
+    assert {row.user_id for row in rows} == {head.id, assignee.id}
+    assert engineer.id not in {row.user_id for row in rows}
+    assert {row.target_id for row in rows} == {row["id"] for row in created.json()}
+    assert all(row.target_type == "relocation_request" for row in rows)
+    for row in rows:
+        assert "Asha needs access to" in row.title
+        assert "Covering both sites this month" in (row.message or "")
+
+
+def test_a_move_notifies_reviewers_that_the_old_plant_is_given_up(client, db):
+    """A transfer and an added-access request are decided differently, so the two must never
+    read alike in the notification either."""
+    from app.core.models import Notification
+
+    source, destination = _plants(db)
+    head = login_user(client, db, role="O&M Head", email="relo-notify-head2@example.com")
+    engineer = login_user(client, db, role="Site Engineer", name="Asha",
+                          email="relo-notify-eng2@example.com")
+    grant_assignee_plants(db, engineer.id, source.id)
+
+    created = client.post("/api/relocation-requests", json={
+        "from_site_code": source.site_code,
+        "to_site_codes": [destination.site_code],
+        "request_kind": "transfer",
+    })
+    assert created.status_code == 201, created.text
+
+    row = db.scalar(select(Notification).where(
+        Notification.event_type == "plant_access_requested", Notification.user_id == head.id))
+    assert row is not None
+    assert row.title == f"Asha has moved to {destination.site_code}"
+    assert f"withdraws access at {source.site_code}" in row.message

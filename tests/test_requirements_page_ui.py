@@ -39,11 +39,13 @@ STUB = """([manage, submit, plants]) => {
          i5: {quantity: 140, make: null, source: 'bom', version: 0},
          i6: {quantity: 2, make: null, source: 'manual', version: 1}},
     p2: {i4: {quantity: 7180.5, make: 'Polycab', source: 'bom', version: 0}},
+    p3: {},
   };
-  const requests = {p1: {i1: {pending: 1}}, p2: {}};
+  const requests = {p1: {i1: {pending: 1}}, p2: {}, p3: {}};
   const allPlants = [
     {id: 'p1', siteCode: 'LKT01', name: 'Lakhoti Plant', recorded: 4, pending: 1, statusItems: null},
     {id: 'p2', siteCode: 'CRI01', name: 'Chhapri Plant', recorded: 1, pending: 0, statusItems: null},
+    {id: 'p3', siteCode: 'BHT01', name: 'Bhatinda Plant', recorded: 0, pending: 0, statusItems: null},
   ];
   const detail = id => ({items: items[id], requests: requests[id], unusedBomLines: id === 'p2' ? 3 : 0,
                           changes: (window.pendingChanges || {})[id] || {}});
@@ -79,7 +81,7 @@ STUB = """([manage, submit, plants]) => {
           .map(p => params.get('detail') === '1' ? Object.assign({}, p, detail(p.id)) : p);
         return Promise.resolve({total: rows.length, plants: rows});
       }
-      const one = url.match(/^\\/api\\/requirements\\/plants\\/(p[12])\\/items$/);
+      const one = url.match(/^\\/api\\/requirements\\/plants\\/(p[123])\\/items$/);
       if (one) return Promise.resolve(Object.assign({plantId: one[1]}, detail(one[1])));
       if (url.startsWith('/api/requirements/requests?')) return Promise.resolve({requests: [], total: 0});
       if (url === '/api/requirements/requests' && options && options.method === 'POST') {
@@ -90,14 +92,14 @@ STUB = """([manage, submit, plants]) => {
         });
       }
       if (url.startsWith('/api/requirements?')) return Promise.resolve({items: [], total: 0});
-      const put = url.match(/^\\/api\\/requirements\\/plants\\/(p[12])\\/items\\/(i\\d)$/);
+      const put = url.match(/^\\/api\\/requirements\\/plants\\/(p[123])\\/items\\/(i\\d)$/);
       if (put && options && options.method === 'PUT') {
         window.puts.push({plant: put[1], item: put[2], body: options.body});
         items[put[1]][put[2]] = {quantity: Number(options.body.quantity), make: options.body.make,
                                  source: 'manual', version: 1};
         return Promise.resolve(Object.assign({plantId: put[1]}, detail(put[1])));
       }
-      const propose = url.match(/^\\/api\\/requirements\\/plants\\/(p[12])\\/items\\/(i\\d)\\/changes$/);
+      const propose = url.match(/^\\/api\\/requirements\\/plants\\/(p[123])\\/items\\/(i\\d)\\/changes$/);
       if (propose && options && options.method === 'POST') {
         window.changePosts.push({plant: propose[1], item: propose[2], body: options.body});
         const known = items[propose[1]][propose[2]];
@@ -136,6 +138,7 @@ STUB = """([manage, submit, plants]) => {
 
 MANAGER_PLANTS = [{"id": "p1", "siteCode": "LKT01", "name": "Lakhoti Plant"},
                   {"id": "p2", "siteCode": "CRI01", "name": "Chhapri Plant"}]
+THREE_PLANTS = MANAGER_PLANTS + [{"id": "p3", "siteCode": "BHT01", "name": "Bhatinda Plant"}]
 
 
 def mount(browser, width, manage, plants, submit=True, setup=None, view="tickets"):
@@ -505,6 +508,34 @@ def test_a_site_engineers_raise_form_is_locked_to_their_own_plant(chromium):
         assert "Lakhoti Plant" in form.locator("[data-rq-locked-plant]").inner_text()
         assert no_sideways_scroll(page)
         assert not any(c.startswith("/api/requirements/plants?") for c in page.evaluate("window.calls"))
+    finally:
+        page.close()
+
+
+def test_a_site_engineer_with_several_plants_picks_which_one_the_requirement_is_for(chromium):
+    """Three sites means three choices: a fixed plant filed the requirement against the wrong one."""
+    page = open_page(chromium, 1440, False, THREE_PLANTS)
+    try:
+        tickets_ready(page)
+        page.locator('[data-rq-act="raise"]').click()
+        form = page.get_by_role("dialog", name="Raise Requirement")
+        form.wait_for()
+        assert form.locator("[data-rq-locked-plant]").count() == 0
+        picker = form.locator('[data-rq-field="raisePlant"]')
+        assert picker.locator("option").all_inner_texts() == [
+            "Select plant", "LKT01 \u00b7 Lakhoti Plant", "CRI01 \u00b7 Chhapri Plant",
+            "BHT01 \u00b7 Bhatinda Plant"]
+        # The plant they are looking at is the default, so the usual case is still one click.
+        assert picker.input_value() == "p1"
+        picker.select_option("p3")
+        form.locator('[data-rq-field="raiseCategory"]').select_option("Cables")
+        form.locator('[data-rq-field="raiseEquipment"]').select_option("DC Cable")
+        form.locator('[data-rq-field="raiseSpec"]').select_option("i4")
+        form.locator('[data-rq-field="raiseQty"]').fill("25")
+        form.get_by_role("button", name="Submit Requirement").click()
+        page.wait_for_function("window.posts.length === 1")
+        assert page.evaluate("window.posts[0]")["plant_id"] == "p3"
+        assert no_sideways_scroll(page)
     finally:
         page.close()
 
