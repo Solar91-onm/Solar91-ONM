@@ -119,8 +119,11 @@
     // Unsaved per-plant edits: {plantId: {supervisorId, engineerIds: []}}. Nothing auto-saves --
     // an assignment change takes someone's access away, so it waits for an explicit Save.
     drafts: Object.create(null),
-    // The searchable "+ Assign engineer" picker: which plant it is open on, and its search text.
-    picker: { plantId: "", search: "" },
+    // The searchable pickers, one open at a time. `plantId` is "+ Assign engineer" on a plant
+    // card; `accountId` is "+ Add plant" on an engineer card. The panel answers the same
+    // question from both sides, so a plant can be added from whichever view the reader is in
+    // rather than only from By plant.
+    picker: { plantId: "", accountId: "", search: "" },
     // The last register removal, offered as an Undo toast rather than applied silently.
     lastRemoval: null
   };
@@ -322,6 +325,61 @@
     '</div>';
   }
 
+  /**
+   * "+ Add plant" on an engineer card: the By engineer mirror of "+ Assign engineer".
+   *
+   * The panel exists to answer the same question from both sides, but only the plant side could
+   * ADD -- from By engineer you could take a plant off an engineer and nothing else, so adding
+   * one meant switching views and finding the plant. Both pickers write through the same
+   * per-plant save, so there is still one path to assignment and the register follows it as
+   * before.
+   */
+  function renderPlantPicker(account, assigned) {
+    if (plantTeams.picker.accountId !== account.id) {
+      return '<button type="button" class="ep-settings__assign-open" data-settings-add-plant="' +
+        escape(account.id) + '">+ Add plant</button>';
+    }
+    var held = assigned.map(function (plant) { return String(plant.id); });
+    var term = plantTeams.picker.search.trim().toLowerCase();
+    var listId = "ep-settings-plant-list-" + account.id;
+    var candidates = plantTeams.plants.filter(function (plant) {
+      if (held.indexOf(String(plant.id)) !== -1) return false;
+      if (!term) return true;
+      return (plant.site_code + " " + (plant.plant_name || "")).toLowerCase().indexOf(term) !== -1;
+    }).slice(0, 20);
+    return '<div class="ep-settings__assign" data-settings-assign-panel>' +
+      '<label class="ep-settings__assign-search">' +
+        '<span class="ep-settings__sr-only">Search plants to add for ' +
+          escape(account.name || "this engineer") + '</span>' +
+        '<input type="search" role="combobox" aria-expanded="true" aria-controls="' + listId +
+          '" aria-autocomplete="list" autocomplete="off" placeholder="Search plant code or name" ' +
+          'data-settings-plant-search value="' + escape(plantTeams.picker.search) + '">' +
+      '</label>' +
+      (candidates.length
+        // Each plant says who is already on it: a plant with nobody is the one this panel exists
+        // to surface, and a plant with four engineers is a different decision from an empty one.
+        ? '<ul class="ep-settings__assign-list" id="' + listId + '" role="listbox" aria-label="' +
+          escape("Plants") + '">' + candidates.map(function (plant, position) {
+            var on = selectedPlantEngineerIds(plant).length;
+            return '<li role="option" aria-selected="false" id="' + listId + "-" + position + '">' +
+              '<button type="button" data-settings-plant-pick="' + escape(plant.id) +
+                '" data-account-id="' + escape(account.id) + '">' +
+                '<span class="ep-settings__eng-text"><strong>' + escape(plant.site_code) +
+                  '</strong><span>' + escape(plant.plant_name || "") +
+                  (plant.plant_name ? ' \u00b7 ' : "") +
+                  (on ? on + (on === 1 ? " engineer" : " engineers") + " already"
+                      : "nobody on it yet") + '</span></span>' +
+              '</button></li>';
+          }).join("") + '</ul>'
+        : '<p class="ep-settings__assign-empty" role="status">' +
+          (plantTeams.plants.length
+            ? "No plant matches, or this engineer already covers them all."
+            : "No plants are available to assign.") + '</p>') +
+      '<button type="button" class="ep-settings__assign-cancel" data-settings-assign-cancel>' +
+        'Done</button>' +
+    '</div>';
+  }
+
   function renderPlantCard(plant) {
     var draft = plantDraft(plant);
     var dirty = plantIsDirty(plant);
@@ -431,6 +489,7 @@
             (fixing ? " disabled" : "") + '>' + (fixing ? "Fixing\u2026" : "Fix register") +
           '</button></p>'
         : "") +
+      renderPlantPicker(account, assigned) +
       '<footer class="ep-settings__plant-card-foot">' +
         '<button type="button" class="ep-settings__button ep-settings__button--small" ' +
           'data-settings-transfer="' + escape(account.id) + '"' +
@@ -1371,13 +1430,107 @@
     // Keep the native routing dialog mounted during async refreshes and form edits.
     var routingDialog = activeHost.querySelector("[data-issue-routing-dialog]");
     var page = activeHost.querySelector(".ep-settings");
+    // Where the reader had scrolled the assignments list to. A save rebuilds the whole page, and
+    // without this the list jumped back to the top -- past the card they had just edited, which
+    // on 70 cards means finding it again by hand.
+    var teamGrid = activeHost.querySelector(".ep-settings__plant-teams .ep-settings__card-grid");
+    var teamScroll = teamGrid ? teamGrid.scrollTop : 0;
     if (routingDialog && page) page.outerHTML = pageHTML;
     else {
       activeHost.innerHTML = pageHTML;
       if (existingModal) activeHost.appendChild(existingModal);
     }
+    if (teamScroll) {
+      var freshGrid = activeHost.querySelector(".ep-settings__plant-teams .ep-settings__card-grid");
+      if (freshGrid) freshGrid.scrollTop = teamScroll;
+    }
     if (canManage && equipment.routeOpen) renderRoutingDialog();
     else if (routingDialog) routingDialog.remove();
+  }
+
+  /**
+   * Redraw ONLY the Plant & engineer assignments panel.
+   *
+   * Every interaction in this panel used to call render(), which rewrites the whole page: the
+   * Team & access table (one row per account), all 70 engineer cards, Equipment responsibility
+   * and the storage card. Taking one plant chip off therefore rebuilt several thousand elements,
+   * which is what made the page flash, throw the card list back to the top and drop the caret
+   * out of the engineer search on every keystroke. Nothing outside this panel reads plantTeams
+   * state, so the panel can be replaced on its own: one section, no flash, and the list stays
+   * where the reader left it.
+   *
+   * Falls back to a full render when the panel is not on the page yet.
+   */
+  function renderTeams() {
+    if (!activeHost) return;
+    var current = activeHost.querySelector(".ep-settings__plant-teams");
+    var html = api().can("plants.assign") ? renderPlantTeams(true) : "";
+    if (!current || !html) { render(); return; }
+
+    // What the reader is doing right now, so the redraw does not take it away from them.
+    var scroller = current.querySelector(".ep-settings__card-grid");
+    var scrollTop = scroller ? scroller.scrollTop : 0;
+    var active = global.document.activeElement;
+    var focusKey = "";
+    var caret = null;
+    if (active && current.contains(active)) {
+      focusKey = focusSelectorFor(active);
+      if (typeof active.selectionStart === "number") caret = active.selectionStart;
+    }
+
+    current.outerHTML = html;
+
+    var fresh = activeHost.querySelector(".ep-settings__plant-teams");
+    if (!fresh) return;
+    var grid = fresh.querySelector(".ep-settings__card-grid");
+    if (grid && scrollTop) grid.scrollTop = scrollTop;
+    if (!focusKey) return;
+    var again = fresh.querySelector(focusKey);
+    if (!again) return;
+    again.focus({ preventScroll: true });
+    if (caret !== null) { try { again.setSelectionRange(caret, caret); } catch (_) {} }
+  }
+
+  /**
+   * Open the Site Engineer and Security page.
+   *
+   * Transfer... and Add details used to set ``location.hash = "#/security"`` and stop there.
+   * The portal routes with history.pushState and a state object -- nothing anywhere listens for
+   * hashchange -- so the hash was written into the address bar and the page never moved: the
+   * buttons said "Opening it now..." and then did nothing at all. The sidebar's own button is
+   * the one path that actually navigates, and clicking it runs the same permission check,
+   * history entry and highlight update a human click would.
+   */
+  function openSecurityPage() {
+    // `hidden` is how applyRoleVisibility hides a page this role may not open; clicking it then
+    // would be a no-op behind a message promising otherwise.
+    var navButton = global.document.querySelector('[data-nav="security"]:not([hidden])');
+    if (navButton) { navButton.click(); return true; }
+    plantTeams.message = "The Site Engineer and Security page is not open to your role, so this " +
+      "has to be done by an O&M Head or an Assignee.";
+    renderTeams();
+    return false;
+  }
+
+  /** A selector that finds this element again after its panel is rebuilt, or "" if none can. */
+  function focusSelectorFor(element) {
+    if (element.id) return "#" + global.CSS.escape(element.id);
+    var marks = ["data-settings-assign-search", "data-settings-plant-search",
+                 "data-settings-assign-open", "data-settings-add-plant",
+                 "data-settings-assign-pick", "data-settings-plant-pick",
+                 "data-settings-unassign", "data-settings-transfer",
+                 "data-settings-view", "data-settings-chip", "data-settings-action",
+                 "data-settings-save-plant", "data-settings-discard-plant"];
+    for (var i = 0; i < marks.length; i += 1) {
+      if (!element.hasAttribute(marks[i])) continue;
+      var value = element.getAttribute(marks[i]);
+      var selector = "[" + marks[i] + (value ? '="' + value.replace(/"/g, '\\"') + '"' : "") + "]";
+      // A chip's x button repeats its account id once per plant, so the plant must be in it too.
+      var plant = element.getAttribute("data-plant-id");
+      if (plant) selector += '[data-plant-id="' + plant.replace(/"/g, '\\"') + '"]';
+      return selector;
+    }
+    return "";
   }
 
   function loadPlantTeams(force) {
@@ -2636,15 +2789,15 @@
         updatePlantTeamVisibility();
         return;
       }
-      if (event.target.matches("[data-settings-assign-search]")) {
-        var caret = event.target.selectionStart;
+      if (event.target.matches("[data-settings-plant-search]")) {
         plantTeams.picker.search = event.target.value;
-        render();
-        var again = host.querySelector("[data-settings-assign-search]");
-        if (again) {
-          again.focus();
-          try { again.setSelectionRange(caret, caret); } catch (_) {}
-        }
+        renderTeams();
+        return;
+      }
+      if (event.target.matches("[data-settings-assign-search]")) {
+        // renderTeams() carries the caret across on its own; the panel is all that changed.
+        plantTeams.picker.search = event.target.value;
+        renderTeams();
         return;
       }
       var routingSearch = event.target.getAttribute("data-routing-search");
@@ -2790,8 +2943,8 @@
           ? "engineer" : "plant";
         // The filter is deliberately KEPT across the toggle: "3 engineers with no plant" is the
         // reason someone switches to the engineer view in the first place.
-        plantTeams.picker = { plantId: "", search: "" };
-        render();
+        plantTeams.picker = { plantId: "", accountId: "", search: "" };
+        renderTeams();
         return;
       }
       var chipButton = event.target.closest("[data-settings-chip]");
@@ -2803,21 +2956,56 @@
         // there rather than showing an empty plant grid.
         if (plantTeams.chip === "no-plant") plantTeams.view = "engineer";
         if (plantTeams.chip === "no-engineer") plantTeams.view = "plant";
-        plantTeams.picker = { plantId: "", search: "" };
-        render();
+        plantTeams.picker = { plantId: "", accountId: "", search: "" };
+        renderTeams();
+        return;
+      }
+      var addPlant = event.target.closest("[data-settings-add-plant]");
+      if (addPlant) {
+        plantTeams.picker = { plantId: "",
+          accountId: addPlant.getAttribute("data-settings-add-plant"), search: "" };
+        renderTeams();
+        var plantSearch = host.querySelector("[data-settings-plant-search]");
+        // preventScroll: focusing inside the scrollable card grid would otherwise drag the list
+        // to this card and undo the scroll position renderTeams() just put back. The reader
+        // clicked this card, so it is on screen already.
+        if (plantSearch) plantSearch.focus({ preventScroll: true });
+        return;
+      }
+      var plantPick = event.target.closest("[data-settings-plant-pick]");
+      if (plantPick) {
+        // Adding a plant from the engineer side is the same per-plant save the plant side makes:
+        // that plant's engineers, plus this one. There is no Save button on an engineer card, so
+        // -- exactly like the chip's x -- it is written straight away.
+        var addPlantId = plantPick.getAttribute("data-settings-plant-pick");
+        var addAccountId = plantPick.getAttribute("data-account-id");
+        var targetPlant = plantTeams.plants.find(function (row) {
+          return String(row.id) === addPlantId;
+        });
+        if (targetPlant) {
+          var addDraft = plantDraft(targetPlant);
+          if (addDraft.engineerIds.indexOf(addAccountId) === -1) {
+            addDraft.engineerIds = addDraft.engineerIds.concat([addAccountId]);
+          }
+          plantTeams.drafts[addPlantId] = addDraft;
+          plantTeams.picker = { plantId: "", accountId: "", search: "" };
+          renderTeams();
+          savePlantTeam(addPlantId);
+        }
         return;
       }
       var assignOpen = event.target.closest("[data-settings-assign-open]");
       if (assignOpen) {
-        plantTeams.picker = { plantId: assignOpen.getAttribute("data-settings-assign-open"), search: "" };
-        render();
+        plantTeams.picker = { plantId: assignOpen.getAttribute("data-settings-assign-open"),
+          accountId: "", search: "" };
+        renderTeams();
         var pickerSearch = host.querySelector("[data-settings-assign-search]");
-        if (pickerSearch) pickerSearch.focus();
+        if (pickerSearch) pickerSearch.focus({ preventScroll: true });
         return;
       }
       if (event.target.closest("[data-settings-assign-cancel]")) {
-        plantTeams.picker = { plantId: "", search: "" };
-        render();
+        plantTeams.picker = { plantId: "", accountId: "", search: "" };
+        renderTeams();
         return;
       }
       var assignPick = event.target.closest("[data-settings-assign-pick]");
@@ -2832,9 +3020,9 @@
           if (pickDraft.engineerIds.indexOf(pickedId) === -1) pickDraft.engineerIds.push(pickedId);
           plantTeams.drafts[pickPlantId] = pickDraft;
           plantTeams.picker.search = "";
-          render();
+          renderTeams();
           var reopened = host.querySelector("[data-settings-assign-search]");
-          if (reopened) reopened.focus();
+          if (reopened) reopened.focus({ preventScroll: true });
         }
         return;
       }
@@ -2851,7 +3039,7 @@
             return id !== removeId;
           });
           plantTeams.drafts[unassignPlantId] = unassignDraft;
-          render();
+          renderTeams();
           // From the engineer view there is no per-plant Save button to press, so that chip's ×
           // saves straight away -- after asking, because it takes access away.
           if (unassign.getAttribute("data-immediate") === "1") {
@@ -2861,7 +3049,7 @@
               savePlantTeam(unassignPlantId);
             } else {
               delete plantTeams.drafts[unassignPlantId];
-              render();
+              renderTeams();
             }
           }
         }
@@ -2875,8 +3063,8 @@
       var discardPlant = event.target.closest("[data-settings-discard-plant]");
       if (discardPlant) {
         delete plantTeams.drafts[discardPlant.getAttribute("data-settings-discard-plant")];
-        plantTeams.picker = { plantId: "", search: "" };
-        render();
+        plantTeams.picker = { plantId: "", accountId: "", search: "" };
+        renderTeams();
         return;
       }
       var fixRegister = event.target.closest("[data-settings-fix-register]");
@@ -2892,16 +3080,16 @@
         plantTeams.message = (transferAccount ? transferAccount.name : "This engineer") +
           " is moved from the Site Engineer and Security register, where the move carries their " +
           "mobile number and reporting manager across. Opening it now\u2026";
-        render();
-        if (global.location) global.location.hash = "#/security";
+        renderTeams();
+        openSecurityPage();
         return;
       }
       var addDetails = event.target.closest("[data-settings-add-details]");
       if (addDetails) {
         plantTeams.message = "Mobile numbers and reporting managers are filled in on the Site " +
           "Engineer and Security register. Opening it now\u2026";
-        render();
-        if (global.location) global.location.hash = "#/security";
+        renderTeams();
+        openSecurityPage();
         return;
       }
 

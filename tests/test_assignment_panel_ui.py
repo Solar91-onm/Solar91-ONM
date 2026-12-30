@@ -420,3 +420,175 @@ def test_disabling_an_engineer_raises_an_undo_toast_that_names_the_plants(chromi
         assert restore["path"] == "/api/users/e1/register-entries/restore"
     finally:
         page.close()
+
+
+# ── adding a plant from the By engineer side ────────────────────────────────────────────────
+
+def _engineer_card(page, name):
+    return page.locator(".ep-settings__eng-card").filter(has_text=name)
+
+
+def test_an_engineer_card_can_add_a_plant_without_switching_views(chromium):
+    """The panel answers the same question from both sides, but only the plant side could ADD:
+    from By engineer you could take a plant off and nothing else."""
+    page = _panel(chromium)
+    try:
+        page.locator(f'{VIEW}[data-settings-view="engineer"]').click()
+        card = _engineer_card(page, "Chandan Spare")
+        card.locator("[data-settings-add-plant]").click()
+        picker = card.locator("[data-settings-assign-panel]")
+        picker.wait_for()
+        # Every plant is offered -- this engineer is on none of them -- each saying who is on it.
+        options = picker.locator("[data-settings-plant-pick]").all_inner_texts()
+        assert len(options) == 3
+        assert any("BHT01" in text and "nobody on it yet" in text for text in options)
+        assert any("ABH01" in text and "1 engineer already" in text for text in options)
+    finally:
+        page.close()
+
+
+def test_the_plant_picker_searches_and_hides_plants_already_covered(chromium):
+    page = _panel(chromium)
+    try:
+        page.locator(f'{VIEW}[data-settings-view="engineer"]').click()
+        card = _engineer_card(page, "Ajay Singh")
+        card.locator("[data-settings-add-plant]").click()
+        picker = card.locator("[data-settings-assign-panel]")
+        picker.wait_for()
+        # ABH01 is theirs already, so it is not on offer.
+        offered = picker.locator("[data-settings-plant-pick]").all_inner_texts()
+        assert not any("ABH01" in text for text in offered)
+        assert len(offered) == 2
+
+        picker.locator("[data-settings-plant-search]").fill("bhat")
+        page.wait_for_function(
+            "document.querySelectorAll('[data-settings-plant-pick]').length === 1")
+        assert "BHT01" in page.locator("[data-settings-plant-pick]").inner_text()
+        # Typing does not cost the caret: the panel redraws on its own, the page does not.
+        assert page.evaluate(
+            "document.activeElement.hasAttribute('data-settings-plant-search')") is True
+    finally:
+        page.close()
+
+
+def test_picking_a_plant_saves_that_plant_with_the_engineer_added(chromium):
+    """One save path for both sides: the chosen plant is written with its own engineers plus
+    this one, so the register follows exactly as it does from the By plant card."""
+    page = _panel(chromium)
+    try:
+        page.locator(f'{VIEW}[data-settings-view="engineer"]').click()
+        card = _engineer_card(page, "Chandan Spare")
+        card.locator("[data-settings-add-plant]").click()
+        card.locator('[data-settings-plant-pick="p3"]').click()
+        page.wait_for_function(
+            "window.calls.some(c => c.path === '/api/users/plant-teams/p3' && c.method === 'PUT')")
+        sent = page.evaluate(
+            "window.calls.find(c => c.path === '/api/users/plant-teams/p3' && c.method === 'PUT').body")
+        assert sent["site_engineer_ids"] == ["e3"]
+        assert sent["supervisor_user_id"] is None
+    finally:
+        page.close()
+
+
+def test_adding_a_plant_to_an_engineer_who_already_covers_one_keeps_the_rest(chromium):
+    """The plant's OWN engineers are kept -- adding Ajay to ALN01 must not displace Bina."""
+    page = _panel(chromium)
+    try:
+        page.locator(f'{VIEW}[data-settings-view="engineer"]').click()
+        card = _engineer_card(page, "Ajay Singh")
+        card.locator("[data-settings-add-plant]").click()
+        card.locator('[data-settings-plant-pick="p2"]').click()
+        page.wait_for_function(
+            "window.calls.some(c => c.path === '/api/users/plant-teams/p2' && c.method === 'PUT')")
+        sent = page.evaluate(
+            "window.calls.find(c => c.path === '/api/users/plant-teams/p2' && c.method === 'PUT').body")
+        assert sorted(sent["site_engineer_ids"]) == ["e1", "e2"]
+    finally:
+        page.close()
+
+
+# ── Transfer..., and the panel redrawing on its own ─────────────────────────────────────────
+
+def test_transfer_opens_the_site_engineer_and_security_page(chromium):
+    """It used to set location.hash = "#/security" and stop there. The portal routes with
+    history.pushState and nothing listens for hashchange, so the button said "Opening it now..."
+    and the page never moved."""
+    page = _panel(chromium, tweak="""() => {
+      const nav = document.createElement('button');
+      nav.setAttribute('data-nav', 'security');
+      nav.addEventListener('click', () => { window.securityOpened = (window.securityOpened || 0) + 1; });
+      document.body.appendChild(nav);
+      window.securityOpened = 0;
+    }""")
+    try:
+        page.locator(f'{VIEW}[data-settings-view="engineer"]').click()
+        _engineer_card(page, "Ajay Singh").locator("[data-settings-transfer]").click()
+        page.wait_for_function("window.securityOpened === 1")
+        assert "#/security" not in page.url
+        assert "Opening it now" in page.locator(PANEL).inner_text()
+    finally:
+        page.close()
+
+
+def test_transfer_says_so_plainly_when_the_page_is_not_open_to_this_role(chromium):
+    """No sidebar entry means applyRoleVisibility hid it; promising to open it would be a lie."""
+    page = _panel(chromium)
+    try:
+        page.locator(f'{VIEW}[data-settings-view="engineer"]').click()
+        _engineer_card(page, "Ajay Singh").locator("[data-settings-transfer]").click()
+        assert "not open to your role" in page.locator(PANEL).inner_text()
+    finally:
+        page.close()
+
+
+def test_working_in_the_panel_leaves_the_rest_of_the_page_alone(chromium):
+    """Every click in here used to rebuild the whole page -- the account table, all the cards,
+    Equipment responsibility and the storage card -- which is what made it flash and threw the
+    card list back to the top. Only the panel is replaced now."""
+    page = _panel(chromium)
+    try:
+        page.locator(f'{VIEW}[data-settings-view="engineer"]').click()
+        page.locator(".ep-settings__eng-card").first.wait_for()
+        # Mark a node OUTSIDE the panel; a full page render would destroy it.
+        page.evaluate("""() => {
+          const head = document.querySelector('.ep-settings__page-head');
+          head.dataset.survived = 'yes';
+        }""")
+        _engineer_card(page, "Chandan Spare").locator("[data-settings-add-plant]").click()
+        page.locator("[data-settings-assign-panel]").wait_for()
+        assert page.evaluate(
+            "document.querySelector('.ep-settings__page-head').dataset.survived") == "yes"
+        page.locator("[data-settings-assign-cancel]").click()
+        assert page.evaluate(
+            "document.querySelector('.ep-settings__page-head').dataset.survived") == "yes"
+    finally:
+        page.close()
+
+
+def test_the_card_list_stays_where_it_was_scrolled_to(chromium):
+    """70 cards: being thrown back to the top after every edit means finding the card again."""
+    page = _panel(chromium, tweak="""() => {
+      // Enough cards for the grid to actually scroll.
+      const extra = [];
+      for (let n = 0; n < 40; n += 1) {
+        const code = 'EXT' + String(n).padStart(2, '0');
+        extra.push({id: 'x' + n, site_code: code, plant_name: 'Extra ' + n, status: 'active',
+                    supervisor_user_id: null, site_engineers: [], register: []});
+      }
+      window.teams.plants = window.teams.plants.concat(extra);
+    }""")
+    try:
+        # Clicked through the DOM, not through Playwright: Playwright scrolls a target into
+        # view before clicking it, which would move the list itself and prove nothing.
+        before = page.evaluate("""() => {
+          const grid = document.querySelector('.ep-settings__card-grid');
+          grid.scrollTop = 400;
+          const reached = grid.scrollTop;
+          document.querySelector('[data-settings-assign-open="p3"]').click();
+          return reached;
+        }""")
+        assert before == 400, "the grid must actually be scrollable for this to mean anything"
+        page.locator("[data-settings-assign-panel]").wait_for()
+        assert page.locator(".ep-settings__card-grid").evaluate("el => el.scrollTop") == 400
+    finally:
+        page.close()

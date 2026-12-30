@@ -424,8 +424,8 @@
   // Two things a Site Engineer may need to report, and they are NOT the same request:
   //
   //   transfer -- "I've moved to a new plant."        one destination; confirming grants access
-  //                                                   there and WITHDRAWS it at the current
-  //                                                   plant, carrying the register entry across.
+  //                                                   there and WITHDRAWS it at EVERY plant they
+  //                                                   hold, carrying the register entry across.
   //   add      -- "I need access to another plant     up to MAX_PLANTS_PER_ACCESS_REQUEST
   //                too."                              destinations, each its own reviewable row;
   //                                                   existing access is kept.
@@ -458,6 +458,11 @@
   let relocationPlantOptions = null;
   let relocationPlantOptionsLoading = false;
   let relocationPlantOptionsError = null;
+  // The plants this reader actually holds, for the "you will lose access to..." line. A moved
+  // engineer gives up ALL of them, so naming only the one they picked in Current plant would
+  // understate what they are agreeing to. Read from the portal's own cached plant list, which
+  // the sidebar has already loaded, so opening the drawer costs no extra request.
+  let relocationOwnPlants = null;
 
   function relocationHost() { return document.querySelector("[data-relocation-request-host]"); }
 
@@ -475,6 +480,29 @@
       relocationPlantOptionsError = (error && error.message) || "Could not load the plant list.";
       renderRelocationForm();
     });
+    if (relocationOwnPlants === null && typeof global.Solar91PortalAPI.plants === "function") {
+      global.Solar91PortalAPI.plants().then((rows) => {
+        relocationOwnPlants = (rows || []).map((row) => String(row.siteCode || "").toUpperCase())
+          .filter(Boolean).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+        renderRelocationForm();
+      }).catch(() => {
+        // Not fatal: the consequence line falls back to the plant they picked.
+        relocationOwnPlants = [];
+        renderRelocationForm();
+      });
+    }
+  }
+
+  /**
+   * Every plant this engineer currently holds, upper-cased, or just the one they chose in
+   * Current plant when the list is unavailable. A transfer withdraws all of them.
+   */
+  function relocationHeldCodes() {
+    const picked = String(relocation.fromCode || "").toUpperCase();
+    const held = (relocationOwnPlants || []).slice();
+    if (!held.length) return picked ? [picked] : [];
+    if (picked && held.indexOf(picked) === -1) held.push(picked);
+    return held;
   }
 
   function closeRelocationForm() {
@@ -526,7 +554,7 @@
   function renderRelocationKindChoice(readOnly) {
     const options = [
       { value: "transfer", label: "I\u2019ve moved to a new plant",
-        hint: "Your access to your current plant will be removed once this is approved." },
+        hint: "Your access to every plant you are on now will be removed once this is approved." },
       { value: "add", label: "I need access to another plant too",
         hint: "You keep the plant you are on now and gain the plant(s) you choose." }
     ];
@@ -577,8 +605,10 @@
     // the server refuses more than one anyway.
     const slotsHint = transfer
       ? '<p class="ep-relocation__hint">Choose the one plant you have moved to. Once an O&amp;M ' +
-        'Head approves this, your access to your current plant is removed and your register ' +
-        'entry \u2014 mobile number and reporting manager included \u2014 moves with you.</p>'
+        'Head approves this, your access to <strong>every plant you are on now</strong> is ' +
+        'removed \u2014 ' + fmt.escape(relocationHeldCodes().join(", ") || "all of them") +
+        ' \u2014 and your register entry, mobile number and reporting manager included, moves ' +
+        'with you.</p>'
       : remaining === null ? "" :
         '<p class="ep-relocation__hint">Select up to ' + remaining +
         ' new plants — only the first is required. Each one is reviewed separately, so some ' +
@@ -609,9 +639,12 @@
     const from = relocation.fromCode.toUpperCase();
     // The review step states the CONSEQUENCE in full. A transfer takes access away, and nobody
     // should be able to send one without having read that in plain words first.
+    const giving = relocationHeldCodes().filter((code) =>
+      relocation.toCodes.map((c) => c.toUpperCase()).indexOf(code) === -1);
     const consequence = relocationIsTransfer()
       ? '<p class="ep-relocation__consequence">You will lose access to <strong>' +
-          fmt.escape(from) + '</strong> and gain <strong>' + fmt.escape(destinations) +
+          fmt.escape(giving.join(", ") || from) + '</strong> \u2014 every plant you are on now ' +
+          '\u2014 and gain <strong>' + fmt.escape(destinations) +
           '</strong>. Your register entry, mobile number and reporting manager move with you.</p>'
       : '<p class="ep-relocation__consequence">You will keep access to <strong>' +
           fmt.escape(from) + '</strong> and gain <strong>' + fmt.escape(destinations) +

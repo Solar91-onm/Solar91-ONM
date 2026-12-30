@@ -94,8 +94,8 @@
         "<strong>" + who + "</strong> has moved: <span class=\"ep-pac__route\">" + from +
         ' <span aria-hidden="true">\u2192</span> ' + to + "</span>" +
         '<span class="ep-pac__consequence">Confirming grants access at ' + to +
-          " and withdraws access at " + from + ". Their register entry, mobile number and " +
-          "reporting manager move with them.</span>";
+          " and withdraws access at every plant they hold today, starting with " + from +
+          ". Their register entry, mobile number and reporting manager move with them.</span>";
     }
     return '<span class="ep-pac__kind is-add">Added access</span>' +
       "<strong>" + who + "</strong> (currently on <strong>" + from +

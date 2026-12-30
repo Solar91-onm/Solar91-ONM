@@ -385,6 +385,14 @@ def overview_version(db: Session, user: User, plant_ids: list[UUID] | None = Non
         return business_today().isoformat()
     from app.pmplan.tracking import PMTrackingActivity as Activity
     checklist_ids = _checklist_scope(db, user, ids)
+    # How many plants this payload covers. Without it a DELETED plant was invisible to the token:
+    # `ids` is rebuilt from the plants that still exist, so MAX(plants.updated_at) over the
+    # survivors does not move unless the deleted plant happened to be the most recently touched
+    # one, and a plant carrying no issue, task or washing record moves none of the counts below
+    # either. The Dashboard then answered 304 and kept showing the old plant count, the old DC/AC
+    # capacity and a row for a plant that is gone, while the Plants list -- which is not
+    # conditionally cached -- showed the truth. No query: the caller already resolved the scope.
+    scope_size = len(ids)
     # Latest change AND row count per source, in one statement. The counts are not redundant:
     # a deleted issue or PM task leaves MAX(updated_at) exactly where it was, so a token built from
     # timestamps alone cannot see a deletion. They also cover a database whose clock is coarser than
@@ -412,7 +420,7 @@ def overview_version(db: Session, user: User, plant_ids: list[UUID] | None = Non
     )).one()
     parts = [value.isoformat() if hasattr(value, "isoformat") else ("" if value is None else str(value))
              for value in latest]
-    return business_today().isoformat() + "|" + "|".join(parts)
+    return business_today().isoformat() + "|" + str(scope_size) + "|" + "|".join(parts)
 
 
 def _percent(part: int, whole: int) -> int | None:

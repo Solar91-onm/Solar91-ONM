@@ -109,9 +109,9 @@
               '<span class="ep-security__relocation-to">' + fmt.escape(req.toSiteCode) + '</span>' +
             '</span>' +
             '<span class="ep-security__relocation-consequence">Confirming grants access at ' +
-              fmt.escape(req.toSiteCode) + ' and withdraws access at ' +
-              fmt.escape(req.fromSiteCode) + '. Their register entry, mobile number and ' +
-              'reporting manager move with them.</span>'
+              fmt.escape(req.toSiteCode) + ' and withdraws access at EVERY plant they hold ' +
+              'today, starting with ' + fmt.escape(req.fromSiteCode) + '. Their register entry, ' +
+              'mobile number and reporting manager move with them.</span>'
           : '<strong>' + fmt.escape(req.userName || "Someone") + '</strong> (currently on ' +
             '<strong>' + fmt.escape(req.fromSiteCode) + '</strong>) wants access to <strong>' +
             fmt.escape(req.toSiteCode) + '</strong> as well' +

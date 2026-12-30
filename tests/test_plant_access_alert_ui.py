@@ -103,7 +103,9 @@ def test_a_move_and_an_added_plant_do_not_read_alike(chromium):
         assert "2 plant access requests are waiting" in dialog.inner_text()
         assert dialog.locator(".ep-pac__kind.is-transfer").inner_text() == "Transfer"
         assert dialog.locator(".ep-pac__kind.is-add").inner_text() == "Added access"
-        assert "withdraws access at RELO01" in dialog.inner_text()
+        text = dialog.inner_text()
+        assert "withdraws access at every plant they hold today" in text
+        assert "starting with RELO01" in text
     finally:
         page.close()
 

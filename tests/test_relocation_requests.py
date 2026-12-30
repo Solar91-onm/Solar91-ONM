@@ -534,4 +534,92 @@ def test_a_move_notifies_reviewers_that_the_old_plant_is_given_up(client, db):
         Notification.event_type == "plant_access_requested", Notification.user_id == head.id))
     assert row is not None
     assert row.title == f"Asha has moved to {destination.site_code}"
-    assert f"withdraws access at {source.site_code}" in row.message
+    assert "withdraws access at every plant they hold today" in row.message
+    assert f"starting with {source.site_code}" in row.message
+
+
+def test_a_move_withdraws_every_plant_the_engineer_held(client, db):
+    """Somebody who has moved has left all of their old sites.
+
+    A transfer used to give up only the plant named in ``from_site_code``, so an engineer
+    covering three sites who moved kept access to the other two -- plants they no longer visit.
+    The request still records where they moved FROM; it no longer limits what is withdrawn.
+    """
+    source, destination, second, third = _plants(db, extra=2)
+    head = login_user(client, db, role="O&M Head", email="relo-move-head@example.com")
+    engineer = login_user(client, db, role="Site Engineer", name="Asha",
+                          email="relo-move-eng@example.com")
+    grant_assignee_plants(db, engineer.id, source.id, second.id, third.id)
+    assert _assigned_plant_ids(db, engineer.id) == {source.id, second.id, third.id}
+
+    created = client.post("/api/relocation-requests", json={
+        "from_site_code": source.site_code,
+        "to_site_codes": [destination.site_code],
+        "request_kind": "transfer",
+    }).json()[0]
+
+    _login_as(head)
+    confirmed = client.post(f"/api/relocation-requests/{created['id']}/confirm")
+    assert confirmed.status_code == 200, confirmed.text
+    # Only the plant they moved to is left.
+    assert _assigned_plant_ids(db, engineer.id) == {destination.id}
+    # The note names every plant given up, not just the one the request was raised from.
+    note = confirmed.json()["decisionNote"]
+    for code in (source.site_code, second.site_code, third.site_code):
+        assert code in note
+    # The register follows: they are listed at the new plant and nowhere else.
+    for code, expected in ((destination.site_code, ["Asha"]), (source.site_code, []),
+                           (second.site_code, []), (third.site_code, [])):
+        plant = _by_code(client, code)
+        listed = [p["name"] for p in plant["custom_fields"]["security_contacts"]["site_engineers"]]
+        assert listed == expected, f"{code} should list {expected}, got {listed}"
+
+
+def test_a_move_keeps_a_destination_granted_while_the_request_waited(client, db):
+    """The plant being moved TO is never in the set being given up.
+
+    Creation refuses a destination the engineer already holds, so this can only arise the way
+    it does in practice: the account was granted the destination through some other route while
+    the request sat pending. Withdrawing it and re-granting it in the same confirmation would
+    churn the register for nothing -- and a bug that dropped it would leave them with no plant
+    at all.
+    """
+    source, destination, second = _plants(db, extra=1)
+    head = login_user(client, db, role="O&M Head", email="relo-move-head2@example.com")
+    engineer = login_user(client, db, role="Site Engineer", name="Asha",
+                          email="relo-move-eng2@example.com")
+    grant_assignee_plants(db, engineer.id, source.id, second.id)
+    created = client.post("/api/relocation-requests", json={
+        "from_site_code": source.site_code,
+        "to_site_codes": [destination.site_code],
+        "request_kind": "transfer",
+    }).json()[0]
+
+    # Granted through another route while the request was pending.
+    grant_assignee_plants(db, engineer.id, destination.id)
+
+    _login_as(head)
+    confirmed = client.post(f"/api/relocation-requests/{created['id']}/confirm")
+    assert confirmed.status_code == 200, confirmed.text
+    assert _assigned_plant_ids(db, engineer.id) == {destination.id}
+    note = confirmed.json()["decisionNote"]
+    assert source.site_code in note and second.site_code in note
+    assert f"withdrawn" in note
+
+
+def test_asking_for_another_plant_still_keeps_every_plant_they_hold(client, db):
+    """Only a MOVE withdraws. "I need access to another plant too" is unchanged: a three-plant
+    engineer who asks for a fourth ends up with four."""
+    source, destination, second, third = _plants(db, extra=2)
+    head = login_user(client, db, role="O&M Head", email="relo-add-head@example.com")
+    engineer = login_user(client, db, role="Site Engineer", name="Asha",
+                          email="relo-add-eng@example.com")
+    grant_assignee_plants(db, engineer.id, source.id, second.id, third.id)
+    created = client.post("/api/relocation-requests", json={
+        "from_site_code": source.site_code,
+        "to_site_codes": [destination.site_code],
+    }).json()[0]
+
+    _login_as(head)
+    assert client.post(f"/api/relocation-requests/{created['id']}/confirm").status_code == 200
+    assert _assigned_plant_ids(db, engineer.id) == {source.id, second.id, third.id, destination.id}

@@ -174,10 +174,14 @@ class PlantRelocationRequest(Base, TimestampMixin):
 
     ``request_kind = 'transfer'`` -- *"I've moved to a new plant."* Exactly ONE destination; more
     than one is refused at the schema level, because a person cannot be in two places at once.
-    Confirming adds access at the TO plant, REMOVES access at the FROM plant, and carries the
-    engineer's register entry across whole -- mobile number, shift, reporting manager and account
-    link together. The requester must still hold ``from_site_code`` at confirm time, which is
-    re-checked then: their access may have changed while the request sat in the queue.
+    Confirming adds access at the TO plant and REMOVES access at **every** plant the requester
+    currently holds, not only ``from_site_code``: somebody who has moved has left all of their
+    old sites, and being left holding two of three after a transfer is how people kept access to
+    plants they no longer visit. ``from_site_code`` records where they moved FROM and is still
+    re-checked at confirm time -- the requester must hold it then, because their access may have
+    changed while the request sat in the queue -- but it does not limit what the move withdraws.
+    The engineer's register entry is carried across whole: mobile number, shift, reporting
+    manager and account link together.
 
     Either kind reconciles the register through ``PlantService.sync_engineer_register``, so the
     register and ``user_plant_assignments`` cannot come out of a confirmation disagreeing.

@@ -245,7 +245,7 @@ def _notify_reviewers(
             title = f"{who} has moved to {request.to_site_code}"
             message = (
                 f"Confirming grants access at {request.to_site_code} and withdraws access at "
-                f"{request.from_site_code}."
+                f"every plant they hold today, starting with {request.from_site_code}."
             )
         else:
             title = f"{who} needs access to {request.to_site_code}"
@@ -272,6 +272,7 @@ def _decision_note(
     requester_name: str | None,
     is_transfer: bool,
     changes: dict[str, list[dict]],
+    left_behind: list[str] | None = None,
 ) -> str:
     """What the confirmation actually did, in the words a reviewer can act on.
 
@@ -286,8 +287,11 @@ def _decision_note(
                   if row["site_code"] == request.to_site_code), None)
 
     if is_transfer:
+        # Name every plant given up, not just the one the request was raised from: a move
+        # withdraws all of them, and a reviewer must be able to read back exactly what went.
+        given_up = left_behind or [request.from_site_code]
         head = (f"Transferred from {request.from_site_code} to {request.to_site_code}. "
-                f"Access at {request.from_site_code} has been withdrawn.")
+                f"Access at {', '.join(given_up)} has been withdrawn.")
     else:
         head = f"Access added at {request.to_site_code}. Access at {request.from_site_code} is unchanged."
 
@@ -354,15 +358,33 @@ def confirm_relocation_request(
                 "changed after this request was raised -- reject it and ask for a new one.",
             )
 
+        # Read BEFORE the destination is granted, so the plant being moved to is never in the
+        # set of plants being given up -- an engineer who already held it would otherwise lose it
+        # and get it back in the same breath.
+        held_before = set(db.scalars(
+            select(UserPlantAssignment.plant_id).where(UserPlantAssignment.user_id == requester.id)
+        ))
         if not db.get(UserPlantAssignment, (requester.id, destination.id)):
             db.add(UserPlantAssignment(
                 user_id=requester.id, plant_id=destination.id, assignment_role=requester.role
             ))
+        left_behind: list[str] = []
         if is_transfer:
-            # The half an "add" never does: the plant being left is given up.
-            leaving = db.get(UserPlantAssignment, (requester.id, source.id))
-            if leaving is not None:
-                db.delete(leaving)
+            # The half an "add" never does: a move gives up EVERY plant they were on, not only
+            # the one they named. Someone who has moved has left all of their old sites -- being
+            # left holding two of three after a transfer is how people kept access to plants they
+            # no longer visit. `from_site_code` still names where they moved FROM, and is still
+            # re-checked above, but it no longer limits what the move withdraws.
+            for plant_id in held_before:
+                if plant_id == destination.id:
+                    continue
+                leaving = db.get(UserPlantAssignment, (requester.id, plant_id))
+                if leaving is not None:
+                    db.delete(leaving)
+                    gone = db.get(Plant, plant_id)
+                    if gone is not None:
+                        left_behind.append(gone.site_code)
+        left_behind.sort()
         db.flush()
 
         # One reconciler for both kinds, so the mobile number, shift, reporting manager and
@@ -379,7 +401,7 @@ def confirm_relocation_request(
                 )),
                 reason="relocation_confirm",
             )
-        decision_note = _decision_note(request, requester_name, is_transfer, changes)
+        decision_note = _decision_note(request, requester_name, is_transfer, changes, left_behind)
     else:
         decision_note = "The requester's account no longer exists; the register was not changed."
 

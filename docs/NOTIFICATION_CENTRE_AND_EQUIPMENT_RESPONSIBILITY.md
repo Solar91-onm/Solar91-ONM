@@ -245,3 +245,68 @@ with everything still pending listed. A role that cannot decide a request never 
 
 Covered by `tests/test_plant_access_alert_ui.py` (7 browser tests) and the two notification
 tests in `tests/test_relocation_requests.py`.
+
+---
+
+## A move gives up every plant, and the panel works from both sides (30 December 2026)
+
+Three changes, all in the plant-access workflow.
+
+**A transfer withdraws every plant the engineer holds.** `request_kind = "transfer"` used to give
+up only the plant named in `from_site_code`, so an engineer covering three sites who reported a
+move kept access to the other two — plants they no longer visit. Confirming one now removes every
+`user_plant_assignments` row for that account except the destination
+(`confirm_relocation_request`). `from_site_code` still records where they moved from and is still
+re-checked at confirm time; it no longer limits what is withdrawn. "I need access to another
+plant too" is unchanged: it adds and takes nothing away. The drawer, the Security page, the
+pop-up, the notification and the decision note all say so, and the decision note names every
+plant given up.
+
+**Transfer… and Add details on an engineer card now open the register page.** Both set
+`location.hash = "#/security"` and stopped there. The portal routes with `history.pushState` and
+a state object, and nothing listens for `hashchange`, so the hash landed in the address bar and
+the page never moved: the buttons said "Opening it now…" and did nothing. They click the
+sidebar's own entry instead, which runs the same permission check, history entry and highlight
+update a human click would. A role the page is closed to is told so plainly rather than promised
+a page that will not open.
+
+**The panel redraws on its own.** Every click in Plant & engineer assignments called `render()`,
+which rewrites the entire Login access page — the account table, all 70 cards, Equipment
+responsibility and the storage card. Opening a picker or taking a chip off therefore rebuilt
+several thousand elements: the page flashed, the card list jumped back to the top and the caret
+left the search box on every keystroke. `renderTeams()` replaces just that one `<section>`,
+restoring the card grid's scroll position and the focused control (with its caret). A save still
+does a full render, because access changed and the account table must follow it, but the grid's
+scroll position survives that too.
+
+**"+ Add plant" on an engineer card.** The panel answers the same question from both sides, but
+only the plant side could ADD — from By engineer you could take a plant off and nothing else, so
+adding one meant switching views and hunting for the plant. Engineer cards now carry a searchable
+plant picker that writes through the same per-plant `PUT /api/users/plant-teams/{id}`, with that
+plant's existing engineers kept, so there is still one assignment path and the register follows
+it exactly as before.
+
+Covered by `tests/test_assignment_panel_ui.py` (21 browser tests) and
+`tests/test_relocation_requests.py`.
+
+---
+
+## The Dashboard plant count could go stale (30 December 2026)
+
+`overview_version`, the Dashboard's change token, was built from each source's latest
+`updated_at` plus a row count for issues, PM activities, work orders and washing reports — but
+there was no count of **plants**. The token's own comment already explains why counts are needed:
+a deletion leaves `MAX(updated_at)` exactly where it was. That hole was open for plants.
+
+Deleting a plant rebuilds `ids` from the plants that still exist, so `MAX(plants.updated_at)`
+over the survivors does not move unless the deleted plant happened to be the most recently
+touched one — and a plant carrying no issue, task or washing record moves none of the other
+counts either. `/api/portal/overview/range`, which feeds the headline plant count, the DC/AC
+capacity chips and the plant rows, fingerprints `user_scoped_plant_ids`, which is simply `None`
+for a portfolio role. So nothing about the deletion reached its validator: it answered `304` and
+the Dashboard went on showing the old count while the Plants list — read fresh every time —
+showed the truth.
+
+The scope size is part of the token now (`str(scope_size)`, taken from the plant ids the caller
+has already resolved, so it costs no query). Covered by two tests in
+`tests/test_api_conditional_reads.py`, both of which fail without it.

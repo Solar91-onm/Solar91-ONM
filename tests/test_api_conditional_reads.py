@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 import pytest
+from sqlalchemy import text
 
 from app.core.models import Issue, OMTask, Plant, UserPlantAssignment, WashingConfig, WashingTable
 import tests.conftest as conftest
@@ -32,6 +33,22 @@ def _seed(db):
         db.add(WashingTable(plant_id=plant.id, legacy_id=f"WC-{tag}", table_code=f"TC-{tag}", inverter_no=1))
     db.commit()
     return first, second
+
+
+def _dated(db, when: str, *, site_code: str | None = None, others_of: str | None = None) -> None:
+    """Set ``plants.updated_at`` directly, by site code.
+
+    Matched on ``site_code``, never on ``id``: the primary key is not stored as the plain
+    ``str(uuid)`` text these tests would compare against, so an id-keyed UPDATE quietly matches
+    no row and the test passes for the wrong reason.
+    """
+    if site_code is not None:
+        db.execute(text("UPDATE plants SET updated_at = :when WHERE site_code = :code"),
+                   {"when": when, "code": site_code})
+    else:
+        db.execute(text("UPDATE plants SET updated_at = :when WHERE site_code <> :code"),
+                   {"when": when, "code": others_of})
+    db.commit()
 
 
 def _validator(response) -> str:
@@ -125,6 +142,78 @@ def test_a_write_ends_the_304(client, db):
     after = client.get(OVERVIEW, headers={"If-None-Match": tag})
     assert after.status_code == 200, "a write must end the 304"
     assert after.headers.get("ETag") != tag
+
+
+def test_deleting_a_plant_ends_the_304_on_both_dashboard_reads(client, db):
+    """The one change a timestamp cannot show.
+
+    ``overview_version`` is rebuilt from the plants that still exist, so MAX(plants.updated_at)
+    over the survivors does not move when a plant is removed unless that plant happened to be
+    the most recently touched one -- and a plant carrying no issue, task or washing record moves
+    none of the other counts either.
+
+    ``/api/portal/overview`` survived that by accident: its fingerprint is built from the actual
+    plant ids, which do change. ``/api/portal/overview/range`` -- the read the Dashboard's
+    headline count, DC/AC capacity and plant rows actually come from -- fingerprints
+    ``user_scoped_plant_ids``, which is simply ``None`` for a portfolio role, so nothing about
+    the deletion reached its validator and it answered 304 with the old count indefinitely.
+    The scope size is part of the token itself now, so both reads see it.
+    """
+    _seed(db)
+    spare = Plant(site_code="CND003", plant_name="Conditional Three")  # no issues, no tasks
+    db.add(spare)
+    db.commit()
+    # The spare must NOT be the most recently touched plant, or MAX(plants.updated_at) would
+    # drop when it goes and the token would change for that reason instead of this one. Set
+    # explicitly rather than by sleeping: SQLite's clock ticks once a second, so timing this by
+    # hand is exactly how the hole hides.
+    _dated(db, "2026-01-01 00:00:00+00:00", site_code="CND003")
+    _dated(db, "2026-06-01 00:00:00+00:00", others_of="CND003")
+    login_user(client, db, role="O&M Head", name="Head", email="head-cnd-del@example.com")
+
+    ranged = "/api/portal/overview/range?period=month"
+    before = client.get(OVERVIEW)
+    tag = _validator(before)
+    range_tag = _validator(client.get(ranged))
+    assert len(before.json()["rows"]) == 3
+    assert client.get(OVERVIEW, headers={"If-None-Match": tag}).status_code == 304
+    assert client.get(ranged, headers={"If-None-Match": range_tag}).status_code == 304
+
+    db.delete(db.get(Plant, spare.id))
+    db.commit()
+
+    after = client.get(OVERVIEW, headers={"If-None-Match": tag})
+    assert after.status_code == 200, "a deleted plant must end the 304"
+    assert after.headers.get("ETag") != tag
+    assert len(after.json()["rows"]) == 2
+    assert after.json()["totals"]["totalPlants"] == 2
+
+    after_range = client.get(ranged, headers={"If-None-Match": range_tag})
+    assert after_range.status_code == 200, "the Dashboard's own read must end the 304 too"
+    assert after_range.json()["totals"]["totalPlants"] == 2
+    assert len(after_range.json()["rows"]) == 2
+
+
+def test_the_dashboard_count_follows_the_plants_list_after_a_deletion(client, db):
+    """The two must never disagree: the Plants list is read fresh every time, so a stale
+    Dashboard shows a plant count the rest of the portal has already stopped using."""
+    _seed(db)
+    spare = Plant(site_code="CND004", plant_name="Conditional Four")
+    db.add(spare)
+    db.commit()
+    _dated(db, "2026-01-01 00:00:00+00:00", site_code="CND004")
+    _dated(db, "2026-06-01 00:00:00+00:00", others_of="CND004")
+    login_user(client, db, role="O&M Head", name="Head", email="head-cnd-agree@example.com")
+
+    ranged = "/api/portal/overview/range?period=month"
+    tag = _validator(client.get(ranged))
+    db.delete(db.get(Plant, spare.id))
+    db.commit()
+
+    after = client.get(ranged, headers={"If-None-Match": tag})
+    assert after.status_code == 200
+    listed = client.get("/api/portal/plants").json()["plants"]
+    assert after.json()["totals"]["totalPlants"] == len(listed)
 
 
 def test_a_conditional_read_is_private_and_revalidated(client, db):
