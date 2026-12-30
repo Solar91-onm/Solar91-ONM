@@ -528,6 +528,14 @@ class WashingConfig(Base):
     cycle_overrides: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     # Tables a plant washes in one cycle (3 cycles a month). Only a target for the compliance ratio, never a limit.
     tables_per_cycle: Mapped[int | None] = mapped_column(Integer)
+    # The plant's FIRST table number (migration 079). 1 on every plant set up by table count; a plant whose
+    # tables are numbered 301-506 on site is set up as a range and stores 301 here with tables_per_cycle 206.
+    table_start_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    # A numbering change made while the current month already holds reports is held until the 1st of the next
+    # month, so that month's records keep the numbers they were recorded under. NULL when nothing is waiting.
+    next_table_start_number: Mapped[int | None] = mapped_column(Integer)
+    next_tables_per_cycle: Mapped[int | None] = mapped_column(Integer)
+    next_range_from_month: Mapped[str | None] = mapped_column(String(7))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 

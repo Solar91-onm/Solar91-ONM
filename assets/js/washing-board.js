@@ -246,6 +246,7 @@
       plantId: row ? row.plant_id : "",
       plantName: row ? (row.plant || row.site_code) : "",
       tableCount: row ? Number(row.table_count) || 0 : 0,
+      tableStart: row ? Number(row.table_start) || 1 : 1,
       today: st.today || "",
       minDate: extras().earliestDate(st.month || st.selectedMonth, st.today || "")
     };

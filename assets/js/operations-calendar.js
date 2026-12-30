@@ -210,6 +210,8 @@
         setupAssignees: [],
         setupAssigneesLoaded: false,
         setupOpen: false,
+        setupMode: "count",   // "count" = tables 1..N, "range" = tables From..To
+        setupHeldNotice: "",  // set when a saved numbering waits for the 1st of next month
         setupLoading: false,
         setupSaving: false,
         setupError: "",
@@ -1364,6 +1366,14 @@
     return extras().canRecord();
   }
 
+  /** Who may OPEN "Set up module cleaning". The O&M Head and Assignees may change it; Administration
+   *  may only read it, which the dialog enforces by disabling every field for them. Mirrors
+   *  _can_view_washing_setup / WASHING_READ_ONLY_ROLES in app/scheduled/washing_cycles.py. */
+  function canViewWashingSetup() {
+    var user = global.Solar91PortalAPI && global.Solar91PortalAPI.currentUser();
+    return !!(user && ["O&M Head", "Assignee", "Administration"].indexOf(user.role) !== -1);
+  }
+
   function canManagePMSetup() {
     var user = global.Solar91PortalAPI && global.Solar91PortalAPI.currentUser();
     return !!(user && ["O&M Head", "Assignee"].indexOf(user.role) !== -1);
@@ -1708,6 +1718,7 @@
       (savedByDate[report.report_date] = savedByDate[report.report_date] || []).push(report);
     });
     var total = Number(state.washingPlant.table_count) || 0;
+    var first = firstTableOf(state.washingPlant);
     // Tables this cycle has already taken. EVERY saved day of the cycle counts, whatever its date:
     // the server checks a table against the whole cycle (`_assert_distinct_tables`), not against the
     // days before the one being filled. Seeding only the days above each row left a back-filled date
@@ -1729,7 +1740,7 @@
     var post = null;
     function cycleFull() {
       if (total <= 0) return false;
-      for (var n = 1; n <= total; n += 1) if (!used[n]) return false;
+      for (var n = first; n < first + total; n += 1) if (!used[n]) return false;
       return true;
     }
     function markRound(numbers) {
@@ -1746,8 +1757,8 @@
     }).forEach(function (report) {
       if (!post && isLastCycle && cycleFull()) post = { used: {}, round: 1 };
       if (post) { markRound(tableNumbersOf(report)); return; }
-      markUsed(used, total, report);
-      markUsed(savedUsed, total, report);
+      markUsed(used, total, report, first);
+      markUsed(savedUsed, total, report, first);
     });
     if (!post && isLastCycle && cycleFull()) post = { used: {}, round: 1 };
     // The day the last cycle filled on can carry a further round: once all three cycles are
@@ -1789,7 +1800,7 @@
         return;
       }
       var draft = state.recordDrafts[date] || {};
-      var plan = planDay(state, draft, used, total, post);
+      var plan = planDay(state, draft, used, total, post, first);
       if (plan.afterCycles) markRound(plan.numbers);
       else plan.numbers.forEach(function (number) { used[number] = true; });
       rows.push({
@@ -1802,7 +1813,7 @@
     });
     rows.cleanedTables = [];
     rows.openTables = [];
-    for (var n = 1; n <= total; n += 1) (savedUsed[n] ? rows.cleanedTables : rows.openTables).push(n);
+    for (var n = first; n < first + total; n += 1) (savedUsed[n] ? rows.cleanedTables : rows.openTables).push(n);
     return rows;
   }
 
@@ -1843,15 +1854,43 @@
     return extras().tableNumbersOf(report);
   }
 
+  /** "301–506", or "1–128" on a plant numbered the usual way. */
+  function rangeLabelOf(plant) {
+    var first = firstTableOf(plant);
+    var count = Number(plant && plant.table_count) || 0;
+    return count > 1 ? first + "–" + (first + count - 1) : String(first);
+  }
+
+  /** A worked example in the plant's own table numbers, for the entry hints. A plant numbered
+   *  1-128 reads "1-5, 9, 12"; one numbered 301-506 reads "301-305, 309, 312". It is never an
+   *  example of tables the plant does not have, and on a small plant it shortens rather than
+   *  repeating a table -- the hint must itself be something the sheet would accept. */
+  function tableListExample(plant) {
+    var first = firstTableOf(plant);
+    var count = Number(plant && plant.table_count) || 0;
+    if (count >= 12) return first + "-" + (first + 4) + ", " + (first + 8) + ", " + (first + 11);
+    if (count >= 4) return first + "-" + (first + 1) + ", " + (first + count - 1);
+    if (count >= 2) return first + ", " + (first + count - 1);
+    return String(first);
+  }
+
+  /** The plant's FIRST table number. 1 on a plant set up by table count, which is most of them;
+   *  a plant set up as a range (migration 079) starts wherever its tables are numbered on site,
+   *  e.g. 301 for a plant whose tables run 301-506. */
+  function firstTableOf(plant) {
+    return extras().firstTable(plant && plant.table_start);
+  }
+
   /** Reports saved before table numbers were stored only have a count: they used the lowest free tables. */
-  function markUsed(used, total, report) {
+  function markUsed(used, total, report, first) {
     var numbers = tableNumbersOf(report);
     if (numbers.length) {
       numbers.forEach(function (number) { used[number] = true; });
       return;
     }
+    var low = extras().firstTable(first);
     var left = report.job_status === "Done" ? Number(report.tables_cleaned) || 0 : 0;
-    for (var n = 1; n <= total && left > 0; n += 1) {
+    for (var n = low; n < low + total && left > 0; n += 1) {
       if (!used[n]) { used[n] = true; left -= 1; }
     }
   }
@@ -1859,8 +1898,8 @@
   /** "1, 2, 4, 7-8, 13" or "100-91" (either direction) -> ordered unique numbers, or an error
    *  message. The parser itself is shared with the Module Cleaning board's extra-cleaning form
    *  (assets/js/extra-cleaning.js), so both screens accept and reject the same input. */
-  function parseTableList(text, total) {
-    return extras().parseTableList(text, total);
+  function parseTableList(text, total, first) {
+    return extras().parseTableList(text, total, first);
   }
 
   /** Compresses consecutive numbers without changing the order in which the user entered them. */
@@ -1897,16 +1936,17 @@
    *  the separate Extra Cleaning action -- that is re-cleaning and never counts towards the score.
    *  Once the month's last cycle is FULL, the sheet keeps taking ordinary readings for the rest of
    *  the month (`post`): that work is credited to the month as the last cycle's surplus. */
-  function planDay(state, draft, used, total, post) {
+  function planDay(state, draft, used, total, post, first) {
+    var low = extras().firstTable(first);
     var free = [];
-    for (var n = 1; n <= total; n += 1) if (!used[n]) free.push(n);
+    for (var n = low; n < low + total; n += 1) if (!used[n]) free.push(n);
     var afterCycles = !!post;
     var plan = { numbers: [], nextNumbers: [], error: "", full: free.length === 0 && !afterCycles,
                  zero: !!draft.reason, afterCycles: afterCycles, roundNote: "" };
     if (plan.zero || plan.full) return plan;
     var text = String(draft.list || "").trim();
     if (!text) return plan;
-    var parsed = parseTableList(text, total);
+    var parsed = parseTableList(text, total, low);
     if (parsed.error) { plan.error = parsed.error; return plan; }
     if (afterCycles) {
       // All three cycles are complete: every table is free again. A table already cleaned in this
@@ -1972,7 +2012,8 @@
         '<option value="Not done"' + (done ? "" : " selected") + '>Not done</option></select>' +
       (done
         ? '<div class="ep-calendar__record-range">' +
-            '<input type="text" data-record-edit-list placeholder="e.g. 1-5, 9, 12 or 100-91" value="' + escape(edit.list) +
+            '<input type="text" data-record-edit-list placeholder="e.g. ' +
+              escape(tableListExample(state.washingPlant)) + '" value="' + escape(edit.list) +
             '" aria-label="Table numbers cleaned on ' + escape(dateLabel) + '"' + disabled + ' />' +
             (edit.legacy
               ? '<input type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" data-record-edit-count value="' + escape(edit.count) +
@@ -2761,7 +2802,8 @@
       var count = rowTableCount(row);
       // Tables are always entered as the numbers cleaned that day: there is no "from start" or
       // "from end" shortcut, so no mode picker either.
-      var inputs = '<input type="text" data-record-list placeholder="e.g. 1-5, 9, 12" value="' + escape(row.draft.list || "") +
+      var inputs = '<input type="text" data-record-list placeholder="e.g. ' +
+        escape(tableListExample(state.washingPlant)) + '" value="' + escape(row.draft.list || "") +
         '" aria-label="Table numbers for ' + escape(dateLabel) + '"' + (zero ? " disabled" : off) + ' />';
       // A day with nothing cleaned is a "Not done" day with its reason, not a 0 count: the reason is
       // what the compliance score and the month's records read.
@@ -2827,7 +2869,9 @@
             ? '<div class="ep-calendar__record-table"><div class="ep-calendar__record-head"><span>Day</span><span>Tables</span><span>Table numbers</span><span>Remarks</span></div>' +
               days + '</div>'
             : '<p class="ep-calendar__empty">No reportable days for this cycle yet.</p>') +
-          '<p class="ep-calendar__record-help">Type the tables cleaned that day as numbers or ranges, e.g. 1, 2, 4, 7-8, 13 or 100-91. Each table counts once per cycle. The next cycle starts only after all configured tables are cleaned. Use + Extra cleaning for re-cleaning while a cycle is still running; it stays on the calendar and never increases compliance. Once all three cycles are complete the sheet keeps taking readings for the rest of the month: enter those days here and they count towards the month. When nothing was cleaned, choose the not-done reason for that day and add the details in Remarks.' +
+          '<p class="ep-calendar__record-help">Type the tables cleaned that day as numbers or ranges, e.g. ' +
+            escape(tableListExample(state.washingPlant)) + ' (this plant\'s tables are ' +
+            escape(rangeLabelOf(state.washingPlant)) + '), in either direction. Each table counts once per cycle. The next cycle starts only after all configured tables are cleaned. Use + Extra cleaning for re-cleaning while a cycle is still running; it stays on the calendar and never increases compliance. Once all three cycles are complete the sheet keeps taking readings for the rest of the month: enter those days here and they count towards the month. When nothing was cleaned, choose the not-done reason for that day and add the details in Remarks.' +
             (canManageWashing() ? " Apart from that, tables already cleaned in an incomplete cycle cannot be selected again." : "") + '</p>' +
         '</div>' +
         '<footer class="ep-calendar__record-footer"><button type="button" class="ep-calendar__close-button" data-calendar-action="close-record"' +
@@ -2861,6 +2905,7 @@
       plantName: plant.plant || "",
       plantCode: plant.site_code || "",
       tableCount: plant.table_count || 0,
+      tableStart: plant.table_start || 1,
       today: state.washingDataToday || "",
       minDate: earliestRecordDate(state)
     };
@@ -2933,45 +2978,168 @@
     return extras().formHTML(state, extraScope(state));
   }
 
+  var MONTH_NAMES = ["January", "February", "March", "April", "May", "June",
+                     "July", "August", "September", "October", "November", "December"];
+
+  /** "2027-01" -> "January 2027". Any other value is shown as it came. */
+  function monthLabel(key) {
+    var match = String(key || "").match(/^(\d{4})-(\d{2})$/);
+    if (!match) return String(key || "");
+    return MONTH_NAMES[Number(match[2]) - 1] + " " + match[1];
+  }
+
+  /** The two ways a plant's tables can be numbered, as the dialog's mode switch.
+   *
+   *  Table count  tables 1 to N, which is how every plant was set up before migration 079.
+   *  Table range  tables From to To, for a site whose tables carry their own numbers -- a plant
+   *               numbered 301 to 506 is recorded, reviewed and photographed as 301 to 506,
+   *               instead of being squeezed into 1 to 206 and matching nothing on site.
+   *
+   *  Either way the plant cleans the same NUMBER of tables in a cycle, so compliance, cycle
+   *  grades and every figure on the board are computed exactly as before. */
+  function renderSetupModeTabs(state, disabled) {
+    return '<div class="ep-calendar__setup-modes" role="group" aria-label="How this plant\'s tables are numbered">' +
+      ["count", "range"].map(function (mode) {
+        var on = (state.setupMode || "count") === mode;
+        return '<button type="button" data-calendar-action="setup-mode" data-setup-mode="' + mode + '"' +
+          (on ? ' class="is-on" aria-pressed="true"' : ' aria-pressed="false"') +
+          (disabled ? " disabled" : "") + ">" +
+          (mode === "count" ? "Table count" : "Table range") + "</button>";
+      }).join("") +
+    '</div>';
+  }
+
+  /** What the numbers currently in the dialog add up to, or why they do not work yet. */
+  function setupRangeSummary(state) {
+    var setup = state.washingSetup || {};
+    var range = state.setupMode === "range";
+    var start = range ? Number(setup.draftStart !== undefined ? setup.draftStart : setup.tableStart) : 1;
+    var end = range
+      ? Number(setup.draftEnd !== undefined ? setup.draftEnd : setup.tableEnd)
+      : Number(setup.draftCount !== undefined ? setup.draftCount : setup.tableCount);
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < 1) return "";
+    if (range && end < start) return "The last table number must not be below the first.";
+    if (end > 5000) return "Table numbers stop at 5000.";
+    var count = end - start + 1;
+    return "Tables " + start + "–" + end + " · " + count + " table" + (count === 1 ? "" : "s") +
+      " in each cycle, three cycles a month.";
+  }
+
+  /** Keep what is typed in the setup dialog on the state, so switching mode or a re-render does
+   *  not throw the numbers away. */
+  function syncSetupForm(host, state) {
+    var form = host.querySelector("[data-calendar-setup-form]");
+    var setup = state.washingSetup;
+    if (!form || !setup) return;
+    var read = function (name) {
+      var node = form.elements[name];
+      return node ? node.value : undefined;
+    };
+    var count = read("table_count");
+    if (count !== undefined) setup.draftCount = count;
+    var start = read("table_start");
+    if (start !== undefined) setup.draftStart = start;
+    var end = read("table_end");
+    if (end !== undefined) setup.draftEnd = end;
+  }
+
+  /** Update the "Tables 301–506 · 206 tables in each cycle" line without redrawing the dialog:
+   *  a redraw on every keystroke would replace the field being typed in and lose the caret. */
+  function refreshSetupSummary(host, state) {
+    syncSetupForm(host, state);
+    var line = host.querySelector("[data-setup-summary]");
+    if (line) line.textContent = setupRangeSummary(state);
+  }
+
   function renderSetupModal(state) {
     if (!state.setupOpen) return "";
     var setup = state.washingSetup || {};
     var assignees = state.setupAssignees || [];
-    var noAssignees = state.setupAssigneesLoaded && !assignees.length;
+    var editable = canManageWashing();
+    var noAssignees = editable && state.setupAssigneesLoaded && !assignees.length;
+    var locked = state.setupSaving || !editable;
+    var range = (state.setupMode || "count") === "range";
+    var pending = setup.pendingRange;
+    var summary = setupRangeSummary(state);
+    var countValue = setup.draftCount !== undefined ? setup.draftCount : (setup.tableCount || "");
+    var startValue = setup.draftStart !== undefined ? setup.draftStart : (setup.tableStart || 1);
+    var endValue = setup.draftEnd !== undefined ? setup.draftEnd
+      : (setup.tableEnd || (Number(setup.tableStart) || 1) + (Number(setup.tableCount) || 0) - 1);
+    var fields = range
+      ? '<div class="ep-calendar__setup-range">' +
+          '<label><span>First table number</span>' +
+            '<input type="number" name="table_start" min="1" max="5000" step="1" required value="' +
+              escape(startValue) + '"' + (locked ? " disabled" : "") + ' /></label>' +
+          '<label><span>Last table number</span>' +
+            '<input type="number" name="table_end" min="1" max="5000" step="1" required value="' +
+              escape(endValue > 0 ? endValue : "") + '"' + (locked ? " disabled" : "") + ' /></label>' +
+        '</div>'
+      : '<label><span>Tables in each cycle</span>' +
+          '<input type="number" name="table_count" min="1" max="5000" step="1" required value="' +
+            escape(countValue) + '"' + (locked ? " disabled" : "") + ' /></label>';
     return '<div class="ep-calendar__modal ep-calendar__setup-modal" data-calendar-setup-modal>' +
       '<button class="ep-calendar__backdrop" type="button" data-calendar-action="close-setup" aria-label="Close module cleaning setup"></button>' +
       '<section class="ep-calendar__dialog" role="dialog" aria-modal="true" aria-labelledby="washing-setup-title">' +
         '<header class="ep-calendar__dialog-head"><div>' +
-          '<h2 id="washing-setup-title">Set up module cleaning</h2>' +
+          '<h2 id="washing-setup-title" tabindex="-1">' +
+            (editable ? "Set up module cleaning" : "Module cleaning setup") + '</h2>' +
           '<p>' + escape(setup.plantName || "Selected plant") + " · " + escape(setup.siteCode || "") + '</p>' +
         '</div><button type="button" class="ep-calendar__close" data-calendar-action="close-setup" aria-label="Close">×</button></header>' +
         (state.setupLoading
           ? '<p class="ep-calendar__setup-message" role="status">Loading active Assignees…</p>'
           : '<form class="ep-calendar__setup-form" data-calendar-setup-form>' +
-              '<label><span>Tables in each cycle</span>' +
-                '<input type="number" name="table_count" min="1" max="5000" step="1" required value="' +
-                  escape(setup.tableCount || "") + '"' + (state.setupSaving ? " disabled" : "") + ' /></label>' +
-              '<label><span>Module Cleaning Assignee</span><select name="assignee_user_id" required' +
-                (state.setupSaving || noAssignees ? " disabled" : "") + '>' +
-                '<option value="">Choose an Assignee</option>' +
-                assignees.map(function (assignee) {
-                  return '<option value="' + escape(assignee.id) + '"' +
-                    (assignee.id === setup.assigneeUserId ? " selected" : "") + ">" +
-                    escape(assignee.name) + "</option>";
-                }).join("") +
-              '</select></label>' +
+              (editable
+                ? ""
+                : '<p class="ep-calendar__setup-message" role="status">' +
+                    'This is how module cleaning is set up for this plant. Only the O&amp;M Head or ' +
+                    'an Assignee can change it.</p>') +
+              '<fieldset class="ep-calendar__setup-tables">' +
+                '<legend>How this plant\'s tables are numbered</legend>' +
+                renderSetupModeTabs(state, locked) +
+                fields +
+                (summary
+                  ? '<small class="ep-calendar__setup-hint" data-setup-summary>' + escape(summary) + '</small>'
+                  : '<small class="ep-calendar__setup-hint" data-setup-summary></small>') +
+              '</fieldset>' +
+              (pending && pending.from_month && !state.setupHeldNotice
+                ? '<p class="ep-calendar__setup-message" role="status">' +
+                    'Tables ' + escape(pending.table_start + "–" + pending.table_end) + ' (' +
+                    escape(pending.table_count) + ' in each cycle) take over on 1 ' +
+                    escape(monthLabel(pending.from_month)) + '. ' +
+                    (editable ? 'Saving replaces that change.' : '') + '</p>'
+                : "") +
+              '<label><span>Module Cleaning Assignee</span>' +
+                (editable
+                  ? '<select name="assignee_user_id" required' +
+                      (locked || noAssignees ? " disabled" : "") + '>' +
+                      '<option value="">Choose an Assignee</option>' +
+                      assignees.map(function (assignee) {
+                        return '<option value="' + escape(assignee.id) + '"' +
+                          (assignee.id === setup.assigneeUserId ? " selected" : "") + ">" +
+                          escape(assignee.name) + "</option>";
+                      }).join("") +
+                    '</select>'
+                  : '<input type="text" value="' + escape(setup.assigneeName || "Not assigned") +
+                      '" disabled />') +
+              '</label>' +
               (noAssignees
                 ? '<p class="ep-calendar__setup-message" role="alert">No active Assignees are available. Add an Assignee in Team access first.</p>'
+                : "") +
+              (state.setupHeldNotice
+                ? '<p class="ep-calendar__setup-message ep-calendar__setup-message--held" role="status">' +
+                    escape(state.setupHeldNotice) + '</p>'
                 : "") +
               (state.setupError
                 ? '<p class="ep-calendar__setup-error" role="alert">' + escape(state.setupError) + '</p>'
                 : "") +
               '<footer class="ep-calendar__setup-actions">' +
                 '<button type="button" class="ep-calendar__close-button" data-calendar-action="close-setup"' +
-                  (state.setupSaving ? " disabled" : "") + '>Cancel</button>' +
-                '<button type="submit" class="ep-calendar__setup-submit"' +
-                  (state.setupSaving || noAssignees ? " disabled" : "") + '>' +
-                  (state.setupSaving ? "Saving…" : "Save setup") + '</button>' +
+                  (state.setupSaving ? " disabled" : "") + '>' + (editable ? "Cancel" : "Close") + '</button>' +
+                (editable
+                  ? '<button type="submit" class="ep-calendar__setup-submit"' +
+                      (locked || noAssignees ? " disabled" : "") + '>' +
+                      (state.setupSaving ? "Saving…" : "Save setup") + '</button>'
+                  : "") +
               '</footer>' +
             '</form>') +
       '</section>' +
@@ -3019,7 +3187,7 @@
       content = renderCalendarGrid(state, events, hoverEnabled, hoverId, context);
     }
     var showSetupButton = state.liveWashing && state.washingSetup &&
-      context.plantCode && canManageWashing();
+      context.plantCode && canViewWashingSetup();
     var showRecordButton = state.liveWashing && state.washingPlant &&
       context.plantCode && canRecordWashing();
     var showPMSetupButton = context.type === "pm" && canManagePMSetup();
@@ -3148,12 +3316,18 @@
         var overviewPlant = (overview.plants || []).find(function (plant) {
           return String(plant.plant_id) === selected.dbId;
         });
+        var setupSource = cyclesData || overviewPlant || {};
         state.washingSetup = {
           plantId: selected.dbId,
           plantName: selected.plantName,
           siteCode: selected.siteCode,
           tableCount: cyclesData ? cyclesData.table_count : (overviewPlant && overviewPlant.table_count) || "",
+          // The plant's own numbering, and the numbering held for next month if one is waiting.
+          tableStart: Number(setupSource.table_start) || 1,
+          tableEnd: Number(setupSource.table_end) || 0,
+          pendingRange: setupSource.pending_range || null,
           assigneeUserId: overviewPlant && overviewPlant.assignee_user_id || "",
+          assigneeName: (overviewPlant && overviewPlant.assignee_name) || "",
           complianceThreshold: overviewPlant && overviewPlant.compliance_threshold_percent || 85,
           fastWindowDays: overviewPlant && overviewPlant.fast_window_days || 7
         };
@@ -3163,6 +3337,7 @@
             plant: selected.plantName,
             site_code: selected.siteCode,
             table_count: cyclesData.table_count,
+            table_start: cyclesData.table_start || 1,
             cycles_this_month: cyclesData.summary && cyclesData.summary.cycles_completed || 0,
             monthly_target: 3,
             assignee_name: ""
@@ -3182,6 +3357,9 @@
 
         state.washingPlant.cycles = cyclesData.cycles || [];
         state.washingPlant.table_count = cyclesData.table_count;
+        // The sheet reads the numbering of the MONTH it is showing: a held change (migration 079)
+        // takes over on the 1st, so an older month still lists the tables its days were recorded as.
+        state.washingPlant.table_start = cyclesData.table_start || 1;
         state.washingReports = cyclesData.reports || [];
         if (state.recordOpen && state.recordCycle) {
           var selectedCycleData = state.washingPlant.cycles.find(function (cycle) {
@@ -3314,6 +3492,7 @@
     state.setupLoading = false;
     state.setupSaving = false;
     state.setupError = "";
+    state.setupHeldNotice = "";
     if (!keepRecord) {
       state.recordOpen = false;
       state.recordSaving = false;
@@ -3409,7 +3588,7 @@
     var body = { job_status: edit.status, remarks: edit.remarks || "" };
     if (edit.status === "Done") {
       if (String(edit.list || "").trim()) {
-        var parsed = parseTableList(edit.list, total);
+        var parsed = parseTableList(edit.list, total, firstTableOf(state.washingPlant));
         if (parsed.error) return { error: parsed.error };
         body.table_numbers = parsed.numbers;
       } else if (edit.legacy) {
@@ -3843,10 +4022,29 @@
         state.pmSetupItems.splice(Number(action.dataset.pmSetupIndex), 1);
         renderView(host, state, context);
       } else if (action.dataset.calendarAction === "open-setup") {
-        if (!canManageWashing() || !state.washingSetup) return;
+        if (!canViewWashingSetup() || !state.washingSetup) return;
         state.setupOpen = true;
-        state.setupLoading = true;
         state.setupError = "";
+        state.setupHeldNotice = "";
+        // The dialog opens on whichever footing the plant is already on, showing its own numbers,
+        // so simply pressing Save never silently renumbers a plant.
+        var open = state.washingSetup;
+        var openStart = Number(open.tableStart) || 1;
+        var openCount = Number(open.tableCount) || 0;
+        state.setupMode = openStart > 1 ? "range" : "count";
+        open.draftCount = openCount || "";
+        open.draftStart = openStart;
+        open.draftEnd = openCount ? openStart + openCount - 1 : "";
+        if (!canManageWashing()) {
+          // Administration reads the setup. The assignee list is an O&M-team endpoint (403 for
+          // them) and the read-only dialog shows the assignee's name instead, so it is not asked for.
+          state.setupLoading = false;
+          renderView(host, state, context);
+          var heading = host.querySelector("#washing-setup-title");
+          if (heading) heading.focus();
+          return;
+        }
+        state.setupLoading = true;
         renderView(host, state, context);
         global.Solar91PortalAPI.request("/api/scheduled/washing/assignees").then(function (assignees) {
           if (!active || active.host !== host || active.state !== state || !state.setupOpen) return;
@@ -3854,7 +4052,8 @@
           state.setupAssigneesLoaded = true;
           state.setupLoading = false;
           renderView(host, state, context);
-          var countInput = host.querySelector('[data-calendar-setup-form] [name="table_count"]');
+          var countInput = host.querySelector('[data-calendar-setup-form] [name="table_count"], ' +
+            '[data-calendar-setup-form] [name="table_start"]');
           if (countInput) countInput.focus();
         }).catch(function (error) {
           if (!active || active.host !== host || active.state !== state || !state.setupOpen) return;
@@ -3863,10 +4062,36 @@
             (error && error.message ? error.message : "Please retry.");
           renderView(host, state, context);
         });
+      } else if (action.dataset.calendarAction === "setup-mode") {
+        if (state.setupSaving || !canManageWashing() || !state.washingSetup) return;
+        syncSetupForm(host, state);
+        var mode = action.dataset.setupMode === "range" ? "range" : "count";
+        if (mode === state.setupMode) return;
+        var setup = state.washingSetup;
+        if (mode === "range") {
+          // Carry the count across: a plant on 128 tables offers 1–128, ready to be renumbered.
+          var carried = Number(setup.draftCount !== undefined ? setup.draftCount : setup.tableCount);
+          var from = Number(setup.draftStart) || Number(setup.tableStart) || 1;
+          setup.draftStart = from;
+          setup.draftEnd = Number.isInteger(carried) && carried > 0 ? from + carried - 1 : "";
+        } else {
+          // Back to a plain count: the tables stay the same number of tables, starting at 1 again.
+          var span = Number(setup.draftEnd) - Number(setup.draftStart) + 1;
+          setup.draftCount = Number.isInteger(span) && span > 0
+            ? span
+            : (setup.draftCount !== undefined ? setup.draftCount : setup.tableCount || "");
+        }
+        state.setupMode = mode;
+        state.setupError = "";
+        renderView(host, state, context);
+        var firstField = host.querySelector('[data-calendar-setup-form] [name="' +
+          (mode === "range" ? "table_start" : "table_count") + '"]');
+        if (firstField) firstField.focus();
       } else if (action.dataset.calendarAction === "close-setup") {
         if (state.setupSaving) return;
         state.setupOpen = false;
         state.setupError = "";
+        state.setupHeldNotice = "";
         renderView(host, state, context);
       } else if (action.dataset.calendarAction === "open-record" ||
                  action.dataset.calendarAction === "record-selected-day") {
@@ -4138,13 +4363,31 @@
       var state = active.state;
       var setup = state.washingSetup;
       if (state.setupSaving || !setup || !canManageWashing()) return;
-      var count = Number(form.elements.table_count.value);
+      syncSetupForm(host, state);
+      // Either footing gives the same two numbers: where the plant's tables start, and how many
+      // of them one cycle covers. "Table count" is simply a range that starts at 1.
+      var rangeMode = state.setupMode === "range";
+      var start = rangeMode ? Number(form.elements.table_start.value) : 1;
+      var end = rangeMode ? Number(form.elements.table_end.value) : Number(form.elements.table_count.value);
       var assigneeId = form.elements.assignee_user_id.value;
-      if (!Number.isInteger(count) || count < 1 || count > 5000) {
-        state.setupError = "Enter a table count between 1 and 5000.";
+      if (!Number.isInteger(start) || start < 1 || start > 5000) {
+        state.setupError = "Enter a first table number between 1 and 5000.";
         renderView(host, state, active.context);
         return;
       }
+      if (!Number.isInteger(end) || end < 1 || end > 5000) {
+        state.setupError = rangeMode
+          ? "Enter a last table number between 1 and 5000."
+          : "Enter a table count between 1 and 5000.";
+        renderView(host, state, active.context);
+        return;
+      }
+      if (end < start) {
+        state.setupError = "The last table number (" + end + ") must not be below the first (" + start + ").";
+        renderView(host, state, active.context);
+        return;
+      }
+      var count = end - start + 1;
       if (!assigneeId) {
         state.setupError = "Choose an active Assignee.";
         renderView(host, state, active.context);
@@ -4158,15 +4401,40 @@
         body: {
           plant_id: setup.plantId,
           table_count: count,
+          table_start: start,
           assignee_user_id: assigneeId,
           compliance_threshold_percent: setup.complianceThreshold || 85,
           fast_window_days: setup.fastWindowDays || 7
         }
-      }).then(function () {
+      }).then(function (saved) {
         if (!active || active.host !== host || active.state !== state) return;
         if (data && data.invalidate) data.invalidate(true);
-        state.setupOpen = false;
         state.setupSaving = false;
+        // Renumbering a plant that has ALREADY recorded cleaning this month would strand this
+        // month's records on tables the plant no longer has, so the server holds the change until
+        // the 1st of next month. That is not what the person pressed Save expecting, so the dialog
+        // stays open and says so rather than closing on a silent half-success. Nothing about this
+        // month changed, so the calendar behind it is left exactly as it is.
+        var held = saved && saved.pending_range;
+        if (held && state.washingSetup) {
+          state.washingSetup.pendingRange = held;
+          state.washingSetup.assigneeUserId = saved.assignee_user_id || state.washingSetup.assigneeUserId;
+          state.washingSetup.assigneeName = saved.assignee_name || state.washingSetup.assigneeName;
+          delete state.washingSetup.draftCount;
+          delete state.washingSetup.draftStart;
+          delete state.washingSetup.draftEnd;
+          // The fields go back to the numbering that is still running this month; the notice below
+          // carries the one that is waiting.
+          state.setupMode = Number(state.washingSetup.tableStart) > 1 ? "range" : "count";
+          state.setupHeldNotice = "Saved. This plant has already recorded cleaning this month, so " +
+            "tables " + held.table_start + "–" + held.table_end + " (" + held.table_count +
+            " in each cycle) take over on 1 " + monthLabel(held.from_month) +
+            ". This month keeps the numbering its records were made under.";
+          renderView(host, state, active.context);
+          return;
+        }
+        state.setupHeldNotice = "";
+        state.setupOpen = false;
         loadEvents(host, state, active.context);
       }).catch(function (error) {
         if (!active || active.host !== host || active.state !== state) return;
@@ -4243,6 +4511,11 @@
       } else if (event.target.matches("[data-extra-list], [data-extra-remarks], [data-extra-date]") &&
                  active.state.extraOpen) {
         refreshExtraPreview(host, active.state);
+      } else if (active.state.setupOpen &&
+                 event.target.matches('[data-calendar-setup-form] [name="table_count"], ' +
+                                      '[data-calendar-setup-form] [name="table_start"], ' +
+                                      '[data-calendar-setup-form] [name="table_end"]')) {
+        refreshSetupSummary(host, active.state);
       }
     });
 

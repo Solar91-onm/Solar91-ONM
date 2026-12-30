@@ -1328,6 +1328,92 @@
 
 .ep-calendar__setup-message { padding: 18px 20px; }
 
+/* ── "Set up module cleaning": how a plant's tables are numbered ──────────────
+   A plant is set up either by table count (tables 1 to N) or by table range
+   (tables From to To, for a site whose tables carry their own numbers, e.g.
+   301 to 506). The two live in one fieldset so the choice and the fields that
+   follow from it read as a single question. */
+
+.ep-calendar__setup-tables {
+  display: grid;
+  gap: var(--ep-s-2);
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--ep-border);
+  border-radius: var(--ep-radius-sm);
+  background: var(--ep-bg-muted);
+}
+
+.ep-calendar__setup-tables legend {
+  padding: 0 4px;
+  color: var(--ep-text-muted);
+  font-size: var(--ep-fs-sm);
+  font-weight: 600;
+}
+
+.ep-calendar__setup-modes {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--ep-border);
+  border-radius: var(--ep-radius-sm);
+  background: var(--ep-bg);
+}
+
+.ep-calendar__setup-modes button {
+  min-height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: calc(var(--ep-radius-sm) - 2px);
+  background: transparent;
+  color: var(--ep-text-muted);
+  font: inherit;
+  font-size: var(--ep-fs-sm);
+  font-weight: 600;
+}
+
+.ep-calendar__setup-modes button:hover:not(:disabled) { color: var(--ep-text-strong); }
+.ep-calendar__setup-modes button:disabled { opacity: .6; }
+
+.ep-calendar__setup-modes button.is-on {
+  background: var(--ep-accent-strong);
+  color: #fff;
+}
+
+/* First and last table number side by side: one range, read left to right. */
+.ep-calendar__setup-range {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ep-s-2);
+}
+
+.ep-calendar__setup-hint {
+  color: var(--ep-text-muted);
+  font-size: var(--ep-fs-sm);
+  font-weight: 400;
+}
+
+.ep-calendar__setup-hint:empty { display: none; }
+
+/* Notices inside the form are not errors: the read-only note for Administration, and the
+   confirmation that a numbering change is waiting for the 1st of next month. */
+.ep-calendar__setup-form .ep-calendar__setup-message {
+  padding: 10px 12px;
+  border-radius: var(--ep-radius-sm);
+  background: var(--ep-bg-muted);
+  color: var(--ep-text-muted);
+}
+
+.ep-calendar__setup-form .ep-calendar__setup-message--held {
+  border: 1px solid var(--ep-accent);
+  background: var(--ep-accent-soft);
+  color: var(--ep-text-strong);
+}
+
+@media (max-width: 480px) {
+  .ep-calendar__setup-range { grid-template-columns: minmax(0, 1fr); }
+}
+
 .ep-calendar__pm-setup-modal .ep-calendar__dialog {
   width: min(820px, 100%);
   max-height: min(90vh, 820px);

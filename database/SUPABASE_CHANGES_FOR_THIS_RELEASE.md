@@ -834,3 +834,72 @@ order by created_at desc;
   it is sent to the person taking the work on and can never undo a completed handover.
 - No change to auth, existing RLS, Storage or `render.yaml`.
 - No new runtime dependency, no Redis and no queue.
+
+---
+
+# A plant's module cleaning tables can start at a number other than 1 (migration 079)
+
+## 1. What changes
+
+Until now a plant's tables were always **1 to N**. Several sites number their tables from somewhere
+else entirely: a plant whose tables run **301 to 506** had to be set up as 1 to 206, so every
+recorded day, every cycle sheet and every photograph caption carried numbers that matched nothing
+on site, and the crew had to translate in their heads.
+
+**Set up module cleaning** now asks how the plant's tables are numbered, two ways:
+
+- **Table count** — tables 1 to N. What every plant has today, unchanged.
+- **Table range** — tables *From* to *To*. A plant numbered 301–506 is set up as 301–506 and is
+  then recorded, reviewed, listed and photographed under those numbers.
+
+Either way the plant cleans the same **number** of tables in a cycle, so `tables_per_cycle` keeps
+its meaning exactly and every cycle, ledger, grade and compliance figure is computed from the same
+number as before. Only the first table number is new. Table numbers still stop at 5000:
+`table_start_number + tables_per_cycle - 1 <= 5000`.
+
+**A numbering change made mid-month waits.** Renumbering a plant that has already recorded cleaning
+in the current month would strand that month's records on tables the plant no longer has — a day
+recorded as tables 1–50 means nothing once the plant runs 301–506 — so:
+
+- nothing recorded this month → the new numbering applies at once (this is every first-time setup);
+- already recorded this month → the change is held and takes over on the **1st of next month**. The
+  dialog stays open and says so; saving the numbering already running cancels anything held.
+
+The numbering is resolved per month, so an older month's cycle sheet still reads in the numbers its
+days were recorded under.
+
+`079` is **additive**: one column defaulted to `1` and three nullable columns on `washing_config`,
+all `IF NOT EXISTS`. No row is altered, back-filled or dropped, and it is safe to re-run. Every
+existing plant keeps the numbering it has today.
+
+## 2. What to run, in order
+
+1. Take a backup (**Database → Backups**), or run it on staging first.
+2. Paste `database/migrations/079_washing_table_range.sql` into **SQL Editor** and run it.
+3. Check:
+   `select count(*) from washing_config where table_start_number <> 1;` returns **0**
+   (nothing is renumbered by the migration itself).
+4. Deploy.
+
+**Run 079 before (or together with) the deploy.** The washing overview, the cycle sheet and the
+setup dialog all read `table_start_number`, so a deploy against a database without it fails on the
+whole Module Cleaning section.
+
+## 3. Roles
+
+- Saving the setup is unchanged: the **O&M Head** or an **Assignee** only
+  (`_is_washing_manager`, enforced by `POST /api/scheduled/washing/setup`).
+- **Administration** can now **open** the *Set up module cleaning* dialog and read it — every field
+  is disabled and there is no Save button — and more generally reads module cleaning across the
+  portfolio without being able to change any of it (`WASHING_READ_ONLY_ROLES`). Recording, editing,
+  deleting, reviewing, recounting, cycle-date changes and the assignee list all still refuse it.
+  This is a **read widening** for Administration, which previously saw an empty Module Cleaning page.
+- **Site Engineers** and **Supervisors** are unaffected: no setup button, same plant scope as before.
+
+## 4. Nothing else changes
+
+- No change to auth, existing RLS, Storage or `render.yaml`.
+- No new runtime dependency, no Redis and no queue.
+- The washing setup **import** still carries a count only. A plant set up as a range keeps its first
+  table number and simply covers more or fewer tables from there; the import now refuses a count
+  that would push that plant's last table past 5000.

@@ -157,7 +157,16 @@
   // ── Table numbers ───────────────────────────────────────────────────────────
 
   /** "1, 2, 4, 7-8, 13" or "100-91" (either direction) -> ordered unique numbers, or an error message. */
-  function parseTableList(text, total) {
+  /** A plant's first table number. 1 unless the plant was set up as a range (migration 079),
+   *  e.g. a site whose tables are numbered 301-506 rather than 1-206. */
+  function firstTable(first) {
+    var number = Number(first);
+    return Number.isInteger(number) && number > 0 ? number : 1;
+  }
+
+  function parseTableList(text, total, first) {
+    var low = firstTable(first);
+    var high = low + (Number(total) || 0) - 1;
     var cleaned = String(text || "").replace(/\s*([-–—])\s*/g, "$1");
     var parts = cleaned.split(/[,;\s]+/).filter(Boolean);
     var numbers = [];
@@ -167,8 +176,8 @@
       if (!match) return { numbers: [], error: "“" + parts[i] + "” is not a table number or range." };
       var from = Number(match[1]);
       var to = match[2] === undefined ? from : Number(match[2]);
-      if (from < 1 || to < 1 || from > total || to > total) {
-        return { numbers: [], error: "Table numbers must be between 1 and " + total + "." };
+      if (from < low || to < low || from > high || to > high) {
+        return { numbers: [], error: "Table numbers must be between " + low + " and " + high + "." };
       }
       var step = from <= to ? 1 : -1;
       for (var number = from; ; number += step) {
@@ -209,11 +218,11 @@
   /** The tables an entry covers, as typed. Repeats are the point here, so a table already cleaned
    *  in the running cycle is accepted; only the plant's own table numbers are enforced, exactly as
    *  the API enforces them. */
-  function planTables(state, total) {
+  function planTables(state, total, first) {
     var text = String(state.extraList || "").trim();
     if (!state.extraDate) return { numbers: [], error: "" };
     if (!text) return { numbers: [], error: "" };
-    return parseTableList(text, total);
+    return parseTableList(text, total, first);
   }
 
   /** The earliest date this viewer may record: the O&M team back to the month, a Site Engineer 45 days. */
@@ -554,13 +563,14 @@
     syncForm(host, state, ctx);
     state.extraError = "";
     var total = Number(ctx.tableCount) || 0;
-    var plan = planTables(state, total);
+    var first = firstTable(ctx.tableStart);
+    var plan = planTables(state, total, first);
     var preview = host.querySelector("[data-extra-preview]");
     if (preview) {
       preview.textContent = plan.numbers.length
         ? plan.numbers.length + " table" + (plan.numbers.length === 1 ? "" : "s") +
           ": " + formatTableList(plan.numbers)
-        : "Tables 1 to " + total;
+        : "Tables " + first + " to " + (first + total - 1);
     }
     var planError = host.querySelector("[data-extra-plan-error]");
     if (planError) {
@@ -584,7 +594,7 @@
     if (!state.extraOpen) return "";
     var attr = ctx.attr || "data-calendar-action";
     var total = Number(ctx.tableCount) || 0;
-    var plan = planTables(state, total);
+    var plan = planTables(state, total, ctx.tableStart);
     var disabled = state.extraSaving ? " disabled" : "";
     var manager = canManage();
     var editing = !!state.extraEditId;
@@ -634,7 +644,8 @@
                   '<small data-extra-preview>' + (plan.numbers.length
                       ? escape(plan.numbers.length + " table" + (plan.numbers.length === 1 ? "" : "s") +
                         ": " + formatTableList(plan.numbers))
-                      : escape("Tables 1 to " + total)) + '</small></label>' +
+                      : escape("Tables " + firstTable(ctx.tableStart) + " to " +
+                               (firstTable(ctx.tableStart) + total - 1))) + '</small></label>' +
                 '<label><span>Reason / remarks</span>' +
                   '<input type="text" data-extra-remarks maxlength="4000" placeholder="e.g. heavy dust after harvest" value="' +
                     escape(state.extraRemarks) + '"' + disabled + ' /></label>') +
@@ -667,7 +678,7 @@
       ctx.render();
       return;
     }
-    var plan = planTables(state, Number(ctx.tableCount) || 0);
+    var plan = planTables(state, Number(ctx.tableCount) || 0, ctx.tableStart);
     if (!state.extraDate || plan.error || !plan.numbers.length) {
       state.extraError = plan.error ||
         "Choose the date and type the table numbers that were cleaned again.";
@@ -765,6 +776,7 @@
     syncForm: syncForm,
     refreshPreview: refreshPreview,
     planTables: planTables,
+    firstTable: firstTable,
     parseTableList: parseTableList,
     formatTableList: formatTableList,
     tableNumber: tableNumber,

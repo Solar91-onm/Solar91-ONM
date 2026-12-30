@@ -253,7 +253,9 @@ def test_done_report_is_never_rejected_for_count_or_codes(client, db):
     assert response.status_code == 200, response.text
 
 
-def test_setup_can_change_tables_per_cycle_after_reports(client, db):
+def test_setup_holds_a_table_change_until_next_month_once_the_month_has_reports(client, db):
+    """Renumbering a plant mid-month would strand that month's records on tables it no longer has,
+    so a change made after cleaning was recorded this month takes over on the 1st of next month."""
     plant = _plant(db)
     _head, assignee = _setup_cycle_users(client, db, plant)
     db.add(WashingDailyReport(
@@ -267,9 +269,266 @@ def test_setup_can_change_tables_per_cycle_after_reports(client, db):
         "plant_id": str(plant.id), "table_count": 2, "assignee_user_id": str(assignee.id),
     })
     assert response.status_code == 200, response.text
+    body = response.json()
+    today = business_today()
+    next_month = f"{today.year + 1}-01" if today.month == 12 else f"{today.year}-{today.month + 1:02d}"
+    # This month keeps the four tables its records were made under...
+    assert body["table_count"] == 4
+    assert body["pending_range"] == {
+        "table_start": 1, "table_end": 2, "table_count": 2, "from_month": next_month,
+    }
     db.expire_all()
-    assert db.get(WashingConfig, plant.id).tables_per_cycle == 2
+    config = db.get(WashingConfig, plant.id)
+    assert config.tables_per_cycle == 4
+    # ...and the two-table numbering is waiting for the 1st of next month.
+    assert (config.next_table_start_number, config.next_tables_per_cycle,
+            config.next_range_from_month) == (1, 2, next_month)
     assert db.query(WashingTable).filter_by(plant_id=plant.id).count() == 0
+
+
+def test_setup_changes_tables_at_once_when_the_month_has_no_reports(client, db):
+    """Nothing recorded this month means nothing to strand, so the change is live immediately.
+    This is every first-time setup."""
+    plant = _plant(db)
+    _head, assignee = _setup_cycle_users(client, db, plant)
+    head = db.query(User).filter_by(email="cycle-head-setup@example.com").one()
+    _act_as(head)
+    response = client.post(f"{BASE}/setup", json={
+        "plant_id": str(plant.id), "table_count": 2, "assignee_user_id": str(assignee.id),
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["pending_range"] is None
+    db.expire_all()
+    config = db.get(WashingConfig, plant.id)
+    assert (config.tables_per_cycle, config.table_start_number) == (2, 1)
+    assert config.next_range_from_month is None
+
+
+def test_setup_saves_a_table_range_that_does_not_start_at_one(client, db):
+    """A plant whose tables are numbered 301-506 on site is recorded as 301-506, not as 1-206."""
+    plant = _plant(db)
+    _head, assignee = _setup_cycle_users(client, db, plant)
+    head = db.query(User).filter_by(email="cycle-head-setup@example.com").one()
+    _act_as(head)
+    response = client.post(f"{BASE}/setup", json={
+        "plant_id": str(plant.id), "table_count": 206, "table_start": 301,
+        "assignee_user_id": str(assignee.id),
+    })
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["table_start"], body["table_end"], body["table_count"]) == (301, 506, 206)
+    db.expire_all()
+    config = db.get(WashingConfig, plant.id)
+    assert (config.table_start_number, config.tables_per_cycle) == (301, 206)
+
+    month = business_today().strftime("%Y-%m")
+    cycles = client.get(f"{BASE}/plants/{plant.id}/cycles", params={"month": month})
+    assert cycles.status_code == 200, cycles.text
+    assert cycles.json()["table_start"] == 301
+    assert cycles.json()["table_end"] == 506
+
+    # The portfolio overview carries it too: the Module Cleaning board reads the numbering there.
+    overview = client.get(f"{BASE}/overview")
+    assert overview.status_code == 200, overview.text
+    row = next(r for r in overview.json()["plants"] if r["site_code"] == plant.site_code)
+    assert (row["table_start"], row["table_end"], row["table_count"]) == (301, 506, 206)
+    assert row["pending_range"] is None
+
+
+def _setup_range_plant(client, db, start, count):
+    """A plant whose tables are numbered `start` .. `start + count - 1`, set up before any report."""
+    plant = _plant(db)
+    head, assignee = _setup_cycle_users(client, db, plant)
+    _act_as(db.query(User).filter_by(email="cycle-head-setup@example.com").one())
+    saved = client.post(f"{BASE}/setup", json={
+        "plant_id": str(plant.id), "table_count": count, "table_start": start,
+        "assignee_user_id": str(assignee.id),
+    })
+    assert saved.status_code == 200, saved.text
+    _act_as(head)
+    return plant, head
+
+
+def test_a_range_plant_records_cleaning_under_its_own_table_numbers(client, db):
+    plant, _head = _setup_range_plant(client, db, 301, 6)
+    day = business_today() - timedelta(days=3)
+    saved = client.post(f"{BASE}/daily-reports/sheet", json={
+        "plant_id": str(plant.id),
+        "entries": [{"report_date": day.isoformat(), "job_status": "Done",
+                     "tables_cleaned": 6, "table_numbers": [301, 302, 303, 304, 305, 306]}]})
+    assert saved.status_code == 200, saved.text
+    report = saved.json()["reports"][0]
+    assert report["cleaned_table_codes"] == [f"Table {n}" for n in range(301, 307)]
+    assert report["cycle_completed"] is True   # six tables is the whole cycle for this plant
+
+
+def test_a_range_plant_refuses_tables_it_does_not_have(client, db):
+    plant, _head = _setup_range_plant(client, db, 301, 6)
+    day = business_today() - timedelta(days=3)
+    for numbers in ([1, 2], [300], [307]):
+        refused = client.post(f"{BASE}/daily-reports/sheet", json={
+            "plant_id": str(plant.id),
+            "entries": [{"report_date": day.isoformat(), "job_status": "Done",
+                         "tables_cleaned": len(numbers), "table_numbers": numbers}]})
+        assert refused.status_code == 422, (numbers, refused.text)
+        assert "301–306" in refused.json()["detail"], refused.text
+
+
+def test_a_range_plant_accepts_a_start_to_end_span_in_either_direction(client, db):
+    plant, _head = _setup_range_plant(client, db, 301, 6)
+    day = business_today() - timedelta(days=3)
+    saved = client.post(f"{BASE}/daily-reports/sheet", json={
+        "plant_id": str(plant.id),
+        "entries": [{"report_date": day.isoformat(), "job_status": "Done",
+                     "tables_cleaned": 3, "table_start": 306, "table_end": 304}]})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["reports"][0]["cleaned_table_codes"] == ["Table 306", "Table 305", "Table 304"]
+
+
+def test_editing_a_report_on_a_range_plant_checks_the_plant_s_own_numbers(client, db):
+    plant, _head = _setup_range_plant(client, db, 301, 6)
+    day = business_today() - timedelta(days=3)
+    saved = client.post(f"{BASE}/daily-reports/sheet", json={
+        "plant_id": str(plant.id),
+        "entries": [{"report_date": day.isoformat(), "job_status": "Done",
+                     "tables_cleaned": 2, "table_numbers": [301, 302]}]})
+    assert saved.status_code == 200, saved.text
+    report_id = saved.json()["reports"][0]["id"]
+
+    refused = client.patch(f"{BASE}/daily-reports/{report_id}", json={"table_numbers": [1, 2]})
+    assert refused.status_code == 422, refused.text
+    assert "301–306" in refused.json()["detail"]
+
+    accepted = client.patch(f"{BASE}/daily-reports/{report_id}", json={"table_numbers": [303, 304]})
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["cleaned_table_codes"] == ["Table 303", "Table 304"]
+
+
+def test_administration_reads_module_cleaning_setup_and_cannot_change_it(client, db):
+    """Administration sees the plant's setup -- the "Set up module cleaning" dialog opens for it --
+    and every way of changing module cleaning stays shut."""
+    plant, _head = _setup_range_plant(client, db, 301, 6)
+    admin = login_user(client, db, role="Administration", name="Back Office",
+                       email="washing-admin@example.com")
+    _act_as(admin)
+    month = business_today().strftime("%Y-%m")
+
+    cycles = client.get(f"{BASE}/plants/{plant.id}/cycles", params={"month": month})
+    assert cycles.status_code == 200, cycles.text
+    assert cycles.json()["table_start"] == 301
+    assert cycles.json()["can_edit"] is False
+
+    overview = client.get(f"{BASE}/overview")
+    assert overview.status_code == 200, overview.text
+    assert [row["site_code"] for row in overview.json()["plants"]] == [plant.site_code]
+
+    # ...and nothing it could press actually works.
+    assert client.get(f"{BASE}/assignees").status_code == 403
+    assert client.post(f"{BASE}/setup", json={
+        "plant_id": str(plant.id), "table_count": 9, "table_start": 1,
+        "assignee_user_id": str(db.query(User).filter_by(email="cycle-assignee@example.com").one().id),
+    }).status_code == 403
+    assert client.post(f"{BASE}/daily-reports/sheet", json={
+        "plant_id": str(plant.id),
+        "entries": [{"report_date": business_today().isoformat(), "job_status": "Done",
+                     "tables_cleaned": 1, "table_numbers": [301]}]}).status_code == 403
+    assert client.post(f"{BASE}/plants/{plant.id}/recount", params={"month": month}).status_code == 403
+    assert client.patch(f"{BASE}/plants/{plant.id}/cycle-date", json={
+        "month": month, "cycle_no": 1, "field": "due", "due_date": None}).status_code == 403
+
+    # Evidence is the one write that passes through the plant-scope check Administration now
+    # satisfies, so the second guard on it is what keeps the role read-only.
+    _act_as(db.query(User).filter_by(email="cycle-head-setup@example.com").one())
+    saved = client.post(f"{BASE}/daily-reports/sheet", json={
+        "plant_id": str(plant.id),
+        "entries": [{"report_date": (business_today() - timedelta(days=2)).isoformat(),
+                     "job_status": "Done", "tables_cleaned": 1, "table_numbers": [301]}]})
+    assert saved.status_code == 200, saved.text
+    report_id = saved.json()["reports"][0]["id"]
+    _act_as(admin)
+    upload = client.post(f"{BASE}/daily-reports/{report_id}/evidence",
+                         files={"files": ("before.png", tiny_png_bytes(), "image/png")},
+                         data={"kind": "before"})
+    assert upload.status_code == 403, upload.text
+    # ...but it may read the evidence and the report that carries it.
+    assert client.get(f"{BASE}/plants/{plant.id}/cycles", params={"month": month}).status_code == 200
+
+    db.expire_all()
+    assert db.get(WashingConfig, plant.id).tables_per_cycle == 6
+
+
+def test_a_held_numbering_goes_live_when_its_month_arrives(client, db):
+    """Once the held month is here the new numbering is what the plant runs on, and re-saving it
+    is a no-op rather than scheduling the same change all over again for the month after."""
+    plant = _plant(db)
+    _head, assignee = _setup_cycle_users(client, db, plant)
+    config = db.get(WashingConfig, plant.id)
+    # A change that was held for a month already behind us.
+    config.next_table_start_number, config.next_tables_per_cycle = 301, 6
+    config.next_range_from_month = "2020-01"
+    db.add(WashingDailyReport(
+        plant_id=plant.id, cycle_month=business_today().strftime("%Y-%m"), cycle_no=1,
+        report_date=business_today(), job_status="Not done", tables_cleaned=0, reported_by="Field",
+    ))
+    db.commit()
+
+    month = business_today().strftime("%Y-%m")
+    cycles = client.get(f"{BASE}/plants/{plant.id}/cycles", params={"month": month})
+    assert cycles.status_code == 200, cycles.text
+    # It is already being served as the live numbering, and is no longer reported as pending.
+    assert (cycles.json()["table_start"], cycles.json()["table_end"]) == (301, 306)
+    assert cycles.json()["pending_range"] is None
+
+    _act_as(db.query(User).filter_by(email="cycle-head-setup@example.com").one())
+    again = client.post(f"{BASE}/setup", json={
+        "plant_id": str(plant.id), "table_count": 6, "table_start": 301,
+        "assignee_user_id": str(assignee.id),
+    })
+    assert again.status_code == 200, again.text
+    assert again.json()["pending_range"] is None, "re-saving the live numbering must not schedule it again"
+    db.expire_all()
+    config = db.get(WashingConfig, plant.id)
+    assert (config.table_start_number, config.tables_per_cycle) == (301, 6)
+    assert config.next_range_from_month is None
+
+
+def test_saving_the_running_numbering_cancels_a_held_change(client, db):
+    plant = _plant(db)
+    _head, assignee = _setup_cycle_users(client, db, plant)   # 4-table plant
+    db.add(WashingDailyReport(
+        plant_id=plant.id, cycle_month=business_today().strftime("%Y-%m"), cycle_no=1,
+        report_date=business_today(), job_status="Not done", tables_cleaned=0, reported_by="Field",
+    ))
+    db.commit()
+    _act_as(db.query(User).filter_by(email="cycle-head-setup@example.com").one())
+    held = client.post(f"{BASE}/setup", json={
+        "plant_id": str(plant.id), "table_count": 206, "table_start": 301,
+        "assignee_user_id": str(assignee.id)})
+    assert held.json()["pending_range"]["table_start"] == 301
+
+    undone = client.post(f"{BASE}/setup", json={
+        "plant_id": str(plant.id), "table_count": 4, "table_start": 1,
+        "assignee_user_id": str(assignee.id)})
+    assert undone.status_code == 200, undone.text
+    assert undone.json()["pending_range"] is None
+    db.expire_all()
+    config = db.get(WashingConfig, plant.id)
+    assert (config.table_start_number, config.tables_per_cycle) == (1, 4)
+    assert config.next_range_from_month is None
+
+
+def test_setup_refuses_a_range_that_runs_past_the_highest_table_number(client, db):
+    plant = _plant(db)
+    _head, assignee = _setup_cycle_users(client, db, plant)
+    head = db.query(User).filter_by(email="cycle-head-setup@example.com").one()
+    _act_as(head)
+    response = client.post(f"{BASE}/setup", json={
+        "plant_id": str(plant.id), "table_count": 600, "table_start": 4800,
+        "assignee_user_id": str(assignee.id),
+    })
+    assert response.status_code == 422, response.text
+    db.expire_all()
+    assert db.get(WashingConfig, plant.id).tables_per_cycle == 4   # unchanged
 
 
 def test_missed_monthly_target_notification_is_deduplicated(client, db):

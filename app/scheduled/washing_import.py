@@ -272,6 +272,17 @@ def import_setup(db: Session, user: User, filename: str, content: bytes, *, dry_
                 errors.append("Number of tables must be a whole number from 1 to 5000")
         elif is_new:
             errors.append("Number of tables is required for a new setup")
+        # This sheet carries a COUNT, never a first table number, so a plant set up as a range
+        # (migration 079) keeps the numbering it has and simply covers more or fewer tables from
+        # that number on. The import must not push its last table past 5000, which is as high as
+        # a table number goes -- the tables above it could never be recorded.
+        first_table = int(config.table_start_number or 1) if config else 1
+        if first_table > 1 and first_table + table_count - 1 > 5000:
+            errors.append(
+                f"This plant's tables start at {first_table}, so {table_count} tables would run "
+                f"to {first_table + table_count - 1}, past table 5000. Use at most "
+                f"{5001 - first_table} tables, or change the range in Set up module cleaning"
+            )
 
         if email:
             assignee = db.scalar(select(User).where(

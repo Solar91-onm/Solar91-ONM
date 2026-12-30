@@ -161,12 +161,29 @@ class WashingDailyPercentTargetRequest(BaseModel):
     percent: float = Field(gt=0, le=50)
 
 
+MAX_TABLE_NUMBER = 5000   # the highest table number any washing request has ever accepted
+
+
 class WashingSetupRequest(BaseModel):
     plant_id: UUID
-    table_count: int = Field(ge=1, le=5000)
+    # Tables in ONE cycle. Unchanged: the target the compliance ratio is measured against.
+    table_count: int = Field(ge=1, le=MAX_TABLE_NUMBER)
+    # The plant's FIRST table number (migration 079). 1 means the familiar "tables 1 to N"; a plant
+    # whose tables are numbered 301-506 on site sends table_start 301 with table_count 206.
+    table_start: int = Field(default=1, ge=1, le=MAX_TABLE_NUMBER)
     assignee_user_id: UUID
     compliance_threshold_percent: int = Field(default=85, ge=1, le=100)
     fast_window_days: int = Field(default=7, ge=1, le=31)
+
+    @model_validator(mode="after")
+    def validate_range(self):
+        last = self.table_start + self.table_count - 1
+        if last > MAX_TABLE_NUMBER:
+            raise ValueError(
+                f"Tables {self.table_start}–{last} go past table {MAX_TABLE_NUMBER}, the highest "
+                f"table number the portal records. Lower the first table number or the count."
+            )
+        return self
 
 
 class WashingDailyReportRequest(BaseModel):

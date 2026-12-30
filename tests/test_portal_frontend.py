@@ -1598,6 +1598,116 @@ def test_record_sheet_advances_only_after_every_table_is_cleaned():
     assert run.returncode == 0, run.stderr or run.stdout
 
 
+def test_record_sheet_counts_from_a_plant_s_own_first_table_number():
+    """A plant set up as a range (migration 079) is recorded under the numbers it carries on site.
+    Tables 301-306 means the sheet offers 301-306, refuses 1-3 and 307, rolls the cycle over at
+    306, and fills a legacy count-only day from 301 rather than from 1."""
+    script = """
+      global.window = global;
+      global.document = { querySelector: () => null, querySelectorAll: () => [], addEventListener: () => {} };
+      global.Solar91PortalFormat = { escape: (s) => String(s == null ? '' : s) };
+      global.Solar91PortalAPI = { request: () => Promise.resolve({}), can: () => true,
+                                  currentUser: () => ({ role: 'O&M Head' }) };
+      const fs = require('fs');
+      eval(fs.readFileSync('./assets/js/extra-cleaning.js', 'utf8'));
+      let src = fs.readFileSync('./assets/js/operations-calendar.js', 'utf8');
+      src = src.replace('  global.Solar91PortalCalendar = { render: render };', '  global.__i = { recordRows };');
+      eval(src);
+      const fail = (m) => { throw new Error(m); };
+      const cycles = [
+        { cycle_no: 1, start_date: '2026-10-01', due_date: '2026-10-10', state: 'In progress' },
+        { cycle_no: 2, start_date: '2026-10-11', due_date: '2026-10-20', state: 'Upcoming' },
+        { cycle_no: 3, start_date: '2026-10-21', due_date: '2026-10-31', state: 'Upcoming' }
+      ];
+      const plant = { cycles, table_count: 6, table_start: 301, monthly_target: 3 };
+      const rows = (reports, drafts) => global.__i.recordRows({
+        month: '2026-10', recordCycle: 1, washingDataToday: '2026-10-05',
+        washingReports: reports || [], recordDrafts: drafts || {}, washingPlant: plant });
+
+      const empty = rows();
+      if (empty.openTables.join(',') !== '301,302,303,304,305,306') {
+        fail('open tables: ' + empty.openTables.join(','));
+      }
+      const low = rows([], { '2026-10-02': { list: '1-3' } }).find((r) => r.date === '2026-10-02');
+      if (!/between 301 and 306/.test(low.error)) fail('1-3 should be refused: ' + low.error);
+      const high = rows([], { '2026-10-02': { list: '305-307' } }).find((r) => r.date === '2026-10-02');
+      if (!/between 301 and 306/.test(high.error)) fail('307 should be refused: ' + high.error);
+      const good = rows([], { '2026-10-02': { list: '301-303' } }).find((r) => r.date === '2026-10-02');
+      if (good.error || good.numbers.join(',') !== '301,302,303') fail('301-303: ' + good.error);
+
+      // Four tables done; 305-306 finish the cycle and a repeat of 301 rolls into Cycle 2 that day.
+      const done = { id: 'a', report_date: '2026-10-01', cycle_no: 1, tables_cleaned: 4,
+                     job_status: 'Done', review_status: 'Confirmed', cycle_completed: false,
+                     cleaned_table_codes: ['Table 301', 'Table 302', 'Table 303', 'Table 304'] };
+      if (rows([done]).openTables.join(',') !== '305,306') {
+        fail('open after 301-304: ' + rows([done]).openTables.join(','));
+      }
+      const roll = rows([done], { '2026-10-02': { list: '305-306, 301' } })
+        .find((r) => r.date === '2026-10-02');
+      if (roll.numbers.join(',') !== '305,306' || roll.nextNumbers.join(',') !== '301') {
+        fail('roll-over: ' + JSON.stringify([roll.numbers, roll.nextNumbers, roll.error]));
+      }
+
+      // A day saved before table numbers were stored takes this plant's lowest free tables.
+      const legacy = { id: 'b', report_date: '2026-10-01', cycle_no: 1, tables_cleaned: 2,
+                       job_status: 'Done', review_status: 'Confirmed', cleaned_table_codes: [] };
+      if (rows([legacy]).openTables.join(',') !== '303,304,305,306') {
+        fail('legacy count-only day: ' + rows([legacy]).openTables.join(','));
+      }
+    """
+    run = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True, timeout=30)
+    assert run.returncode == 0, run.stderr or run.stdout
+
+
+def test_table_entry_hints_use_the_plant_s_own_numbers_and_are_valid_input():
+    """The "e.g. 1-5, 9, 12" hints name tables a plant numbered 301-506 does not have. Each hint is
+    built from the plant's own range, and is itself something the sheet would accept."""
+    script = """
+      global.window = global;
+      global.document = { querySelector: () => null, querySelectorAll: () => [], addEventListener: () => {} };
+      global.Solar91PortalFormat = { escape: (s) => String(s == null ? '' : s) };
+      global.Solar91PortalAPI = { request: () => Promise.resolve({}), can: () => true,
+                                  currentUser: () => ({ role: 'O&M Head' }) };
+      const fs = require('fs');
+      eval(fs.readFileSync('./assets/js/extra-cleaning.js', 'utf8'));
+      let src = fs.readFileSync('./assets/js/operations-calendar.js', 'utf8');
+      src = src.replace('  global.Solar91PortalCalendar = { render: render };',
+                        '  global.__i = { tableListExample, rangeLabelOf, parseTableList };');
+      eval(src);
+      const fail = (m) => { throw new Error(m); };
+      if (global.__i.tableListExample({ table_start: 1, table_count: 128 }) !== '1-5, 9, 12') {
+        fail('the familiar 1-N plant must keep its hint');
+      }
+      if (global.__i.rangeLabelOf({ table_start: 301, table_count: 206 }) !== '301\u2013506') {
+        fail('range label: ' + global.__i.rangeLabelOf({ table_start: 301, table_count: 206 }));
+      }
+      // Whatever the plant, the hint must parse against that plant without an error.
+      [[1,128],[301,206],[1,12],[1,11],[1,6],[1,4],[1,3],[1,2],[500,1],[4995,6]].forEach(([start, count]) => {
+        const plant = { table_start: start, table_count: count };
+        const hint = global.__i.tableListExample(plant);
+        const parsed = global.__i.parseTableList(hint, count, start);
+        if (parsed.error) fail('hint "' + hint + '" for ' + start + '/' + count + ': ' + parsed.error);
+      });
+    """
+    run = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True, timeout=30)
+    assert run.returncode == 0, run.stderr or run.stdout
+
+
+def test_module_cleaning_setup_opens_read_only_for_administration():
+    """Only the O&M Head and Assignees may change the setup; Administration may read it."""
+    calendar = (PORTAL_ASSETS / "js" / "operations-calendar.js").read_text(encoding="utf-8")
+    # The button is drawn for the three roles that may OPEN the dialog...
+    assert 'return !!(user && ["O&M Head", "Assignee", "Administration"].indexOf(user.role) !== -1);' in calendar
+    assert "context.plantCode && canViewWashingSetup();" in calendar
+    # ...and saving is still the O&M team's alone, on both the form and the submit handler.
+    assert "var editable = canManageWashing();" in calendar
+    assert "if (state.setupSaving || !setup || !canManageWashing()) return;" in calendar
+    # The server agrees on both halves.
+    service = (ROOT / "app" / "scheduled" / "washing_cycles.py").read_text(encoding="utf-8")
+    assert 'WASHING_READ_ONLY_ROLES = {"Administration"}' in service
+    assert "if not _is_washing_manager(db, user):" in service
+
+
 def test_every_portfolio_table_sorts_from_its_column_headings():
     """Clicking a heading orders the rows by that column and flips on a second click, with the
     arrow pair in the heading showing which way they run — the shared control in table-sort.js."""
@@ -3639,7 +3749,10 @@ def test_record_sheet_tracks_exactly_which_tables_were_cleaned():
     assert "data-record-list placeholder=" in calendar
     assert "From start" not in calendar and "From end" not in calendar
     assert "data-record-mode" not in calendar and "data-record-end" not in calendar
-    assert "function parseTableList(text, total)" in calendar and "function planDay(state, draft, used, total, post)" in calendar
+    # `first` is the plant's first table number: 1 on a plant set up by count, 301 on one set up
+    # as the range 301-506 (migration 079).
+    assert "function parseTableList(text, total, first)" in calendar
+    assert "function planDay(state, draft, used, total, post, first)" in calendar
     # the exact tables are sent, shown for every saved day, and summarised for the cycle
     assert "table_numbers: row.numbers," in calendar
     assert "formatTableList(row.numbers)" in calendar
@@ -3665,12 +3778,17 @@ def test_record_sheet_preserves_entered_table_range_direction():
         throw new Error(name+' is incomplete');
       }
       const box={}; vm.createContext(box);
-      vm.runInContext(extract('parseTableList')+extract('formatTableList')+
+      vm.runInContext(extract('firstTable')+extract('parseTableList')+extract('formatTableList')+
         ';this.parse=parseTableList;this.format=formatTableList;',box);
       const parsed=box.parse('100-91, 1-3',100);
       assert.strictEqual(parsed.error,'');
       assert.deepStrictEqual(Array.from(parsed.numbers),[100,99,98,97,96,95,94,93,92,91,1,2,3]);
       assert.strictEqual(box.format(parsed.numbers),'100\u201391, 1\u20133');
+      // The same, on a plant whose tables start at 301: direction is kept and 1-3 is refused.
+      const ranged=box.parse('306-301',6,301);
+      assert.strictEqual(ranged.error,'');
+      assert.deepStrictEqual(Array.from(ranged.numbers),[306,305,304,303,302,301]);
+      assert.match(box.parse('1-3',6,301).error,/between 301 and 306/);
     """
     run = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True, timeout=20)
     assert run.returncode == 0, run.stderr or run.stdout

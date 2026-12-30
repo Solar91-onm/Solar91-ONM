@@ -527,8 +527,24 @@ def _can_add_washing_evidence(user: User, report: WashingDailyReport, config: Wa
     return report.reported_by_id == user.id or _can_review_washing(user, config)
 
 
+# Administration may LOOK at module cleaning across the portfolio -- the plant setup, the cycle
+# sheets and their evidence -- and may change nothing. It is the back-office role that already
+# reads the portal's photo storage, requirements and security contacts, and it is now also the
+# third role the "Set up module cleaning" dialog opens for, read-only.
+#
+# Read-only is enforced by every write path separately, not here: setting a plant up, recording,
+# editing, deleting, reviewing, recounting and moving cycle dates all gate on _is_washing_manager,
+# _can_review_washing or _locked_report_plant, and none of those admits Administration.
+WASHING_READ_ONLY_ROLES = {"Administration"}
+
+
+def _can_view_washing_setup(db: Session, user: User) -> bool:
+    """Who may OPEN "Set up module cleaning": the O&M team, plus Administration read-only."""
+    return _is_washing_manager(db, user) or user.role in WASHING_READ_ONLY_ROLES
+
+
 def _can_access_plant(db: Session, user: User, plant_id: UUID, config: WashingConfig | None) -> bool:
-    if _is_washing_manager(db, user):
+    if _is_washing_manager(db, user) or user.role in WASHING_READ_ONLY_ROLES:
         return True
     if user.role in {"Site Engineer", "Supervisor"}:
         return plant_id in (user_scoped_plant_ids(db, user) or set())
@@ -721,6 +737,48 @@ def _ensure_washing_assignee(assignee: User) -> None:
         raise HTTPException(422, "Choose an active Assignee")
 
 
+def _next_month_key(value: date) -> str:
+    """'YYYY-MM' of the month after `value`'s."""
+    return f"{value.year + 1}-01" if value.month == 12 else f"{value.year}-{value.month + 1:02d}"
+
+
+def _range_out(table_range: TableRange) -> dict:
+    return {"table_start": table_range.start, "table_end": table_range.end, "table_count": table_range.count}
+
+
+def _pending_range_out(config: WashingConfig | None) -> dict | None:
+    """The numbering waiting for the 1st of a coming month, or None when nothing is held.
+
+    A held change whose month has already arrived is live, not pending, so it is reported as None:
+    _config_range is already serving it.
+    """
+    if config is None or not config.next_range_from_month:
+        return None
+    if _month_key(business_today()) >= config.next_range_from_month:
+        return None
+    waiting = TableRange(int(config.next_table_start_number or 1),
+                         int(config.next_tables_per_cycle or 0))
+    return {**_range_out(waiting), "from_month": config.next_range_from_month}
+
+
+def _promote_due_range(config: WashingConfig) -> None:
+    """Move a held numbering whose month has arrived into the live columns.
+
+    _config_range already SERVES it from the held columns, so nothing a reader sees changes here.
+    It matters when the setup is saved again: without this, "the numbering already running" would
+    be compared against the superseded live values, and re-saving what is on screen would schedule
+    it a second time for the month after. Call it with the config locked.
+    """
+    from_month = config.next_range_from_month
+    if not from_month or _month_key(business_today()) < from_month:
+        return
+    config.table_start_number = int(config.next_table_start_number or 1)
+    config.tables_per_cycle = int(config.next_tables_per_cycle or config.tables_per_cycle or 0)
+    config.next_table_start_number = None
+    config.next_tables_per_cycle = None
+    config.next_range_from_month = None
+
+
 def setup_plant(db: Session, user: User, payload: WashingSetupRequest) -> dict:
     if not _is_washing_manager(db, user):
         raise HTTPException(403, "Only the O&M team (O&M Head or a washing Assignee) can set up plant washing")
@@ -733,12 +791,50 @@ def setup_plant(db: Session, user: User, payload: WashingSetupRequest) -> dict:
     config = db.scalar(select(WashingConfig).where(WashingConfig.plant_id == plant.id).with_for_update())
     if not config:
         config = WashingConfig(plant_id=plant.id, team=[], frequency_days=14)
+    _promote_due_range(config)   # a change held for a month that has since arrived is now the live one
     config.assigned_user_id = assignee.id
     config.compliance_threshold_percent = payload.compliance_threshold_percent
     config.fast_window_days = payload.fast_window_days
     db.add(config)
-    config.tables_per_cycle = payload.table_count
-    table_count = payload.table_count
+
+    # ── When the new numbering takes over ────────────────────────────────────
+    #
+    # Changing a plant's table numbering mid-month would strand that month's records on numbers the
+    # plant no longer has: a day recorded as tables 1-50 means nothing once the plant runs 301-506,
+    # and its cycle progress, its grade and its photographs would all be read against the wrong
+    # tables. So the change waits:
+    #
+    #   nothing recorded this month -> applies straight away (this is every first-time setup)
+    #   already recorded this month -> held, and takes over on the 1st of next month
+    #
+    # The assignee, the compliance threshold and the fast window are not numbering and always apply
+    # at once. Only the first table number and the table count are ever held.
+    this_month = _month_key(business_today())
+    wanted = TableRange(payload.table_start, payload.table_count)
+    live = TableRange(int(config.table_start_number or 1), int(config.tables_per_cycle or 0))
+    month_has_reports = bool(db.scalar(
+        select(WashingDailyReport.id)
+        .where(WashingDailyReport.plant_id == plant.id, WashingDailyReport.cycle_month == this_month)
+        .limit(1)
+    ))
+    if not month_has_reports or wanted == live:
+        # Applies now. A re-save of the numbering already running also cancels anything held: it is
+        # how the O&M team calls off a change they scheduled and then thought better of.
+        config.table_start_number = wanted.start
+        config.tables_per_cycle = wanted.count
+        config.next_table_start_number = None
+        config.next_tables_per_cycle = None
+        config.next_range_from_month = None
+        effective = wanted
+        effective_from = None
+    else:
+        # Held for next month. The live numbering is left exactly as this month's records were made
+        # under; only one change can be waiting, so saving again simply replaces it.
+        effective_from = _next_month_key(business_today())
+        config.next_table_start_number = wanted.start
+        config.next_tables_per_cycle = wanted.count
+        config.next_range_from_month = effective_from
+        effective = live
 
     db.add(AuditLog(
         user_id=user.id,
@@ -747,14 +843,24 @@ def setup_plant(db: Session, user: User, payload: WashingSetupRequest) -> dict:
         module="Washing",
         entity_type="plant",
         entity_id=plant.site_code,
-        metadata_json={"table_count": payload.table_count, "assignee": assignee.display_name},
+        metadata_json={
+            "table_count": payload.table_count,
+            "table_start": payload.table_start,
+            "table_end": wanted.end,
+            "applies_from": effective_from or this_month,
+            "held_until_next_month": bool(effective_from),
+            "assignee": assignee.display_name,
+        },
     ))
     db.commit()
+    invalidate_overview_cache()
     return {
         "plant_id": str(plant.id),
         "plant": plant.plant_name,
         "site_code": plant.site_code,
-        "table_count": table_count,
+        **_range_out(effective),
+        # Set when the numbering is waiting for the 1st of next month, so the dialog can say so.
+        "pending_range": {**_range_out(wanted), "from_month": effective_from} if effective_from else None,
         "assignee_user_id": str(assignee.id),
         "assignee_name": assignee.display_name,
         "compliance_threshold_percent": config.compliance_threshold_percent,
@@ -821,7 +927,9 @@ def get_overview(db: Session, user: User, include_tables: bool = False, report_d
     # review/edit rights (_report_out), so that stays keyed to the account.
     scoped_role = user.role in {"Site Engineer", "Supervisor"}
     identity = (str(user.id) if include_reports or scoped_role
-                else ("manager" if _is_washing_manager(db, user) else "no-washing-scope"))
+                else ("manager" if _is_washing_manager(db, user)
+                      else "read-only" if user.role in WASHING_READ_ONLY_ROLES
+                      else "no-washing-scope"))
     key = (identity, user.role, include_tables, report_days, business_today().isoformat(), as_of,
            include_reports, tuple(sorted(str(p) for p in plant_ids)) if plant_ids is not None else None, summary)
     hit = _OVERVIEW_CACHE.get(key)
@@ -842,6 +950,8 @@ def _build_overview(db: Session, user: User, include_tables: bool = False, repor
     """Washing overview as of today, or as of `as_of` (the last day of an earlier month chosen on the page): reports
     after that day are left out, so cycles, compliance, deadlines and the day-by-day status read as they stood then."""
     manager = _is_washing_manager(db, user)
+    # Administration reads the whole portfolio like a manager; it just cannot act on any of it.
+    portfolio = manager or user.role in WASHING_READ_ONLY_ROLES
     scoped_role = user.role in {"Site Engineer", "Supervisor"}
     allowed_plant_ids = user_scoped_plant_ids(db, user) or set() if scoped_role else set()
 
@@ -896,7 +1006,7 @@ def _build_overview(db: Session, user: User, include_tables: bool = False, repor
         plant_stmt = plant_stmt.where(Plant.id.in_(allowed_plant_ids)).order_by(Plant.plant_name)
     elif manager:
         plant_stmt = plant_stmt.order_by(Plant.plant_name)
-    plant_config_rows = db.execute(plant_stmt).all() if manager or scoped_role else []
+    plant_config_rows = db.execute(plant_stmt).all() if portfolio or scoped_role else []
 
     visible_configs = []
     table_counts: dict[UUID, int] = {}
@@ -907,7 +1017,7 @@ def _build_overview(db: Session, user: User, include_tables: bool = False, repor
     for row in plant_config_rows:
         plant, config, assignee_name, table_count, last_report = row[:5]
         pool.append(plant)
-        if config is None or not (manager or (scoped_role and plant.id in allowed_plant_ids)):
+        if config is None or not (portfolio or (scoped_role and plant.id in allowed_plant_ids)):
             continue
         if plant_ids is not None and plant.id not in plant_ids:
             continue
@@ -960,14 +1070,18 @@ def _build_overview(db: Session, user: User, include_tables: bool = False, repor
                                        WashingDailyReport.created_at.desc())
         for report in (db.execute(ordered) if light else db.scalars(ordered)):
             reports_by_plant.setdefault(report.plant_id, []).append(report)
-    visible: list[tuple[Plant, WashingConfig, int, list[WashingDailyReport]]] = []
-    for plant, config in visible_configs:
-        table_count = table_counts.get(plant.id, 0)
-        if table_count:
-            visible.append((plant, config, table_count, reports_by_plant.get(plant.id, [])))
-
     today = as_of or business_today()
     month = _month_key(today)
+    # A plant's numbering for the month being shown (migration 079): the count is what every figure
+    # below is measured against, the first table number only says what the tables are called.
+    plant_ranges: dict[UUID, TableRange] = {}
+    visible: list[tuple[Plant, WashingConfig, int, list[WashingDailyReport]]] = []
+    for plant, config in visible_configs:
+        shown = _config_range(config, table_counts.get(plant.id, 0), month)
+        plant_ranges[plant.id] = shown
+        if shown.count:
+            visible.append((plant, config, shown.count, reports_by_plant.get(plant.id, [])))
+
     start_month = today.replace(day=1)
     first_chart_month = start_month.replace(day=1)
     for _ in range(11):
@@ -1235,6 +1349,9 @@ def _build_overview(db: Session, user: User, include_tables: bool = False, repor
             "plant": plant.plant_name,
             "site_code": plant.site_code,
             "table_count": table_count,
+            # Where this plant's tables start, and the numbering waiting for next month if one is.
+            **_range_out(plant_ranges.get(plant.id, TableRange(1, table_count))),
+            "pending_range": _pending_range_out(config),
             **({"table_range": table_ranges.get(plant.id)} if summary else {}),
             "active": config.active,
             "photo_required": washing_photo_policy(config),
@@ -1432,14 +1549,62 @@ def _portfolio_compliance(plant_rows: list[dict]) -> dict:
             "plants": len(rows)}
 
 
-def _plant_table_count(db: Session, plant_id: UUID, config: WashingConfig | None = None) -> int:
-    """Tables a plant washes in one cycle. This is only the target the compliance ratio is measured against.
-    Uses the plant's tables_per_cycle number; falls back to counting registered tables for older setups."""
+class TableRange(NamedTuple):
+    """How a plant's tables are numbered in one cycle: `count` tables running from `start`.
+
+    `count` is what every cycle, ledger, grade and compliance figure is computed from, exactly as
+    before migration 079. `start` only says which number the first table carries, so a plant whose
+    tables are 301-506 on site is TableRange(start=301, count=206) and its last table is 506.
+    """
+    start: int
+    count: int
+
+    @property
+    def end(self) -> int:
+        return self.start + self.count - 1
+
+    @property
+    def label(self) -> str:
+        return f"{self.start}–{self.end}" if self.count > 1 else str(self.start)
+
+    def holds(self, number: int) -> bool:
+        return self.start <= number <= self.end
+
+
+def _config_range(config: WashingConfig | None, count: int, month: str | None = None) -> TableRange:
+    """The numbering that applies to `month` ('YYYY-MM'), or to the current month when None.
+
+    A numbering change saved while the month already held reports is held on the config's `next_*`
+    columns and takes over from `next_range_from_month`. Months before that keep the numbering their
+    records were made under, which is what keeps an older month's cycle sheet readable.
+    """
+    if config is None:
+        return TableRange(1, count)
+    start = int(config.table_start_number or 1)
+    from_month = config.next_range_from_month
+    if from_month and (month or _month_key(business_today())) >= from_month:
+        start = int(config.next_table_start_number or 1)
+        count = int(config.next_tables_per_cycle or count)
+    return TableRange(start, count)
+
+
+def _plant_table_range(db: Session, plant_id: UUID, config: WashingConfig | None = None,
+                       month: str | None = None) -> TableRange:
+    """A plant's table numbering for one cycle in `month` (the current month when None)."""
     if config is None:
         config = db.get(WashingConfig, plant_id)
     if config is not None and config.tables_per_cycle:
-        return int(config.tables_per_cycle)
-    return db.scalar(select(func.count(WashingTable.id)).where(WashingTable.plant_id == plant_id)) or 0
+        count = int(config.tables_per_cycle)
+    else:
+        count = db.scalar(select(func.count(WashingTable.id)).where(WashingTable.plant_id == plant_id)) or 0
+    return _config_range(config, count, month)
+
+
+def _plant_table_count(db: Session, plant_id: UUID, config: WashingConfig | None = None,
+                       month: str | None = None) -> int:
+    """Tables a plant washes in one cycle. This is only the target the compliance ratio is measured against.
+    Uses the plant's tables_per_cycle number; falls back to counting registered tables for older setups."""
+    return _plant_table_range(db, plant_id, config, month).count
 
 
 def _month_wash_summary(reports, table_count: int) -> dict:
@@ -1548,7 +1713,7 @@ def _cycle_sequence(entries, total_tables: int) -> list[tuple[int, bool]]:
     return out
 
 
-def _plan_legacy_rollover_splits(rows, total_tables: int) -> list[dict]:
+def _plan_legacy_rollover_splits(rows, total_tables: int, first_table: int = 1) -> list[dict]:
     """Find unambiguous legacy reports that mixed cycle-completing tables with repeats.
 
     The repair is conservative: it only splits a fully numbered report when its new tables
@@ -1592,7 +1757,8 @@ def _plan_legacy_rollover_splits(rows, total_tables: int) -> list[dict]:
             codes = list(row.cleaned_table_codes or [])
             raw_numbers = [_code_number(code) for code in codes]
             valid_codes = bool(codes) and all(
-                number is not None and 1 <= number <= total_tables for number in raw_numbers
+                number is not None and first_table <= number <= first_table + total_tables - 1
+                for number in raw_numbers
             ) and len(set(raw_numbers)) == len(raw_numbers)
             active = row.review_status in ("Pending", "Confirmed")
             derived_extra = cycle == MONTHLY_CYCLE_TARGET and total_tables > 0 and counted >= total_tables
@@ -1673,11 +1839,12 @@ def _plan_legacy_rollover_splits(rows, total_tables: int) -> list[dict]:
 
 def _split_legacy_rollover_reports(
     db: Session, plant: Plant, month: str, total_tables: int, user: User | None,
+    first_table: int = 1,
 ) -> tuple[list[dict], set[UUID]]:
     rows = list(db.scalars(select(WashingDailyReport).where(
         WashingDailyReport.plant_id == plant.id, WashingDailyReport.cycle_month == month,
     ).order_by(WashingDailyReport.report_date, WashingDailyReport.created_at, WashingDailyReport.id)))
-    planned = _plan_legacy_rollover_splits(rows, total_tables)
+    planned = _plan_legacy_rollover_splits(rows, total_tables, first_table)
     splits, touched = [], set()
     for candidate in planned:
         report = candidate["row"]
@@ -1911,9 +2078,10 @@ def recount_all_months(db: Session) -> dict:
         if config is None or plant is None:
             db.rollback()
             continue
-        total = _plant_table_count(db, plant_id, config)
         for month in sorted(set(db.scalars(select(WashingDailyReport.cycle_month).where(WashingDailyReport.plant_id == plant_id)))):
-            splits, _touched = _split_legacy_rollover_reports(db, plant, month, total, None)
+            month_range = _plant_table_range(db, plant_id, config, month)
+            total = month_range.count
+            splits, _touched = _split_legacy_rollover_reports(db, plant, month, total, None, month_range.start)
             moved = _resequence_month(db, plant_id, month, total)
             _audit_moves(db, None, plant, month, moved, f"cycle rule {CYCLE_RULE_VERSION}")
             split_reports += len(splits)
@@ -2063,6 +2231,10 @@ def create_daily_report(db: Session, user: User, payload: WashingDailyReportRequ
     if payload.job_status == "Done" and payload.tables_cleaned == 0:
         raise HTTPException(422, "Enter at least one cleaned table for a Done report")
     report_date = payload.report_date or business_today()
+    # This endpoint deliberately accepts any count and any codes: the table number is a compliance
+    # target, not a limit, and a report is never rejected over it (test_done_report_is_never_
+    # rejected_for_count_or_codes). The plant's own numbering is enforced where tables are entered
+    # as NUMBERS -- the cycle sheet and the report edit -- not here.
     report, _cycle_completed = _add_report(
         db, user, plant, manager, total_tables,
         report_date=report_date, job_status=payload.job_status,
@@ -2208,19 +2380,13 @@ def create_sheet_reports(db: Session, user: User, payload: WashingSheetRequest) 
     # Keep same-date regular/extra entries in their submitted order for calendar display and recounts.
     stamp = datetime.now(timezone.utc)
     for index, entry in enumerate(entries):
-        if entry.table_start is not None and max(entry.table_start, entry.table_end) > total_tables:
-            raise HTTPException(
-                422,
-                f"Table number {max(entry.table_start, entry.table_end)} exceeds this plant's configured table count ({total_tables})",
-            )
+        # A sheet may span months, and a numbering change takes over on the 1st of a month
+        # (migration 079), so each day is checked against the numbering of ITS own month.
+        entry_range = _plant_table_range(db, plant.id, config, _month_key(entry.report_date))
         if entry.table_numbers is not None:
-            cleaned_codes = _numbered_codes(entry.table_numbers, total_tables)
+            cleaned_codes = _numbered_codes(entry.table_numbers, entry_range)
         elif entry.table_start is not None and entry.table_end is not None:
-            step = 1 if entry.table_start <= entry.table_end else -1
-            cleaned_codes = [
-                f"Table {number:03d}"
-                for number in range(entry.table_start, entry.table_end + step, step)
-            ]
+            cleaned_codes = _span_codes(entry.table_start, entry.table_end, entry_range)
         else:
             cleaned_codes = []
         report, _completed = _add_report(
@@ -2322,12 +2488,35 @@ def format_table_codes(codes, *, preserve_order: bool = False) -> str:
     return ", ".join(parts)
 
 
-def _numbered_codes(numbers: list[int], total_tables: int) -> list[str]:
+def _table_code(number: int) -> str:
+    """One table's code. Zero-padded to three digits so plants numbered 1-999 sort and read as they always have;
+    a plant numbered past 999 simply keeps its own digits (Table 1001)."""
+    return f"Table {number:03d}"
+
+
+def _assert_in_range(numbers, table_range: TableRange) -> None:
+    """Every number must be one of the plant's own tables. A plant set up as a range (migration 079) has a
+    first table other than 1, so a number is checked against both ends, not only against the count."""
+    outside = [number for number in numbers if not table_range.holds(number)]
+    if outside:
+        raise HTTPException(
+            422,
+            f"Table number {outside[0]} is not one of this plant's tables "
+            f"(its tables are {table_range.label}).",
+        )
+
+
+def _numbered_codes(numbers: list[int], table_range: TableRange) -> list[str]:
     """Codes for an explicit list of table numbers (a range from the start, from the end, or scattered tables)."""
-    too_high = [number for number in numbers if number > total_tables]
-    if too_high:
-        raise HTTPException(422, f"Table number {max(too_high)} exceeds this plant's configured table count ({total_tables})")
-    return [f"Table {number:03d}" for number in numbers]
+    _assert_in_range(numbers, table_range)
+    return [_table_code(number) for number in numbers]
+
+
+def _span_codes(table_start: int, table_end: int, table_range: TableRange) -> list[str]:
+    """Codes for a start-to-end span, in the direction it was entered (100-91 counts down)."""
+    _assert_in_range((table_start, table_end), table_range)
+    step = 1 if table_start <= table_end else -1
+    return [_table_code(number) for number in range(table_start, table_end + step, step)]
 
 
 def _assert_one_regular_entry_per_cycle_date(db: Session, plant_id: UUID, months, total_tables: int,
@@ -2481,18 +2670,15 @@ def update_daily_report(db: Session, user: User, report_id: UUID, payload: Washi
     status = payload.job_status or report.job_status
     codes: list[str] = []
     if status == "Done":
+        # Moving a day into another month can move it across a held numbering change, so the tables
+        # are checked against the numbering of the month the day is being saved INTO.
+        edit_range = _plant_table_range(db, plant.id, config, _month_key(new_date))
         if payload.table_numbers is not None:
-            codes = _numbered_codes(payload.table_numbers, total_tables)
+            codes = _numbered_codes(payload.table_numbers, edit_range)
             tables = len(codes)
         elif payload.table_start is not None:
-            if max(payload.table_start, payload.table_end) > total_tables:
-                raise HTTPException(422, f"Table number {max(payload.table_start, payload.table_end)} exceeds this plant's configured table count ({total_tables})")
-            tables = abs(payload.table_end - payload.table_start) + 1
-            step = 1 if payload.table_start <= payload.table_end else -1
-            codes = [
-                f"Table {number:03d}"
-                for number in range(payload.table_start, payload.table_end + step, step)
-            ]
+            codes = _span_codes(payload.table_start, payload.table_end, edit_range)
+            tables = len(codes)
         else:
             tables = payload.tables_cleaned if payload.tables_cleaned is not None else report.tables_cleaned
         if tables < 1:
@@ -2809,7 +2995,10 @@ def month_cycles(db: Session, user: User, plant_id: UUID, month: str) -> dict:
         raise HTTPException(409, "Washing has not been set up for this plant")
     _require_plant_access(db, user, plant, config)
     first = _parse_month(month)
-    table_count = _plant_table_count(db, plant.id, config)
+    # This month's numbering: a change made mid-month is held to the 1st of the next (migration 079),
+    # so an older month's sheet still reads in the numbers its days were recorded under.
+    month_range = _plant_table_range(db, plant.id, config, month)
+    table_count = month_range.count
     month_reports = list(db.scalars(select(WashingDailyReport).where(
         WashingDailyReport.plant_id == plant.id, WashingDailyReport.cycle_month == month,
     ).order_by(WashingDailyReport.report_date, WashingDailyReport.created_at)))
@@ -2860,6 +3049,7 @@ def month_cycles(db: Session, user: User, plant_id: UUID, month: str) -> dict:
     return {
         "plant_id": str(plant.id), "plant": plant.plant_name, "site_code": plant.site_code, "month": month,
         "first_day": first.isoformat(), "last_day": first.replace(day=last).isoformat(), "table_count": table_count,
+        **_range_out(month_range), "pending_range": _pending_range_out(config),
         "cycles": cycles, "pattern": _pattern_out(config), "can_edit": manager,
         "photo_required": washing_photo_policy(config),
         "summary": _month_wash_summary(month_reports, table_count),
@@ -2881,13 +3071,14 @@ def recount_month(db: Session, user: User, plant_id: UUID, month: str) -> dict:
     if not config:
         raise HTTPException(409, "Washing has not been set up for this plant")
     _parse_month(month)
+    month_range = _plant_table_range(db, plant.id, config, month)
     rollover_splits, touched = _split_legacy_rollover_reports(
-        db, plant, month, _plant_table_count(db, plant.id, config), user,
+        db, plant, month, month_range.count, user, month_range.start,
     )
-    moved = _resequence_month(db, plant.id, month, _plant_table_count(db, plant.id, config))
+    moved = _resequence_month(db, plant.id, month, month_range.count)
     _audit_moves(db, user, plant, month, moved, "recount")
     if touched:
-        _assert_distinct_tables(db, plant.id, [month], _plant_table_count(db, plant.id, config), touched)
+        _assert_distinct_tables(db, plant.id, [month], month_range.count, touched)
     db.commit()
     invalidate_overview_cache()
     return {**month_cycles(db, user, plant.id, month), "moved": moved, "rollover_splits": rollover_splits}
