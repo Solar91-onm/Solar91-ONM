@@ -238,8 +238,8 @@ def read_plants(db: DB, user: Viewer, q: str | None = Query(None, max_length=80)
     items = quantities.catalogue(db)
     columns = select(Plant.id, Plant.site_code, Plant.plant_name).where(*filters).order_by(Plant.site_code, Plant.id)
     if coverage:
-        # Whether a plant has quantities depends on matching its BOM, which SQL cannot do. The
-        # result per plant is cached, so this reads only the plants whose BOM has changed.
+        # Whether a plant has quantities depends on its entered figures and PM unit counts, so
+        # the rows are read once and filtered here rather than in SQL.
         every = db.execute(columns).all()
         known = quantities.for_plants(db, items, [p.id for p in every])
         every = [p for p in every if bool(known[p.id]["items"]) == (coverage == "recorded")]
@@ -270,7 +270,6 @@ def read_plants(db: DB, user: Viewer, q: str | None = Query(None, max_length=80)
         if detail:
             row["items"] = _items_payload(known[p.id]["items"])
             row["requests"] = {item: dict(counts) for item, counts in by_item[p.id].items()}
-            row["unusedBomLines"] = known[p.id]["unusedBomLines"]
             row["changes"] = changes.get(p.id, {})
         rows.append(row)
     return json_response({"total": total, "offset": offset, "limit": limit, "plants": rows})
@@ -302,7 +301,6 @@ def _plant_items(db: Session, user: User, plant: Plant) -> dict:
         "plantId": str(plant.id), "siteCode": plant.site_code, "name": plant.plant_name,
         "items": _items_payload(known["items"]),
         "requests": {item: dict(counts) for item, counts in requests.items()},
-        "unusedBomLines": known["unusedBomLines"],
         "changes": _pending_changes(db, user, [plant.id]).get(plant.id, {}),
     }
 
@@ -310,7 +308,7 @@ def _plant_items(db: Session, user: User, plant: Plant) -> dict:
 # ── Quantities ──────────────────────────────────────────────────────────────────────────────
 
 class QuantityIn(BaseModel):
-    # None removes the entered figure, so the plant's BOM is used again.
+    # None removes the entered figure, leaving the item not recorded (or its PM unit count).
     quantity: Decimal | None = Field(default=None, ge=0, le=Decimal("99999999"), decimal_places=3)
     make: str | None = Field(default=None, max_length=160)
     version: int = Field(default=0, ge=0)
@@ -444,7 +442,7 @@ def _figure(quantity, make: str | None, unit: str | None) -> str:
 
 @router.put("/plants/{plant_id}/items/{item_id}", dependencies=[Depends(require_csrf)])
 def set_quantity(plant_id: UUID, item_id: UUID, data: QuantityIn, db: DB, user: Manager):
-    """Record how many of one item a plant has, where its BOM does not say or says it unclearly."""
+    """Record how many of one item a plant has, as counted on site."""
     plant = _plant_or_404(db, user, plant_id)
     item = _active_item(db, item_id)
     _check_whole(item, data.quantity)
@@ -530,7 +528,7 @@ def propose_change(plant_id: UUID, item_id: UUID, data: ChangeIn, db: DB, user: 
         raise HTTPException(422, "That is already the number recorded for this item.")
 
     # Nothing entered for this item yet -- not even by a manager -- so this entry is the first one
-    # and stands on its own. ``_manual_row`` is the authority, not the figure read from the BOM.
+    # and stands on its own. ``_manual_row`` is the authority, not the figure read from PM units.
     if _manual_row(db, plant.id, item.id) is None:
         _write_quantity(db, user, plant, item, None, data.quantity, make, "Set plant item quantity",
                         {"first_entry": True})

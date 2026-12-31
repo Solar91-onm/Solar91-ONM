@@ -637,6 +637,18 @@
     // from the portfolio overview: unchanged, starts with no plant picked, any plant selectable.
     const lockedPlant=!!s.siteCode;
     let model=null,scope='future',draft={},preview=null,working=false,code=s.siteCode||'',period=s.month,seq=0,plantOptions=[];
+    // ── Setting up the plants that have no PM schedule at all ──────────────────────
+    // A plant added to the portfolio has no recurring rules, so its whole row on the matrix
+    // reads "Not planned" and every cell "Not scheduled". Picking this entry instead of a
+    // plant gives every such plant the same ten single-visit days in one batch, which is the
+    // only way a new site gets a schedule without being opened one at a time.
+    //
+    // Inverter rounds are deliberately not part of a batch: every plant has its own number of
+    // inverters, and a count invented for a site that does not have it would schedule visits
+    // to inverters that do not exist. They are set in that plant's own editor afterwards.
+    const ALL='__unplanned__';
+    const setupMode=()=>code===ALL;
+    let setup=null,setupDays={},setupPicked=new Set(),setupPreview=null;
     // A save can report its own history-protection or legacy-conflict rules refusing some
     // (or every) requested change: the request still succeeds, so there is nothing to retry,
     // and none of this is an error -- but it means part of what was asked for never happened.
@@ -652,7 +664,7 @@
     let wvRows=[],wvLoaded=false,wvLoading=false,wvError='',wvMessage='',wvOpen=false,
         wvFrom='',wvTo='',wvReason='',wvMax=0,wvMaxDays=0,wvSeq=0;
     const key=x=>x.equipment+'|'+(x.inverter_no||'');const label=x=>x.inverter_no?'Inverter '+x.inverter_no:x.equipment;
-    const dirty=()=>Object.keys(draft).length>0;
+    const dirty=()=>setupMode()?Object.keys(setupDays).length>0:Object.keys(draft).length>0;
     function close(){if(working)return;if(dirty()&&!global.confirm('Discard unsaved schedule changes?'))return;d.close();}
     d.addEventListener('cancel',ev=>{ev.preventDefault();close();});d.addEventListener('close',()=>{s.editorOpen=false;seq++;d.remove();if(active===s)planPoll(s);});
     // One definition of "eligible" and one of "matches the search", shared by the markup and by
@@ -702,6 +714,45 @@
         :'<button type="button" data-ed="wv-retry">Load waived dates</button>')+
         `</details>`;
     }
+    /** The plant picker, with the "every plant that has none" entry above the plants. */
+    function plantControl(){
+      const unplanned=lockedPlant?'':option(ALL,'All plants with no PM schedule yet',code);
+      return `<label>Plant<select data-ed="plant" ${working||lockedPlant?'disabled':''}>`+
+        (lockedPlant?'':'<option value="">Select a plant</option>')+unplanned+
+        plantOptions.map(p=>option(p.site_code,p.name+' · '+p.site_code,code)).join('')+
+        `</select></label>`;
+    }
+    function setupChanges(){
+      return (setup?.equipment||[]).filter(k=>setupDays[k]!=null)
+        .map(k=>({equipment:k,inverter_no:null,day:setupDays[k]}));
+    }
+    function setupReady(){
+      return !!setup&&setupPicked.size>0&&setupPicked.size<=setup.max&&
+        (setup.equipment||[]).every(k=>setupDays[k]!=null);
+    }
+    function drawSetup(message=''){
+      if(!d.isConnected)return;
+      const plants=setup?.plants||[];
+      const chosen=(setup?.equipment||[]).filter(k=>setupDays[k]!=null).length;
+      const total=setup?.equipment?.length||0;
+      const over=!!setup&&setupPicked.size>setup.max;
+      const list=plants.map(p=>`<label class="s91pm-editor-setup-plant"><input type="checkbox" data-ed-setup-plant="${e(p.site_code)}" value="${e(p.site_code)}" ${setupPicked.has(p.site_code)?'checked':''} ${working?'disabled':''}><span>${e(p.name)} · ${e(p.site_code)}</span><small>${p.inverter_count?e(p.inverter_count)+' inverters configured — set their rounds in this plant\u2019s own editor':'No inverter count saved yet'}</small></label>`).join('');
+      d.innerHTML=`<div class="s91pm-editor-head"><div><h2 id="pm-editor-title">PM schedule editor</h2><p>Give the plants that have no schedule their maintenance days.</p></div><button type="button" data-ed="close" aria-label="Close schedule editor" ${working?'disabled':''}>×</button></div>`+
+        `<div class="s91pm-editor-body"><div class="s91pm-editor-controls">${plantControl()}<label>Period<input type="month" min="2026-12" value="${e(period)}" data-ed="period" ${working?'disabled':''}></label></div>`+
+        (message?`<p role="status" class="s91pm-editor-message">${e(message)}</p>`:'')+
+        (!setup?'':!plants.length
+          ?`<p class="s91pm-editor-message">Every active plant already has a PM schedule. There is nothing to set up here — pick a plant above to change the one it has.</p>`
+          :`<p><strong>${plants.length} plant${plants.length===1?'':'s'} ha${plants.length===1?'s':'ve'} no PM schedule.</strong> Choose a day for each of the ${total} equipment types; every plant you tick is given those same days, every month from ${e(period)} on. Inverter rounds are not set here — open each plant afterwards and set them against its own inverter count.</p>`+
+           `<div class="s91pm-editor-layout"><div class="s91pm-editor-items">${(setup.equipment||[]).map(k=>`<label>${e(setup.labels?.[k]||k)}<select aria-label="${e(k)} day" data-ed-setup-day="${e(k)}" ${working?'disabled':''}>${option('','Not scheduled',String(setupDays[k]??''))}${Array.from({length:31},(_,j)=>option(String(j+1),'Day '+(j+1),String(setupDays[k]??''))).join('')}</select></label>`).join('')}</div>`+
+           `<div class="s91pm-editor-setup-plants"><div class="s91pm-editor-setup-head"><b>Plants to set up</b><button type="button" data-ed="setup-all" ${working?'disabled':''}>Select all</button><button type="button" data-ed="setup-none" ${working?'disabled':''}>Clear</button></div>${list}`+
+           (over?`<p role="alert" class="s91pm-editor-message">${setupPicked.size} selected — ${setup.max} plants is the most one batch may set up. Untick some and run the batch again for the rest.</p>`:'')+
+           `</div></div>`)+
+        (setupPreview?`<section class="s91pm-editor-preview"><h3>Confirm batch</h3><p>${setupPreview.plants.length} plant${setupPreview.plants.length===1?'':'s'} will be given a schedule across ${e(setupPreview.months.join(', ')||'no generated month')}. ${setupPreview.skipped.length} skipped.</p>`+
+          (setupPreview.skipped.length?`<p role="alert" class="s91pm-editor-message">${setupPreview.skipped.length} plant${setupPreview.skipped.length===1?'':'s'} cannot be set up and will be left alone:</p><ul class="s91pm-editor-waiver-list">${setupPreview.skipped.map(x=>`<li>${e(x.name+' · '+x.site_code+' — '+x.reason)}</li>`).join('')}</ul>`:'')+
+          `<details><summary>Review the plants and their days</summary>${Object.entries(setupPreview.equipment).map(([k,day])=>`<div>${e(k)}: day ${e(day)}</div>`).join('')}${setupPreview.plants.map(x=>`<div>${e(x.name+' · '+x.site_code+' — '+x.activities+' activities')}</div>`).join('')}</details></section>`:'')+
+        `</div>`+
+        `<footer class="s91pm-editor-foot"><span>${chosen} of ${total} equipment types · ${setupPicked.size} plant${setupPicked.size===1?'':'s'} selected</span><button type="button" data-ed="close" ${working?'disabled':''}>Cancel</button><button type="button" data-ed="setup-preview" ${working||!setupReady()?'disabled':''}>Preview changes</button>${setupPreview&&setupPreview.plants.length?`<button type="button" class="s91pm-primary" data-ed="setup-save" ${working?'disabled':''}>Confirm &amp; save</button>`:''}</footer>`;
+    }
     function drawSchedule(message=''){
       if(!d.isConnected)return;
       const monthDays=new Date(Date.UTC(+period.slice(0,4),+period.slice(5,7),0)).getUTCDate();
@@ -720,7 +771,7 @@
       };
       const items=model?.items||[];const days=Array.from({length:monthDays},(_,i)=>i+1);
       const offset=(new Date(period+'-01T00:00:00Z').getUTCDay()+6)%7;
-      d.innerHTML=`<div class="s91pm-editor-head"><div><h2 id="pm-editor-title">PM schedule editor</h2><p>Assign exact maintenance days. Save one batch.</p></div><button type="button" data-ed="close" aria-label="Close schedule editor" ${working?'disabled':''}>×</button></div><div class="s91pm-editor-body"><div class="s91pm-editor-controls"><label>Plant<select data-ed="plant" ${working||lockedPlant?'disabled':''}>${lockedPlant?'':'<option value="">Select a plant</option>'}${plantOptions.map(p=>option(p.site_code,p.name+' · '+p.site_code,code)).join('')}</select></label><label>Period<input type="month" min="2026-12" value="${e(period)}" data-ed="period" ${working?'disabled':''}></label>${model?.exists?`<label>Apply scope<select data-ed="scope" ${working?'disabled':''}>${option('future','From now on',scope)}${option('month','This month only',scope)}</select></label>`:''}</div>${message?`<p role="status" class="s91pm-editor-message">${e(message)}</p>`:''}${saveRefused.length?`<p role="alert" class="s91pm-editor-message">Saved, but ${saveRefused.length} of the requested change${saveRefused.length===1?' was':'s were'} not applied:</p><ul class="s91pm-editor-waiver-list">${saveRefused.map(x=>`<li>${e(x.month+' · '+x.equipment+' · '+(x.from||'New')+' → '+(x.to||'Remove')+' — '+x.reason)}</li>`).join('')}</ul>`:''}${model?`<p><strong>${e(model.name)}</strong> · ${model.inverter_count} configured inverters · ${model.exists?'Edit recurring schedule':'Create recurring schedule'}</p>${scope==='future'&&model.exists&&period!==model.effective_month?`<p>Recurring changes start ${e(model.effective_month)}. Select that period or use this month only.</p>`:''}<div class="s91pm-editor-layout"><div class="s91pm-editor-items">${items.map((x,i)=>`<label>${e(label(x))}${x.protected?(scope==='month'
+      d.innerHTML=`<div class="s91pm-editor-head"><div><h2 id="pm-editor-title">PM schedule editor</h2><p>Assign exact maintenance days. Save one batch.</p></div><button type="button" data-ed="close" aria-label="Close schedule editor" ${working?'disabled':''}>×</button></div><div class="s91pm-editor-body"><div class="s91pm-editor-controls">${plantControl()}<label>Period<input type="month" min="2026-12" value="${e(period)}" data-ed="period" ${working?'disabled':''}></label>${model?.exists?`<label>Apply scope<select data-ed="scope" ${working?'disabled':''}>${option('future','From now on',scope)}${option('month','This month only',scope)}</select></label>`:''}</div>${message?`<p role="status" class="s91pm-editor-message">${e(message)}</p>`:''}${saveRefused.length?`<p role="alert" class="s91pm-editor-message">Saved, but ${saveRefused.length} of the requested change${saveRefused.length===1?' was':'s were'} not applied:</p><ul class="s91pm-editor-waiver-list">${saveRefused.map(x=>`<li>${e(x.month+' · '+x.equipment+' · '+(x.from||'New')+' → '+(x.to||'Remove')+' — '+x.reason)}</li>`).join('')}</ul>`:''}${model?`<p><strong>${e(model.name)}</strong> · ${model.inverter_count} configured inverters · ${model.exists?'Edit recurring schedule':'Create recurring schedule'}</p>${model.inverter_count?'':`<p class="s91pm-editor-message">No inverter count is saved for this plant, so only the ten single-visit equipment types can be scheduled here. Save its number of inverters under PM unit configuration, then reopen this editor to give the inverter rounds their days.</p>`}${scope==='future'&&model.exists&&period!==model.effective_month?`<p>Recurring changes start ${e(model.effective_month)}. Select that period or use this month only.</p>`:''}<div class="s91pm-editor-layout"><div class="s91pm-editor-items">${items.map((x,i)=>`<label>${e(label(x))}${x.protected?(scope==='month'
         // An O&M Head or an Assignee may re-date any activity, whatever it carries -- that is the
         // product decision, and the server plans it. Nothing is lost by the move: the activity
         // keeps its id, so its checklist, evidence and approval travel with it and the audit log
@@ -730,6 +781,7 @@
         :` <small class="s91pm-editor-carried">Activity ${e(x.protected_reason||'is protected')} · the new day applies from next month; this month’s activity stays put</small>`):''}${drift(x)}<select aria-label="${e(label(x))} day" data-ed-item="${i}" ${working?'disabled':''}>${option('','Not scheduled',String(value(x)??''))}${Array.from({length:31},(_,j)=>option(String(j+1),'Day '+(j+1),String(value(x)??''))).join('')}</select></label>`).join('')}</div><div class="s91pm-editor-calendar"><div class="s91pm-editor-grid">${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(t=>`<b>${t}</b>`).join('')}${'<div></div>'.repeat(offset)}${days.map(day=>`<div class="s91pm-editor-day"><b>${day}</b>${items.filter(x=>value(x)!=null&&Math.min(value(x),monthDays)===day).map(x=>`<span title="${e(label(x))}">${e(x.inverter_no?'INV '+x.inverter_no:short[x.equipment]||x.equipment)}</span>`).join('')}</div>`).join('')}</div><p>${scope==='future'?'This grid shows the <b>recurring rule</b>, not this month&rsquo;s actual activities &mdash; the plant calendar is the record of those. ':''}Days beyond month end are clamped to the last day. Multiple inverters may share a day.</p></div></div>`:''}${preview?`<section class="s91pm-editor-preview"><h3>Confirm batch</h3><p>Generated months considered: ${e(preview.months.join(', ')||'None yet')}. ${preview.changes.length} activity changes · ${preview.rule_changes.length} rule changes · ${preview.refused.length} conflicting items skipped.${preview.changes.filter(x=>x.carried).length?' '+preview.changes.filter(x=>x.carried).length+' of these re-date an activity that already has a record against it.':''}</p><p>Months with activity changes: ${e([...new Set(preview.changes.map(x=>x.month))].join(', ')||'None')}.</p>${preview.refused.length?`<p role="alert" class="s91pm-editor-message">${preview.refused.length} requested change${preview.refused.length===1?'':'s'} will NOT be applied${preview.changes.length?'':' — saving now changes no activity'}:</p><ul class="s91pm-editor-waiver-list">${preview.refused.map(x=>`<li>${e(x.month+' · '+x.equipment+' · '+(x.from||'New')+' → '+(x.to||'Remove')+' — '+x.reason)}</li>`).join('')}</ul>`:''}<details><summary>Review proposed changes</summary>${preview.rule_changes.map(x=>`<div>${e(x.equipment)}: day ${e(x.from_day??'—')} → ${e(x.to_day??'remove')}</div>`).join('')}${preview.changes.map(x=>`<div>${e(x.month+' · '+x.equipment+' · '+(x.from||'New')+' → '+(x.to||'Remove')+(x.carried?' — carries history: '+x.carried:''))}</div>`).join('')}${preview.refused.map(x=>`<div>${e(x.month+' · '+x.equipment+' · '+x.reason)}</div>`).join('')}</details></section>`:''}</div><footer class="s91pm-editor-foot"><span>${changes} unsaved assignments</span><button type="button" data-ed="close" ${working?'disabled':''}>Cancel</button><button type="button" data-ed="preview" ${working||!model||!changes?'disabled':''}>Preview changes</button>${preview?`<button type="button" class="s91pm-primary" data-ed="save" ${working?'disabled':''}>Confirm &amp; save</button>`:''}</footer>`;
     }
     function draw(message=''){
+      if(setupMode()){drawSetup(message);return;}
       drawSchedule(message);
       if(bulkEnabled){
         const panel=document.createElement('section');
@@ -797,7 +849,23 @@
       if(empty)empty.hidden=visible!==0;
       syncBulkControls();
     }
-    async function read(){const token=++seq;model=null;draft={};preview=null;saveRefused=[];working=true;draw('Loading schedule…');try{if(code){const result=await api().request(base+'/'+encodeURIComponent(code)+'?month='+encodeURIComponent(period));if(token!==seq)return;model=result;
+    async function read(){const token=++seq;model=null;draft={};preview=null;saveRefused=[];working=true;
+      if(setupMode()){
+        // Reloading the list starts the batch over, so the days go with it: the plant and
+        // period controls warn that unsaved assignments will be discarded, and they are.
+        setup=null;setupPreview=null;setupDays={};draw('Loading the plants with no schedule…');
+        try{
+          const result=await api().request(base+'/bulk/unplanned');
+          if(token!==seq||!d.isConnected)return;
+          setup=result;
+          // Everything that can go in one batch starts ticked: the usual run is "set up the
+          // new plants", and unticking the odd one is less work than ticking twenty.
+          setupPicked=new Set((result.plants||[]).slice(0,result.max).map(p=>p.site_code));
+        }catch(err){if(token===seq){working=false;draw(err.message||'The plants with no schedule could not be loaded.');}return;}
+        if(token===seq){working=false;draw();}
+        return;
+      }
+      draw('Loading schedule…');try{if(code){const result=await api().request(base+'/'+encodeURIComponent(code)+'?month='+encodeURIComponent(period));if(token!==seq)return;model=result;
       // PM is managed one month at a time, so the editor opens on the month on screen: the
       // control then edits the activity the plant calendar is actually showing, and a save
       // lands on this month rather than from next month onwards. "From now on" stays available
@@ -893,7 +961,52 @@
         draw();
       }
     });
+    d.addEventListener('change',ev=>{
+      const el=ev.target;if(working)return;
+      if(el.dataset.edSetupDay!==undefined){
+        setupDays[el.dataset.edSetupDay]=el.value?Number(el.value):null;
+        if(!el.value)delete setupDays[el.dataset.edSetupDay];
+        setupPreview=null;const which=el.dataset.edSetupDay;draw();
+        d.querySelector('[data-ed-setup-day="'+which.replace(/"/g,'\\"')+'"]')?.focus();
+        return;
+      }
+      if(el.dataset.edSetupPlant!==undefined){
+        if(el.checked)setupPicked.add(el.value);else setupPicked.delete(el.value);
+        setupPreview=null;draw();return;
+      }
+    });
     d.addEventListener('change',ev=>{const el=ev.target;if(working)return;const a=el.dataset.ed;if(a==='plant'||a==='period'||a==='scope'){if(a!=='scope'&&dirty()&&!global.confirm('Discard unsaved assignments to change this selection?')){draw();return;}if(a==='plant'){code=el.value;read();}else if(a==='period'){if(el.value&&el.value>='2026-12'){period=el.value;read();}else draw('Choose December 2026 or later.');}else{scope=el.value;preview=null;draw();}return;}if(el.dataset.edItem!==undefined&&model){const x=model.items[Number(el.dataset.edItem)];const val=el.value?Number(el.value):null;const original=scope==='future'?x.rule_day:x.day;if(val===original)delete draft[key(x)];else draft[key(x)]=val;preview=null;const idx=el.dataset.edItem;draw();d.querySelector('[data-ed-item="'+idx+'"]')?.focus();}});
+    d.addEventListener('click',async ev=>{
+      const a=ev.target.closest('[data-ed]')?.dataset.ed;
+      if(!setupMode()||!a||!a.startsWith('setup-')||working)return;
+      if(a==='setup-all'){
+        setupPicked=new Set((setup?.plants||[]).slice(0,setup?.max||0).map(p=>p.site_code));
+        setupPreview=null;draw();return;
+      }
+      if(a==='setup-none'){setupPicked=new Set();setupPreview=null;draw();return;}
+      if(!setupReady())return;
+      const body={month:period,changes:setupChanges(),site_codes:[...setupPicked]};
+      if(a==='setup-save'){
+        if(!setupPreview)return;
+        body.token=setupPreview.token;
+      }
+      working=true;draw(a==='setup-save'?'Setting up the selected plants…':'Checking the batch…');
+      try{
+        const result=await api().request(base+'/bulk/'+(a==='setup-save'?'save':'preview'),{method:'POST',body});
+        if(a==='setup-preview'){working=false;setupPreview=result;draw();return;}
+        setupDays={};setupPreview=null;recent.clear();
+        if(global.Solar91PortalData?.invalidate)global.Solar91PortalData.invalidate(true);
+        else document.dispatchEvent(new CustomEvent('portal:data-invalidated'));
+        const done=`${result.plants.length} plant${result.plants.length===1?'':'s'} now have a PM schedule`+
+          (result.skipped.length?`; ${result.skipped.length} skipped`:'')+'.';
+        if(active===s&&routeMatches(s)){s.notice=done;load(s);}
+        if(result.skipped.length){
+          // Part of the batch did not happen. Closing here would read as "all done" to anyone
+          // skimming, so the dialog stays open on the refreshed list with the reasons showing.
+          await read();setupPreview=result;draw(done);
+        }else{working=false;d.close();}
+      }catch(err){working=false;setupPreview=null;draw(err.message||'The batch could not be completed.');}
+    });
     d.addEventListener('click',async ev=>{const a=ev.target.closest('[data-ed]')?.dataset.ed;if(a==='close'){close();return;}if(!['preview','save'].includes(a)||working||!model)return;working=true;draw(a==='save'?'Saving atomically…':'Validating schedule…');try{const body=payload();if(a==='save')body.token=preview.token;const result=await api().request(base+'/'+encodeURIComponent(code)+'/'+a,{method:'POST',body});if(a==='preview'){working=false;preview=result;draw();return;}
         draft={};preview=null;recent.clear();
         if(global.Solar91PortalData?.invalidate)global.Solar91PortalData.invalidate(true);else document.dispatchEvent(new CustomEvent('portal:data-invalidated'));

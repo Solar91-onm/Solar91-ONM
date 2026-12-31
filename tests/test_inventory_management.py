@@ -601,10 +601,7 @@ def test_a_supervisor_can_read_inventory_but_cannot_submit_or_approve(client, db
 # the two halves of that: the list a location offers, and what posting a sub part records.
 def _seeded_catalogue(db):
     from tests.requirement_catalogue_seed import seed_requirement_catalogue
-    from app.requirements import quantities
-    quantities.clear_cache()
-    items = seed_requirement_catalogue(db)
-    return items
+    return seed_requirement_catalogue(db)
 
 
 def test_the_pick_list_is_the_equipment_catalogue_with_this_locations_figures(client, db):

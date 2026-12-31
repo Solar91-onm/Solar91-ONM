@@ -34,11 +34,11 @@ STUB = """([manage, submit, plants]) => {
      makes: ['Polycab'], unit: 'Mtr', wholeOnly: false},
   ];
   const items = {
-    p1: {i1: {quantity: 1200, make: 'Renew', source: 'bom', version: 0},
+    p1: {i1: {quantity: 1200, make: 'Renew', source: 'manual', version: 2},
          i3: {quantity: 8, make: 'Sungrow', source: 'pm', version: 0},
-         i5: {quantity: 140, make: null, source: 'bom', version: 0},
+         i5: {quantity: 140, make: null, source: 'manual', version: 1},
          i6: {quantity: 2, make: null, source: 'manual', version: 1}},
-    p2: {i4: {quantity: 7180.5, make: 'Polycab', source: 'bom', version: 0}},
+    p2: {i4: {quantity: 7180.5, make: 'Polycab', source: 'manual', version: 1}},
     p3: {},
   };
   const requests = {p1: {i1: {pending: 1}}, p2: {}, p3: {}};
@@ -47,7 +47,7 @@ STUB = """([manage, submit, plants]) => {
     {id: 'p2', siteCode: 'CRI01', name: 'Chhapri Plant', recorded: 1, pending: 0, statusItems: null},
     {id: 'p3', siteCode: 'BHT01', name: 'Bhatinda Plant', recorded: 0, pending: 0, statusItems: null},
   ];
-  const detail = id => ({items: items[id], requests: requests[id], unusedBomLines: id === 'p2' ? 3 : 0,
+  const detail = id => ({items: items[id], requests: requests[id],
                           changes: (window.pendingChanges || {})[id] || {}});
   window.calls = [];
   window.posts = [];
@@ -207,8 +207,9 @@ def test_manager_matrix_shows_each_plants_own_numbers_by_equipment(chromium):
         # Raising a requirement belongs to the Requirements page; nothing here raises one.
         assert page.locator('[data-rq-act="raise"]').count() == 0
         assert page.locator(".ep-rq-mx").get_by_text("Raise").count() == 0
-        # Nor does anything here link out to a plant's BOM page.
+        # Nor does anything here read from, mention or link out to a plant's BOM page.
         assert page.locator(".ep-rq-bomlink").count() == 0
+        assert "BOM" not in page.locator("#host").inner_text()
         assert no_sideways_scroll(page)
     finally:
         page.close()
@@ -311,7 +312,7 @@ def test_a_cell_opens_every_sub_part_with_its_make_and_number_and_no_raise_butto
         rows = drawer.locator(".ep-rq-spec:not(.ep-rq-spec--head)")
         assert rows.count() == 2
         first = rows.nth(0).inner_text()
-        assert "545 Wp" in first and "Renew" in first and "1,200" in first and "From BOM" in first and "1 open" in first
+        assert "545 Wp" in first and "Renew" in first and "1,200" in first and "Entered" in first and "1 open" in first
         assert "Not recorded" in rows.nth(1).inner_text()
         assert drawer.get_by_text("Raise").count() == 0
         # The numbers came with the matrix: opening a cell reads nothing more.
@@ -589,8 +590,8 @@ PENDING = """window.pendingChanges = {p1: {i1: {id: 'c1', quantity: 1196, make: 
   note: '4 broken', requestedBy: 'Site Engineer A', isMine: false}}};
 window.changeRows = [{id: 'c1', status: 'Pending', plantId: 'p1', siteCode: 'LKT01', plantName: 'Lakhoti Plant',
   itemId: 'i1', category: 'PV & Monitoring', equipment: 'Solar PV Module', specification: '545 Wp', unit: 'Nos',
-  quantity: 1196, make: 'Renew', note: '4 broken', previous: {quantity: 1200, make: 'Renew', source: 'bom'},
-  current: {quantity: 1200, make: 'Renew', source: 'bom'}, requestedBy: 'Site Engineer A',
+  quantity: 1196, make: 'Renew', note: '4 broken', previous: {quantity: 1200, make: 'Renew', source: 'manual'},
+  current: {quantity: 1200, make: 'Renew', source: 'manual'}, requestedBy: 'Site Engineer A',
   createdAt: '2026-12-28T10:00:00Z', reviewedBy: null, isMine: false}];"""
 
 
@@ -773,15 +774,16 @@ def test_a_manager_edits_the_make_from_the_make_column(chromium):
         row = drawer.locator(".ep-rq-spec", has_text="545 Wp")
         row.locator('.ep-rq-spec__make [data-rq-act="edit-qty"]').click()
         form = drawer.locator('[data-rq-form="qty"]')
-        # The make field is focused, and the BOM number is already filled in so the make alone can change.
+        # The make field is focused, and the number already entered is filled in so the make
+        # alone can change. Nothing reads a figure out of the plant's BOM, so there is no note.
         assert form.locator('input[name="make"]').evaluate("el => el === document.activeElement")
         assert form.locator('input[name="quantity"]').input_value() == "1200"
-        assert "BOM" in form.locator(".ep-rq-note").inner_text()
+        assert form.locator(".ep-rq-note").count() == 0
         form.locator('input[name="make"]').fill("Waaree")
         form.get_by_role("button", name="Save").click()
         page.locator(".ep-rq-notice", has_text="Saved").wait_for()
         assert page.evaluate("window.puts") == [{"plant": "p1", "item": "i1",
-                                                 "body": {"version": 0, "quantity": "1200", "make": "Waaree"}}]
+                                                 "body": {"version": 2, "quantity": "1200", "make": "Waaree"}}]
         assert "Waaree" in drawer.locator(".ep-rq-spec", has_text="545 Wp").locator(".ep-rq-spec__make").inner_text()
     finally:
         page.close()
@@ -806,46 +808,46 @@ def test_a_site_engineer_proposes_a_different_make(chromium):
         page.close()
 
 
-def test_a_first_entry_over_a_bom_figure_is_saved_without_approval(chromium):
-    """A number read from the BOM is not an entry: nobody typed it, so there is nothing to protect.
+def test_a_first_entry_over_a_pm_unit_count_is_saved_without_approval(chromium):
+    """A number read from PM units is not an entry: nobody typed it, so there is nothing to protect.
 
-    The pencil says Save rather than Send for approval, and the BOM wording a manager sees -- about
-    "Use BOM figure" -- is not shown to someone who has no such button.
+    The pencil says Save rather than Send for approval, and the clearing button a manager sees is
+    not shown to someone who has no such button.
     """
     page = open_catalogue(chromium, 390, False, MANAGER_PLANTS[:1])
     try:
         page.get_by_role("heading", name="Lakhoti Plant").wait_for()
         page.locator(".ep-rq-cat__head", has_text="PV & Monitoring").click()
-        page.locator(".ep-rq-eq__toggle", has_text="Solar PV Module").click()
-        pencil = page.locator('[data-rq-act="propose-qty"][data-rq-focus="quantity"][data-rq-item="i1"]')
+        page.locator(".ep-rq-eq__toggle", has_text="String Inverter").click()
+        pencil = page.locator('[data-rq-act="propose-qty"][data-rq-focus="quantity"][data-rq-item="i3"]')
         assert pencil.get_attribute("title") == "Edit number and make"
         pencil.click()
         form = page.locator('[data-rq-form="qty"]')
-        assert form.locator('input[name="quantity"]').input_value() == "1200"
+        assert form.locator('input[name="quantity"]').input_value() == "8"
         assert "saved as it is" in form.inner_text()
-        assert "Use BOM figure" not in form.inner_text()
-        assert form.get_by_role("button", name="Use BOM figure").count() == 0
-        form.locator('input[name="quantity"]').fill("1196")
+        assert form.get_by_role("button", name="Clear the number").count() == 0
+        form.locator('input[name="quantity"]').fill("7")
         form.get_by_role("button", name="Save").click()
         page.locator(".ep-rq-notice", has_text="Saved the number of items").wait_for()
-        assert page.evaluate("window.changePosts")[0]["body"]["quantity"] == "1196"
+        assert page.evaluate("window.changePosts")[0]["body"]["quantity"] == "7"
         assert page.evaluate("window.puts") == []
     finally:
         page.close()
 
 
-def test_a_cell_no_longer_links_out_to_that_plants_bom(chromium):
-    """The BOM link is gone from All Plants; a plant's BOM is reached from Plants in the sidebar."""
+def test_nothing_on_all_plants_mentions_or_links_to_that_plants_bom(chromium):
+    """A plant's BOM has no part in these numbers, and no way out to that page from here."""
     setup = """window.Solar91PortalNav = {opened: [], openPlantDetail(code, section) {
       this.opened.push([code, section]); return true; }};"""
     page = open_catalogue(chromium, 1440, True, MANAGER_PLANTS, setup=setup)
     try:
         ready(page)
+        assert "BOM" not in page.locator("#host").inner_text()
         cell(page, "p1", "Solar PV Module").click()
         drawer = page.get_by_role("dialog", name="Solar PV Module")
         drawer.wait_for()
-        # The source of a number still reads "From BOM"; what is gone is the way out to that page.
-        assert "From BOM" in drawer.inner_text()
+        assert "BOM" not in drawer.inner_text()
+        assert "Entered" in drawer.inner_text()
         assert drawer.get_by_role("button", name="Open this plant's BOM").count() == 0
         assert page.locator(".ep-rq-bomlink").count() == 0
         assert page.evaluate("window.Solar91PortalNav.opened") == []

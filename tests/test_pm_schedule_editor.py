@@ -542,3 +542,134 @@ def test_rule_changes_are_built_only_for_the_recurring_scope():
     assert after, "_prepare must gate rule_changes on the recurring scope"
     assert "rule_changes.append" not in before, \
         "a rule change is built outside the recurring scope; this month only would move next month too"
+
+
+# ── Plants that have no PM schedule at all ──────────────────────────────────────────────────
+#
+# A plant added to the portfolio has no recurring rules and, usually, no saved inverter count
+# either. Both used to shut the editor: the count check refused to open it, and creation
+# demanded a day for every inverter. These tests hold open the path that gives such a plant,
+# or every such plant at once, its ten single-visit days.
+
+
+def test_a_plant_with_no_inverter_count_reads_as_zero_inverters(db):
+    """No Inverter pm_unit_config is a new plant, not a misconfiguration."""
+    plant = Plant(site_code="NEW01", plant_name="Brand New")
+    db.add(plant)
+    db.commit()
+
+    assert ed._unit_count(db, plant.id) == 0
+
+
+def test_two_inverter_configs_are_still_refused(db):
+    plant = Plant(site_code="NEW02", plant_name="Two Rows")
+    db.add(plant)
+    db.flush()
+    db.add_all([
+        PMUnitConfig(plant_id=plant.id, equipment_type="Inverter", total_units=4, units_per_day=1),
+        PMUnitConfig(plant_id=plant.id, equipment_type="inverter ", total_units=9, units_per_day=1),
+    ])
+    db.commit()
+
+    with pytest.raises(HTTPException, match="Expected exactly one"):
+        ed._unit_count(db, plant.id)
+
+
+def test_editing_allows_a_plant_whose_inverters_are_not_scheduled_yet():
+    """Created before its count was saved, or the count was raised: both are fillable gaps."""
+    ed._validate_existing_inverters({("ACCB", None): {}}, 9)
+    ed._validate_existing_inverters({("Inverter", 1): {}, ("Inverter", 2): {}}, 9)
+
+
+def test_editing_still_refuses_a_rule_for_an_inverter_the_plant_does_not_have():
+    with pytest.raises(HTTPException, match="beyond the 2 configured"):
+        ed._validate_existing_inverters({("Inverter", 1): {}, ("Inverter", 5): {}}, 2)
+
+
+def test_a_batch_needs_every_single_visit_type_and_never_an_inverter():
+    def request(changes):
+        return ed.BulkRequest(month="2026-12", changes=changes)
+
+    every = [{"equipment": name, "inverter_no": None, "day": 5} for name in ed.SINGLE]
+    assert ed._bulk_changes(request(every)) == {name: 5 for name in ed.SINGLE}
+
+    with pytest.raises(HTTPException, match="set per plant"):
+        ed._bulk_changes(request([{"equipment": "Inverter", "inverter_no": 1, "day": 2}]))
+
+    with pytest.raises(HTTPException, match="still unset"):
+        ed._bulk_changes(request(every[:-1]))
+
+    with pytest.raises(HTTPException, match="choose a day"):
+        ed._bulk_changes(request([{"equipment": ed.SINGLE[0], "inverter_no": None, "day": None}]))
+
+    with pytest.raises(HTTPException, match="Duplicate"):
+        ed._bulk_changes(request([every[0], {**every[0], "day": 9}]))
+
+
+@pytest.mark.parametrize("role,expected", [
+    ("O&M Head", 503), ("Assignee", 503), ("Site Engineer", 403), ("Supervisor", 403),
+])
+def test_the_batch_routes_need_the_same_role_and_fail_closed(client, db, role, expected):
+    """Same two guards as every other route here: who may, and is the SQL installed."""
+    login_user(client, db, role=role, email="ed-bulk-guard@example.com")
+    base = "/api/pm-plan/schedules"
+    payload = {"month": "2026-12",
+               "changes": [{"equipment": name, "inverter_no": None, "day": 4} for name in ed.SINGLE]}
+
+    for response in (client.get(base + "/bulk/unplanned"),
+                     client.post(base + "/bulk/preview", json=payload),
+                     client.post(base + "/bulk/save", json=payload)):
+        assert response.status_code == expected, response.text
+
+    assert db.query(PMTrackingActivity).count() == 0
+
+
+def test_the_batch_routes_are_not_read_as_a_site_code():
+    """"/bulk/preview" must reach the batch, never the single-plant route with site_code "bulk"."""
+    from app.main import app
+    paths = [r.path for r in app.routes if "/schedules/" in getattr(r, "path", "")]
+    assert paths.index("/api/pm-plan/schedules/bulk/preview") < \
+        paths.index("/api/pm-plan/schedules/{site_code}/preview")
+    assert "/api/pm-plan/schedules/bulk/unplanned" in paths
+    assert "/api/pm-plan/schedules/bulk/save" in paths
+
+
+def _single_days(day=6):
+    return {(name, None): day for name in ed.SINGLE}
+
+
+def test_a_new_plant_is_created_from_its_ten_single_visit_types_alone():
+    """No inverter count saved: the ten types are the whole schedule, and that is enough."""
+    ed._check_create_shape(_single_days(), 0)
+
+
+def test_a_plant_with_inverters_must_still_schedule_every_one_of_them():
+    with pytest.raises(HTTPException, match="every inverter and all ten"):
+        ed._check_create_shape(_single_days(), 3)
+
+    ed._check_create_shape({**_single_days(), **{("Inverter", n): n for n in (1, 2, 3)}}, 3)
+
+    with pytest.raises(HTTPException, match="contiguous"):
+        ed._check_create_shape({**_single_days(), ("Inverter", 1): 1, ("Inverter", 3): 3}, 3)
+
+
+def test_the_batch_leaves_the_inverters_of_a_counted_plant_for_its_own_editor():
+    """require_inverters False: the ten types are accepted even where inverters exist."""
+    ed._check_create_shape(_single_days(), 12, require_inverters=False)
+
+    # A batch that smuggles in an inverter day is refused: the batch's shape is the ten types
+    # and nothing else, so one inverter without the other eleven is not a schedule it may write.
+    with pytest.raises(HTTPException, match="all ten single-visit"):
+        ed._check_create_shape({**_single_days(), ("Inverter", 1): 2}, 12, require_inverters=False)
+
+
+def test_creation_always_needs_a_day_for_every_single_visit_type():
+    short = _single_days()
+    short.pop((ed.SINGLE[0], None))
+    with pytest.raises(HTTPException, match="all ten single-visit"):
+        ed._check_create_shape(short, 0)
+
+    blank = _single_days()
+    blank[(ed.SINGLE[0], None)] = None
+    with pytest.raises(HTTPException, match="all ten single-visit"):
+        ed._check_create_shape(blank, 0)

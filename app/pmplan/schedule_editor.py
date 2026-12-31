@@ -134,9 +134,22 @@ def _rule_map(rows):
 
 
 def _unit_count(db, pid, lock=False):
+    """How many inverters this plant has, or 0 when none is configured yet.
+
+    A plant that has just been added has no Inverter ``pm_unit_config`` at all. That is not a
+    misconfiguration, it is a plant whose inverter count nobody has entered yet, and refusing to
+    open the editor for it left a new plant with no way to be given a PM schedule at all. Zero
+    means "no inverter rounds": the ten single-visit equipment types can still be scheduled, and
+    the inverters are added later, by Edit, once the count is saved.
+
+    A plant with more than one Inverter row, or a count outside 1..1000, is still refused: that
+    is a real collision, and guessing which row is meant would schedule the wrong rounds.
+    """
     stmt = select(PMUnitConfig).where(PMUnitConfig.plant_id == pid,
         func.lower(func.trim(PMUnitConfig.equipment_type)) == "inverter")
     configs = list(db.scalars(stmt.with_for_update() if lock else stmt))
+    if not configs:
+        return 0
     if len(configs) != 1 or not 1 <= configs[0].total_units <= 1000:
         _fail("Expected exactly one valid Inverter pm_unit_config (1–1000 units)")
     return configs[0].total_units
@@ -214,9 +227,50 @@ def _changes(payload, count):
 
 
 def _validate_inverters(rules, count):
+    """Creation: a day for every inverter, 1..count, and nothing else."""
     nums = {k[1] for k in rules if k[0] == "Inverter"}
     if nums != set(range(1, count + 1)):
         _fail(f"Inverter numbers must be contiguous 1..{count}; found {sorted(nums)} (pm_unit_config)", 422)
+
+
+def _check_create_shape(changes, count, require_inverters=True):
+    """What a plant's first schedule must contain.
+
+    Always the ten single-visit equipment types, each with a day. Inverters as well, when the
+    plant has a saved inverter count AND the caller wants them:
+
+    * a plant with no count saved has no inverter rounds to schedule yet -- that is a new plant,
+      and demanding days for inverters nobody has counted left it with no schedule at all;
+    * the all-plants batch sets the ten types for every plant and leaves the inverters out on
+      purpose, because each plant's count differs and the rounds belong in its own editor.
+
+    Either way the inverters are added later, by Edit, which ``_validate_existing_inverters``
+    now allows. Any inverter day that IS sent must still name a real inverter.
+    """
+    wants_inverters = bool(count) and require_inverters
+    required = set(SINGLE) | ({"Inverter"} if wants_inverters else set())
+    if any(day is None for day in changes.values()) or {k[0] for k in changes} != required:
+        _fail("Creation requires " + ("every inverter and " if wants_inverters else "")
+              + "all ten single-visit equipment types", 422)
+    if wants_inverters or any(k[0] == "Inverter" for k in changes):
+        _validate_inverters(changes, count)
+
+
+def _validate_existing_inverters(rules, count):
+    """Editing: no rule may name an inverter the plant does not have.
+
+    Equality is the wrong test here. A plant created before its inverter count was saved has no
+    inverter rules at all, and a plant whose count has just been raised has rules for the old
+    inverters only; both are ordinary states that the editor exists to resolve, and refusing to
+    open it leaves the gap it is meant to fill unreachable. A rule ABOVE the count is the
+    dangerous direction -- the count was lowered and rounds were left behind for inverters that
+    are gone -- and that is still refused.
+    """
+    nums = {k[1] for k in rules if k[0] == "Inverter"}
+    extra = sorted(n for n in nums if not 1 <= n <= count)
+    if extra:
+        _fail(f"Inverter rules exist for {extra}, beyond the {count} configured inverters "
+              f"(pm_unit_config); reconcile before editing", 422)
 
 
 def _target_months(payload, selected, generated, today):
@@ -304,7 +358,7 @@ def _plan_operations(months, changes, rules, activities, photos, tasks):
     return operations, refused
 
 
-def _prepare(db, plant, payload, lock=False):
+def _prepare(db, plant, payload, lock=False, require_inverters=True):
     selected, _ = _bounds(payload.month)
     count = _unit_count(db, plant.id, lock)
     rules = _rule_map(_rule_rows(db, plant.id))
@@ -318,13 +372,11 @@ def _prepare(db, plant, payload, lock=False):
             _fail("Plant already has PM activity history; creation refused")
         if db.scalar(select(OMTask.id).where(OMTask.plant_id == plant.id).limit(1)):
             _fail("Plant already has legacy PM work orders; reconcile history before creation")
-        if any(day is None for day in changes.values()) or set(k[0] for k in changes) != set(CHECKLISTS):
-            _fail("Creation requires every inverter and all ten single-visit equipment types", 422)
-        _validate_inverters(changes, count)
+        _check_create_shape(changes, count, require_inverters)
     else:
         if not rules:
             _fail("No recurring PM rules exist; use Create")
-        _validate_inverters(rules, count)
+        _validate_existing_inverters(rules, count)
     activities, photos = _read_activities(db, plant.id, months, rules, lock)
     tasks = list(db.scalars(select(OMTask).options(load_only(OMTask.task_type, OMTask.due_on, OMTask.planned_due_on, OMTask.start_on)).where(OMTask.plant_id == plant.id))) if months else []
     ops, refused = _plan_operations(months, changes, rules, activities, photos, tasks)
@@ -351,6 +403,164 @@ def plants(db: DB, user: Actor):
     _schedule_manager(user); _ready(db)
     return [{"site_code": code, "name": name} for code, name in db.execute(select(Plant.site_code, Plant.plant_name)
         .where(or_(Plant.status.is_(None), func.lower(Plant.status) != "inactive")).order_by(Plant.plant_name))]
+
+
+# ── Setting up the plants that have no PM schedule at all ───────────────────────────────────
+#
+# A plant added to the portfolio starts with no recurring rules, so its whole row on the PM
+# matrix reads "Not planned" and every cell "Not scheduled". Until now the only way to give it a
+# schedule was one plant at a time, and only if somebody had already saved its inverter count --
+# which is why new plants stayed unplanned. These three routes are the other half of the
+# editor: list the plants that have none, and give them all the same ten single-visit days in
+# one batch.
+#
+# Inverters are deliberately NOT part of a batch. Every plant has its own number of them, and
+# the rounds have to fall on days that suit that plant; a count invented for a site that does
+# not have it would schedule visits to inverters that do not exist. So the batch sets the ten
+# single-visit equipment types, and each plant's inverter rounds are added afterwards in the
+# per-plant editor, where its own count is known.
+#
+# Nothing that already has a schedule is touched: the batch only ever reaches plants with no
+# recurring rules at all, and a plant that cannot be created cleanly (history of its own, a
+# legacy work order) is reported as skipped rather than forced.
+
+BULK_MAX_PLANTS = 25
+
+
+class BulkRequest(BaseModel):
+    month: str
+    changes: list[Change] = Field(min_length=1, max_length=10)
+    site_codes: list[str] | None = Field(default=None, max_length=BULK_MAX_PLANTS)
+    token: str | None = Field(None, max_length=64)
+
+
+def _bulk_targets(db):
+    """Active plants with no recurring PM rule of any kind, in site-code order."""
+    return [dict(r) for r in db.execute(text("""
+        SELECT p.id, p.site_code, p.plant_name,
+               (SELECT c.total_units FROM pm_unit_config c
+                 WHERE c.plant_id = p.id AND lower(btrim(c.equipment_type)) = 'inverter'
+                 LIMIT 1) AS inverter_count
+        FROM plants p
+        WHERE (p.status IS NULL OR lower(p.status) <> 'inactive')
+          AND NOT EXISTS (SELECT 1 FROM solar91_pm.monthly_rules r WHERE r.plant_id = p.id)
+        ORDER BY p.site_code
+    """)).mappings()]
+
+
+def _bulk_changes(payload):
+    """The batch's day per equipment: all ten single-visit types, no inverters."""
+    seen = {}
+    for c in payload.changes:
+        if c.equipment == "Inverter" or c.inverter_no is not None:
+            _fail("Inverters are set per plant, in that plant's own editor, not in a batch", 422)
+        if c.equipment not in SINGLE:
+            _fail(f"Invalid equipment: {c.equipment}", 422)
+        if c.day is None:
+            _fail(f"{c.equipment}: choose a day", 422)
+        if c.equipment in seen:
+            _fail(f"Duplicate equipment assignment: {c.equipment}", 422)
+        seen[c.equipment] = c.day
+    missing = sorted(set(SINGLE) - set(seen))
+    if missing:
+        _fail("Choose a day for every equipment type; still unset: " + ", ".join(missing), 422)
+    return seen
+
+
+def _bulk_plan(db, payload, user, lock=False, write=False):
+    """Plan (and with ``write``, apply) the batch. The caller holds the lock and commits."""
+    equipment = _bulk_changes(payload)
+    targets = _bulk_targets(db)
+    if payload.site_codes is not None:
+        wanted = {code.strip() for code in payload.site_codes if code and code.strip()}
+        if not wanted:
+            _fail("Select at least one plant", 422)
+        found = {t["site_code"] for t in targets}
+        unknown = sorted(wanted - found)
+        if unknown:
+            _fail("Already scheduled, inactive or unknown: " + ", ".join(unknown[:5]), 422)
+        targets = [t for t in targets if t["site_code"] in wanted]
+    if not targets:
+        _fail("Every active plant already has a PM schedule; there is nothing to set up", 422)
+    if len(targets) > BULK_MAX_PLANTS:
+        _fail(f"{len(targets)} plants have no schedule, more than the {BULK_MAX_PLANTS} one batch "
+              f"may set up at once. Select up to {BULK_MAX_PLANTS} and run the batch again for the rest.", 422)
+    one = ScheduleRequest(month=payload.month, scope="future", mode="create",
+                          changes=payload.changes, token=None)
+    planned, skipped = [], []
+    for target in targets:
+        mark = db.begin_nested()
+        try:
+            # Inside the savepoint: a plant deactivated or removed between the listing and here
+            # is one more plant to report as skipped, not a reason to lose the whole batch.
+            plant = _plant(db, target["site_code"], lock)
+            if write:
+                result = _apply(db, plant, one, user, check_token=False, require_inverters=False)
+            else:
+                result = _prepare(db, plant, one, lock, require_inverters=False)[0]
+        except HTTPException as refusal:
+            # One plant that cannot be set up cleanly must not cost the others their batch.
+            mark.rollback()
+            skipped.append({"site_code": target["site_code"], "name": target["plant_name"],
+                            "reason": refusal.detail})
+            continue
+        mark.commit()
+        planned.append({"site_code": target["site_code"], "name": target["plant_name"],
+                        "inverter_count": target["inverter_count"] or 0,
+                        "activities": len(result["changes"]), "months": result["months"]})
+    public = {"equipment": equipment, "plants": planned, "skipped": skipped,
+              "months": planned[0]["months"] if planned else []}
+    public["token"] = sha256(json.dumps(
+        {**public, "month": payload.month, "by": str(user.id)}, sort_keys=True).encode()).hexdigest()
+    return public
+
+
+@router.get("/bulk/unplanned")
+def bulk_unplanned(db: DB, user: Actor):
+    """The plants with no PM schedule at all -- the ones a batch can set up."""
+    _schedule_manager(user); _ready(db)
+    targets = _bulk_targets(db)
+    return {"max": BULK_MAX_PLANTS, "equipment": list(SINGLE),
+            "labels": {k: LABELS[k] for k in SINGLE},
+            "plants": [{"site_code": t["site_code"], "name": t["plant_name"],
+                        "inverter_count": t["inverter_count"] or 0} for t in targets]}
+
+
+@router.post("/bulk/preview", dependencies=[Depends(require_csrf)])
+def bulk_preview(payload: BulkRequest, db: DB, user: Actor):
+    _schedule_manager(user); _ready(db)
+    db.execute(text("SET LOCAL statement_timeout = '20s'"))
+    try:
+        return _bulk_plan(db, payload, user)
+    finally:
+        db.rollback()
+
+
+@router.post("/bulk/save", dependencies=[Depends(require_csrf)])
+def bulk_save(payload: BulkRequest, db: DB, user: Actor):
+    """Give every selected unplanned plant the same ten single-visit days, in one transaction."""
+    _schedule_manager(user); _ready(db)
+    try:
+        _lock(db)
+        result = _bulk_plan(db, payload, user, lock=True, write=True)
+        if not payload.token or payload.token != result["token"]:
+            _fail("The plants or their history changed after preview. Preview again before saving.")
+        if not result["plants"]:
+            _fail("No plant could be set up; nothing was saved.")
+        db.add(AuditLog(user_id=user.id, actor_name=user.display_name,
+            action="PM schedule: create for plants with none", module="Preventive Maintenance",
+            entity_type="pm_schedule_batch", entity_id=str(user.id),
+            before_state=None, after_state={"plants": result["plants"], "skipped": result["skipped"]},
+            metadata_json={"month": payload.month, "equipment": result["equipment"]}))
+        db.commit()
+    except IntegrityError:
+        db.rollback(); _fail("Schedule collision detected; no plant was set up. Preview again.")
+    except DBAPIError:
+        db.rollback(); _fail("Database rejected the batch or is busy; no plant was set up. Retry.", 503)
+    except HTTPException:
+        db.rollback(); raise
+    _invalidate_caches()
+    return result
 
 
 @router.get("/{site_code}")
@@ -428,60 +638,59 @@ def _sync_legacy_marker(db, plant, rules, user):
     plan.phases = sorted(phases, key=lambda p: p["start_day"])
 
 
-@router.post("/{site_code}/save", dependencies=[Depends(require_csrf)])
-def save(site_code: str, payload: ScheduleRequest, db: DB, user: Actor):
-    _schedule_manager(user); _ready(db)
-    try:
-        _lock(db)
-        plant = _plant(db, site_code, True)
-        result, ops, rules, changes, months = _prepare(db, plant, payload, True)
-        if not payload.token or payload.token != result["token"]:
-            _fail("Schedule or activity history changed after preview. Preview again before saving.")
-        pid = str(plant.id)
-        if payload.scope == "future":
-            for k, day in changes.items():
-                old = rules.get(k)
-                if old and day is None:
-                    db.execute(text("DELETE FROM solar91_pm.monthly_rules WHERE plant_id=CAST(:pid AS uuid) AND equipment=:equipment AND equipment_id=:equipment_id"), {"pid": pid, **{f: old[f] for f in ("equipment", "equipment_id")}})
-                    del rules[k]
-                elif day is not None and (not old or old["day_no"] != day):
-                    r = {"equipment": k[0], "equipment_id": old["equipment_id"] if old else _new_id(k), "day_no": day, "inverter_no": k[1]}
-                    db.execute(text("""INSERT INTO solar91_pm.monthly_rules(plant_id,equipment,equipment_id,day_no,inverter_no)
-                        VALUES(CAST(:pid AS uuid),:equipment,:equipment_id,:day_no,:inverter_no)
-                        ON CONFLICT(plant_id,equipment,equipment_id) DO UPDATE SET day_no=EXCLUDED.day_no"""), {"pid": pid, **r})
-                    rules[k] = r
-        inserted = {}
-        for k, row, target, equipment_id, detail in ops:
-            if row is None:
-                db.add(PMTrackingActivity(plant_id=plant.id, equipment=k[0], equipment_id=equipment_id, scheduled_on=target))
-                inserted[detail["month"]] = inserted.get(detail["month"], 0) + 1
-            elif target is None:
-                db.delete(row)
-            else:
-                row.scheduled_on = target
-                row.updated_at = datetime.now(timezone.utc)
-        db.flush()
-        if result["rule_changes"]:
-            _sync_legacy_marker(db, plant, rules, user)
-        # Actual ledger count, not a hardcoded 33-plant or 556-activity target.
-        if ops:
-            touched = sorted({detail["month"] for *_, detail in ops})
-            db.execute(text("""UPDATE solar91_pm.generated_months g SET activity_count=(
-                SELECT count(*) FROM public.pm_tracking_activities a WHERE a.scheduled_on>=g.month_start
-                AND a.scheduled_on<(g.month_start+interval '1 month')::date), inserted_count=g.inserted_count+:added
-                WHERE g.month_start=CAST(:month AS date)"""), [{"month": m+"-01", "added": inserted.get(m, 0)} for m in touched])
-        db.add(AuditLog(user_id=user.id, actor_name=user.display_name, action="PM schedule: "+payload.mode,
-            module="Preventive Maintenance", entity_type="pm_schedule", entity_id=pid,
-            before_state={"scope": payload.scope}, after_state={"changes": result["changes"], "rule_changes": result["rule_changes"], "refused": result["refused"]},
-            metadata_json={"month": payload.month, "months": result["months"]}))
-        db.commit()
-    except IntegrityError:
-        db.rollback(); _fail("Schedule collision detected; no changes saved. Preview again.")
-    except DBAPIError:
-        db.rollback(); _fail("Database rejected the schedule or is busy; no changes saved. Verify recurring schema and retry.", 503)
-    except HTTPException:
-        db.rollback(); raise
-    # Cache failure must not report a committed transaction as a failed save.
+def _apply(db, plant, payload, user, check_token=True, require_inverters=True):
+    """Write one plant's schedule. The caller holds the advisory lock and commits.
+
+    Split out of ``save`` so the all-plants batch writes each plant exactly the way a single
+    plant is written -- same planner, same rule rows, same activities, same ledger update and
+    the same audit entry -- rather than through a second, parallel implementation that could
+    drift from it.
+    """
+    result, ops, rules, changes, months = _prepare(db, plant, payload, True, require_inverters)
+    if check_token and (not payload.token or payload.token != result["token"]):
+        _fail("Schedule or activity history changed after preview. Preview again before saving.")
+    pid = str(plant.id)
+    if payload.scope == "future":
+        for k, day in changes.items():
+            old = rules.get(k)
+            if old and day is None:
+                db.execute(text("DELETE FROM solar91_pm.monthly_rules WHERE plant_id=CAST(:pid AS uuid) AND equipment=:equipment AND equipment_id=:equipment_id"), {"pid": pid, **{f: old[f] for f in ("equipment", "equipment_id")}})
+                del rules[k]
+            elif day is not None and (not old or old["day_no"] != day):
+                r = {"equipment": k[0], "equipment_id": old["equipment_id"] if old else _new_id(k), "day_no": day, "inverter_no": k[1]}
+                db.execute(text("""INSERT INTO solar91_pm.monthly_rules(plant_id,equipment,equipment_id,day_no,inverter_no)
+                    VALUES(CAST(:pid AS uuid),:equipment,:equipment_id,:day_no,:inverter_no)
+                    ON CONFLICT(plant_id,equipment,equipment_id) DO UPDATE SET day_no=EXCLUDED.day_no"""), {"pid": pid, **r})
+                rules[k] = r
+    inserted = {}
+    for k, row, target, equipment_id, detail in ops:
+        if row is None:
+            db.add(PMTrackingActivity(plant_id=plant.id, equipment=k[0], equipment_id=equipment_id, scheduled_on=target))
+            inserted[detail["month"]] = inserted.get(detail["month"], 0) + 1
+        elif target is None:
+            db.delete(row)
+        else:
+            row.scheduled_on = target
+            row.updated_at = datetime.now(timezone.utc)
+    db.flush()
+    if result["rule_changes"]:
+        _sync_legacy_marker(db, plant, rules, user)
+    # Actual ledger count, not a hardcoded 33-plant or 556-activity target.
+    if ops:
+        touched = sorted({detail["month"] for *_, detail in ops})
+        db.execute(text("""UPDATE solar91_pm.generated_months g SET activity_count=(
+            SELECT count(*) FROM public.pm_tracking_activities a WHERE a.scheduled_on>=g.month_start
+            AND a.scheduled_on<(g.month_start+interval '1 month')::date), inserted_count=g.inserted_count+:added
+            WHERE g.month_start=CAST(:month AS date)"""), [{"month": m+"-01", "added": inserted.get(m, 0)} for m in touched])
+    db.add(AuditLog(user_id=user.id, actor_name=user.display_name, action="PM schedule: "+payload.mode,
+        module="Preventive Maintenance", entity_type="pm_schedule", entity_id=pid,
+        before_state={"scope": payload.scope}, after_state={"changes": result["changes"], "rule_changes": result["rule_changes"], "refused": result["refused"]},
+        metadata_json={"month": payload.month, "months": result["months"]}))
+    return result
+
+
+def _invalidate_caches():
+    """Cache failure must not report a committed transaction as a failed save."""
     try:
         from app.scheduled.washing_cycles import invalidate_overview_cache
         from app.issues.router import invalidate_pulse_cache
@@ -489,4 +698,20 @@ def save(site_code: str, payload: ScheduleRequest, db: DB, user: Actor):
     except Exception:
         import logging
         logging.getLogger(__name__).warning("PM schedule committed; cache invalidation failed")
+
+
+@router.post("/{site_code}/save", dependencies=[Depends(require_csrf)])
+def save(site_code: str, payload: ScheduleRequest, db: DB, user: Actor):
+    _schedule_manager(user); _ready(db)
+    try:
+        _lock(db)
+        result = _apply(db, _plant(db, site_code, True), payload, user)
+        db.commit()
+    except IntegrityError:
+        db.rollback(); _fail("Schedule collision detected; no changes saved. Preview again.")
+    except DBAPIError:
+        db.rollback(); _fail("Database rejected the schedule or is busy; no changes saved. Verify recurring schema and retry.", 503)
+    except HTTPException:
+        db.rollback(); raise
+    _invalidate_caches()
     return result

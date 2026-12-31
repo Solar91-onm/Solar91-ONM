@@ -72,12 +72,12 @@ STUB = """(manage) => {
         coverage: {plantsWithQuantities: 1, plantsWithout: 0, recorded: 1, possible: 1}});
       if (url.startsWith('/api/requirements/plants?')) {
         return Promise.resolve({total: 1, plants: [{id: 'p1', siteCode: 'LKT01', name: 'Lakhoti Plant',
-          recorded: 1, pending: 0, items: {i1: {quantity: 1200, make: 'Renew', source: 'bom', version: 0}},
-          requests: {}, changes: {}, unusedBomLines: 0}]});
+          recorded: 1, pending: 0, items: {i1: {quantity: 1200, make: 'Renew', source: 'manual', version: 1}},
+          requests: {}, changes: {}}]});
       }
       if (url === '/api/requirements/plants/p1/items') {
-        return Promise.resolve({plantId: 'p1', items: {i1: {quantity: 1200, make: 'Renew', source: 'bom', version: 0}},
-          requests: {}, changes: {}, unusedBomLines: 0});
+        return Promise.resolve({plantId: 'p1', items: {i1: {quantity: 1200, make: 'Renew', source: 'manual', version: 1}},
+          requests: {}, changes: {}});
       }
       if (url.startsWith('/api/requirements/changes?')) return Promise.resolve({changes: [], total: 0});
       return Promise.reject(new Error('Unexpected request: ' + url));

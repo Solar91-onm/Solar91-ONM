@@ -985,7 +985,7 @@ button.ep-rq-badge--amber:hover { background: #fbe7c4; }
   .ep-rq-pager > div { width: 100%; justify-content: space-between; }
 }
 
-/* ── Changes waiting for approval, and the link to a plant's BOM ────────── */
+/* ── Changes waiting for approval ───────────────────────────────────────── */
 
 .ep-rq-change {
   display: grid;

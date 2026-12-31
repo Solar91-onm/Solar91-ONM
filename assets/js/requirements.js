@@ -23,9 +23,11 @@
  * A requirement raised here is an ordinary material request: it is approved, rejected or
  * cancelled through /api/inventory/requests, the same maker-checker flow as before.
  *
- * A plant's number of items comes from its BOM, its PM units, or a figure entered on the All
- * Plants view. Managers change a figure directly. A Site Engineer proposes a change instead; it
- * applies only once an O&M Head or Assignee approves it (/api/requirements/changes).
+ * A plant's number of items is the figure entered on the All Plants view, or, for the few
+ * equipment types the PM settings count, its PM unit count. A plant's BOM is not read here: the
+ * site engineer enters the number. Managers change a figure directly. A Site Engineer proposes a
+ * change instead; it applies only once an O&M Head or Assignee approves it
+ * (/api/requirements/changes).
  */
 (function (global) {
   "use strict";
@@ -49,7 +51,7 @@
     ["pending", "Pending approval"], ["approved", "Approved"], ["in_progress", "In progress"],
     ["completed", "Completed"], ["rejected", "Rejected"]
   ];
-  var SOURCE_LABEL = { bom: "From BOM", pm: "From PM units", manual: "Entered" };
+  var SOURCE_LABEL = { pm: "From PM units", manual: "Entered" };
   var ALL_SPECS = "__all";
   var PLANT_PAGE = 20;
   var REQUEST_PAGE = 20;
@@ -75,7 +77,7 @@
     overview: null, overviewError: "",
     plantsList: [],                 // every plant in scope, from the cached portal plant list
     plants: [], plantTotal: 0, plantOffset: 0, plantsLoading: false, plantsError: "", plantToken: 0,
-    detail: {},                     // plant id -> {loading, error, data: {items, requests, unusedBomLines}}
+    detail: {},                     // plant id -> {loading, error, data: {items, requests}}
     open: {},                       // "c:<plant>|<cat>", "e:<plant>|<cat>|<eq>" -> true (plant cards)
     filters: { plantQ: "", equipmentQ: "", specQ: "", makeQ: "", plantId: "",
                category: "", equipment: "", make: "", status: "", coverage: "" },
@@ -272,7 +274,7 @@
       state.plantsLoading = false;
       state.plants.forEach(function (p) {
         state.detail[p.id] = { loading: false, error: "", data: {
-          items: p.items || {}, requests: p.requests || {}, unusedBomLines: p.unusedBomLines || 0,
+          items: p.items || {}, requests: p.requests || {},
           changes: p.changes || {} } };
       });
       render();
@@ -605,8 +607,8 @@
       (first ? '<p class="ep-rq-note">Nothing has been entered for this item yet, so your entry is saved as it is. ' +
         "Changing it later needs an O&amp;M Head or Assignee to approve it.</p>" : "") +
       (!asking && known && known.source !== "manual" ? '<p class="ep-rq-note">This number is read from ' +
-        (known.source === "pm" ? "the plant's PM unit counts" : "the plant's BOM") + ". Once you save here, the number " +
-        "stays as entered and later BOM changes no longer update it, until you choose Use BOM figure.</p>" : "") +
+        "the plant's PM unit counts. Once you save here, the number stays as entered and later " +
+        "changes to the PM unit counts no longer update it, until you clear it.</p>" : "") +
       '<label><span>Number</span><input name="quantity" type="number" min="0" step="' + step + '" inputmode="decimal" value="' +
         esc(known ? known.quantity : "") + '" placeholder="' +
         esc(known ? known.quantity : "") + '" required></label>' +
@@ -618,16 +620,8 @@
         '<button type="submit" class="ep-rq-btn ep-rq-btn--primary"' + (state.edit.saving ? " disabled" : "") + ">" +
           (state.edit.saving ? (propose ? "Sending…" : "Saving…") : (propose ? "Send for approval" : "Save")) + "</button>" +
         '<button type="button" class="ep-rq-btn ep-rq-btn--ghost" data-rq-act="cancel-edit">Cancel</button>' +
-        (!asking && known && known.source === "manual" ? '<button type="button" class="ep-rq-btn ep-rq-btn--ghost" data-rq-act="clear-qty">Use BOM figure</button>' : "") +
+        (!asking && known && known.source === "manual" ? '<button type="button" class="ep-rq-btn ep-rq-btn--ghost" data-rq-act="clear-qty">Clear the number</button>' : "") +
       "</div></form>";
-  }
-
-  function unmatchedNote(data) {
-    if (!data.unusedBomLines) return "";
-    return '<p class="ep-rq-note">' + esc(data.unusedBomLines) + " BOM " + (data.unusedBomLines === 1 ? "line" : "lines") +
-      " at this plant could not be matched to one catalogue item, so " + (data.unusedBomLines === 1 ? "it gives" : "they give") +
-      " no quantity here." + (canManage() || canPropose()
-        ? " Use the pencil beside an item to enter its number." : "") + "</p>";
   }
 
   // ── Rendering: header ────────────────────────────────────────────────────────────────────
@@ -938,8 +932,9 @@
           "Number of items each plant holds. Open a cell to see every sub-part, make and number.") + "</p></div>" +
         (state.plantsLoading && state.plants.length ? '<span class="ep-rq-muted" role="status">Updating…</span>' : "") +
       "</header>" + categoryChips(true) + matrix() +
-      '<p class="ep-rq-sourcenote">Numbers are read from each plant\'s BOM and PM units, ' +
-        "unless one was entered here. A change to a BOM shows here on the next refresh.</p>" +
+      '<p class="ep-rq-sourcenote">Numbers are the ones entered here for each plant. The few ' +
+        "equipment types the PM settings count fill in from a plant's PM unit counts until a " +
+        "number is entered.</p>" +
       "</section>" + insights() + "</div>";
   }
 
@@ -960,7 +955,7 @@
     if (!eq) body = '<p class="ep-rq-empty">This equipment is no longer in the catalogue.</p>';
     else if (!detail || (detail.loading && !detail.data)) body = skeleton(4);
     else if (detail.error) body = problem(detail.error, "detail:" + v.plantId);
-    else body = unmatchedNote(detail.data) + specTable(v.plantId, eq.items, detail.data, eq.name);
+    else body = specTable(v.plantId, eq.items, detail.data, eq.name);
     return '<div class="ep-issues__overlay ep-rq-overlay"><button type="button" class="ep-issues__backdrop" data-rq-act="close-view" aria-label="Close"></button>' +
       '<aside class="ep-issues__drawer ep-rq-drawer ep-rq-drawer--wide ep-rq-tone--' + esc(toneOf(v.category)) + '" role="dialog" aria-modal="true" aria-labelledby="rq-view-title">' +
       '<header class="ep-issues__drawer-head ep-rq-drawer__head"><div><p>' + esc(v.category) + '</p><h2 id="rq-view-title">' + esc(v.equipment) + "</h2>" +
@@ -1262,7 +1257,7 @@
         "</section>";
     }).join("");
     if (!shown) return '<p class="ep-rq-empty">No equipment at this plant matches these filters.</p>';
-    return '<div class="ep-rq-tree ep-rq-tree--cards">' + unmatchedNote(data) + cats + "</div>";
+    return '<div class="ep-rq-tree ep-rq-tree--cards">' + cats + "</div>";
   }
 
   function singleView() {
@@ -1685,7 +1680,7 @@
     }).then(function (result) {
       state.detail[e.plantId] = { loading: false, error: "", data: result };
       state.edit = null;
-      state.notice = clear ? "The BOM figure is used again for " + item.specification + "." : "Saved the number of items for " + item.specification + ".";
+      state.notice = clear ? "The number of items for " + item.specification + " is no longer recorded." : "Saved the number of items for " + item.specification + ".";
       state.noticeTone = "ok";
       loadOverview();
       if (!singleMode()) loadPlants();

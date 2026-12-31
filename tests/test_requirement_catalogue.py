@@ -9,18 +9,10 @@ import pytest
 from sqlalchemy import select
 
 from app.core.models import (BomItem, MaterialRequest, MaterialRequestDetail, Plant,
-                             PMUnitConfig, RequirementCatalogueItem, RequirementTicket, User,
-                             UserPlantAssignment)
-from app.requirements import quantities
+                             PlantRequirementQuantity, PMUnitConfig, RequirementCatalogueItem,
+                             RequirementTicket, User, UserPlantAssignment)
 from tests.conftest import login_user
 from tests.requirement_catalogue_seed import catalogue_rows, seed_requirement_catalogue
-
-
-@pytest.fixture(autouse=True)
-def _fresh_cache():
-    quantities.clear_cache()
-    yield
-    quantities.clear_cache()
 
 
 def _plant(db, code):
@@ -40,6 +32,13 @@ def _item(db, equipment, specification=None):
 def _bom(db, plant, name, quantity, unit="Nos", specs=None, maker=None):
     db.add(BomItem(plant_id=plant.id, item_name=name, quantity=quantity, unit=unit,
                    specs=specs, maker=maker))
+    db.commit()
+
+
+def _recorded(db, plant, item, quantity, make=None):
+    """A number entered for one plant item, the only way a quantity is recorded."""
+    db.add(PlantRequirementQuantity(plant_id=plant.id, item_id=item.id, quantity=quantity,
+                                    make=make))
     db.commit()
 
 
@@ -109,122 +108,44 @@ def test_the_catalogue_endpoint_returns_the_hierarchy_without_unit_code_or_remar
 
 # ── Quantities come from the plant's own records, never invented ────────────────────────────
 
-def test_each_specification_gets_its_own_quantity_from_the_bom_and_plants_are_never_combined(client, db):
+def test_a_plants_bom_gives_no_quantities_at_all(client, db):
+    """The BOM is not read here. Numbers come from what somebody entered on site.
+
+    BOM lines are free text written for procurement, so reading them as counts of catalogue items
+    put figures nobody had checked against every cell. A plant with a full BOM and no entry of its
+    own is "Not recorded", and the answer carries no BOM field for the page to explain away.
+    """
     seed_requirement_catalogue(db)
-    one, two = _plant(db, "RQ01"), _plant(db, "RQ02")
-    _bom(db, one, "Solar PV Module 545 Wp", 1200, maker="Renew")
-    _bom(db, one, "Solar PV Module", 800, specs="550 Wp", maker="Premier")
-    _bom(db, one, "DC Cable", "5368.5", unit="Mtrs", specs="1C x 4 sqmm Cu, 1.8 kV, XLPO Solar Grade")
-    _bom(db, two, "PV module 545Wp", 50)
+    plant = _plant(db, "RQ01")
+    _bom(db, plant, "Solar PV Module 545 Wp", 1200, maker="Renew")
+    _bom(db, plant, "DC Cable", "5368.5", unit="Mtrs", specs="1C x 4 sqmm Cu, 1.8 kV, XLPO Solar Grade")
+    _bom(db, plant, "MC4 Connector", 720, maker="Elmax")
+    login_user(client, db, role="O&M Head")
+    body = client.get(f"/api/requirements/plants/{plant.id}/items").json()
+    assert body["items"] == {}
+    assert "unusedBomLines" not in body
+    # And the plant counts as one with nothing recorded, in the list and in the coverage panel.
+    listed = client.get("/api/requirements/plants?detail=1").json()["plants"][0]
+    assert listed["recorded"] == 0 and "unusedBomLines" not in listed
+    assert client.get("/api/requirements/overview").json()["coverage"]["plantsWithQuantities"] == 0
+
+
+def test_an_entered_number_is_each_plants_own_and_they_are_never_combined(client, db):
+    seed_requirement_catalogue(db)
+    one, two = _plant(db, "RQ02"), _plant(db, "RQ03")
+    p545, p550 = _item(db, "Solar PV Module", "545 Wp"), _item(db, "Solar PV Module", "550 Wp")
+    _recorded(db, one, p545, 1200, "Renew")
+    _recorded(db, one, p550, 800, "Premier")
+    _recorded(db, two, p545, 50)
     login_user(client, db, role="O&M Head")
     first = client.get(f"/api/requirements/plants/{one.id}/items").json()["items"]
-    p545, p550 = _item(db, "Solar PV Module", "545 Wp"), _item(db, "Solar PV Module", "550 Wp")
-    assert first[str(p545.id)] == {"quantity": 1200, "make": "Renew", "source": "bom", "version": 0}
+    assert first[str(p545.id)] == {"quantity": 1200, "make": "Renew", "source": "manual", "version": 1}
     assert first[str(p550.id)]["quantity"] == 800
-    assert first[str(_item(db, "DC Cable").id)]["quantity"] == 5368.5
     # No figure for a specification nobody recorded, rather than a zero or a share of another.
     assert str(_item(db, "Solar PV Module", "580 Wp").id) not in first
     second = client.get(f"/api/requirements/plants/{two.id}/items").json()["items"]
     assert second[str(p545.id)]["quantity"] == 50
-
-
-def test_an_unclear_bom_line_gives_no_quantity_instead_of_a_wrong_one(client, db):
-    seed_requirement_catalogue(db)
-    plant = _plant(db, "RQ03")
-    _bom(db, plant, "Solar PV Modules", "5368.23", unit="kWp")      # capacity, not a count
-    _bom(db, plant, "Cable Lug - Cu Ring", 40)                       # five sizes: which one?
-    _bom(db, plant, "Earthing Strip", 30, unit="Mtr")                # two sizes, none given
-    _bom(db, plant, "Water Pump Motor 5 HP", 1)                      # neither 3 HP nor 0.5 HP
-    login_user(client, db, role="O&M Head")
-    body = client.get(f"/api/requirements/plants/{plant.id}/items").json()
-    assert body["items"] == {}
-    assert body["unusedBomLines"] == 4
-
-
-def test_a_rating_written_into_the_name_still_finds_single_specification_equipment(client, db):
-    seed_requirement_catalogue(db)
-    one, two = _plant(db, "RQ06"), _plant(db, "RQ07")
-    _bom(db, one, "DC Cable 4 sqmm", "7180.5", unit="Mtr", maker="Polycab")
-    _bom(db, two, "DC Cable 6 sqmm", 900, unit="Mtr")   # not the catalogue's 4 sqmm cable
-    login_user(client, db, role="O&M Head")
-    cable = str(_item(db, "DC Cable").id)
-    first = client.get(f"/api/requirements/plants/{one.id}/items").json()
-    assert first["items"][cable]["quantity"] == 7180.5
-    second = client.get(f"/api/requirements/plants/{two.id}/items").json()
-    assert cable not in second["items"] and second["unusedBomLines"] == 1
-
-
-def test_the_most_specific_specification_wins(client, db):
-    seed_requirement_catalogue(db)
-    plant = _plant(db, "RQ04")
-    _bom(db, plant, "Cable Lug - Cu Pin 4 sqmm (ABT Meter)", 12)
-    _bom(db, plant, "Cable Lug - Cu Pin 4 sqmm", 30)
-    login_user(client, db, role="O&M Head")
-    items = client.get(f"/api/requirements/plants/{plant.id}/items").json()["items"]
-    assert items[str(_item(db, "Cable Lug - Cu Pin", "4 sqmm (ABT Meter)").id)]["quantity"] == 12
-    assert items[str(_item(db, "Cable Lug - Cu Pin", "4 sqmm").id)]["quantity"] == 30
-
-
-def test_boq_wording_finds_the_catalogue_item(client, db):
-    """Real BOQs describe cables by construction and abbreviate everything else."""
-    seed_requirement_catalogue(db)
-    plant = _plant(db, "RQ08")
-    rows = [
-        ("1 Core 4 Sqmm Cu 1.8kV , UV protected XLPO Solar Grade Cable", "IS-1554 Part-1", 9000, "Mtrs",
-         "DC Cable", None),
-        ("3C 300 sq.mm AL, ARM XLPE Cable 1.9/3.3kV (Inv to ACCB)", "Cable shall be stranded", 850, "Meter",
-         "AC HT Cable", "3C x 300 sqmm AL Armoured XLPE, 1.9/3.3 kV"),
-        ("4C 10 sq.mm AL, ARM XLPE Cable 1.1kV LT Cable (Street Light)", None, 1041, "Meter",
-         "AC LT Cable", "4C x 10 sqmm AL Armoured XLPE, 1.1 kV"),
-        ("1C 2.5 sq.mm Cu flex (Cable for M to M Earthing)", None, 962, "Meter",
-         "Earthing Cable", "1C x 2.5 sqmm Cu Flex (Module to Module)"),
-        ("Cable Lugs - 300 Sqmm", "Bi-Metalic RING Type", 30, "Nos", "Cable Lug - Bimetallic Ring", None),
-        ("Cable Lugs - 150 Sqmm(connetion hole dia- 25mm)", "AL RING Type", 10, "Nos",
-         "Cable Lug - AL Ring", "150 sqmm, 25 mm hole"),
-        ("4 Sqmm Lugs Cu Ring Type(Nos.)AT CT PT End", "Lugs pin type", 16, "Nos.",
-         "Cable Lug - Cu Ring", "4 sqmm (CT PT end)"),
-        ("L-JOINT 25mm", "UV Protected", 218, "No's", "Conduit Fitting", "L-Joint 25 mm"),
-        ("Cable Tray (DC Side)", "PU Coted - 300x50x1.2 mm", 15, "Mtrs", "Cable Tray", "DC Side, PU Coated 300x50x1.2 mm"),
-        ("Chain Link Fancing", "GI Chain Link fencing - 2 Meter Height 50x50 mesh, 3 mm wire", 70, "Mtrs",
-         "Switchyard Fencing", "GI Chain Link, 2 m height, 50x50 mesh, 3 mm wire"),
-        ("Earthing", "GI Electrode Rod with Chemical Bag-3Mtr Long,80 MM", 12, "Nos.",
-         "Earthing Electrode", "GI with Chemical Bag, 3 m, 80 mm dia"),
-        ("Auxilary Transformer", "25KVA ,11KV/0.415,% Z=5,ONAN DYn11, aluminium wound", 1, "Nos.",
-         "Auxiliary Transformer", None),
-        ("Pin Insulator(11KV)", "Pin Insulator for 11KV,5KN", 30, "Nos.", "Pin Insulator", "11 kV, 5 kN, with GI Pin"),
-    ]
-    for name, specs, quantity, unit, *_ in rows:
-        _bom(db, plant, name, quantity, unit=unit, specs=specs)
-    login_user(client, db, role="O&M Head")
-    body = client.get(f"/api/requirements/plants/{plant.id}/items").json()
-    for name, _, quantity, _, equipment, specification in rows:
-        item = str(_item(db, equipment, specification).id)
-        assert body["items"].get(item, {}).get("quantity") == quantity, name
-    assert body["unusedBomLines"] == 0
-
-
-def test_boq_lines_for_other_sizes_ratings_or_materials_are_not_taken_for_catalogue_items(client, db):
-    seed_requirement_catalogue(db)
-    plant = _plant(db, "RQ09")
-    for name, specs, unit in [
-        ("3C 185 sq.mm AL, ARM XLPE Cable 33kV HT Cable", "mentions 11kV elsewhere", "Meter"),  # 33 kV, not 11
-        ("2C 4 sq.mm AL, Flex Cable 1.1kV LT Cable", "stranded Aluminum conductor", "Meter"),   # Al, not Cu
-        ("L-JOINT 32mm", "to connect 32 mm HDPE to 25 mm flexible", "No's"),                   # 32 mm
-        ("Cable Lugs - 240/300 Sqmm", "AL RING Type", "Nos"),                                   # which one?
-        ("Solar PV module (Wp)", "540/545/550", "Nos."),                                        # which one?
-        ("33kv VCB Box Type", "33 kv VCB,1250Amp, 11kV CT", "Nos"),                             # 33 kV panel
-        ("Auxilary Transformer", "25KVA ,33KV/0.415, DYn11, aluminium wound", "Nos."),          # 33 kV side
-        ("M8X30mm-(Columkn to earthing )", "HDG nut bolt set with two plan washer", "Nos."),    # not M-to-M
-        ("Rebar 12mm Iron bar-Length - 3853 mm", "12 Fe-500", "Mtrs"),                          # not 4200 mm
-        ("String Inverter (295kW, DC SPD, AC SPD, RS485)", "Sungrow-SG320HX", "Nos."),          # not an SPD
-        ("Metering for 11 KV 0.2S Class, CT ratio250/5-5A", "Metering 11 KV 0.2s Class", "Nos"),  # 250/5, not 200/5
-    ]:
-        _bom(db, plant, name, 5, unit=unit, specs=specs)
-    login_user(client, db, role="O&M Head")
-    body = client.get(f"/api/requirements/plants/{plant.id}/items").json()
-    named = {str(i.id): (i.equipment, i.specification) for i in quantities.catalogue(db)}
-    assert {named[i] for i in body["items"]} == set(), {named[i] for i in body["items"]}
-    assert body["unusedBomLines"] == 11
+    assert str(p550.id) not in second
 
 
 def test_pm_unit_counts_fill_single_specification_equipment(client, db):
@@ -242,7 +163,6 @@ def test_pm_unit_counts_fill_single_specification_equipment(client, db):
 def test_a_manager_records_a_quantity_with_a_version_guard_and_can_clear_it(client, db):
     seed_requirement_catalogue(db)
     plant = _plant(db, "RQ06")
-    _bom(db, plant, "Solar PV Module 545 Wp", 1200)
     item = _item(db, "Solar PV Module", "545 Wp")
     login_user(client, db, role="Assignee")
     url = f"/api/requirements/plants/{plant.id}/items/{item.id}"
@@ -253,8 +173,9 @@ def test_a_manager_records_a_quantity_with_a_version_guard_and_can_clear_it(clie
     stale = client.put(url, json={"quantity": 5, "version": 0})
     assert stale.status_code == 409
     assert client.put(url, json={"quantity": 2.5, "version": 1}).status_code == 422   # counted in Nos
-    cleared = client.put(url, json={"quantity": None, "version": 1}).json()["items"][str(item.id)]
-    assert cleared["source"] == "bom" and cleared["quantity"] == 1200
+    # Clearing leaves the item not recorded: there is no other figure to fall back to.
+    cleared = client.put(url, json={"quantity": None, "version": 1}).json()["items"]
+    assert str(item.id) not in cleared
 
 
 def test_a_site_engineer_cannot_set_quantities(client, db):
@@ -382,7 +303,9 @@ def test_make_and_quantity_are_validated(client, db, make, quantity, status):
 def test_an_item_with_no_listed_make_needs_none_and_the_installed_make_is_accepted(client, db):
     seed_requirement_catalogue(db)
     plant = _plant(db, "RQ24")
-    _bom(db, plant, "Solar PV Module 545 Wp", 100, maker="Waaree")
+    # "Waaree" is not one of the catalogue's makes for the module; it is the make recorded as
+    # installed at this plant, which is what makes it an answer here.
+    _recorded(db, plant, _item(db, "Solar PV Module", "545 Wp"), 100, "Waaree")
     login_user(client, db, role="O&M Head")
     assert _raise(client, plant, (_item(db, "Boundary Wall"), 3, None)).status_code == 201
     installed = _raise(client, plant, (_item(db, "Solar PV Module", "545 Wp"), 2, "Waaree"))
@@ -392,7 +315,7 @@ def test_an_item_with_no_listed_make_needs_none_and_the_installed_make_is_accept
 def test_overview_counts_are_real_and_the_pending_figure_matches_the_sidebar(client, db):
     seed_requirement_catalogue(db)
     one, two = _plant(db, "RQ30"), _plant(db, "RQ31")
-    _bom(db, one, "MC4 Connector", 40)
+    _recorded(db, one, _item(db, "MC4 Connector"), 40, "Elmax")
     db.add(RequirementTicket(ticket_no="OLD-1", plant_id=one.id, site_code=one.site_code,
                              description="Gloves", demand_count=1, priority="Medium", status="Open"))
     db.commit()
@@ -413,7 +336,7 @@ def test_overview_counts_are_real_and_the_pending_figure_matches_the_sidebar(cli
 def test_the_plant_list_pages_searches_and_filters(client, db):
     seed_requirement_catalogue(db)
     plants = [_plant(db, f"PG{n:02d}") for n in range(12)]
-    _bom(db, plants[3], "MC4 Connector", 40)
+    _recorded(db, plants[3], _item(db, "MC4 Connector"), 40)
     login_user(client, db, role="O&M Head")
     first = client.get("/api/requirements/plants?limit=5").json()
     assert first["total"] == 12 and [p["siteCode"] for p in first["plants"]] == [f"PG{n:02d}" for n in range(5)]
@@ -430,8 +353,9 @@ def test_the_plant_list_pages_searches_and_filters(client, db):
 def test_the_matrix_page_carries_each_plants_own_items_in_one_request(client, db):
     seed_requirement_catalogue(db)
     one, two = _plant(db, "MX01"), _plant(db, "MX02")
-    _bom(db, one, "Solar PV Module 545 Wp", 1200, maker="Renew")
-    _bom(db, two, "Solar PV Module 545 Wp", 300)
+    module_545 = _item(db, "Solar PV Module", "545 Wp")
+    _recorded(db, one, module_545, 1200, "Renew")
+    _recorded(db, two, module_545, 300)
     login_user(client, db, role="O&M Head")
     connector = _item(db, "MC4 Connector")
     _raise(client, two, (connector, 4, "Elmax"))
@@ -443,8 +367,8 @@ def test_the_matrix_page_carries_each_plants_own_items_in_one_request(client, db
     assert rows["MX02"]["requests"] == {str(connector.id): {"pending": 1}} and rows["MX01"]["requests"] == {}
     # The same answer as opening the plant on its own.
     single = client.get(f"/api/requirements/plants/{two.id}/items").json()
-    assert {k: single[k] for k in ("items", "requests", "unusedBomLines")} == \
-        {k: rows["MX02"][k] for k in ("items", "requests", "unusedBomLines")}
+    assert {k: single[k] for k in ("items", "requests")} == \
+        {k: rows["MX02"][k] for k in ("items", "requests")}
     # Without the flag the list stays as light as before.
     assert "items" not in client.get("/api/requirements/plants").json()["plants"][0]
     # A Site Engineer's matrix page holds their own plant only.
@@ -508,7 +432,6 @@ def test_only_om_heads_and_assignees_approve_changes():
 def test_a_site_engineer_change_waits_until_an_assignee_approves_it(client, db):
     seed_requirement_catalogue(db)
     plant = _plant(db, "RQ60")
-    _bom(db, plant, "Solar PV Module 545 Wp", 1840, maker="Renew")
     item = _item(db, "Solar PV Module", "545 Wp")
     _become(_engineer(db, plant, "rq60-se@example.com"))
 
@@ -567,23 +490,25 @@ def test_a_site_engineer_fills_in_an_item_that_has_no_number_at_all(client, db):
     assert client.get("/api/requirements/overview").json()["pendingChanges"] == 0
 
 
-def test_a_first_entry_over_a_bom_figure_is_still_a_first_entry(client, db):
-    """A number read from the BOM is not an entry: nobody typed it, so there is nothing to protect.
+def test_a_first_entry_over_a_pm_unit_count_is_still_a_first_entry(client, db):
+    """A number read from PM units is not an entry: nobody typed it, so there is nothing to protect.
 
     The authority is whether a number has been *entered* for that item, not whether the cell looks
     empty on screen.
     """
     seed_requirement_catalogue(db)
     plant = _plant(db, "RQ69")
-    _bom(db, plant, "Solar PV Module 545 Wp", 1840, maker="Renew")
-    item = _item(db, "Solar PV Module", "545 Wp")
+    db.add(PMUnitConfig(plant_id=plant.id, equipment_type="Inverter", total_units=12,
+                        units_per_day=2, maker="Sungrow"))
+    db.commit()
+    item = _item(db, "String Inverter")
     _become(_engineer(db, plant, "rq69-se@example.com"))
-    assert _figure(client, plant, item)["source"] == "bom"
+    assert _figure(client, plant, item)["source"] == "pm"
 
-    _enter(client, plant, item, 1836, "Renew")
-    assert _figure(client, plant, item) == {"quantity": 1836, "make": "Renew", "source": "manual", "version": 1}
-    # The second one is a change, BOM or no BOM.
-    assert _propose(client, plant, item, 1830, "Renew").json()["change"]["status"] == "Pending"
+    _enter(client, plant, item, 11, "Sungrow")
+    assert _figure(client, plant, item) == {"quantity": 11, "make": "Sungrow", "source": "manual", "version": 1}
+    # The second one is a change, PM unit count or no PM unit count.
+    assert _propose(client, plant, item, 10, "Sungrow").json()["change"]["status"] == "Pending"
 
 
 def test_a_rejected_change_needs_a_reason_and_changes_nothing(client, db):
@@ -800,7 +725,7 @@ def test_a_managers_own_save_is_in_the_history_too(client, db):
     head = login_user(client, db, role="O&M Head", email="rq74-head@example.com")
     assert client.put(f"/api/requirements/plants/{plant.id}/items/{item.id}",
                       json={"quantity": 120, "make": "Elmax", "version": 0}).status_code == 200
-    # And clearing it back to the BOM figure is recorded as cleared, not as a zero.
+    # And clearing the number is recorded as cleared, not as a zero.
     assert client.put(f"/api/requirements/plants/{plant.id}/items/{item.id}",
                       json={"quantity": None, "make": None, "version": 1}).status_code == 200
 
